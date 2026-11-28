@@ -155,9 +155,10 @@ func TestVerificationStatusToProto(t *testing.T) {
 func TestSettlementStatusToProto(t *testing.T) {
 	t.Parallel()
 	tests := map[entity.SettlementStatus]entityv1.SettlementStatus{
-		entity.SettlementStatusHeld:     entityv1.SettlementStatus_SETTLEMENT_STATUS_HELD,
-		entity.SettlementStatusReleased: entityv1.SettlementStatus_SETTLEMENT_STATUS_RELEASED,
-		entity.SettlementStatusReversed: entityv1.SettlementStatus_SETTLEMENT_STATUS_REVERSED,
+		entity.SettlementStatusHeld:      entityv1.SettlementStatus_SETTLEMENT_STATUS_HELD,
+		entity.SettlementStatusReleased:  entityv1.SettlementStatus_SETTLEMENT_STATUS_RELEASED,
+		entity.SettlementStatusReversed:  entityv1.SettlementStatus_SETTLEMENT_STATUS_REVERSED,
+		entity.SettlementStatusReleasing: entityv1.SettlementStatus_SETTLEMENT_STATUS_RELEASING,
 	}
 	for status, want := range tests {
 		assert.Equal(t, want, pb.FromSettlement(&entity.Settlement{Status: status}).GetStatus())

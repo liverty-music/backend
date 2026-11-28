@@ -89,6 +89,8 @@ func settlementStatusToProto(s entity.SettlementStatus) entityv1.SettlementStatu
 		return entityv1.SettlementStatus_SETTLEMENT_STATUS_RELEASED
 	case entity.SettlementStatusReversed:
 		return entityv1.SettlementStatus_SETTLEMENT_STATUS_REVERSED
+	case entity.SettlementStatusReleasing:
+		return entityv1.SettlementStatus_SETTLEMENT_STATUS_RELEASING
 	default:
 		return entityv1.SettlementStatus_SETTLEMENT_STATUS_UNSPECIFIED
 	}
