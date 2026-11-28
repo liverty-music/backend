@@ -162,9 +162,12 @@ type ArtistUseCase interface {
 	ListByMBIDStatus(ctx context.Context, status entity.MBIDStatus) ([]*entity.Artist, error)
 
 	// RefreshDue runs one daily refresh. It first refreshes, one at a time,
-	// every artist in today's slot of a 30-day rotation (the days from
-	// 1970-01-01 to today in Japan time, modulo 30), so every artist is read
-	// again once every 30 days; then it verifies, one at a time and oldest
+	// every Verified artist in today's slot of a 30-day rotation (the days
+	// from 1970-01-01 to today in Japan time, modulo 30), so every Verified
+	// artist is read again once every 30 days. An artist whose MBID is not
+	// Verified is left out, so that it is not renamed before its MBID is
+	// checked or corrected, and still counts in the summary's Listed. Then
+	// it verifies, one at a time and oldest
 	// first, the MBID of every Unverified artist. A failed artist does not
 	// stop either part, except that each part stops after 3 consecutive
 	// failures. When ctx is done the run stops where it is and ends without
@@ -196,7 +199,8 @@ type ArtistRefreshSummary struct {
 	Slot int
 	// Listed is the number of artists in the slot.
 	Listed int
-	// Attempted is the number of artists the run tried to refresh.
+	// Attempted is the number of artists the run tried to refresh; an artist
+	// whose MBID is not Verified is listed but not attempted.
 	Attempted int
 	// Ended is the number of refreshed artists the catalog marks as ended.
 	Ended int
