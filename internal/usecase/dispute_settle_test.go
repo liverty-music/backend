@@ -99,10 +99,28 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 		f := newDisputeFixture(t)
 		d := f.closed(entity.DisputeStatusAccepted, 10000)
 		d.Inquiry = true
+		d.SettleTime = new(disputeNow.Add(-time.Hour))
 		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
 		f.syncs(d, false)
 
 		require.NoError(t, f.settleRun(&inlineFlow{}, usecase.DisputeOutcomeWon))
+	})
+
+	t.Run("start the settlement again when the acceptance was recorded and its result lost", func(t *testing.T) {
+		t.Parallel()
+		f := newDisputeFixture(t)
+		d := f.closed(entity.DisputeStatusAccepted, 10000)
+		d.Inquiry = true
+		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).
+			Return(&entity.ProviderRefund{ProviderRefundID: "re_1", Amount: 10000}, nil).Once()
+		// Accept changes nothing for a Dispute already Accepted.
+		f.accepted()
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
+
+		assertSettles(t, flow)
 	})
 
 	t.Run("page an admin about a late win", func(t *testing.T) {

@@ -110,7 +110,7 @@ func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req
 			return false, err
 		}
 		for _, d := range disputes {
-			if d.ProviderDisputeID != req.ProviderDisputeID || !d.Inquiry || d.Status != entity.DisputeStatusOpen {
+			if d.ProviderDisputeID != req.ProviderDisputeID || !awaitsAcceptedSettlement(d) {
 				continue
 			}
 			refund, err := uc.Orders.GetProviderRefund(ctx, req.OrderID, entity.RefundPurpose{DisputeID: d.ID})
@@ -133,6 +133,15 @@ func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req
 	}
 	return true, f.Start(context.WithoutCancel(ctx), WorkflowSettleDispute, settleWorkflowID(req.ProviderDisputeID, lost.Outcome), lost,
 		WithDeadline(deadline))
+}
+
+// awaitsAcceptedSettlement reports whether a refunded Dispute still has its
+// acceptance or its settlement to do: an inquiry that is Open, or already
+// recorded Accepted and not settled (an earlier attempt may have recorded it and
+// stopped before saying so; starting a settlement that started starts nothing).
+func awaitsAcceptedSettlement(d *entity.Dispute) bool {
+	return d.Inquiry && (d.Status == entity.DisputeStatusOpen ||
+		(d.Status == entity.DisputeStatusAccepted && d.SettleTime == nil))
 }
 
 // settleWon leaves the money of a won dispute, unless the Event was cancelled

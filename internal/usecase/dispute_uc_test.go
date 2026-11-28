@@ -527,25 +527,27 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 		assert.Equal(t, usecase.RespondDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1"}, s.input)
 	})
 
-	t.Run("have an escalation recorded after a refusal answered", func(t *testing.T) {
-		t.Parallel()
-		f := newDisputeFixture(t)
-		inquiry := f.open(entity.DisputeReasonNotReceived, 10000)
-		inquiry.Inquiry = true
-		f.syncs(inquiry, false)
-		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), true)
-		f.readable(0)
-		f.noOwnRefund()
-		f.contestable(false, nil)
-		f.account()
-		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return(apperr.New(codes.FailedPrecondition, "escalated")).Once()
-		flow := &inlineFlow{}
+	for name, recorded := range map[string]bool{"recorded after a refusal": true, "read stored when the sync runs again": false} {
+		t.Run("have an escalation "+name+" answered", func(t *testing.T) {
+			t.Parallel()
+			f := newDisputeFixture(t)
+			inquiry := f.open(entity.DisputeReasonNotReceived, 10000)
+			inquiry.Inquiry = true
+			f.syncs(inquiry, false)
+			f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), recorded)
+			f.readable(0)
+			f.noOwnRefund()
+			f.contestable(false, nil)
+			f.account()
+			f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+				Return(apperr.New(codes.FailedPrecondition, "escalated")).Once()
+			flow := &inlineFlow{}
 
-		require.NoError(t, f.submit(flow))
+			require.NoError(t, f.submit(flow))
 
-		assert.Equal(t, []string{"dispute:du_1:escalated:submit"}, flow.started)
-	})
+			assert.Equal(t, []string{"dispute:du_1:escalated:submit"}, flow.started)
+		})
+	}
 }
 
 func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {

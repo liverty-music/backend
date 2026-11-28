@@ -574,22 +574,27 @@ func (uc *disputeUseCase) SubmitEvidence(ctx context.Context, f Flow, req Submit
 	if !errors.Is(err, apperr.ErrFailedPrecondition) {
 		return struct{}{}, err
 	}
+	return struct{}{}, uc.followRefusedEvidence(ctx, f, req, d)
+}
+
+// followRefusedEvidence syncs the dispute whose evidence was refused: a closed
+// one needs nothing more, an escalated one is answered by its own run, and one
+// still open cannot be contested and is accepted.
+func (uc *disputeUseCase) followRefusedEvidence(ctx context.Context, f Flow, req SubmitDisputeEvidenceRequest, d entity.Dispute) error {
 	after, err := uc.sync(ctx, f, "sync after refusal", req.OrderID, req.ProviderDisputeID)
 	if err != nil {
-		return struct{}{}, err
+		return err
 	}
 	if after.Dispute.Status != entity.DisputeStatusOpen {
-		return struct{}{}, nil
+		return nil
 	}
-	if after.Escalated {
-		return struct{}{}, uc.startEscalationAnswer(ctx, f, req, after.Dispute)
+	// The inquiry escalated, whether this sync recorded it or reads it stored
+	// (its step run again): have it answered. Starting an answer twice answers
+	// once.
+	if after.Escalated || (d.Inquiry && !after.Dispute.Inquiry) {
+		return uc.startEscalationAnswer(ctx, f, req, after.Dispute)
 	}
-	if after.Dispute.Inquiry != d.Inquiry {
-		// Escalated, as the run that recorded it answers it.
-		return struct{}{}, nil
-	}
-	// Still open: the dispute cannot be contested.
-	return struct{}{}, uc.accept(ctx, f, req.OrderID, after.Dispute, 1)
+	return uc.accept(ctx, f, req.OrderID, after.Dispute, 1)
 }
 
 // startEscalationAnswer starts the answer of an escalation this submission's
