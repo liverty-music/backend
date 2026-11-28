@@ -1,7 +1,9 @@
 // Package main provides the artist refresh CronJob entry point: once a day it
-// verifies the MBID of every artist still Unverified against MusicBrainz's
-// artists of the same name, then reads one thirtieth of all artists again
-// from MusicBrainz (name and whether their activity has ended).
+// reads one thirtieth of all artists again from MusicBrainz (name and whether
+// their activity has ended), then verifies the MBID of every artist still
+// Unverified against MusicBrainz's artists of the same name. A run stopped on
+// the way (the Pod evicted) ends without an error; what it did not reach waits
+// for the next run.
 package main
 
 import (
