@@ -397,6 +397,29 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		assert.Equal(t, 1, summary.Attempted)
 	})
 
+	t.Run("a run asked to stop during its refresh slot ends without an error", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		stopCtx, stop := context.WithCancel(ctx)
+		slot := []*entity.Artist{
+			{ID: "slot-1", Name: "One", MBID: "11111111-0000-4000-8000-000000000000"},
+			{ID: "slot-2", Name: "Two", MBID: "22222222-0000-4000-8000-000000000000"},
+		}
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(slot, nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, slot[0].MBID).RunAndReturn(func(context.Context, string) (*entity.Artist, error) {
+			stop()
+			return nil, apperr.New(codes.Canceled, "canceled")
+		}).Once()
+		// Nothing else runs: neither the second artist nor verification.
+
+		summary, err := d.uc.RefreshDue(stopCtx)
+
+		require.NoError(t, err)
+		assert.Zero(t, summary.Failed)
+		assert.False(t, summary.CircuitBroken)
+		assert.NotContains(t, d.logs.String(), "failed to refresh artist")
+	})
+
 	// @spec components/usecase/artist/verify-mbid "Run stopped while verifying"
 	t.Run("a run asked to stop while verifying ends without an error", func(t *testing.T) {
 		t.Parallel()

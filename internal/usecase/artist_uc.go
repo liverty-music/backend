@@ -871,11 +871,14 @@ func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, 
 
 // refreshSlot refreshes, one at a time, every artist in the summary's slot,
 // recording the outcome in summary. It stops after
-// entity.ArtistRefreshMaxConsecutiveFailures failures in a row and when ctx is
-// done.
+// entity.ArtistRefreshMaxConsecutiveFailures failures in a row, and when ctx is
+// done it stops without counting or logging the interrupted artist.
 func (uc *artistUseCase) refreshSlot(ctx context.Context, summary *ArtistRefreshSummary) error {
 	artists, err := uc.artistRepo.ListRefreshDue(ctx, entity.ArtistRefreshSlots, summary.Slot)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("list artists of refresh slot %d: %w", summary.Slot, err)
 	}
 	summary.Listed = len(artists)
@@ -888,6 +891,12 @@ func (uc *artistUseCase) refreshSlot(ctx context.Context, summary *ArtistRefresh
 
 		summary.Attempted++
 		outcome, err := uc.refresh(ctx, artist.ID, artist.MBID, artist.Name)
+		if err != nil && ctx.Err() != nil {
+			// Asked to stop: not a failure; the artist is read again on the
+			// slot's next turn.
+			summary.Attempted--
+			return nil
+		}
 		if err != nil {
 			summary.Failed++
 			consecutiveFailures++
