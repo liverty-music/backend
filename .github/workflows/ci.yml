@@ -95,6 +95,8 @@ jobs:
       # Renovate does not manage; fail when they are on different schema builds.
       - name: Check schema SDK modules share one schema commit
         run: scripts/check-schema-sdk-commit.sh
+      - name: Check manifest images are pinned by digest
+        run: scripts/check-image-pins.sh
       # Lint keeps its own caches, saved only by the daily run on `main` (the
       # Test job does the same, with its own key). With setup-go's `cache: true`
       # the first job to finish saved the shared key, and every pull request
