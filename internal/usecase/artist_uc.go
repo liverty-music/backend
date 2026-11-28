@@ -161,13 +161,17 @@ type ArtistUseCase interface {
 	//   - Internal: database query failure.
 	ListByMBIDStatus(ctx context.Context, status entity.MBIDStatus) ([]*entity.Artist, error)
 
-	// RefreshDue runs one daily refresh. It first verifies, one at a time and
-	// oldest first, the MBID of every Unverified artist; then it refreshes,
-	// one at a time, every artist in today's slot of a 30-day rotation (the
-	// days from 1970-01-01 to today in Japan time, modulo 30), so every
-	// artist is read again once every 30 days. A failed artist does not stop
-	// either part, except that each part stops after 3 consecutive failures;
-	// both stop when ctx is done.
+	// RefreshDue runs one daily refresh. It first refreshes, one at a time,
+	// every Verified artist in today's slot of a 30-day rotation (the days
+	// from 1970-01-01 to today in Japan time, modulo 30), so every Verified
+	// artist is read again once every 30 days. An artist whose MBID is not
+	// Verified is left out, so that it is not renamed before its MBID is
+	// checked or corrected, and still counts in the summary's Listed. Then
+	// it verifies, one at a time and oldest
+	// first, the MBID of every Unverified artist. A failed artist does not
+	// stop either part, except that each part stops after 3 consecutive
+	// failures. When ctx is done the run stops where it is and ends without
+	// an error; the artists not reached stay for the next run.
 	//
 	// # Possible errors:
 	//
@@ -195,7 +199,8 @@ type ArtistRefreshSummary struct {
 	Slot int
 	// Listed is the number of artists in the slot.
 	Listed int
-	// Attempted is the number of artists the run tried to refresh.
+	// Attempted is the number of artists the run tried to refresh; an artist
+	// whose MBID is not Verified is listed but not attempted.
 	Attempted int
 	// Ended is the number of refreshed artists the catalog marks as ended.
 	Ended int
@@ -794,6 +799,9 @@ func (uc *artistUseCase) refresh(ctx context.Context, artistID, mbid, currentNam
 func (uc *artistUseCase) verifyUnverified(ctx context.Context, summary *ArtistRefreshSummary) error {
 	artists, err := uc.artistRepo.ListByMBIDStatus(ctx, entity.MBIDStatusUnverified)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return fmt.Errorf("list unverified artists: %w", err)
 	}
 	summary.Unverified = len(artists)
@@ -805,6 +813,12 @@ func (uc *artistUseCase) verifyUnverified(ctx context.Context, summary *ArtistRe
 		}
 		summary.VerifyAttempted++
 		status, err := uc.verifyMBID(ctx, artist.ID)
+		if err != nil && ctx.Err() != nil {
+			// Asked to stop: the artist stays Unverified for the next run, and
+			// a stopped run is not a failure.
+			summary.VerifyAttempted--
+			return nil
+		}
 		if err != nil {
 			summary.VerifyFailed++
 			consecutiveFailures++
@@ -847,13 +861,32 @@ func artistRefreshSlot(now time.Time) int {
 func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, error) {
 	summary := ArtistRefreshSummary{Slot: artistRefreshSlot(uc.clock())}
 
+	// The slot first: it takes minutes, while verifying a backlog of
+	// Unverified artists can take hours, and a run stopped on the way (a node
+	// scale-down evicts the Pod) must not skip the refresh.
+	if err := uc.refreshSlot(ctx, &summary); err != nil {
+		return summary, err
+	}
+	if ctx.Err() != nil {
+		return summary, nil
+	}
 	if err := uc.verifyUnverified(ctx, &summary); err != nil {
 		return summary, err
 	}
+	return summary, nil
+}
 
+// refreshSlot refreshes, one at a time, every Verified artist in the
+// summary's slot, recording the outcome in summary. It stops after
+// entity.ArtistRefreshMaxConsecutiveFailures failures in a row, and when ctx is
+// done it stops without counting or logging the interrupted artist.
+func (uc *artistUseCase) refreshSlot(ctx context.Context, summary *ArtistRefreshSummary) error {
 	artists, err := uc.artistRepo.ListRefreshDue(ctx, entity.ArtistRefreshSlots, summary.Slot)
 	if err != nil {
-		return summary, fmt.Errorf("list artists of refresh slot %d: %w", summary.Slot, err)
+		if ctx.Err() != nil {
+			return nil
+		}
+		return fmt.Errorf("list artists of refresh slot %d: %w", summary.Slot, err)
 	}
 	summary.Listed = len(artists)
 
@@ -862,9 +895,21 @@ func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, 
 		if ctx.Err() != nil {
 			break
 		}
+		// An artist whose MBID is not Verified may carry a namesake's MBID:
+		// adopting that namesake's name would change the name its namesakes
+		// are looked up by. It is not offered to fans either.
+		if artist.MBIDStatus != entity.MBIDStatusVerified {
+			continue
+		}
 
 		summary.Attempted++
 		outcome, err := uc.refresh(ctx, artist.ID, artist.MBID, artist.Name)
+		if err != nil && ctx.Err() != nil {
+			// Asked to stop: not a failure; the artist is read again on the
+			// slot's next turn.
+			summary.Attempted--
+			return nil
+		}
 		if err != nil {
 			summary.Failed++
 			consecutiveFailures++
@@ -889,6 +934,5 @@ func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, 
 			summary.Ended++
 		}
 	}
-
-	return summary, nil
+	return nil
 }

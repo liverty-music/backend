@@ -369,11 +369,99 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 	t.Run("listing the unverified artists fails", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return([]*entity.Artist{}, nil).Once()
 		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return(nil, apperr.ErrInternal).Once()
 
 		_, err := d.uc.RefreshDue(ctx)
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
+
+	// @spec components/usecase/artist/verify-mbid "Refresh slot first"
+	t.Run("the daily run refreshes its slot before it verifies", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		var calls []string
+		slotArtist := &entity.Artist{ID: "slot-1", Name: "Slot Band", MBID: "11111111-0000-4000-8000-000000000000", MBIDStatus: entity.MBIDStatusVerified}
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).
+			Run(func(context.Context, int, int) { calls = append(calls, "slot") }).Return([]*entity.Artist{slotArtist}, nil).Once()
+		// The catalog no longer knows it: Refresh changes nothing and succeeds.
+		d.idManager.EXPECT().GetArtist(anyCtx, slotArtist.MBID).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
+		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).
+			Run(func(context.Context, entity.MBIDStatus) { calls = append(calls, "verify") }).Return([]*entity.Artist{}, nil).Once()
+
+		summary, err := d.uc.RefreshDue(ctx)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"slot", "verify"}, calls)
+		assert.Equal(t, 1, summary.Attempted)
+	})
+
+	t.Run("a run asked to stop during its refresh slot ends without an error", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		stopCtx, stop := context.WithCancel(ctx)
+		slot := []*entity.Artist{
+			{ID: "slot-1", Name: "One", MBID: "11111111-0000-4000-8000-000000000000", MBIDStatus: entity.MBIDStatusVerified},
+			{ID: "slot-2", Name: "Two", MBID: "22222222-0000-4000-8000-000000000000", MBIDStatus: entity.MBIDStatusVerified},
+		}
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(slot, nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, slot[0].MBID).RunAndReturn(func(context.Context, string) (*entity.Artist, error) {
+			stop()
+			return nil, apperr.New(codes.Canceled, "canceled")
+		}).Once()
+		// Nothing else runs: neither the second artist nor verification.
+
+		summary, err := d.uc.RefreshDue(stopCtx)
+
+		require.NoError(t, err)
+		assert.Zero(t, summary.Failed)
+		assert.False(t, summary.CircuitBroken)
+		assert.NotContains(t, d.logs.String(), "failed to refresh artist")
+	})
+
+	// @spec components/usecase/artist/refresh "Unverified artist in the slot"
+	t.Run("the daily refresh skips artists whose MBID is not verified", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		slot := []*entity.Artist{
+			{ID: "slot-u", Name: "Penthouse", MBID: ukBand, ListeningMBID: ukBand, MBIDStatus: entity.MBIDStatusUnverified},
+			{ID: "slot-a", Name: "Yama", MBID: jpBand, ListeningMBID: jpBand, MBIDStatus: entity.MBIDStatusAmbiguous},
+		}
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(slot, nil).Once()
+		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Once()
+		// No catalog read and no write for either: the mocks fail the test on one.
+
+		summary, err := d.uc.RefreshDue(ctx)
+
+		require.NoError(t, err)
+		assert.Equal(t, 2, summary.Listed)
+		assert.Zero(t, summary.Attempted)
+	})
+
+	// @spec components/usecase/artist/verify-mbid "Run stopped while verifying"
+	t.Run("a run asked to stop while verifying ends without an error", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		stopCtx, stop := context.WithCancel(ctx)
+		artists := unverified(3)
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return([]*entity.Artist{}, nil).Once()
+		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return(artists, nil).Once()
+		// The run is stopped while the first artist is being verified: the
+		// catalog read fails with the cancellation, and nothing else runs.
+		d.repo.EXPECT().Get(anyCtx, "artist-0").Return(artists[0], nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, artists[0].MBID).RunAndReturn(func(context.Context, string) (*entity.Artist, error) {
+			stop()
+			return nil, apperr.New(codes.Canceled, "canceled")
+		}).Once()
+
+		summary, err := d.uc.RefreshDue(stopCtx)
+
+		require.NoError(t, err, "a stopped run is not a failure")
+		assert.Zero(t, summary.VerifyFailed)
+		assert.Zero(t, summary.VerifyAttempted)
+		assert.False(t, summary.VerifyCircuitBroken)
+		assert.NotContains(t, d.logs.String(), "failed to verify artist MBID")
 	})
 
 }

@@ -195,7 +195,7 @@ func TestArtistUseCase_RefreshDue_NameNotStored(t *testing.T) {
 	repo := mocks.NewMockArtistRepository(t)
 	idManager := mocks.NewMockArtistIdentityManager(t)
 	uc := newRefreshUseCase(t, repo, idManager, time.Now)
-	artist := &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: oldMBID}
+	artist := &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: oldMBID, MBIDStatus: entity.MBIDStatusVerified}
 	repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Once()
 	repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return([]*entity.Artist{artist}, nil).Once()
 	idManager.EXPECT().GetArtist(anyCtx, oldMBID).Return(&entity.Artist{Name: "PENTHOUSE", MBID: oldMBID}, nil).Once()
@@ -224,7 +224,7 @@ func TestArtistUseCase_RefreshDue(t *testing.T) {
 		// day in UTC.
 		runTime := time.Date(2026, 11, 10, 5, 0, 0, 0, japan)
 		uc := newRefreshUseCase(t, repo, idManager, func() time.Time { return runTime })
-		artist := &entity.Artist{ID: "artist-1", Name: "The Band", MBID: "mbid-1"}
+		artist := &entity.Artist{ID: "artist-1", Name: "The Band", MBID: "mbid-1", MBIDStatus: entity.MBIDStatusVerified}
 
 		repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Maybe()
 		repo.EXPECT().ListRefreshDue(anyCtx, 30, 7).Return([]*entity.Artist{artist}, nil).Once()
@@ -277,7 +277,7 @@ func TestArtistUseCase_RefreshDue(t *testing.T) {
 
 		artists := make([]*entity.Artist, 5)
 		for i := range artists {
-			artists[i] = &entity.Artist{ID: fmt.Sprintf("artist-%d", i), Name: fmt.Sprintf("Band %d", i), MBID: fmt.Sprintf("mbid-%d", i)}
+			artists[i] = &entity.Artist{ID: fmt.Sprintf("artist-%d", i), Name: fmt.Sprintf("Band %d", i), MBID: fmt.Sprintf("mbid-%d", i), MBIDStatus: entity.MBIDStatusVerified}
 		}
 		repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Maybe()
 		repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(artists, nil).Once()
@@ -302,8 +302,8 @@ func TestArtistUseCase_RefreshDue(t *testing.T) {
 		idManager := mocks.NewMockArtistIdentityManager(t)
 		uc := newRefreshUseCase(t, repo, idManager, time.Now)
 
-		failing := &entity.Artist{ID: "artist-0", Name: "Band 0", MBID: "mbid-0"}
-		renamed := &entity.Artist{ID: "artist-1", Name: "band 1", MBID: "mbid-1"}
+		failing := &entity.Artist{ID: "artist-0", Name: "Band 0", MBID: "mbid-0", MBIDStatus: entity.MBIDStatusVerified}
+		renamed := &entity.Artist{ID: "artist-1", Name: "band 1", MBID: "mbid-1", MBIDStatus: entity.MBIDStatusVerified}
 		repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Maybe()
 		repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return([]*entity.Artist{failing, renamed}, nil).Once()
 		idManager.EXPECT().GetArtist(anyCtx, "mbid-0").Return(nil, apperr.ErrUnavailable).Once()
