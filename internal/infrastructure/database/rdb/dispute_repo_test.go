@@ -765,6 +765,38 @@ func TestRefundRepository_CommitRefund_Disputes(t *testing.T) {
 		}
 	})
 
+	t.Run("a cancellation that moved no money on a disputed order", func(t *testing.T) {
+		// @spec components/entity/order/commit-refund "Disputed order with nothing refunded"
+		p := seedRefundablePurchase(t, db, 1)
+		seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
+		commit := entity.RefundCommit{
+			OrderID: p.orderID, Reason: entity.RefundReasonCancellation, RefundTime: disputeNow,
+			SettlementID: p.settlement, SettlementStatus: entity.SettlementStatusHeld,
+		}
+
+		assert.ErrorIs(t, refunds.CommitRefund(ctx, commit), apperr.ErrFailedPrecondition)
+
+		order, err := rdb.NewOrderRepository(db).Get(ctx, p.orderID)
+		require.NoError(t, err)
+		assert.Equal(t, entity.OrderStatusPaid, order.Status)
+	})
+
+	t.Run("a cancellation whose money moved on a disputed order", func(t *testing.T) {
+		// @spec components/entity/order/commit-refund "Disputed order already refunded at the provider"
+		p := seedRefundablePurchase(t, db, 1)
+		seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
+		commit := entity.RefundCommit{
+			OrderID: p.orderID, Reason: entity.RefundReasonCancellation, Amount: 3000, ProviderRefundID: "re_moved",
+			RefundTime: disputeNow, SettlementID: p.settlement, SettlementStatus: entity.SettlementStatusHeld,
+		}
+
+		require.NoError(t, refunds.CommitRefund(ctx, commit))
+
+		order, err := rdb.NewOrderRepository(db).Get(ctx, p.orderID)
+		require.NoError(t, err)
+		assert.Equal(t, entity.OrderStatusRefunded, order.Status)
+	})
+
 	t.Run("settlement claimed after it was read", func(t *testing.T) {
 		// @spec components/entity/order/commit-refund "Settlement claimed after it was read"
 		p := seedRefundablePurchase(t, db, 1)

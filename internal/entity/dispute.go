@@ -402,6 +402,10 @@ type DisputeRepository interface {
 	Get(ctx context.Context, id DisputeID) (*Dispute, error)
 	// ListByOrder returns every Dispute of the Order, oldest open time first,
 	// in any status; an empty list when it has none.
+	//
+	// # Possible errors
+	//
+	//   - Internal: database failure.
 	ListByOrder(ctx context.Context, orderID OrderID) ([]*Dispute, error)
 	// Accept concedes the Open Dispute and records it Accepted with the close
 	// time. A chargeback is first conceded to the payment provider; an inquiry

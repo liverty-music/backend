@@ -620,7 +620,10 @@ type RefundRepository interface {
 	//     is recorded.
 	//  4. When DisputeID is set, that Dispute gets its settle time.
 	//
-	// It takes the Order row for update first.
+	// It takes the Order row for update first. A Cancellation that returned no
+	// money (no ProviderRefundID) is refused for a disputed Order, checked
+	// under that lock: the dispute's answer decides the money. One whose money
+	// already moved is recorded.
 	//
 	// The money moves before the call, idempotently, so a crash between the
 	// payment provider and the database is recovered by calling again.
@@ -636,7 +639,8 @@ type RefundRepository interface {
 	//
 	//   - InvalidArgument: no reason is given, or the amount is below 0.
 	//   - FailedPrecondition: the Settlement is no longer in SettlementStatus,
-	//     or the Order is Pending or Void; nothing changes.
+	//     the Order is Pending or Void, or a Cancellation that returned no money
+	//     is for a disputed Order; nothing changes.
 	//   - NotFound: no Order has the id; nothing changes.
 	//   - Unavailable: the announcement cannot be recorded; nothing changes.
 	//   - Internal: database transaction or query failure.
