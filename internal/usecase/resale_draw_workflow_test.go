@@ -98,6 +98,30 @@ func TestResaleEntryUseCase_DrawStock(t *testing.T) {
 		assert.Empty(t, decided.Winners)
 	})
 
+	t.Run("no longer sold out", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-entry/draw "No longer sold out"
+		f := newDrawFixture(t)
+		stock := soldOutStock("stock-s", reSeatS, true)
+		stock.SoldCount--
+		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), reDrawAt).Return(stock, nil)
+		f.events.EXPECT().Get(mock.Anything, "event-1").Return(resaleEvent(), nil)
+		f.eventState.EXPECT().IsEventPublished(mock.Anything, "event-1").Return(true, nil)
+		e := candidate("a", 1, week)
+		var decided entity.ResaleDrawOutcome
+		f.entries.EXPECT().DrawUnderLock(mock.Anything, entity.TicketStockID("stock-s"), reDrawAt, mock.Anything).
+			RunAndReturn(func(_ context.Context, _ entity.TicketStockID, _ time.Time, decide func([]*entity.ResaleEntry, []entity.ResaleListingID) entity.ResaleDrawOutcome) (entity.ResaleDrawOutcome, error) {
+				decided = decide([]*entity.ResaleEntry{e}, []entity.ResaleListingID{"l1"})
+				return decided, nil
+			})
+
+		_, err := f.uc.DrawStock(ctx, &inlineFlow{}, in(reDrawAt))
+
+		require.NoError(t, err)
+		require.Len(t, decided.Winners, 1)
+		assert.Equal(t, []entity.ResaleListingID{"l1"}, decided.Winners[0].Listings)
+	})
+
 	t.Run("last draw", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/resale-entry/draw "Last draw"

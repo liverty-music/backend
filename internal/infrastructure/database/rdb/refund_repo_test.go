@@ -152,6 +152,23 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 		assert.Equal(t, "trr_1", after.Splits[0].ProviderPayoutReversalID)
 	})
 
+	t.Run("cancellation refund recorded", func(t *testing.T) {
+		// @spec components/entity/order/commit-refund "Cancellation refund recorded"
+		p := seedRefundablePurchase(t, db, 2)
+		commit := cancellation(p, 6000, "re_cancel")
+		commit.SettlementID, commit.SettlementStatus = p.settlement, entity.SettlementStatusHeld
+
+		require.NoError(t, refunds.CommitRefund(ctx, commit))
+
+		got := order(t, p)
+		assert.Equal(t, entity.OrderStatusRefunded, got.Status)
+		require.NotNil(t, got.Refund)
+		assert.Equal(t, entity.RefundReasonCancellation, got.Refund.Reason)
+		assert.Equal(t, int64(6000), got.Refund.Amount)
+		assert.Equal(t, "re_cancel", got.Refund.ProviderRefundID)
+		assert.Equal(t, entity.SettlementStatusReversed, settlement(t, p).Status)
+	})
+
 	t.Run("ticket on resale", func(t *testing.T) {
 		// @spec components/entity/order/commit-refund "Ticket on resale"
 		p := seedRefundablePurchase(t, db, 2)

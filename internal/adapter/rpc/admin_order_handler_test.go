@@ -88,6 +88,19 @@ func TestAdminOrderHandler_Refund(t *testing.T) {
 		assert.False(t, uc.called, "nothing is refunded")
 	})
 
+	t.Run("dispute reason is refused", func(t *testing.T) {
+		t.Parallel()
+		logger, err := logging.New()
+		require.NoError(t, err)
+		// The real use case refuses the reason before it reads anything.
+		h := newAdminOrderHandler(t, ucmocks.NewMockOrderUseCase(t), usecase.NewOrderUseCase(usecase.OrderDeps{Logger: logger}))
+		_, err = callThroughAdminPipeline(t, adminCtx(), &adminorderv1.RefundRequest{
+			OrderId: &entityv1.OrderId{Value: refundTestOrderID},
+			Reason:  adminorderv1.RefundReason_REFUND_REASON_DISPUTE,
+		}, h.Refund)
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	})
+
 	t.Run("unknown order", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/adapter/admin/api/rpc/order "Unknown order"
