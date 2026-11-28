@@ -452,6 +452,33 @@ func TestArtistUseCase_ListTop(t *testing.T) {
 		})
 	})
 
+	// @spec components/usecase/artist/search "Match registered by the earlier call and Verified since"
+	t.Run("returns a match the earlier call registered once it is verified", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			d := newArtistTestDeps(t)
+
+			created := unverifiedArtist("id-new", "New", "mbid-new")
+			d.searcher.EXPECT().Search(ctx, "new").Return([]*entity.Artist{entity.NewArtist("New", "mbid-new")}, nil).Once()
+			d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"mbid-new"}).Return([]*entity.Artist{}, nil).Once()
+			d.repo.EXPECT().Create(mock.Anything, mock.AnythingOfType("*entity.Artist")).Return([]*entity.Artist{created}, nil).Once()
+
+			first, err := d.uc.Search(ctx, "new")
+			require.NoError(t, err)
+			assert.Empty(t, first)
+
+			time.Sleep(time.Hour)
+
+			// The announcement verified it meanwhile; the reused result has it.
+			verified := verifiedArtist("id-new", "New", "mbid-new")
+			d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"mbid-new"}).Return([]*entity.Artist{verified}, nil).Once()
+			second, err := d.uc.Search(ctx, "new")
+			require.NoError(t, err)
+			assert.Equal(t, []*entity.Artist{verified}, second)
+		})
+	})
+
 	t.Run("consults the catalog again after the cache TTL", func(t *testing.T) {
 		t.Parallel()
 
