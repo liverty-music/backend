@@ -241,16 +241,28 @@ func TestOrderUseCase_ThroughSettlementRelease(t *testing.T) {
 	sweeper.publishedEvent(storedSettlement.EventID)
 	sweeper.startsAt(storedSettlement.EventID, new(now.Add(-8*24*time.Hour)))
 	sweeper.account(&entity.PayoutAccount{OrganizerID: "organizer-1", Status: entity.PayoutOnboardingStatusActive}, entity.PayoutOnboardingStatusActive)
+	sweeper.claimsAndStarts(t, storedSettlement)
+
+	require.NoError(t, sweeper.uc.ReleaseDueSettlements(context.Background()))
+	require.Len(t, sweeper.releases, 1, "the settlement issuance created must be released once due")
+
+	claimed := *storedSettlement
+	claimed.Status, claimed.ReleaseClaim = entity.SettlementStatusReleasing, sweeper.releases[0].ReleaseClaim
+	sweeper.settlements.EXPECT().GetByOrderID(mock.Anything, order.ID).Return(&claimed, nil).Once()
+	sweeper.accounts.EXPECT().GetByOrganizerID(mock.Anything, "organizer-1").
+		Return(&entity.PayoutAccount{OrganizerID: "organizer-1", Status: entity.PayoutOnboardingStatusActive}, nil).Maybe()
 	sweeper.paysOut(storedOrder.Payment.ProviderPaymentID, "ch_test", "tr_test")
 	var releasedSplits []entity.SettlementSplit
-	sweeper.settlements.EXPECT().MarkReleased(mock.Anything, storedSettlement.ID, "ch_test", now, mock.Anything).
-		RunAndReturn(func(_ context.Context, _ entity.SettlementID, _ string, _ time.Time, splits []entity.SettlementSplit) error {
+	sweeper.settlements.EXPECT().MarkReleased(mock.Anything, storedSettlement.ID, claimed.ReleaseClaim, "ch_test", now, mock.Anything).
+		RunAndReturn(func(_ context.Context, _ entity.SettlementID, _, _ string, _ time.Time, splits []entity.SettlementSplit) error {
 			releasedSplits = splits
 			return nil
 		}).Once()
 
-	require.NoError(t, sweeper.uc.ReleaseDueSettlements(context.Background()))
-	require.Len(t, releasedSplits, 1, "the settlement issuance created must be released once due")
+	_, err = sweeper.uc.Release(context.Background(), &inlineFlow{}, sweeper.releases[0])
+
+	require.NoError(t, err)
+	require.Len(t, releasedSplits, 1)
 	assert.Equal(t, "organizer-1", releasedSplits[0].PayeeOrganizerID)
 	assert.Equal(t, order.Amount-entity.PlatformFee(order.Amount, 500), releasedSplits[0].Amount)
 }

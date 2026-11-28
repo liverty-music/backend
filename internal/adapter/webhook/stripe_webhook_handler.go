@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	stripe "github.com/stripe/stripe-go/v87"
 	stripewh "github.com/stripe/stripe-go/v87/webhook"
@@ -128,6 +129,7 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		ProviderChargeID:  providerChargeID,
 		ProviderPaymentID: providerPaymentID,
 	}
+	h.extractDispute(ctx, event, &parsed)
 
 	dispatchErr := h.webhookSvc.HandleEvent(ctx, parsed)
 	if err := dispatchErr; err != nil {
@@ -150,8 +152,8 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 // charge.* events. Only the fields the handler needs are declared; unknown
 // fields are ignored by json.Unmarshal.
 //
-// For charge.refunded the data.object IS a Charge. For charge.dispute.created
-// Stripe's data.object is a Dispute whose `charge` field is the charge id
+// For charge.refunded the data.object IS a Charge. For charge.dispute.*
+// events Stripe's data.object is a Dispute whose `charge` field is the charge id
 // string; the Dispute also has a `payment_intent` field. We handle both
 // shapes by reading both fields and letting the caller use whichever is set.
 type chargeObjectData struct {
@@ -168,7 +170,7 @@ type chargeObjectData struct {
 
 // extractChargeContext parses the charge ref and payment_intent ref from
 // charge.* events. For charge.refunded the data.object is a Charge so the
-// charge ref is object.id. For charge.dispute.created the data.object is a
+// charge ref is object.id. For charge.dispute.* events the data.object is a
 // Dispute so the charge ref is object.charge. In both cases payment_intent is
 // a top-level field on the object.
 //
@@ -188,9 +190,11 @@ func (h *StripeWebhookHandler) extractChargeContext(ctx context.Context, event s
 		return "", pi.ID
 	}
 
-	switch string(event.Type) {
-	case string(usecase.StripeEventChargeRefunded),
-		string(usecase.StripeEventChargeDisputeCreated):
+	switch usecase.StripeEventType(event.Type) {
+	case usecase.StripeEventChargeRefunded,
+		usecase.StripeEventChargeDisputeCreated,
+		usecase.StripeEventChargeDisputeFundsWithdrawn,
+		usecase.StripeEventChargeDisputeClosed:
 	default:
 		return "", ""
 	}
@@ -206,10 +210,9 @@ func (h *StripeWebhookHandler) extractChargeContext(ctx context.Context, event s
 
 	// Resolve the charge ref: for a Charge object use its own id; for a Dispute
 	// object use the `charge` field.
-	switch string(event.Type) {
-	case string(usecase.StripeEventChargeRefunded):
+	if usecase.StripeEventType(event.Type) == usecase.StripeEventChargeRefunded {
 		providerChargeID = obj.ID
-	case string(usecase.StripeEventChargeDisputeCreated):
+	} else {
 		providerChargeID = obj.Charge
 	}
 
@@ -235,4 +238,37 @@ func (h *StripeWebhookHandler) extractChargeContext(ctx context.Context, event s
 	}
 
 	return providerChargeID, providerPaymentID
+}
+
+// extractDispute fills the dispute ID, status and evidence due time of a
+// charge.dispute.* event.
+func (h *StripeWebhookHandler) extractDispute(ctx context.Context, event stripe.Event, parsed *usecase.StripeWebhookEvent) {
+	switch parsed.Type {
+	case usecase.StripeEventChargeDisputeCreated,
+		usecase.StripeEventChargeDisputeFundsWithdrawn,
+		usecase.StripeEventChargeDisputeClosed:
+	default:
+		return
+	}
+	var dispute struct {
+		ID              string `json:"id"`
+		Status          string `json:"status"`
+		EvidenceDetails struct {
+			// DueBy is Stripe's Unix time; 0 or null when no evidence is
+			// accepted.
+			DueBy int64 `json:"due_by"`
+		} `json:"evidence_details"`
+	}
+	if err := json.Unmarshal(event.Data.Raw, &dispute); err != nil {
+		h.logger.Warn(ctx, "stripe webhook: failed to unmarshal dispute data",
+			slog.String("event_id", event.ID),
+			slog.String("error", err.Error()),
+		)
+		return
+	}
+	parsed.ProviderDisputeID = dispute.ID
+	parsed.ProviderDisputeStatus = dispute.Status
+	if due := dispute.EvidenceDetails.DueBy; due > 0 {
+		parsed.EvidenceDueTime = new(time.Unix(due, 0).UTC())
+	}
 }

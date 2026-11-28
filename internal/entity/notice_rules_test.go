@@ -34,7 +34,7 @@ func TestOrder_GetsRefundNotice(t *testing.T) {
 		{"refunded for the cancellation", &entity.OrderRefund{Reason: entity.RefundReasonCancellation, Amount: 8000}, true},
 		{"not refunded", nil, false},
 		{"refunded for a dispute", &entity.OrderRefund{Reason: entity.RefundReasonDispute, Amount: 8000}, false},
-		{"nothing left to refund after a resale", &entity.OrderRefund{Reason: entity.RefundReasonCancellation, Amount: 0}, false},
+		{"a cancellation with nothing to refund is decided by the notice", &entity.OrderRefund{Reason: entity.RefundReasonCancellation, Amount: 0}, true},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, (&entity.Order{Refund: tt.refund}).GetsRefundNotice(), tt.name)

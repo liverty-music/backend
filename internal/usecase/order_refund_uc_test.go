@@ -29,6 +29,9 @@ type refundFixture struct {
 	settlements *entitymocks.MockSettlementRepository
 	events      *entitymocks.MockEventRepository
 	tickets     *entitymocks.MockTicketRepository
+	disputes    *entitymocks.MockDisputeRepository
+	// disputed is what the Order's Disputes are read as.
+	disputed []*entity.Dispute
 	// now is the time the use case's clock reads.
 	now time.Time
 	uc  usecase.OrderUseCase
@@ -42,8 +45,11 @@ func newRefundFixture(t *testing.T) *refundFixture {
 		settlements: entitymocks.NewMockSettlementRepository(t),
 		events:      entitymocks.NewMockEventRepository(t),
 		tickets:     entitymocks.NewMockTicketRepository(t),
+		disputes:    entitymocks.NewMockDisputeRepository(t),
 		now:         time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC),
 	}
+	f.disputes.EXPECT().ListByOrder(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, entity.OrderID) ([]*entity.Dispute, error) { return f.disputed, nil }).Maybe()
 	f.uc = usecase.NewOrderUseCase(usecase.OrderDeps{
 		Clock:          func() time.Time { return f.now },
 		EventRepo:      f.events,
@@ -51,6 +57,7 @@ func newRefundFixture(t *testing.T) *refundFixture {
 		OrderRepo:      f.orders,
 		RefundRepo:     f.refunds,
 		SettlementRepo: f.settlements,
+		DisputeRepo:    f.disputes,
 		Logger:         newTestLogger(t),
 	})
 	return f
@@ -88,9 +95,7 @@ func (f *refundFixture) cancelledEvent(orderID entity.OrderID) {
 	f.eventIn(orderID, entity.PublishStateCancelled)
 }
 
-// holdsTickets makes order's user hold issued Issued and voided Voided
-// tickets of order, and one Issued ticket of another order, which is never
-// counted.
+// holdsTickets makes order have issued Issued and voided Voided tickets.
 func (f *refundFixture) holdsTickets(order *entity.Order, issued, voided int) {
 	var out []*entity.Ticket
 	for range issued {
@@ -99,8 +104,7 @@ func (f *refundFixture) holdsTickets(order *entity.Order, issued, voided int) {
 	for range voided {
 		out = append(out, &entity.Ticket{OrderID: order.ID, UserID: order.UserID, Status: entity.TicketStatusVoided})
 	}
-	out = append(out, &entity.Ticket{OrderID: "other-order", UserID: order.UserID, Status: entity.TicketStatusIssued})
-	f.tickets.EXPECT().ListByUser(mock.Anything, order.UserID).Return(out, nil)
+	f.tickets.EXPECT().ListByOrder(mock.Anything, order.ID).Return(out, nil)
 }
 
 // settledAs makes s the Settlement of orderID.
@@ -148,65 +152,92 @@ func refundedWith(order *entity.Order, commit entity.RefundCommit) *entity.Order
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CANCELLATION — allowed while Order is Paid and its Event CANCELLED;
-// Released settlement
+// CANCELLATION — allowed while Order is Paid and its Event CANCELLED
 // ─────────────────────────────────────────────────────────────────────────────
 
 func TestOrderUseCase_Refund_Cancellation_HappyPath(t *testing.T) {
 	t.Parallel()
 	// @spec components/usecase/order/refund "Cancellation refund"
-	// @spec components/usecase/order/refund "Payout already released"
 	// @spec components/usecase/order/refund "Cancellation refund for a cancelled event"
-
-	ctx := context.Background()
-	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	paidAt := now.Add(-30 * 24 * time.Hour)
-
-	const (
-		orderID           = entity.OrderID("order-cancel")
-		settleID          = entity.SettlementID("settle-cancel")
-		providerPayoutID  = "tr_cancel"
-		providerChargeID  = "ch_cancel"
-		providerPaymentID = "pi_cancel"
-	)
-
-	order := paidOrder(orderID, 10000, providerPaymentID, paidAt)
-
+	order := paidOrder("order-cancel", 16000, "pi_cancel", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
 	f := newRefundFixture(t)
 	f.reads(order)
-	f.cancelledEvent(orderID)
+	f.cancelledEvent(order.ID)
 	f.holdsTickets(order, 2, 0)
-	// Settlement is Released (Transfer already paid out) — reversal must occur.
-	f.settledAs(orderID, &entity.Settlement{
-		ID:               settleID,
-		OrderID:          orderID,
-		Status:           entity.SettlementStatusReleased,
-		ProviderChargeID: providerChargeID,
-		Splits: []entity.SettlementSplit{
-			{PayeeOrganizerID: "org-1", Amount: 9000, ProviderPayoutID: providerPayoutID},
-		},
-	})
-	// Fix #2: idempotency key must be keyed on OrderID, not SettlementID.
+	f.heldSettlement(order.ID)
+	f.orders.EXPECT().GetProviderChargeID(mock.Anything, "pi_cancel").Return("ch_cancel", nil).Once()
 	f.orders.EXPECT().CreateRefund(mock.Anything, entity.RefundParams{
-		OrderID: orderID, ProviderChargeID: providerChargeID, Amount: 10000,
+		OrderID: order.ID, ProviderChargeID: "ch_cancel", Amount: 16000,
 	}).Return("re_cancel", nil).Once()
-	f.settlements.EXPECT().ReversePayout(mock.Anything, entity.ReversePayoutParams{
-		SettlementID: settleID, ProviderPayoutID: providerPayoutID, Amount: 9000,
-	}).Return("trr_cancel_reversal", nil).Once()
-	// CommitRefund is the single atomic DB boundary — all three state
-	// transitions (settlement→Reversed, tickets→Voided, order→Refunded) happen
-	// here in production. The test validates that commit is called with the
-	// correct SettlementID and that the reversed split's trr_ ref is passed.
 	commit := f.commits(order)
 
-	result, err := f.uc.Refund(ctx, orderID, usecase.RefundReasonCancellation)
-	require.NoError(t, err)
-	assert.Equal(t, entity.OrderStatusRefunded, result.Status)
+	got, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
 
-	assert.Equal(t, orderID, commit.OrderID)
-	assert.Equal(t, settleID, commit.SettlementID)
-	require.Len(t, commit.ReversedSplits, 1)
-	assert.Equal(t, "trr_cancel_reversal", commit.ReversedSplits[0].ProviderPayoutReversalID)
+	require.NoError(t, err)
+	assert.Equal(t, entity.OrderStatusRefunded, got.Status)
+	assert.Equal(t, entity.SettlementStatusHeld, commit.SettlementStatus)
+	assert.Empty(t, commit.DisputeID)
+}
+
+func TestOrderUseCase_Refund_ReleasedSettlement(t *testing.T) {
+	t.Parallel()
+	for _, status := range []entity.SettlementStatus{entity.SettlementStatusReleased, entity.SettlementStatusReleasing} {
+		t.Run("fail with Internal and move no money for a "+status.String()+" settlement", func(t *testing.T) {
+			t.Parallel()
+			// @spec components/usecase/order/refund "Payout already released"
+			order := paidOrder("order-released", 10000, "pi_released", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+			f := newRefundFixture(t)
+			f.reads(order)
+			f.cancelledEvent(order.ID)
+			f.settledAs(order.ID, &entity.Settlement{ID: "settle-released", OrderID: order.ID, Status: status,
+				Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-1", Amount: 9500, ProviderPayoutID: "tr_1"}}})
+			// No CreateRefund, ReversePayout or CommitRefund is expected.
+
+			_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
+
+			assert.ErrorIs(t, err, apperr.ErrInternal)
+			assert.Equal(t, entity.OrderStatusPaid, order.Status, "the Order stays Paid")
+		})
+	}
+}
+
+func TestOrderUseCase_Refund_Disputed(t *testing.T) {
+	t.Parallel()
+	order := paidOrder("order-disputed", 10000, "pi_disputed", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+
+	t.Run("fail while a dispute is open and move no money", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/refund "Payment disputed"
+		f := newRefundFixture(t)
+		f.reads(order)
+		f.disputed = []*entity.Dispute{{Status: entity.DisputeStatusOpen}}
+		// No CreateRefund or CommitRefund is expected.
+
+		_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+
+	t.Run("refund only what a settled partial dispute did not return", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/refund "After a settled partial dispute"
+		f := newRefundFixture(t)
+		f.reads(order)
+		settled := time.Date(2026, 9, 20, 0, 0, 0, 0, time.UTC)
+		f.disputed = []*entity.Dispute{{Status: entity.DisputeStatusLost, Amount: 5000, SettleTime: &settled}}
+		f.cancelledEvent(order.ID)
+		f.holdsTickets(order, 2, 0)
+		f.heldSettlement(order.ID)
+		f.orders.EXPECT().GetProviderChargeID(mock.Anything, "pi_disputed").Return("ch_1", nil).Once()
+		f.orders.EXPECT().CreateRefund(mock.Anything, entity.RefundParams{OrderID: order.ID, ProviderChargeID: "ch_1", Amount: 5000}).
+			Return("re_1", nil).Once()
+		commit := f.commits(order)
+
+		_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
+
+		require.NoError(t, err)
+		assert.Equal(t, int64(5000), commit.Amount)
+	})
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -216,17 +247,16 @@ func TestOrderUseCase_Refund_Cancellation_HappyPath(t *testing.T) {
 func TestOrderUseCase_Refund_SettlementUnreadable(t *testing.T) {
 	t.Parallel()
 	// @spec components/usecase/order/refund "Settlement unreadable"
-	now := time.Now()
-	const orderID = entity.OrderID("order-no-settle")
-	order := paidOrder(orderID, 5000, "pi_no_settle", now.Add(-7*24*time.Hour))
+	order := paidOrder("order-no-settle", 5000, "pi_no_settle", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
 
 	f := newRefundFixture(t)
 	f.reads(order)
-	f.settlements.EXPECT().GetByOrderID(mock.Anything, orderID).Return(nil, apperr.New(apperr.ErrNotFound.Code, "no settlement"))
+	f.cancelledEvent(order.ID)
+	f.settlements.EXPECT().GetByOrderID(mock.Anything, order.ID).Return(nil, apperr.New(apperr.ErrNotFound.Code, "no settlement"))
 	// No CreateRefund or CommitRefund is expected: no money moves and nothing
 	// is recorded.
 
-	_, err := f.uc.Refund(context.Background(), orderID, usecase.RefundReasonDispute)
+	_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
 
 	assert.ErrorIs(t, err, apperr.ErrInternal)
 	assert.Equal(t, entity.OrderStatusPaid, order.Status, "the Order stays Paid")
@@ -293,92 +323,35 @@ func TestOrderUseCase_Refund_NotRefundable_PendingOrder(t *testing.T) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DISPUTE — chargeback-after-payout reverses the transfer
+// Reason and event state: only a cancellation of a CANCELLED Event is refunded
 // ─────────────────────────────────────────────────────────────────────────────
 
-func TestOrderUseCase_Refund_Dispute_AfterPayout(t *testing.T) {
+func TestOrderUseCase_Refund_Dispute(t *testing.T) {
 	t.Parallel()
 	// @spec components/usecase/order/refund "Dispute"
-
-	ctx := context.Background()
-	now := time.Now()
-	paidAt := now.Add(-60 * 24 * time.Hour)
-
-	const (
-		orderID          = entity.OrderID("order-dispute")
-		settleID         = entity.SettlementID("settle-dispute")
-		providerPayoutID = "tr_dispute"
-		providerChargeID = "ch_dispute"
-	)
-
-	order := paidOrder(orderID, 12000, "pi_dispute", paidAt)
-
+	// @spec components/usecase/order/refund "Dispute recorded"
+	// @spec components/usecase/order/refund "Dispute for an event still on sale"
 	f := newRefundFixture(t)
-	f.reads(order)
-	f.settledAs(orderID, &entity.Settlement{
-		ID:               settleID,
-		OrderID:          orderID,
-		Status:           entity.SettlementStatusReleased,
-		ProviderChargeID: providerChargeID,
-		Splits: []entity.SettlementSplit{
-			{PayeeOrganizerID: "org-dispute", Amount: 11000, ProviderPayoutID: providerPayoutID},
-		},
-	})
-	// A dispute issues no refund: the card issuer already returned the money.
-	// The transfer is reversed for the chargeback-after-payout.
-	f.settlements.EXPECT().ReversePayout(mock.Anything, entity.ReversePayoutParams{
-		SettlementID: settleID, ProviderPayoutID: providerPayoutID, Amount: 11000,
-	}).Return("trr_dispute", nil).Once()
-	commit := f.commits(order)
+	// The strict mocks fail on any read, refund or record.
 
-	result, err := f.uc.Refund(ctx, orderID, usecase.RefundReasonDispute)
-	require.NoError(t, err)
-	assert.Equal(t, entity.OrderStatusRefunded, result.Status)
-	// CommitRefund commits atomically, with the reversal.
-	assert.Equal(t, orderID, commit.OrderID)
-	assert.Equal(t, settleID, commit.SettlementID)
-	require.Len(t, commit.ReversedSplits, 1)
-	assert.Equal(t, "trr_dispute", commit.ReversedSplits[0].ProviderPayoutReversalID)
+	_, err := f.uc.Refund(context.Background(), "order-dispute", usecase.RefundReasonDispute)
+
+	assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Event state — a cancellation refund needs a CANCELLED Event; a dispute does not
-// ─────────────────────────────────────────────────────────────────────────────
 
 func TestOrderUseCase_Refund_EventState(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	const orderID = entity.OrderID("order-on-sale")
+	// @spec components/usecase/order/refund "Cancellation refund for an event still on sale"
+	// @spec stories/remove-a-cancelled-concert "Refund before cancellation"
+	order := paidOrder("order-on-sale", 10000, "pi_on_sale", time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC))
+	f := newRefundFixture(t)
+	f.reads(order)
+	f.eventIn(order.ID, entity.PublishStatePublished)
+	// No CreateRefund or CommitRefund is expected: no refund and no commit.
 
-	t.Run("a cancellation refund for an event still on sale fails and moves no money", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/order/refund "Cancellation refund for an event still on sale"
-		// @spec stories/remove-a-cancelled-concert "Refund before cancellation"
-		f := newRefundFixture(t)
-		f.reads(paidOrder(orderID, 10000, "pi_on_sale", now.Add(-24*time.Hour)))
-		f.eventIn(orderID, entity.PublishStatePublished)
-		// No CreateRefund or CommitRefund is expected: no refund and no commit.
+	_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
 
-		_, err := f.uc.Refund(context.Background(), orderID, usecase.RefundReasonCancellation)
-
-		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-	})
-
-	t.Run("a dispute for an event still on sale is refunded without reading the event", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/order/refund "Dispute for an event still on sale"
-		order := paidOrder(orderID, 10000, "pi_on_sale", now.Add(-24*time.Hour))
-		f := newRefundFixture(t)
-		f.reads(order)
-		f.heldSettlement(orderID)
-		f.commits(order)
-
-		got, err := f.uc.Refund(context.Background(), orderID, usecase.RefundReasonDispute)
-
-		require.NoError(t, err)
-		assert.Equal(t, entity.OrderStatusRefunded, got.Status)
-		f.events.AssertNotCalled(t, "Get", mock.Anything, mock.Anything)
-	})
+	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -708,24 +681,6 @@ func TestOrderUseCase_Refund_RecordsTheRefund(t *testing.T) {
 		assert.True(t, f.now.Equal(commit.RefundTime), "the refund takes the use case's clock")
 		require.NotNil(t, got.Refund)
 		assert.Equal(t, int64(3000), got.Refund.Amount)
-	})
-
-	t.Run("dispute recorded", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/order/refund "Dispute recorded"
-		order := paidOrder("order-rec-dispute", 6000, "pi_rec", now.Add(-time.Hour))
-		f := newRefundFixture(t)
-		f.reads(order)
-		f.heldSettlement(order.ID)
-		// No CreateRefund is expected: a dispute issues no refund.
-		commit := f.commits(order)
-
-		_, err := f.uc.Refund(ctx, order.ID, usecase.RefundReasonDispute)
-
-		require.NoError(t, err)
-		assert.Equal(t, entity.RefundReasonDispute, commit.Reason)
-		assert.Equal(t, int64(0), commit.Amount)
-		assert.Empty(t, commit.ProviderRefundID)
 	})
 
 	t.Run("concurrent refund", func(t *testing.T) {

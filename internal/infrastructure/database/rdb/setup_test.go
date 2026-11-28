@@ -332,6 +332,7 @@ func cleanTables(t *testing.T, db *rdb.Database) {
 		"identity_verifications",
 		"lottery_entries",
 		"checkouts",
+		"disputes",
 		"orders",
 		"ticket_stocks",
 		"seat_types",

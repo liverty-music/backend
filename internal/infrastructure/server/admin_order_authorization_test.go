@@ -43,11 +43,16 @@ func (u unreachableRefundUC) Refund(context.Context, entity.OrderID, usecase.Ref
 	return nil, nil
 }
 
+// orderRefunder answers the admin OrderService's Refund.
+type orderRefunder interface {
+	Refund(ctx context.Context, orderID entity.OrderID, reason usecase.RefundReason) (*entity.Order, error)
+}
+
 // orderWithRefund serves the admin OrderService from orderUC, with Refund
 // answered by refunder.
 type orderWithRefund struct {
 	usecase.OrderUseCase
-	refunder usecase.OrderRefunder
+	refunder orderRefunder
 }
 
 func (o orderWithRefund) Refund(ctx context.Context, orderID entity.OrderID, reason usecase.RefundReason) (*entity.Order, error) {
@@ -56,7 +61,7 @@ func (o orderWithRefund) Refund(ctx context.Context, orderID entity.OrderID, rea
 
 // newTestAdminOrderServer builds an admin Connect server, with the admin role
 // gate as provider.go wires it, serving the admin OrderService.
-func newTestAdminOrderServer(t *testing.T, orderUC usecase.OrderUseCase, refundUC usecase.OrderRefunder) *httptest.Server {
+func newTestAdminOrderServer(t *testing.T, orderUC usecase.OrderUseCase, refundUC orderRefunder) *httptest.Server {
 	t.Helper()
 	logger, err := logging.New()
 	require.NoError(t, err)

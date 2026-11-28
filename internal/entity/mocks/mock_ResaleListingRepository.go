@@ -48,6 +48,72 @@ func (_m *MockResaleListingRepository) EXPECT() *MockResaleListingRepository_Exp
 	return &MockResaleListingRepository_Expecter{mock: &_m.Mock}
 }
 
+// CancelListedByOrder provides a mock function for the type MockResaleListingRepository
+func (_mock *MockResaleListingRepository) CancelListedByOrder(ctx context.Context, orderID entity.OrderID) (int, error) {
+	ret := _mock.Called(ctx, orderID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CancelListedByOrder")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) (int, error)); ok {
+		return returnFunc(ctx, orderID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) int); ok {
+		r0 = returnFunc(ctx, orderID)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.OrderID) error); ok {
+		r1 = returnFunc(ctx, orderID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockResaleListingRepository_CancelListedByOrder_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CancelListedByOrder'
+type MockResaleListingRepository_CancelListedByOrder_Call struct {
+	*mock.Call
+}
+
+// CancelListedByOrder is a helper method to define mock.On call
+//   - ctx context.Context
+//   - orderID entity.OrderID
+func (_e *MockResaleListingRepository_Expecter) CancelListedByOrder(ctx any, orderID any) *MockResaleListingRepository_CancelListedByOrder_Call {
+	return &MockResaleListingRepository_CancelListedByOrder_Call{Call: _e.mock.On("CancelListedByOrder", ctx, orderID)}
+}
+
+func (_c *MockResaleListingRepository_CancelListedByOrder_Call) Run(run func(ctx context.Context, orderID entity.OrderID)) *MockResaleListingRepository_CancelListedByOrder_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.OrderID
+		if args[1] != nil {
+			arg1 = args[1].(entity.OrderID)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockResaleListingRepository_CancelListedByOrder_Call) Return(n int, err error) *MockResaleListingRepository_CancelListedByOrder_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockResaleListingRepository_CancelListedByOrder_Call) RunAndReturn(run func(ctx context.Context, orderID entity.OrderID) (int, error)) *MockResaleListingRepository_CancelListedByOrder_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Create provides a mock function for the type MockResaleListingRepository
 func (_mock *MockResaleListingRepository) Create(ctx context.Context, listing *entity.ResaleListing) (*entity.ResaleListing, error) {
 	ret := _mock.Called(ctx, listing)
@@ -180,6 +246,74 @@ func (_c *MockResaleListingRepository_Get_Call) Return(resaleListing *entity.Res
 }
 
 func (_c *MockResaleListingRepository_Get_Call) RunAndReturn(run func(ctx context.Context, id entity.ResaleListingID) (*entity.ResaleListing, error)) *MockResaleListingRepository_Get_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByOrder provides a mock function for the type MockResaleListingRepository
+func (_mock *MockResaleListingRepository) ListByOrder(ctx context.Context, orderID entity.OrderID) ([]*entity.ResaleListing, error) {
+	ret := _mock.Called(ctx, orderID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByOrder")
+	}
+
+	var r0 []*entity.ResaleListing
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) ([]*entity.ResaleListing, error)); ok {
+		return returnFunc(ctx, orderID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) []*entity.ResaleListing); ok {
+		r0 = returnFunc(ctx, orderID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.ResaleListing)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.OrderID) error); ok {
+		r1 = returnFunc(ctx, orderID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockResaleListingRepository_ListByOrder_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByOrder'
+type MockResaleListingRepository_ListByOrder_Call struct {
+	*mock.Call
+}
+
+// ListByOrder is a helper method to define mock.On call
+//   - ctx context.Context
+//   - orderID entity.OrderID
+func (_e *MockResaleListingRepository_Expecter) ListByOrder(ctx any, orderID any) *MockResaleListingRepository_ListByOrder_Call {
+	return &MockResaleListingRepository_ListByOrder_Call{Call: _e.mock.On("ListByOrder", ctx, orderID)}
+}
+
+func (_c *MockResaleListingRepository_ListByOrder_Call) Run(run func(ctx context.Context, orderID entity.OrderID)) *MockResaleListingRepository_ListByOrder_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.OrderID
+		if args[1] != nil {
+			arg1 = args[1].(entity.OrderID)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockResaleListingRepository_ListByOrder_Call) Return(resaleListings []*entity.ResaleListing, err error) *MockResaleListingRepository_ListByOrder_Call {
+	_c.Call.Return(resaleListings, err)
+	return _c
+}
+
+func (_c *MockResaleListingRepository_ListByOrder_Call) RunAndReturn(run func(ctx context.Context, orderID entity.OrderID) ([]*entity.ResaleListing, error)) *MockResaleListingRepository_ListByOrder_Call {
 	_c.Call.Return(run)
 	return _c
 }

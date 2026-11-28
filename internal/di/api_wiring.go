@@ -100,6 +100,7 @@ type apiRepos struct {
 	issuanceRepo              *rdb.IssuanceRepository
 	settlementRepo            *repository.SettlementRepository
 	refundRepo                *rdb.RefundRepository
+	disputeRepo               *rdb.DisputeRepository
 	payoutAccountRepo         *repository.PayoutAccountRepository
 	eventStartTimeRepo        *rdb.EventStartTimeRepository
 	eventOrganizerRepo        *rdb.EventOrganizerRepository
@@ -146,6 +147,7 @@ func newAPIRepos(db *rdb.Database, cfg *config.ServerConfig, logger *logging.Log
 		issuanceRepo:              rdb.NewIssuanceRepository(db, newOutbox(logger)),
 		settlementRepo:            repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
 		refundRepo:                rdb.NewRefundRepository(db, newOutbox(logger)),
+		disputeRepo:               rdb.NewDisputeRepository(db, payments.disputes),
 		payoutAccountRepo:         repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(db), payments.payoutAccounts),
 		eventStartTimeRepo:        rdb.NewEventStartTimeRepository(db),
 		eventOrganizerRepo:        rdb.NewEventOrganizerRepository(db),
@@ -463,6 +465,7 @@ func (w *apiWiring) buildTicketing() error {
 		CardAuthorizations:       w.checkoutCardAuthorizations,
 		Clock:                    time.Now,
 		RefundRepo:               w.refundRepo,
+		DisputeRepo:              w.disputeRepo,
 		SettlementRepo:           w.settlementRepo,
 		Workflows:                w.workflows,
 		Logger:                   logger,
@@ -491,14 +494,17 @@ func (w *apiWiring) buildTicketing() error {
 // design D10), so no API process carries a payout job.
 func (w *apiWiring) buildPayments() error {
 	cfg, logger := w.cfg, w.logger
-	// Settlement task 4.3: Stripe webhook ingest — idempotent dispatch.
-	// w.settlementRepo removed from constructor: it was previously injected but
-	// never used (the dead orderID field made the dispute path unreachable).
-	// Resolution is now via w.orderRepo.GetByProviderPaymentID.
+	// Stripe webhook ingest: idempotent dispatch. A dispute notice only starts
+	// its workflow, which the workflow worker runs.
+	disputes := usecase.NewDisputeUseCase(usecase.DisputeDeps{
+		Workflows: w.workflows,
+		Clock:     time.Now,
+		Logger:    logger,
+	})
 	w.stripeWebhookSvc = usecase.NewStripeWebhookService(
 		w.processedWebhookEventRepo,
 		w.orderRepo,
-		w.orderUC,
+		disputes,
 		w.lotteryCardAuthorizations,
 		w.lotteryEntryUC,
 		w.resaleEntryUC,

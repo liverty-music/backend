@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ const (
 	collectorStripe = "stripe"
 	// metadataKeyOrganizerID ties the Stripe account back to our Organizer.
 	metadataKeyOrganizerID = "organizer_id"
+	// reversalMetadataKey carries the claw-back a transfer reversal is for.
+	reversalMetadataKey = "claw_back"
 )
 
 // Compile-time interface compliance check.
@@ -152,7 +155,7 @@ func (p *StripeSettlementPayouts) CreatePayout(ctx context.Context, params entit
 
 	tr, err := p.client.V1Transfers.Create(ctx, transferParams)
 	if err != nil {
-		return "", toPaymentAppErr(ctx, err, "failed to create Transfer", p.logger)
+		return "", toMoneyAppErr(ctx, err, "failed to create Transfer", p.logger)
 	}
 
 	p.logger.Info(ctx, "Stripe Transfer created",
@@ -332,7 +335,11 @@ func collectorOf(platform bool) string {
 // purpose share it (crash-safe replay) and two purposes of one Order are two
 // refunds:
 //   - the Order's own refund: "order-refund:<orderID>";
-//   - the refund of one resale listing: "resale-listing-refund:<listingID>".
+//   - the refund of one resale listing: "resale-listing-refund:<listingID>";
+//   - the refund of an accepted inquiry: "dispute-refund:<disputeID>".
+//
+// The purpose, with the listing or Dispute it names, is also written into the
+// refund's metadata, which [StripeOrderPayments.FindRefund] reads.
 //
 // Stripe keeps idempotency keys for 24 hours; the resale refund job retries
 // within a minute, well inside that window.
@@ -342,8 +349,20 @@ func (p *StripeOrderPayments) CreateRefund(ctx context.Context, params entity.Re
 	}
 
 	idempotencyKey := "order-refund:" + string(params.OrderID)
-	if params.ResaleListingID != "" {
+	metadata := map[string]string{refundMetadataPurpose: refundPurposeOrder}
+	switch {
+	case params.ResaleListingID != "":
 		idempotencyKey = "resale-listing-refund:" + string(params.ResaleListingID)
+		metadata = map[string]string{
+			refundMetadataPurpose:         refundPurposeResaleListing,
+			refundMetadataResaleListingID: string(params.ResaleListingID),
+		}
+	case params.DisputeID != "":
+		idempotencyKey = "dispute-refund:" + string(params.DisputeID)
+		metadata = map[string]string{
+			refundMetadataPurpose:   refundPurposeDispute,
+			refundMetadataDisputeID: string(params.DisputeID),
+		}
 	}
 
 	amount := params.Amount
@@ -352,16 +371,20 @@ func (p *StripeOrderPayments) CreateRefund(ctx context.Context, params entity.Re
 		Amount: &amount,
 		Reason: stripe.String("requested_by_customer"),
 	}
+	for key, value := range metadata {
+		refundParams.AddMetadata(key, value)
+	}
 	refundParams.SetIdempotencyKey(idempotencyKey)
 
 	refund, err := p.client.V1Refunds.Create(ctx, refundParams)
 	if err != nil {
 		if stripeErr, ok := errors.AsType[*stripe.Error](err); ok &&
-			(stripeErr.Code == stripe.ErrorCodeChargeAlreadyRefunded || stripeErr.Code == stripe.ErrorCodeAmountTooLarge) {
-			return "", apperr.Wrap(err, codes.FailedPrecondition, "the charge is already refunded or has less left than the amount",
+			(stripeErr.Code == stripe.ErrorCodeChargeAlreadyRefunded || stripeErr.Code == stripe.ErrorCodeAmountTooLarge ||
+				stripeErr.Code == stripe.ErrorCodeChargeDisputed) {
+			return "", apperr.Wrap(err, codes.FailedPrecondition, "the charge is disputed, already refunded or has less left than the amount",
 				slog.String("order_id", string(params.OrderID)), slog.String("resale_listing_id", string(params.ResaleListingID)))
 		}
-		return "", toPaymentAppErr(ctx, err, "failed to create Refund", p.logger)
+		return "", toMoneyAppErr(ctx, err, "failed to create Refund", p.logger)
 	}
 
 	p.logger.Info(ctx, "Stripe Refund created",
@@ -376,32 +399,52 @@ func (p *StripeOrderPayments) CreateRefund(ctx context.Context, params entity.Re
 
 // ReversePayout implements [entity.SettlementRepository].
 //
-// It creates a Stripe TransferReversal for the given Transfer. On a refund or
-// dispute clawback the Organizer's share is clawed back to the platform balance
-// via transfer_reversal. The reversal amount equals the split's original amount
-// (full reversal per split).
-//
-// The idempotency key is derived from SettlementID + ProviderPayoutID so a retried
-// clawback never double-reverses a split.
+// It creates a Stripe TransferReversal for the given Transfer, claiming
+// params.Amount back to the platform balance for one claw-back: the Order's
+// refund, keyed "settlement-reversal:<settlement>:<transfer>", or one partial
+// Dispute, keyed "dispute-reversal:<dispute>:<transfer>". The key is sent as
+// the idempotency key and written into the reversal's metadata. Before
+// creating, every reversal of the transfer is listed and the one carrying the
+// key is returned, so a retry after the idempotency key was pruned (24 hours)
+// neither fails on a fully reversed transfer nor reverses twice.
 func (p *StripeSettlementPayouts) ReversePayout(ctx context.Context, params entity.ReversePayoutParams) (string, error) {
 	if params.Amount <= 0 {
 		return "", apperr.New(codes.InvalidArgument, "reversal amount must be positive")
 	}
 
-	// Idempotency key: settlement-id + transfer-ref ensures one reversal per
-	// (settlement, split) pair even if the sweeper or webhook handler retries.
-	idempotencyKey := "settlement-reversal:" + string(params.SettlementID) + ":" + params.ProviderPayoutID
+	key := "settlement-reversal:" + string(params.SettlementID) + ":" + params.ProviderPayoutID
+	if params.DisputeID != "" {
+		key = "dispute-reversal:" + string(params.DisputeID) + ":" + params.ProviderPayoutID
+	}
+
+	list := &stripe.TransferReversalListParams{ID: stripe.String(params.ProviderPayoutID)}
+	list.Limit = new(int64(100))
+	for reversal, err := range p.client.V1TransferReversals.List(ctx, list).All(ctx) {
+		if err != nil {
+			return "", toMoneyAppErr(ctx, err, "failed to list the transfer's reversals", p.logger)
+		}
+		if reversal.Metadata[reversalMetadataKey] == key {
+			return reversal.ID, nil
+		}
+	}
 
 	amount := params.Amount
 	reversalParams := &stripe.TransferReversalCreateParams{
 		ID:     stripe.String(params.ProviderPayoutID),
 		Amount: &amount,
 	}
-	reversalParams.SetIdempotencyKey(idempotencyKey)
+	reversalParams.AddMetadata(reversalMetadataKey, key)
+	reversalParams.SetIdempotencyKey(key)
 
 	reversal, err := p.client.V1TransferReversals.Create(ctx, reversalParams)
 	if err != nil {
-		return "", toPaymentAppErr(ctx, err, "failed to create TransferReversal", p.logger)
+		if stripeErr, ok := errors.AsType[*stripe.Error](err); ok &&
+			stripeErr.Type == stripe.ErrorTypeInvalidRequest && stripeErr.HTTPStatusCode == http.StatusBadRequest {
+			// Stripe refuses a reversal of more than is left on the transfer.
+			return "", apperr.Wrap(err, codes.FailedPrecondition, "the transfer has less left to reverse than the amount",
+				slog.String("provider_payout_id", params.ProviderPayoutID))
+		}
+		return "", toMoneyAppErr(ctx, err, "failed to create TransferReversal", p.logger)
 	}
 
 	p.logger.Info(ctx, "Stripe TransferReversal created",
@@ -409,6 +452,7 @@ func (p *StripeSettlementPayouts) ReversePayout(ctx context.Context, params enti
 		slog.String("provider_payout_id", params.ProviderPayoutID),
 		slog.Int64("amount", reversal.Amount),
 		slog.String("settlement_id", string(params.SettlementID)),
+		slog.String("claw_back", key),
 	)
 	return reversal.ID, nil
 }

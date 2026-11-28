@@ -3,6 +3,7 @@ package rdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -61,6 +62,27 @@ const (
 		UPDATE resale_listings SET provider_refund_id = $2, refund_time = $3
 		WHERE id = $1 AND status = 2 AND refund_time IS NULL
 	`
+	resaleListingByOrderQuery = `SELECT ` + resaleListingColumns + resaleListingFrom + `
+		WHERE t.order_id = $1
+		ORDER BY rl.create_time, rl.id
+	`
+	// resaleListingTicketOrderQuery reads the Order that issued a Ticket.
+	resaleListingTicketOrderQuery = `SELECT order_id FROM tickets WHERE id = $1`
+	// resaleListingShareOrderQuery share-locks the Order of the ticket being
+	// listed, before the ticket, so a Dispute recorded under the Order's row
+	// lock is either seen here or recorded after the listing.
+	resaleListingShareOrderQuery = `SELECT 1 FROM orders WHERE id = $1 FOR SHARE`
+	// resaleListingOrderStockQuery reads the TicketStock of an Order, whose
+	// listings are of it.
+	resaleListingOrderStockQuery = `SELECT ticket_stock_id FROM orders WHERE id = $1`
+	// resaleListingCancelByOrderQuery cancels the Order's Listed listings that
+	// are not allocated to a Won entry, whose fan is being charged.
+	resaleListingCancelByOrderQuery = `
+		UPDATE resale_listings rl SET status = 4
+		FROM tickets t
+		WHERE t.id = rl.ticket_id AND t.order_id = $1 AND rl.status = 1
+		  AND NOT EXISTS (SELECT 1 FROM resale_entries x WHERE x.id = rl.resale_entry_id AND x.state = 2)
+	`
 	resaleListingMarkSoldEmailSentQuery = `
 		UPDATE resale_listings SET sold_email_send_time = $2
 		WHERE id = $1 AND sold_email_send_time IS NULL
@@ -73,8 +95,8 @@ func NewResaleListingRepository(db *Database, outbox Announcer) *ResaleListingRe
 	return &ResaleListingRepository{db: db, outbox: outbox}
 }
 
-// Create stores a Listed listing under the user's shared deletion lock and
-// the ticket's row lock.
+// Create stores a Listed listing under the user's shared deletion lock, the
+// Order's shared row lock and the ticket's row lock.
 func (r *ResaleListingRepository) Create(ctx context.Context, listing *entity.ResaleListing) (*entity.ResaleListing, error) {
 	attrs := []slog.Attr{slog.String("ticket_id", string(listing.TicketID))}
 	tx, err := r.db.Pool.Begin(ctx)
@@ -90,6 +112,20 @@ func (r *ResaleListingRepository) Create(ctx context.Context, listing *entity.Re
 	)
 	if err := lockUserForCreate(ctx, tx, listing.UserID); err != nil {
 		return nil, err
+	}
+	var orderID string
+	if err := tx.QueryRow(ctx, resaleListingTicketOrderQuery, string(listing.TicketID)).Scan(&orderID); err != nil {
+		return nil, toAppErr(err, "failed to read the ticket's order", attrs...)
+	}
+	if _, err := tx.Exec(ctx, resaleListingShareOrderQuery, orderID); err != nil {
+		return nil, toAppErr(err, "failed to lock the ticket's order", attrs...)
+	}
+	var disputed bool
+	if err := tx.QueryRow(ctx, `SELECT `+disputedOrderCondition("$1"), orderID).Scan(&disputed); err != nil {
+		return nil, toAppErr(err, "failed to read the ticket's order disputes", attrs...)
+	}
+	if disputed {
+		return nil, apperr.New(codes.FailedPrecondition, "the ticket's payment is disputed", attrs...)
 	}
 	if err := tx.QueryRow(ctx, resaleListingLockTicketQuery, string(listing.TicketID)).Scan(&status, &admitAt); err != nil {
 		return nil, toAppErr(err, "failed to lock ticket", attrs...)
@@ -207,6 +243,46 @@ func (r *ResaleListingRepository) RecordRefund(ctx context.Context, id entity.Re
 		return toAppErr(err, "failed to commit resale refund", attrs)
 	}
 	return nil
+}
+
+// ListByOrder returns the listings of the Order's Tickets, oldest first.
+func (r *ResaleListingRepository) ListByOrder(ctx context.Context, orderID entity.OrderID) ([]*entity.ResaleListing, error) {
+	return r.list(ctx, "failed to list the order's resale listings", resaleListingByOrderQuery, string(orderID))
+}
+
+// CancelListedByOrder cancels the Order's Listed listings not allocated to a
+// Won entry. It takes the TicketStock's row lock, as every change a draw can
+// meet does, then the Order's.
+func (r *ResaleListingRepository) CancelListedByOrder(ctx context.Context, orderID entity.OrderID) (int, error) {
+	attrs := slog.String("order_id", string(orderID))
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return 0, toAppErr(err, "failed to begin listing cancellation", attrs)
+	}
+	// Rollback is a no-op after a successful Commit.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var stockID string
+	if err := tx.QueryRow(ctx, resaleListingOrderStockQuery, string(orderID)).Scan(&stockID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, toAppErr(err, "failed to read the order's ticket stock", attrs)
+	}
+	if _, err := tx.Exec(ctx, ticketStockLockQuery, stockID); err != nil {
+		return 0, toAppErr(err, "failed to lock ticket stock", attrs)
+	}
+	if _, err := lockOrder(ctx, tx, orderID); err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, resaleListingCancelByOrderQuery, string(orderID))
+	if err != nil {
+		return 0, toAppErr(err, "failed to cancel the order's resale listings", attrs)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, toAppErr(err, "failed to commit listing cancellation", attrs)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // MarkSoldEmailSent sets the listing's sold email send time when it is unset;

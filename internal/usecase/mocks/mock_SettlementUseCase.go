@@ -7,6 +7,7 @@ package mocks
 import (
 	"context"
 
+	"github.com/liverty-music/backend/internal/usecase"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -44,6 +45,78 @@ type MockSettlementUseCase_Expecter struct {
 
 func (_m *MockSettlementUseCase) EXPECT() *MockSettlementUseCase_Expecter {
 	return &MockSettlementUseCase_Expecter{mock: &_m.Mock}
+}
+
+// Release provides a mock function for the type MockSettlementUseCase
+func (_mock *MockSettlementUseCase) Release(ctx context.Context, f usecase.Flow, in usecase.ReleaseSettlementRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Release")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ReleaseSettlementRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ReleaseSettlementRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.ReleaseSettlementRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockSettlementUseCase_Release_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Release'
+type MockSettlementUseCase_Release_Call struct {
+	*mock.Call
+}
+
+// Release is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.ReleaseSettlementRequest
+func (_e *MockSettlementUseCase_Expecter) Release(ctx any, f any, in any) *MockSettlementUseCase_Release_Call {
+	return &MockSettlementUseCase_Release_Call{Call: _e.mock.On("Release", ctx, f, in)}
+}
+
+func (_c *MockSettlementUseCase_Release_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.ReleaseSettlementRequest)) *MockSettlementUseCase_Release_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.ReleaseSettlementRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.ReleaseSettlementRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettlementUseCase_Release_Call) Return(val struct{}, err error) *MockSettlementUseCase_Release_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockSettlementUseCase_Release_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.ReleaseSettlementRequest) (struct{}, error)) *MockSettlementUseCase_Release_Call {
+	_c.Call.Return(run)
+	return _c
 }
 
 // ReleaseDueSettlements provides a mock function for the type MockSettlementUseCase

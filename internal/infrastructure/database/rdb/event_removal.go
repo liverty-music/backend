@@ -58,6 +58,11 @@ const (
 			EXISTS (
 				SELECT 1 FROM orders o
 				WHERE o.id IN (` + eventOrderIDsSubquery + `) AND o.status = $4
+			),
+			EXISTS (
+				SELECT 1 FROM disputes blocking
+				WHERE blocking.order_id IN (` + eventOrderIDsSubquery + `)
+				  AND (blocking.status IN (1, 2) OR (blocking.status IN (3, 5) AND blocking.settle_time IS NULL))
 			)
 	`
 	selectEventTicketSaleIDsQuery = `
@@ -95,6 +100,13 @@ const (
 	removeEventResaleEntriesQuery = `
 		DELETE FROM resale_entries re USING orders o
 		WHERE re.order_id = o.id AND o.id IN (` + eventOrderIDsSubquery + `) AND o.status = ANY($2::smallint[])
+	`
+	// removeEventDisputesQuery removes the Disputes of the removed Orders, only
+	// the closed and settled ones the blocker check allows.
+	removeEventDisputesQuery = `
+		DELETE FROM disputes d USING orders o
+		WHERE d.order_id = o.id AND o.id IN (` + eventOrderIDsSubquery + `) AND o.status = ANY($2::smallint[])
+		  AND (d.status = 4 OR d.settle_time IS NOT NULL)
 	`
 	// removeEventOrdersQuery removes the Orders and then the card
 	// authorizations they named, which nothing else names.
@@ -134,7 +146,7 @@ const (
 // lockAndCheckEventRemoval takes the row locks of eventRemovalLockQueries,
 // which hold until tx ends, and then fails with FailedPrecondition when any of
 // the events has a purchase that is still live: a Paid Order, a Settlement that
-// is not Reversed, or a purchase in progress. It is the one entry point for the
+// is not Reversed, a purchase in progress, or a disputed Order. It is the one entry point for the
 // locks and the check of Concert deletion and Organizer deletion, so neither
 // can check without locking; a purchase started after the check is refused
 // rather than removed.
@@ -148,7 +160,7 @@ func lockAndCheckEventRemoval(ctx context.Context, tx pgx.Tx, eventIDs []string)
 	if err := tx.QueryRow(ctx, eventRemovalBlockersQuery, eventIDs,
 		int16(entity.OrderStatusPaid), int16(entity.SettlementStatusReversed),
 		int16(entity.OrderStatusPending),
-	).Scan(&blockers.PaidOrder, &blockers.UnreversedSettlement, &blockers.PurchaseInProgress); err != nil {
+	).Scan(&blockers.PaidOrder, &blockers.UnreversedSettlement, &blockers.PurchaseInProgress, &blockers.DisputedOrder); err != nil {
 		return toAppErr(err, "failed to check event removal blockers")
 	}
 	return blockers.Check()
@@ -157,8 +169,8 @@ func lockAndCheckEventRemoval(ctx context.Context, tx pgx.Tx, eventIDs []string)
 // removeEvents removes the events and every record that depends only on them,
 // within tx, in RESTRICT-safe order: the admission records (admissions,
 // rejected scans, Scanners), the resale listings of the events' TicketStocks,
-// the Reversed Settlements, the Tickets, Checkouts, lottery entries and resale
-// entries of the Void and Refunded Orders, those Orders and their card
+// the Reversed Settlements, the Tickets, Checkouts, lottery entries, resale
+// entries and Disputes of the Void and Refunded Orders, those Orders and their card
 // authorizations, then the events (which cascades
 // their TicketStocks, sale events, concerts, performers and ticket journeys),
 // then the Organizer's TicketSales the removal leaves empty and the Series it
@@ -191,6 +203,7 @@ func removeEvents(ctx context.Context, tx pgx.Tx, eventIDs []string) error {
 		{removeEventCheckoutsQuery, []any{eventIDs, endedOrders}, "checkouts"},
 		{removeEventLotteryEntriesQuery, []any{eventIDs, endedOrders}, "lottery entries"},
 		{removeEventResaleEntriesQuery, []any{eventIDs, endedOrders}, "resale entries"},
+		{removeEventDisputesQuery, []any{eventIDs, endedOrders}, "disputes"},
 		{removeEventOrdersQuery, []any{eventIDs, endedOrders}, "orders"},
 		{removeEventsQuery, []any{eventIDs}, "events"},
 		{removeEmptiedTicketSalesQuery, []any{saleIDs}, "ticket sales"},

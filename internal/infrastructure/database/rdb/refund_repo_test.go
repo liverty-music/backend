@@ -134,7 +134,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 		reversed := settlement(t, p).Splits
 		reversed[0].ProviderPayoutReversalID = "trr_1"
 		commit := cancellation(p, 6000, "re_1")
-		commit.SettlementID, commit.ReversedSplits = p.settlement, reversed
+		commit.SettlementID, commit.SettlementStatus, commit.ReversedSplits = p.settlement, entity.SettlementStatusReleased, reversed
 
 		require.NoError(t, refunds.CommitRefund(ctx, commit))
 
@@ -157,7 +157,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 		p := seedRefundablePurchase(t, db, 2)
 		listed := p.list(t, 0, entity.ResaleListingStatusListed)
 		commit := cancellation(p, 6000, "re_2")
-		commit.SettlementID = p.settlement
+		commit.SettlementID, commit.SettlementStatus = p.settlement, entity.SettlementStatusHeld
 
 		require.NoError(t, refunds.CommitRefund(ctx, commit))
 
@@ -172,7 +172,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 		sold := p.list(t, 0, entity.ResaleListingStatusSold)
 		voidTickets(t, db, p.tickets[0])
 		commit := cancellation(p, 3000, "re_3")
-		commit.SettlementID = p.settlement
+		commit.SettlementID, commit.SettlementStatus = p.settlement, entity.SettlementStatusHeld
 
 		require.NoError(t, refunds.CommitRefund(ctx, commit))
 
@@ -301,7 +301,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 		_, err := db.Pool.Exec(ctx, `UPDATE settlements SET status = 3 WHERE id = $1`, string(p.settlement))
 		require.NoError(t, err)
 		commit := cancellation(p, 3000, "re_5")
-		commit.SettlementID = p.settlement
+		commit.SettlementID, commit.SettlementStatus = p.settlement, entity.SettlementStatusHeld
 
 		err = refunds.CommitRefund(ctx, commit)
 
@@ -323,7 +323,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 			_, _ = db.Pool.Exec(context.Background(), `ALTER TABLE orders DROP CONSTRAINT IF EXISTS chk_test_refund_fails`)
 		})
 		commit := cancellation(p, 6000, "re_6")
-		commit.SettlementID = p.settlement
+		commit.SettlementID, commit.SettlementStatus = p.settlement, entity.SettlementStatusHeld
 
 		err = refunds.CommitRefund(ctx, commit)
 

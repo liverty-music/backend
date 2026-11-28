@@ -264,25 +264,22 @@ func TestOrder_CheckRefundable(t *testing.T) {
 		name    string
 		status  entity.OrderStatus
 		payment entity.Payment
-		reason  entity.RefundReason
 		event   *entity.Event
 		wantErr bool
 	}{
-		{"paid, cancellation, cancelled event", entity.OrderStatusPaid, stripe, entity.RefundReasonCancellation, cancelled, false},
-		{"paid, cancellation, published event", entity.OrderStatusPaid, stripe, entity.RefundReasonCancellation, published, true},
-		{"paid, cancellation, no event", entity.OrderStatusPaid, stripe, entity.RefundReasonCancellation, nil, true},
-		{"paid, dispute, whatever the event", entity.OrderStatusPaid, stripe, entity.RefundReasonDispute, nil, false},
-		{"paid, dispute without a provider payment", entity.OrderStatusPaid, entity.Payment{}, entity.RefundReasonDispute, nil, false},
-		{"paid, non-Stripe provider", entity.OrderStatusPaid, entity.Payment{Provider: entity.PaymentProviderKOMOJU, ProviderPaymentID: "pi_1"}, entity.RefundReasonCancellation, cancelled, true},
-		{"paid, no provider payment ID", entity.OrderStatusPaid, entity.Payment{Provider: entity.PaymentProviderStripe}, entity.RefundReasonCancellation, cancelled, true},
-		{"pending", entity.OrderStatusPending, stripe, entity.RefundReasonDispute, nil, true},
-		{"void", entity.OrderStatusVoid, stripe, entity.RefundReasonDispute, nil, true},
-		{"refunded", entity.OrderStatusRefunded, stripe, entity.RefundReasonDispute, nil, true},
+		{"paid, cancelled event", entity.OrderStatusPaid, stripe, cancelled, false},
+		{"paid, published event", entity.OrderStatusPaid, stripe, published, true},
+		{"paid, no event", entity.OrderStatusPaid, stripe, nil, true},
+		{"paid, non-Stripe provider", entity.OrderStatusPaid, entity.Payment{Provider: entity.PaymentProviderKOMOJU, ProviderPaymentID: "pi_1"}, cancelled, true},
+		{"paid, no provider payment ID", entity.OrderStatusPaid, entity.Payment{Provider: entity.PaymentProviderStripe}, cancelled, true},
+		{"pending", entity.OrderStatusPending, stripe, cancelled, true},
+		{"void", entity.OrderStatusVoid, stripe, cancelled, true},
+		{"refunded", entity.OrderStatusRefunded, stripe, cancelled, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := (&entity.Order{ID: "o", Status: tt.status, Payment: tt.payment}).CheckRefundable(tt.reason, tt.event)
+			err := (&entity.Order{ID: "o", Status: tt.status, Payment: tt.payment}).CheckRefundable(tt.event)
 			if tt.wantErr {
 				assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 				return
@@ -299,38 +296,37 @@ func TestOrder_RefundableAmount(t *testing.T) {
 	ticket := func(orderID entity.OrderID, status entity.TicketStatus) *entity.Ticket {
 		return &entity.Ticket{OrderID: orderID, Status: status}
 	}
+	issued := []*entity.Ticket{ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusIssued)}
+	settleTime := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	settled := &entity.Dispute{Status: entity.DisputeStatusLost, Amount: 5000, SettleTime: &settleTime}
 	tests := []struct {
-		name    string
-		tickets []*entity.Ticket
-		want    int64
+		name     string
+		tickets  []*entity.Ticket
+		disputes []*entity.Dispute
+		want     int64
 	}{
-		{"none resold", []*entity.Ticket{ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusIssued)}, 12000},
-		{"one resold", []*entity.Ticket{ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusVoided)}, 8000},
-		{"every ticket resold", []*entity.Ticket{ticket("o", entity.TicketStatusVoided), ticket("o", entity.TicketStatusVoided), ticket("o", entity.TicketStatusVoided)}, 0},
-		{"a ticket of another order is ignored", []*entity.Ticket{ticket("o", entity.TicketStatusIssued), ticket("other", entity.TicketStatusIssued)}, 12000},
-		{"no tickets", nil, 0},
+		{"none resold", issued, nil, 12000},
+		{"one resold", []*entity.Ticket{ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusIssued), ticket("o", entity.TicketStatusVoided)}, nil, 8000},
+		{"every ticket resold", []*entity.Ticket{ticket("o", entity.TicketStatusVoided), ticket("o", entity.TicketStatusVoided), ticket("o", entity.TicketStatusVoided)}, nil, 0},
+		{"a ticket of another order is ignored", []*entity.Ticket{ticket("o", entity.TicketStatusIssued), ticket("other", entity.TicketStatusIssued)}, nil, 12000},
+		{"less a settled partial dispute", issued, []*entity.Dispute{settled}, 7000},
+		{"a won dispute returned nothing", issued, []*entity.Dispute{{Status: entity.DisputeStatusWon, Amount: 5000}}, 12000},
+		{"never below zero", issued, []*entity.Dispute{settled, settled, settled}, 0},
+		{"no tickets", nil, nil, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, order.RefundableAmount(tt.tickets))
+			assert.Equal(t, tt.want, order.RefundableAmount(tt.tickets, tt.disputes))
 		})
 	}
 }
 
-func TestOrder_UnitPriceAndRefundedTicketCount(t *testing.T) {
+func TestOrder_UnitPrice(t *testing.T) {
 	t.Parallel()
 
-	order := &entity.Order{Amount: 12000, TicketCount: 3}
-	assert.Equal(t, int64(4000), order.UnitPrice())
-	assert.Equal(t, int64(0), order.RefundedTicketCount(), "no refund")
-	order.Refund = &entity.OrderRefund{Amount: 8000}
-	assert.Equal(t, int64(2), order.RefundedTicketCount())
-	order.Refund.Amount = 0
-	assert.Equal(t, int64(0), order.RefundedTicketCount())
+	assert.Equal(t, int64(4000), (&entity.Order{Amount: 12000, TicketCount: 3}).UnitPrice())
 	assert.Equal(t, int64(12000), (&entity.Order{Amount: 12000}).UnitPrice(), "an Order without a count")
-	free := &entity.Order{TicketCount: 2, Refund: &entity.OrderRefund{}}
-	assert.Equal(t, int64(2), free.RefundedTicketCount(), "a free Order counts every ticket")
 }
 
 func TestOrder_RefundPlan(t *testing.T) {

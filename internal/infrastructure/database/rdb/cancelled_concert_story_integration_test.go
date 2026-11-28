@@ -152,13 +152,14 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 		return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db),
 			rdb.NewPushSubscriptionRepository(db, testOutbox), nil, workflows, noStoryMetrics{}, logger,
 			usecase.OrderConfirmationDeps{
-				Now:      time.Now,
-				Orders:   orderRepo,
-				Users:    rdb.NewUserRepository(db, testOutbox),
-				Concerts: rdb.NewConcertRepository(db, testOutbox),
-				Tickets:  ticketRepo,
-				Mailer:   s.mailer,
-				TimeZone: time.UTC,
+				Now:            time.Now,
+				Orders:         orderRepo,
+				Users:          rdb.NewUserRepository(db, testOutbox),
+				Concerts:       rdb.NewConcertRepository(db, testOutbox),
+				Tickets:        ticketRepo,
+				Mailer:         s.mailer,
+				TimeZone:       time.UTC,
+				ResaleListings: rdb.NewResaleListingRepository(db, testOutbox),
 			}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{
 				Now:           time.Now,
 				Users:         rdb.NewUserRepository(db, testOutbox),
@@ -200,6 +201,8 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 		TicketRepo: ticketRepo,
 		EventRepo:  rdb.NewEventRepository(db),
 		RefundRepo: rdb.NewRefundRepository(db, testOutbox),
+		// No Order of the story is disputed; no call reaches the provider.
+		DisputeRepo: rdb.NewDisputeRepository(db, nil),
 		// Held Settlements are reversed without a payout to claw back.
 		SettlementRepo: repository.NewSettlementRepository(rdb.NewSettlementRepository(db), s.payouts),
 		Clock:          time.Now,
@@ -271,16 +274,18 @@ func (s *cancelledConcertStory) releaseDue() {
 	require.NoError(s.t, err)
 	instant, ok := start.Instant()
 	require.True(s.t, ok, "the event has a start time")
-	sweep := usecase.NewSettlementUseCase(
-		repository.NewSettlementRepository(rdb.NewSettlementRepository(s.db), s.payouts),
-		s.refunder,
-		repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(s.db), s.payouts),
-		rdb.NewEventRepository(s.db),
-		starts,
-		7*24*time.Hour,
-		func() time.Time { return instant.Add(8 * 24 * time.Hour) },
-		logger,
-	)
+	sweep := usecase.NewSettlementUseCase(usecase.SettlementDeps{
+		Settlements:     repository.NewSettlementRepository(rdb.NewSettlementRepository(s.db), s.payouts),
+		Orders:          s.refunder,
+		PayoutAccounts:  repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(s.db), s.payouts),
+		Events:          rdb.NewEventRepository(s.db),
+		EventStartTimes: starts,
+		Disputes:        rdb.NewDisputeRepository(s.db, nil),
+		Workflows:       s.client,
+		DisputeBuffer:   7 * 24 * time.Hour,
+		Clock:           func() time.Time { return instant.Add(8 * 24 * time.Hour) },
+		Logger:          logger,
+	})
 	require.NoError(s.t, sweep.ReleaseDueSettlements(s.ctx))
 }
 

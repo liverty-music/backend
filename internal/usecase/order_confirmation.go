@@ -30,7 +30,8 @@ type OrderConfirmationDeps struct {
 	EventOrganizer EventOrganizerRepository
 	Organizers     entity.OrganizerRepository
 	Mailer         entity.OrderMailer
-	// ResaleListings reads a refunded listing for its sold email and records
+	// ResaleListings reads a refunded listing for its sold email and the
+	// listings of a refunded Order for its refund notice, and records
 	// the send.
 	ResaleListings ResaleListingSoldEmails
 	// ResaleMailer sends a listing's sold email.

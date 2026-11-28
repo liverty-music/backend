@@ -245,13 +245,15 @@ type ResaleListingSoldEmail struct {
 type ResaleListingRepository interface {
 	// Create stores the Listed listing and returns it. Checking and storing
 	// are one indivisible step: the Ticket must be Issued without an admit
-	// time and have no Listed listing at that moment. A Ticket whose earlier
+	// time, its Order must not be disputed ([IsDisputed]), and it must have no
+	// Listed listing at that moment. A Ticket whose earlier
 	// listing was Withdrawn, Cancelled or expired can be listed again.
 	//
 	// # Possible errors
 	//
 	//  - AlreadyExists: the Ticket already has a Listed listing.
-	//  - FailedPrecondition: the Ticket is not Issued or has an admit time.
+	//  - FailedPrecondition: the Ticket is not Issued or has an admit time, or
+	//    its Order has an open or unsettled Dispute.
 	//  - NotFound: no Ticket has the id, or the listing's user does not
 	//    exist, also when it was deleted while the call waited.
 	//  - Internal: database failure.
@@ -301,6 +303,25 @@ type ResaleListingRepository interface {
 	// RESALE_LISTING.refunded with the refunded ResaleListing, together with
 	// the refund, when it sets it. Nothing when it already had a refund time.
 	RecordRefund(ctx context.Context, id ResaleListingID, providerRefundID string, at time.Time) error
+
+	// ListByOrder returns every listing of the Order's Tickets, in every
+	// status, oldest create time first; an empty slice when there is none or no
+	// Order has the id.
+	//
+	// # Possible errors
+	//
+	//  - Internal: database failure.
+	ListByOrder(ctx context.Context, orderID OrderID) ([]*ResaleListing, error)
+
+	// CancelListedByOrder makes every Listed listing of the Order's Tickets
+	// that is not allocated to a Won ResaleEntry Cancelled, together, and
+	// returns how many; 0 when there is nothing to cancel or no Order has the
+	// id.
+	//
+	// # Possible errors
+	//
+	//  - Internal: database failure.
+	CancelListedByOrder(ctx context.Context, orderID OrderID) (int, error)
 
 	// MarkSoldEmailSent sets the listing's sold email send time when it is
 	// unset; an already set time is kept.

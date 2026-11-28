@@ -43,3 +43,12 @@ func (r *AdmissionRepository) GetByTicket(ctx context.Context, ticketID entity.T
 	a.ScannerID = entity.ScannerID(scannerID)
 	return &a, nil
 }
+
+// CountByEvent implements [entity.AdmissionRepository].
+func (r *AdmissionRepository) CountByEvent(ctx context.Context, eventID string) (int, error) {
+	var count int
+	if err := r.db.Pool.QueryRow(ctx, `SELECT count(*) FROM admissions WHERE event_id = $1`, eventID).Scan(&count); err != nil {
+		return 0, toAppErr(err, "failed to count admissions", slog.String("event_id", eventID))
+	}
+	return count, nil
+}

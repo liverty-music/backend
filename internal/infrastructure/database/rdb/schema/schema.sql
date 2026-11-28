@@ -1105,19 +1105,22 @@ CREATE TABLE IF NOT EXISTS settlements (
     status        SMALLINT NOT NULL,
     release_time    TIMESTAMPTZ,
     create_time    TIMESTAMPTZ NOT NULL,
+    release_claim  UUID,
     CONSTRAINT chk_settlements_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
-    CONSTRAINT chk_settlements_status CHECK (status IN (1, 2, 3)),
+    CONSTRAINT chk_settlements_status CHECK (status IN (1, 2, 3, 4)),
+    CONSTRAINT chk_settlements_releasing_claim CHECK (status <> 4 OR release_claim IS NOT NULL),
     CONSTRAINT chk_settlements_provider_charge_id_not_empty CHECK (provider_charge_id IS NULL OR provider_charge_id <> '')
 );
 
-COMMENT ON TABLE settlements IS 'Payout record for one Order. Holds the captured platform charge until the release gate passes (the event''s start + dispute buffer), then tracks the Transfer(s) that pay out the Organizer net share. Platform fee = un-transferred remainder (no fee split row). status: 1=Held, 2=Released, 3=Reversed.';
+COMMENT ON TABLE settlements IS 'Payout record for one Order. Holds the captured platform charge until the release gate passes (the event''s start + dispute buffer), then tracks the Transfer(s) that pay out the Organizer net share. Platform fee = un-transferred remainder (no fee split row). status: 1=Held, 2=Released, 3=Reversed, 4=Releasing.';
 COMMENT ON COLUMN settlements.id IS 'Unique settlement identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN settlements.order_id IS 'The Order this settlement pays out; one settlement per order (unique index)';
 COMMENT ON COLUMN settlements.organizer_id IS 'The Organizer that receives the payout. Stored denormalized so the sweeper avoids joining through the order''s ticket stock → event → series.';
 COMMENT ON COLUMN settlements.event_id IS 'The event this settlement gates on. Stored denormalized so the release-gate check finds the event''s start without extra joins.';
 COMMENT ON COLUMN settlements.provider_charge_id IS 'The payment provider''s ID for the charge (e.g. Stripe "ch_...") resolved from the Order''s provider payment ID at payout time. NULL until resolved. Used as source_transaction on each Transfer.';
-COMMENT ON COLUMN settlements.status IS 'Settlement lifecycle: 1=Held (gate not passed), 2=Released (Transfer(s) created), 3=Reversed (transfer_reversal clawback applied)';
-COMMENT ON COLUMN settlements.release_time IS 'When the settlement was released (Transfer(s) created). NULL while Held.';
+COMMENT ON COLUMN settlements.status IS 'Settlement lifecycle: 1=Held (gate not passed), 2=Released (Transfer(s) created), 3=Reversed (transfer_reversal clawback applied), 4=Releasing (a release claimed it and is paying it out)';
+COMMENT ON COLUMN settlements.release_time IS 'When the settlement was released (Transfer(s) created). NULL while Held or Releasing.';
+COMMENT ON COLUMN settlements.release_claim IS 'The release that claimed the settlement (UUIDv7); set while Releasing, kept once Released, NULL otherwise';
 COMMENT ON COLUMN settlements.create_time IS 'When this settlement row was created (= Order issuance time for the initial Held row)';
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_settlements_order_id ON settlements(order_id);
@@ -1128,6 +1131,51 @@ COMMENT ON INDEX idx_settlements_status IS 'Optimizes the payout sweeper''s List
 
 CREATE INDEX IF NOT EXISTS idx_settlements_organizer_id ON settlements(organizer_id);
 COMMENT ON INDEX idx_settlements_organizer_id IS 'Optimizes listing an Organizer''s settlements for the console';
+
+-- Disputes: one row per dispute a card issuer opened against an Order's
+-- captured payment. One payment can carry more than one.
+CREATE TABLE IF NOT EXISTS disputes (
+    id                           UUID        PRIMARY KEY,
+    order_id                     UUID        NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+    provider_dispute_id          TEXT        NOT NULL,
+    inquiry                      BOOLEAN     NOT NULL,
+    reason                       SMALLINT    NOT NULL,
+    amount                       BIGINT      NOT NULL,
+    status                       SMALLINT    NOT NULL,
+    evidence_due_time            TIMESTAMPTZ,
+    evidence_submit_time         TIMESTAMPTZ,
+    open_time                    TIMESTAMPTZ NOT NULL,
+    close_time                   TIMESTAMPTZ,
+    settle_time                  TIMESTAMPTZ,
+    provider_payout_reversal_ids TEXT[]      NOT NULL DEFAULT '{}',
+    CONSTRAINT chk_disputes_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
+    CONSTRAINT chk_disputes_provider_dispute_id_length CHECK (char_length(provider_dispute_id) BETWEEN 1 AND 255),
+    CONSTRAINT chk_disputes_reason CHECK (reason BETWEEN 1 AND 8),
+    CONSTRAINT chk_disputes_amount_positive CHECK (amount > 0),
+    CONSTRAINT chk_disputes_status CHECK (status BETWEEN 1 AND 5),
+    CONSTRAINT chk_disputes_settle_time CHECK (settle_time IS NULL OR status IN (3, 5))
+);
+
+COMMENT ON TABLE disputes IS 'A cardholder''s claim, filed through their card issuer, against the captured payment of an Order. status: 1=Open, 2=Contested, 3=Accepted, 4=Won, 5=Lost. An Order with an open (1, 2) or unsettled (3, 5 without settle_time) dispute is disputed: no payout, resale or cancellation refund.';
+COMMENT ON COLUMN disputes.id IS 'Unique dispute identifier (UUIDv7, application-generated)';
+COMMENT ON COLUMN disputes.order_id IS 'The Order whose payment is disputed; one Order can have several disputes';
+COMMENT ON COLUMN disputes.provider_dispute_id IS 'The payment provider''s ID for the dispute (e.g. Stripe "du_..."); meaningful only to the provider';
+COMMENT ON COLUMN disputes.inquiry IS 'Whether the issuer has only asked for information, with no money taken back; only changes from true to false, when the inquiry escalates';
+COMMENT ON COLUMN disputes.reason IS 'What the cardholder claims: 1=Fraud, 2=NotReceived, 3=Unrecognized, 4=CreditNotProcessed, 5=Duplicate, 6=Other, 7=NotAsDescribed, 8=Compliance';
+COMMENT ON COLUMN disputes.amount IS 'The disputed amount in whole yen; may differ from the Order''s amount';
+COMMENT ON COLUMN disputes.status IS 'Lifecycle: 1=Open, 2=Contested, 3=Accepted, 4=Won, 5=Lost';
+COMMENT ON COLUMN disputes.evidence_due_time IS 'The last moment the payment provider accepts evidence; NULL when it accepts none; replaced when an inquiry escalates';
+COMMENT ON COLUMN disputes.evidence_submit_time IS 'When the platform''s evidence was submitted; NULL until Contested';
+COMMENT ON COLUMN disputes.open_time IS 'When the card issuer opened the dispute';
+COMMENT ON COLUMN disputes.close_time IS 'When the dispute was accepted or its outcome recorded; NULL while Open or Contested';
+COMMENT ON COLUMN disputes.settle_time IS 'When the money outcome of a Lost or Accepted dispute was applied; NULL until then, and always for a Won one';
+COMMENT ON COLUMN disputes.provider_payout_reversal_ids IS 'The payment provider''s IDs for the claw-backs of the Organizer''s share made for this dispute alone (a partial dispute after the payout)';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_disputes_provider_dispute_id ON disputes(provider_dispute_id);
+COMMENT ON INDEX uq_disputes_provider_dispute_id IS 'One Dispute per provider dispute, however often its notices are delivered';
+
+CREATE INDEX IF NOT EXISTS idx_disputes_order_id ON disputes(order_id);
+COMMENT ON INDEX idx_disputes_order_id IS 'Optimizes reading the disputes of an Order and the disputed check of a release, a resale and a delete';
 
 -- Settlement splits: one row per payee per settlement. MVP = exactly one row
 -- (the Organizer). The platform fee is the un-transferred remainder (no row).

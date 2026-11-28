@@ -27,6 +27,7 @@ const (
 	`
 	ticketListByUserQuery         = `SELECT ` + ticketSelectColumns + ` FROM tickets WHERE user_id = $1 ORDER BY issue_time DESC, id`
 	ticketListByUserAndEventQuery = `SELECT ` + ticketSelectColumns + ` FROM tickets WHERE user_id = $1 AND event_id = $2 ORDER BY issue_time, id`
+	ticketListByOrderQuery        = `SELECT ` + ticketSelectColumns + ` FROM tickets WHERE order_id = $1 ORDER BY issue_time, id`
 	ticketGetQuery                = `SELECT ` + ticketSelectColumns + ` FROM tickets WHERE id = $1`
 
 	// ticketAdmitQuery admits one ticket in a single statement: the
@@ -83,6 +84,16 @@ func (r *TicketRepository) ListByUserAndEvent(ctx context.Context, userID entity
 	if err != nil {
 		return nil, toAppErr(err, "failed to list tickets by user and event",
 			slog.String("user_id", string(userID)), slog.String("event_id", eventID))
+	}
+	defer rows.Close()
+	return scanTickets(rows)
+}
+
+// ListByOrder returns the tickets the Order issued, in issue order.
+func (r *TicketRepository) ListByOrder(ctx context.Context, orderID entity.OrderID) ([]*entity.Ticket, error) {
+	rows, err := r.db.Pool.Query(ctx, ticketListByOrderQuery, string(orderID))
+	if err != nil {
+		return nil, toAppErr(err, "failed to list tickets by order", slog.String("order_id", string(orderID)))
 	}
 	defer rows.Close()
 	return scanTickets(rows)

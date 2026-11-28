@@ -114,14 +114,6 @@ const (
 	// resaleEntryRevertWinQuery makes the Won entry Lost with the lost reason
 	// $2, keeping its draw time.
 	resaleEntryRevertWinQuery = `UPDATE resale_entries SET state = 3, lost_reason = $2 WHERE id = $1 AND state = 2`
-	// resaleEntryFreeListingsQuery lists the stock's listings free for a
-	// draw, oldest first: Listed and allocated to no entry or a Lost one.
-	resaleEntryFreeListingsQuery = `
-		SELECT rl.id FROM resale_listings rl
-		LEFT JOIN resale_entries x ON x.id = rl.resale_entry_id
-		WHERE rl.ticket_stock_id = $1 AND rl.status = 1 AND (rl.resale_entry_id IS NULL OR x.state = 3)
-		ORDER BY rl.create_time, rl.id
-	`
 	// resaleEntryStocksWithEnteredQuery lists the stocks with Entered
 	// entries, with their event and its start time.
 	resaleEntryStocksWithEnteredQuery = `
@@ -141,6 +133,18 @@ const (
 		RETURNING id
 	`
 )
+
+// resaleEntryFreeListingsQuery lists the stock's listings free for a draw,
+// oldest first: Listed, allocated to no entry or a Lost one, and of an Order
+// that is not disputed.
+var resaleEntryFreeListingsQuery = `
+	SELECT rl.id FROM resale_listings rl
+	JOIN tickets listed ON listed.id = rl.ticket_id
+	LEFT JOIN resale_entries x ON x.id = rl.resale_entry_id
+	WHERE rl.ticket_stock_id = $1 AND rl.status = 1 AND (rl.resale_entry_id IS NULL OR x.state = 3)
+	  AND NOT ` + disputedOrderCondition("listed.order_id") + `
+	ORDER BY rl.create_time, rl.id
+`
 
 // Create stores the new Entered entry with its Pending Order, or returns the
 // entry whose Order already holds the card authorization, in one transaction

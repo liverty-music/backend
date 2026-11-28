@@ -118,7 +118,7 @@ func registerWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.Wo
 	if err := registerLotteryWorkflows(ctx, rt, cfg, db, outbox, logger); err != nil {
 		return err
 	}
-	registerSettlementWorkflows(rt, cfg, db, logger)
+	registerSettlementWorkflows(rt, cfg, db, outbox, logger)
 	return registerConcertWorkflows(ctx, rt, cfg, db, outbox, logger)
 }
 
@@ -178,24 +178,58 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 	return nil
 }
 
-// registerSettlementWorkflows registers the schedule that pays out the held
+// registerSettlementWorkflows registers the schedule that claims the held
 // Settlements whose release gate has passed (OpenSpec change
-// add-prod-preview-release, design D10). It used to run as a sweeper in every
-// fan API process. Without a Stripe key (a local worker) the payment adapters
-// are the no-ops that fail with Unavailable, so a sweep pays nothing.
-func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, logger *logging.Logger) {
+// add-prod-preview-release, design D10), the release of one claim, and the
+// workflows that answer and settle disputes (OpenSpec change
+// contest-disputes-and-serialize-payouts). Without a Stripe key (a local
+// worker) the payment adapters are the no-ops that fail with Unavailable, so a
+// sweep pays nothing. The releases and dispute answers run on the payment
+// queue, which registerLotteryWorkflows registers.
+func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) {
 	payments := newPaymentProviders(cfg.StripeSecretKey, logger)
-	uc := usecase.NewSettlementUseCase(
-		repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
-		repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders),
-		repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(db), payments.payoutAccounts),
-		rdb.NewEventRepository(db),
-		rdb.NewEventStartTimeRepository(db),
-		time.Duration(cfg.SettlementDisputeBufferDays)*24*time.Hour,
-		time.Now,
-		logger,
-	)
+	settlements := repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements)
+	orders := repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders)
+	disputes := rdb.NewDisputeRepository(db, payments.disputes)
+	events := rdb.NewEventRepository(db)
+	eventStartTimes := rdb.NewEventStartTimeRepository(db)
+
+	uc := usecase.NewSettlementUseCase(usecase.SettlementDeps{
+		Settlements:     settlements,
+		Orders:          orders,
+		PayoutAccounts:  repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(db), payments.payoutAccounts),
+		Events:          events,
+		EventStartTimes: eventStartTimes,
+		Disputes:        disputes,
+		Workflows:       rt,
+		DisputeBuffer:   time.Duration(cfg.SettlementDisputeBufferDays) * 24 * time.Hour,
+		Clock:           time.Now,
+		Logger:          logger,
+	})
 	workflow.RegisterSchedule(rt, usecase.WorkflowReleaseDueSettlements, usecase.ReleaseDueSettlementsSchedule, usecase.ReleaseDueSettlementsWorkflow(uc))
+	workflow.Register(rt, usecase.WorkflowReleaseSettlement, uc.Release)
+
+	disputeUC := usecase.NewDisputeUseCase(usecase.DisputeDeps{
+		Disputes:        disputes,
+		Orders:          orders,
+		Refunds:         rdb.NewRefundRepository(db, outbox),
+		Settlements:     settlements,
+		Events:          events,
+		EventStartTimes: eventStartTimes,
+		Admissions:      rdb.NewAdmissionRepository(db),
+		Tickets:         rdb.NewTicketRepository(db, outbox),
+		Listings:        rdb.NewResaleListingRepository(db, outbox),
+		Users:           rdb.NewUserRepository(db, outbox),
+		Venues:          rdb.NewVenueRepository(db),
+		Series:          rdb.NewSeriesRepository(db, outbox),
+		Workflows:       rt,
+		Clock:           time.Now,
+		Logger:          logger,
+	})
+	workflow.Register(rt, usecase.WorkflowRespondDispute, disputeUC.Respond)
+	workflow.Register(rt, usecase.WorkflowSubmitDisputeEvidence, disputeUC.SubmitEvidence)
+	workflow.Register(rt, usecase.WorkflowSettleDispute, disputeUC.Settle)
+	workflow.Register(rt, usecase.WorkflowReviewDispute, disputeUC.PageReview)
 }
 
 // registerNotificationWorkflows registers the delivery of a notification and

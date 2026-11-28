@@ -25,8 +25,9 @@ const (
 
 // Refund implements [OrderUseCase].
 func (uc *orderUseCase) Refund(ctx context.Context, orderID entity.OrderID, reason RefundReason) (*entity.Order, error) {
-	if reason == RefundReasonUnspecified {
-		return nil, apperr.New(codes.InvalidArgument, "refund reason must be specified")
+	if reason != RefundReasonCancellation {
+		return nil, apperr.New(codes.InvalidArgument, "only a cancellation is refunded; a dispute is settled by its outcome",
+			slog.String("reason", reason.String()))
 	}
 
 	order, err := uc.orderRepo.Get(ctx, orderID)
@@ -38,20 +39,31 @@ func (uc *orderUseCase) Refund(ctx context.Context, orderID entity.OrderID, reas
 	if order.Status == entity.OrderStatusRefunded {
 		uc.logger.Info(ctx, "refund order: already refunded (idempotent replay)",
 			slog.String("order_id", string(orderID)),
-			slog.String("reason", reason.String()),
 		)
 		return order, nil
 	}
+	if order.Status != entity.OrderStatusPaid {
+		return nil, order.CheckRefundable(nil)
+	}
+
+	// While the payment is disputed the dispute's answer and outcome decide
+	// the money.
+	disputes, err := uc.disputeRepo.ListByOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if entity.IsDisputed(disputes) {
+		return nil, apperr.New(codes.FailedPrecondition, "the order's payment is disputed",
+			slog.String("order_id", string(orderID)))
+	}
 
 	// A cancellation (中止) refund is only for a cancelled Event, checked
-	// before any money moves; a dispute is accepted whatever the Event's state.
-	var event *entity.Event
-	if order.Status == entity.OrderStatusPaid && reason == RefundReasonCancellation {
-		if event, err = uc.eventOfOrder(ctx, orderID); err != nil {
-			return nil, err
-		}
+	// before any money moves.
+	event, err := uc.eventOfOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
 	}
-	if err := order.CheckRefundable(reason, event); err != nil {
+	if err := order.CheckRefundable(event); err != nil {
 		return nil, err
 	}
 
@@ -60,58 +72,34 @@ func (uc *orderUseCase) Refund(ctx context.Context, orderID entity.OrderID, reas
 		return nil, err
 	}
 
-	// ── STRIPE MONEY MOVEMENT ──────────────────────────────────────────────
-	// Both calls carry stable idempotency keys so retries are safe:
-	//   CreateRefund:    key = "order-refund:<orderID>"
-	//   ReversePayout: key = "settlement-reversal:<settlementID>:<providerPayoutID>"
-	// A crash after Stripe but before the DB commit means the next invocation
-	// replays Stripe calls (no-ops at provider) and re-attempts the DB tx.
-	refundAmount, providerRefundID, err := uc.refundToCard(ctx, order, reason, settlement)
+	// The refund carries a stable idempotency key ("order-refund:<orderID>"):
+	// a crash after the provider but before the database commit is replayed by
+	// the next call, which refunds nothing again.
+	refundAmount, providerRefundID, err := uc.refundToCard(ctx, order, disputes, settlement)
 	if err != nil {
 		return nil, err
 	}
 
-	// -- reverse any already-paid-out Transfer(s) per split. --
-	// For Held settlements (not yet paid out) there are no transfers to reverse,
-	// but we still flip the settlement to Reversed in the DB commit to prevent
-	// the payout sweeper from later releasing it (TOCTOU fix).
-	var reversedSplits []entity.SettlementSplit
-	if settlement != nil && settlement.HasPaidOut() {
-		reversedSplits, err = uc.reverseSplits(ctx, settlement)
-		if err != nil {
-			return nil, err
-		}
-	} else if settlement != nil {
-		// Held settlement: copy splits without reversal refs; they will be
-		// persisted as-is by CommitRefund (no trr_ update needed) — the status
-		// flip to Reversed is the load-bearing change that blocks the sweeper.
-		reversedSplits = settlement.Splits
-	}
-
-	// ── ATOMIC DB COMMIT ──────────────────────────────────────────────────
-	// Commits all DB mutations in one transaction:
-	//   1. Settlement → Reversed (if settlement exists)
-	//   2. Tickets → Voided
-	//   3. Order → Refunded with its reason, amount, provider refund ID and time
-	var settleID entity.SettlementID
-	if settlement != nil {
-		settleID = settlement.ID
-	}
-	return uc.commitRefund(ctx, entity.RefundCommit{
+	commit := entity.RefundCommit{
 		OrderID:          orderID,
-		Reason:           reason,
+		Reason:           RefundReasonCancellation,
 		Amount:           refundAmount,
 		ProviderRefundID: providerRefundID,
 		RefundTime:       uc.clock(),
-		SettlementID:     settleID,
-		ReversedSplits:   reversedSplits,
-	})
+	}
+	if settlement != nil {
+		// Held: no payout was made, and becoming Reversed it is never paid.
+		commit.SettlementID, commit.SettlementStatus = settlement.ID, entity.SettlementStatusHeld
+	}
+	return uc.commitRefund(ctx, commit)
 }
 
 // refundSettlement loads the Order's settlement: Order.Issue stored it with
 // the Paid Order, so a missing one is broken data and nothing is refunded
 // silently (Internal). A settlement given up because every ticket was resold
-// has nothing left to claw back or reverse, and is returned as nil.
+// has nothing left to reverse, and is returned as nil. A CANCELLED event is
+// never eligible for release and cannot be cancelled once its payout is due,
+// so a Releasing or Released settlement is broken data too (Internal).
 func (uc *orderUseCase) refundSettlement(ctx context.Context, orderID entity.OrderID) (*entity.Settlement, error) {
 	settlement, err := uc.settlementRepo.GetByOrderID(ctx, orderID)
 	if errors.Is(err, apperr.ErrNotFound) {
@@ -121,43 +109,34 @@ func (uc *orderUseCase) refundSettlement(ctx context.Context, orderID entity.Ord
 	if err != nil {
 		return nil, err
 	}
-	if settlement != nil && settlement.IsReversed() {
+	switch settlement.Status {
+	case entity.SettlementStatusReversed:
 		return nil, nil
+	case entity.SettlementStatusHeld:
+		return settlement, nil
+	default:
+		return nil, apperr.New(codes.Internal, "the Settlement of a cancelled event was released",
+			slog.String("order_id", string(orderID)), slog.String("settlement_status", settlement.Status.String()))
 	}
-	return settlement, nil
 }
 
-// refundToCard issues the platform-balance Refund of the Order and returns
-// the amount and the provider's refund id. Nothing is issued for a DISPUTE:
-// when the fan opens a chargeback the card network immediately reverses the
-// charge and debits the platform balance — Stripe surfaces this as the
-// dispute. Calling CreateRefund on a disputed charge returns charge_disputed
-// (402) because the money has already left via the chargeback, so the Refund
-// API call would error before reverseSplits ever runs, leaving the
-// Organizer's transfer un-reversed. The platform's obligation is only to claw
-// back the Organizer transfer(s) via transfer_reversal, void the tickets, and
-// mark the Order refunded. The amount is 0 then, and also when every ticket
-// was resold and nothing is left to refund.
-//
-// Design decision on the refund amount (non-DISPUTE paths): we refund the
-// price of the Order's Tickets still Issued (the full Order.Amount when none
-// was resold), making the fan whole. A ticket resold through official resale
-// was already refunded less the resale fee. The processor fee (Stripe's cut)
-// is NOT subtracted — doing so would short the fan by an amount they never
-// agreed to forfeit. Stripe does not return the processor fee on refunds; the
-// platform absorbs it, which is the JP norm. Precise per-fee subtraction is
-// intentionally deferred: it requires expanding the BalanceTransaction to
-// obtain the exact fee.
-func (uc *orderUseCase) refundToCard(ctx context.Context, order *entity.Order, reason RefundReason, settlement *entity.Settlement) (int64, string, error) {
-	if reason == RefundReasonDispute {
-		return 0, "", nil
-	}
-	refundAmount, err := uc.refundableAmount(ctx, order)
-	if err != nil || refundAmount == 0 {
+// refundToCard refunds the price of the Order's Tickets still Issued, less what
+// its settled partial Disputes already returned, to the fan's card, and returns
+// the amount and the provider's refund id; 0 and none when nothing is left, as
+// when every ticket was resold. A ticket resold through official resale was
+// already refunded less the resale fee. The processor fee is not subtracted:
+// the platform absorbs it, which is the JP norm.
+func (uc *orderUseCase) refundToCard(ctx context.Context, order *entity.Order, disputes []*entity.Dispute, settlement *entity.Settlement) (int64, string, error) {
+	tickets, err := uc.ticketRepo.ListByOrder(ctx, order.ID)
+	if err != nil {
 		return 0, "", err
 	}
-	// Resolve the provider charge ID: prefer the value cached on the settlement row
-	// (set by the payout sweep), fall back to a live lookup at the payment provider.
+	refundAmount := order.RefundableAmount(tickets, disputes)
+	if refundAmount == 0 {
+		return 0, "", nil
+	}
+	// Resolve the provider charge ID: prefer the value cached on the settlement
+	// row, fall back to a live lookup at the payment provider.
 	providerChargeID, err := uc.resolveProviderChargeID(ctx, order, settlement)
 	if err != nil {
 		return 0, "", err
@@ -177,13 +156,10 @@ func (uc *orderUseCase) refundToCard(ctx context.Context, order *entity.Order, r
 func (uc *orderUseCase) commitRefund(ctx context.Context, commit entity.RefundCommit) (*entity.Order, error) {
 	orderID := commit.OrderID
 	if err := uc.refundRepo.CommitRefund(ctx, commit); err != nil {
-		// FailedPrecondition from CommitRefund has two causes. Another refund
-		// of the same Order got there first (its Settlement is already
-		// Reversed): the Order read again is Refunded, and that is the
-		// result. Or the Order was never paid (Pending or Void), which cannot
-		// follow the Paid check above without a bug or a race after the money
-		// moved: the error is returned, so the refund fails and is seen
-		// instead of reported as done.
+		// Another refund of the same Order may have got there first (its
+		// Settlement is already Reversed): the Order read again is Refunded,
+		// and that is the result. Any other refusal is returned, so the refund
+		// fails and is seen instead of reported as done.
 		if errors.Is(err, apperr.ErrFailedPrecondition) {
 			current, getErr := uc.orderRepo.Get(ctx, orderID)
 			if getErr != nil {
@@ -203,7 +179,7 @@ func (uc *orderUseCase) commitRefund(ctx context.Context, commit entity.RefundCo
 	uc.logger.Info(ctx, "refund order: completed", analyticslog.Attrs(analyticslog.TopicPayment,
 		slog.String("order_id", string(orderID)),
 		slog.String("reason", commit.Reason.String()),
-		slog.String("provider_refund_id", commit.ProviderRefundID), // empty for DISPUTE (no CreateRefund call)
+		slog.String("provider_refund_id", commit.ProviderRefundID),
 	)...)
 	// Return the Order as stored: CommitRefund changes nothing when a
 	// concurrent refund of the Order without a Settlement got there first,
@@ -211,58 +187,13 @@ func (uc *orderUseCase) commitRefund(ctx context.Context, commit entity.RefundCo
 	return uc.orderRepo.Get(ctx, orderID)
 }
 
-// refundableAmount returns the price of the Order's Tickets that are still
-// Issued ([entity.Order.RefundableAmount]), 0 when every Ticket was resold or
-// voided.
-func (uc *orderUseCase) refundableAmount(ctx context.Context, order *entity.Order) (int64, error) {
-	tickets, err := uc.ticketRepo.ListByUser(ctx, order.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return order.RefundableAmount(tickets), nil
-}
-
 // resolveProviderChargeID returns the charge ref. Prefers the value already stored on
-// the settlement row (populated by the payout sweep), then falls back to a
-// live lookup at the payment provider.
+// the settlement row, then falls back to a live lookup at the payment provider.
 func (uc *orderUseCase) resolveProviderChargeID(ctx context.Context, order *entity.Order, settlement *entity.Settlement) (string, error) {
 	if settlement != nil && settlement.ProviderChargeID != "" {
 		return settlement.ProviderChargeID, nil
 	}
 	return uc.orderRepo.GetProviderChargeID(ctx, order.Payment.ProviderPaymentID)
-}
-
-// reverseSplits calls ReversePayout for every already-released split and
-// returns the updated splits with ProviderPayoutReversalID populated. Splits that
-// have no ProviderPayoutID (never transferred) or already have a ProviderPayoutReversalID
-// (already reversed) are skipped idempotently.
-func (uc *orderUseCase) reverseSplits(ctx context.Context, settlement *entity.Settlement) ([]entity.SettlementSplit, error) {
-	// Work on a copy so the original settlement slice is not mutated until we
-	// know all reversals succeeded.
-	result := make([]entity.SettlementSplit, len(settlement.Splits))
-	copy(result, settlement.Splits)
-
-	for i := range result {
-		split := &result[i]
-		if split.ProviderPayoutID == "" {
-			// Split was never transferred; skip.
-			continue
-		}
-		if split.ProviderPayoutReversalID != "" {
-			// Already reversed; idempotent skip.
-			continue
-		}
-		providerPayoutReversalID, err := uc.settlementRepo.ReversePayout(ctx, entity.ReversePayoutParams{
-			SettlementID:     settlement.ID,
-			ProviderPayoutID: split.ProviderPayoutID,
-			Amount:           split.Amount,
-		})
-		if err != nil {
-			return nil, err
-		}
-		split.ProviderPayoutReversalID = providerPayoutReversalID
-	}
-	return result, nil
 }
 
 // eventOfOrder reads the Event the Order is for.

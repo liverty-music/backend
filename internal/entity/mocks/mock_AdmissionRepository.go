@@ -47,6 +47,72 @@ func (_m *MockAdmissionRepository) EXPECT() *MockAdmissionRepository_Expecter {
 	return &MockAdmissionRepository_Expecter{mock: &_m.Mock}
 }
 
+// CountByEvent provides a mock function for the type MockAdmissionRepository
+func (_mock *MockAdmissionRepository) CountByEvent(ctx context.Context, eventID string) (int, error) {
+	ret := _mock.Called(ctx, eventID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountByEvent")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (int, error)); ok {
+		return returnFunc(ctx, eventID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) int); ok {
+		r0 = returnFunc(ctx, eventID)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, eventID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAdmissionRepository_CountByEvent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountByEvent'
+type MockAdmissionRepository_CountByEvent_Call struct {
+	*mock.Call
+}
+
+// CountByEvent is a helper method to define mock.On call
+//   - ctx context.Context
+//   - eventID string
+func (_e *MockAdmissionRepository_Expecter) CountByEvent(ctx any, eventID any) *MockAdmissionRepository_CountByEvent_Call {
+	return &MockAdmissionRepository_CountByEvent_Call{Call: _e.mock.On("CountByEvent", ctx, eventID)}
+}
+
+func (_c *MockAdmissionRepository_CountByEvent_Call) Run(run func(ctx context.Context, eventID string)) *MockAdmissionRepository_CountByEvent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAdmissionRepository_CountByEvent_Call) Return(n int, err error) *MockAdmissionRepository_CountByEvent_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockAdmissionRepository_CountByEvent_Call) RunAndReturn(run func(ctx context.Context, eventID string) (int, error)) *MockAdmissionRepository_CountByEvent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetByTicket provides a mock function for the type MockAdmissionRepository
 func (_mock *MockAdmissionRepository) GetByTicket(ctx context.Context, ticketID entity.TicketID) (*entity.Admission, error) {
 	ret := _mock.Called(ctx, ticketID)

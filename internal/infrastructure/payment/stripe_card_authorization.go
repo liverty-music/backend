@@ -141,6 +141,15 @@ func (p *StripeCardAuthorizationProvider) Create(ctx context.Context, purchase e
 			Enabled:        new(true),
 			AllowRedirects: stripe.String(string(stripe.PaymentIntentAutomaticPaymentMethodsAllowRedirectsNever)),
 		},
+		// Ask the card issuer to authenticate the cardholder on every card
+		// that supports 3D Secure, the debit, prepaid and exempted ones
+		// included: the verification is the evidence that lets a fraud claim
+		// be contested.
+		PaymentMethodOptions: &stripe.PaymentIntentCreatePaymentMethodOptionsParams{
+			Card: &stripe.PaymentIntentCreatePaymentMethodOptionsCardParams{
+				RequestThreeDSecure: stripe.String(string(stripe.PaymentIntentPaymentMethodOptionsCardRequestThreeDSecureAny)),
+			},
+		},
 	}
 	addMetadata := func(key, value string) {
 		if value != "" {

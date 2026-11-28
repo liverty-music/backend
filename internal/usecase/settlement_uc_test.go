@@ -27,10 +27,21 @@ type settlementFixture struct {
 	accounts    *entitymocks.MockPayoutAccountRepository
 	events      *entitymocks.MockEventRepository
 	starts      *ucmocks.MockEventStartTimeRepository
-	uc          usecase.SettlementUseCase
+	disputes    *entitymocks.MockDisputeRepository
+	workflows   *ucmocks.MockWorkflows
+	// claims are the claims made, by settlement, and releases the inputs of
+	// the releases started.
+	claims   map[entity.SettlementID]string
+	releases []usecase.ReleaseSettlementRequest
+	uc       usecase.SettlementUseCase
 }
 
 func newSettlementFixture(t *testing.T, disputeBuffer time.Duration, now func() time.Time) *settlementFixture {
+	t.Helper()
+	return newSettlementFixtureWith(t, disputeBuffer, now, newTestLogger(t))
+}
+
+func newSettlementFixtureWith(t *testing.T, disputeBuffer time.Duration, now func() time.Time, logger *logging.Logger) *settlementFixture {
 	t.Helper()
 	f := &settlementFixture{
 		settlements: entitymocks.NewMockSettlementRepository(t),
@@ -38,14 +49,58 @@ func newSettlementFixture(t *testing.T, disputeBuffer time.Duration, now func() 
 		accounts:    entitymocks.NewMockPayoutAccountRepository(t),
 		events:      entitymocks.NewMockEventRepository(t),
 		starts:      ucmocks.NewMockEventStartTimeRepository(t),
+		disputes:    entitymocks.NewMockDisputeRepository(t),
+		workflows:   ucmocks.NewMockWorkflows(t),
+		claims:      map[entity.SettlementID]string{},
 	}
-	f.uc = usecase.NewSettlementUseCase(f.settlements, f.orders, f.accounts, f.events, f.starts, disputeBuffer, now, newTestLogger(t))
+	f.uc = usecase.NewSettlementUseCase(usecase.SettlementDeps{
+		Settlements: f.settlements, Orders: f.orders, PayoutAccounts: f.accounts, Events: f.events,
+		EventStartTimes: f.starts, Disputes: f.disputes, Workflows: f.workflows,
+		DisputeBuffer: disputeBuffer, Clock: now, Logger: logger,
+	})
 	return f
+}
+
+// noReleasing makes no Settlement Releasing, on every run.
+func (f *settlementFixture) noReleasing() {
+	f.settlements.EXPECT().ListReleasing(mock.Anything).Return(nil, nil).Maybe()
+}
+
+// undisputed makes the Order have no Dispute, on every run.
+func (f *settlementFixture) undisputed(orderID entity.OrderID) {
+	f.disputes.EXPECT().ListByOrder(mock.Anything, orderID).Return(nil, nil).Maybe()
+}
+
+// claimsAndStarts expects s to be claimed and its release started, once.
+func (f *settlementFixture) claimsAndStarts(t *testing.T, s *entity.Settlement) {
+	t.Helper()
+	f.settlements.EXPECT().Claim(mock.Anything, s.ID, mock.Anything).
+		RunAndReturn(func(_ context.Context, id entity.SettlementID, claim string) error {
+			f.claims[id] = claim
+			return nil
+		}).Once()
+	f.startsRelease(t)
+}
+
+// startsRelease expects one release to be started, and records its input.
+func (f *settlementFixture) startsRelease(t *testing.T) {
+	t.Helper()
+	// Two options: the payment queue and the 12-hour deadline.
+	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReleaseSettlement, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _, id string, input any, _ ...usecase.StartOption) error {
+			in, ok := input.(usecase.ReleaseSettlementRequest)
+			require.True(t, ok)
+			assert.Equal(t, "release:"+in.ReleaseClaim, id, "one release per claim")
+			f.releases = append(f.releases, in)
+			return nil
+		}).Once()
 }
 
 // held makes s the only Held Settlement and order the Order it is for, on
 // every run.
 func (f *settlementFixture) held(s *entity.Settlement, order *entity.Order) {
+	f.noReleasing()
+	f.undisputed(s.OrderID)
 	f.settlements.EXPECT().ListHeld(mock.Anything).Return([]*entity.Settlement{s}, nil)
 	f.orders.EXPECT().Get(mock.Anything, s.OrderID).Return(order, nil)
 }
@@ -72,6 +127,338 @@ func (f *settlementFixture) account(a *entity.PayoutAccount, fresh entity.Payout
 	f.accounts.EXPECT().GetStatus(mock.Anything, a.ProviderAccountID).Return(fresh, nil)
 }
 
+// assertNotClaimed asserts that nothing was claimed, started or paid.
+func (f *settlementFixture) assertNotClaimed(t *testing.T) {
+	t.Helper()
+	f.settlements.AssertNotCalled(t, "Claim", mock.Anything, mock.Anything, mock.Anything)
+	assert.Empty(t, f.releases, "no release starts")
+}
+
+// dueSettlement is a Held Settlement of a 10000 yen Order of an event that
+// started 8 days before dueNow, with an Active payout account.
+var dueNow = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+
+func dueSettlement(id string) (*entity.Settlement, *entity.Order) {
+	order := &entity.Order{ID: entity.OrderID("order-" + id), Amount: 10000, Currency: "JPY",
+		Payment: entity.Payment{ProviderPaymentID: "pi_" + id}}
+	return &entity.Settlement{
+		ID: entity.SettlementID("settle-" + id), OrderID: order.ID, OrganizerID: "org-1", EventID: "event-1",
+		Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-1", Amount: 9500}},
+		Status: entity.SettlementStatusHeld,
+	}, order
+}
+
+func activeAccount() *entity.PayoutAccount {
+	return &entity.PayoutAccount{OrganizerID: "org-1", ProviderAccountID: "acct_1", Status: entity.PayoutOnboardingStatusActive}
+}
+
+// due returns a fixture whose one Held Settlement is due for release.
+func due(t *testing.T) (*settlementFixture, *entity.Settlement, *entity.Order) {
+	t.Helper()
+	s, order := dueSettlement("1")
+	f := newSettlementFixture(t, 7*24*time.Hour, func() time.Time { return dueNow })
+	f.noReleasing()
+	f.settlements.EXPECT().ListHeld(mock.Anything).Return([]*entity.Settlement{s}, nil)
+	f.orders.EXPECT().Get(mock.Anything, s.OrderID).Return(order, nil)
+	f.publishedEvent(s.EventID)
+	f.startsAt(s.EventID, new(dueNow.Add(-8*24*time.Hour)))
+	return f, s, order
+}
+
+func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("claim a due settlement and pay it out through its release", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Settlement released"
+		f, s, order := due(t)
+		f.undisputed(s.OrderID)
+		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
+		f.claimsAndStarts(t, s)
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		require.Len(t, f.releases, 1)
+		assert.Equal(t, order.ID, f.releases[0].OrderID)
+		assert.Equal(t, f.claims[s.ID], f.releases[0].ReleaseClaim)
+
+		claimed := *s
+		claimed.Status, claimed.ReleaseClaim = entity.SettlementStatusReleasing, f.claims[s.ID]
+		f.settlements.EXPECT().GetByOrderID(mock.Anything, s.OrderID).Return(&claimed, nil).Once()
+		f.accounts.EXPECT().GetByOrganizerID(mock.Anything, "org-1").Return(activeAccount(), nil).Maybe()
+		f.paysOut(order.Payment.ProviderPaymentID, "ch_1", "tr_1")
+		f.settlements.EXPECT().MarkReleased(mock.Anything, s.ID, f.claims[s.ID], "ch_1", dueNow, []entity.SettlementSplit{
+			{PayeeOrganizerID: "org-1", Amount: 9500, ProviderPayoutID: "tr_1"},
+		}).Return(nil).Once()
+
+		_, err := f.uc.Release(ctx, &inlineFlow{}, f.releases[0])
+
+		require.NoError(t, err)
+	})
+
+	t.Run("leave a settlement without splits held", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Invalid splits"
+		f, s, _ := due(t)
+		s.Splits = nil
+		f.undisputed(s.OrderID)
+		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		f.assertNotClaimed(t)
+		f.assertNotPaidOut(t)
+	})
+
+	t.Run("skip a settlement the claim refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Released concurrently"
+		f, s, _ := due(t)
+		f.undisputed(s.OrderID)
+		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
+		f.settlements.EXPECT().Claim(mock.Anything, s.ID, mock.Anything).
+			Return(apperr.New(codes.FailedPrecondition, "not held")).Once()
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		assert.Empty(t, f.releases)
+	})
+
+	t.Run("start the release of a claim left unstarted", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Claimed but not started"
+		f := newSettlementFixture(t, 7*24*time.Hour, func() time.Time { return dueNow })
+		s, _ := dueSettlement("1")
+		s.Status, s.ReleaseClaim = entity.SettlementStatusReleasing, "claim-1"
+		f.settlements.EXPECT().ListReleasing(mock.Anything).Return([]*entity.Settlement{s}, nil).Once()
+		f.settlements.EXPECT().ListHeld(mock.Anything).Return(nil, nil).Once()
+		f.startsRelease(t)
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		assert.Equal(t, []usecase.ReleaseSettlementRequest{{OrderID: s.OrderID, ReleaseClaim: "claim-1"}}, f.releases)
+	})
+
+	t.Run("go on after one settlement fails", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "One payout fails"
+		f := newSettlementFixture(t, 7*24*time.Hour, func() time.Time { return dueNow })
+		failing, failingOrder := dueSettlement("1")
+		other, otherOrder := dueSettlement("2")
+		f.noReleasing()
+		f.settlements.EXPECT().ListHeld(mock.Anything).Return([]*entity.Settlement{failing, other}, nil)
+		f.orders.EXPECT().Get(mock.Anything, failing.OrderID).Return(failingOrder, nil)
+		f.orders.EXPECT().Get(mock.Anything, other.OrderID).Return(otherOrder, nil)
+		f.publishedEvent("event-1")
+		f.startsAt("event-1", new(dueNow.Add(-8*24*time.Hour)))
+		f.undisputed(failing.OrderID)
+		f.undisputed(other.OrderID)
+		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
+		f.settlements.EXPECT().Claim(mock.Anything, failing.ID, mock.Anything).
+			Return(apperr.New(codes.Unavailable, "database down")).Once()
+		f.claimsAndStarts(t, other)
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		require.Len(t, f.releases, 1)
+		assert.Equal(t, other.OrderID, f.releases[0].OrderID)
+	})
+
+	t.Run("fail when a work list fails", func(t *testing.T) {
+		t.Parallel()
+		f := newSettlementFixture(t, 7*24*time.Hour, time.Now)
+		f.settlements.EXPECT().ListReleasing(mock.Anything).Return(nil, apperr.New(codes.Unavailable, "database down")).Once()
+
+		assert.ErrorIs(t, f.uc.ReleaseDueSettlements(ctx), apperr.ErrUnavailable)
+	})
+}
+
+func TestSettlementUseCase_ReleaseDueSettlements_PayoutAccount(t *testing.T) {
+	t.Parallel()
+
+	t.Run("withhold without a payout account", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "No payout account"
+		f, s, _ := due(t)
+		f.undisputed(s.OrderID)
+		f.accounts.EXPECT().GetByOrganizerID(mock.Anything, "org-1").Return(nil, apperr.New(codes.NotFound, "no account")).Once()
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+
+		f.assertNotClaimed(t)
+	})
+
+	for _, status := range []entity.PayoutOnboardingStatus{entity.PayoutOnboardingStatusPending, entity.PayoutOnboardingStatusRestricted} {
+		t.Run("withhold while the account is "+status.String(), func(t *testing.T) {
+			t.Parallel()
+			// @spec components/usecase/settlement/release-due-settlements "Onboarding not complete"
+			f, s, _ := due(t)
+			f.undisputed(s.OrderID)
+			account := activeAccount()
+			account.Status = status
+			f.account(account, status)
+
+			require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+
+			f.assertNotClaimed(t)
+		})
+	}
+}
+
+func TestSettlementUseCase_ReleaseDueSettlements_Disputed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("do not claim while a dispute is contested", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Disputed payment past the buffer"
+		f, s, _ := due(t)
+		f.disputes.EXPECT().ListByOrder(mock.Anything, s.OrderID).
+			Return([]*entity.Dispute{{Status: entity.DisputeStatusContested}}, nil).Once()
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		f.assertNotClaimed(t)
+	})
+
+	t.Run("do not claim while a lost dispute is unsettled", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Lost dispute not yet settled"
+		f, s, _ := due(t)
+		f.disputes.EXPECT().ListByOrder(mock.Anything, s.OrderID).
+			Return([]*entity.Dispute{{Status: entity.DisputeStatusLost}}, nil).Once()
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+
+		f.assertNotClaimed(t)
+	})
+
+	t.Run("release on the run after the dispute is won", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Dispute won"
+		f, s, _ := due(t)
+		f.disputes.EXPECT().ListByOrder(mock.Anything, s.OrderID).
+			Return([]*entity.Dispute{{Status: entity.DisputeStatusContested}}, nil).Once()
+		f.disputes.EXPECT().ListByOrder(mock.Anything, s.OrderID).
+			Return([]*entity.Dispute{{Status: entity.DisputeStatusWon}}, nil).Once()
+		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
+		f.claimsAndStarts(t, s)
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		assert.Empty(t, f.releases)
+		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		assert.Len(t, f.releases, 1)
+	})
+}
+
+func TestSettlementUseCase_ReleaseDueSettlements_ReleaseGate(t *testing.T) {
+	t.Parallel()
+
+	const buffer = 7 * 24 * time.Hour
+	now := dueNow
+	ptr := func(t time.Time) *time.Time { return &t }
+
+	tests := []struct {
+		name string
+		// startTimes is the event start time returned on each successive run;
+		// nil means the event has no start time yet.
+		startTimes []*time.Time
+		// wantClaimed is whether the Settlement is claimed on each run.
+		wantClaimed []bool
+	}{
+		{
+			// @spec components/usecase/settlement/release-due-settlements "Before the event plus 7 days"
+			name:        "keep the settlement held when the event started 3 days ago",
+			startTimes:  []*time.Time{ptr(now.Add(-3 * 24 * time.Hour))},
+			wantClaimed: []bool{false},
+		},
+		{
+			// @spec components/usecase/settlement/release-due-settlements "Event start unknown"
+			name:        "keep the settlement held when the event has no start time",
+			startTimes:  []*time.Time{nil},
+			wantClaimed: []bool{false},
+		},
+		{
+			// @spec components/usecase/settlement/release-due-settlements "Start time filled in after the purchase"
+			name:        "claim on the next run once a start time 8 days ago is filled in",
+			startTimes:  []*time.Time{nil, ptr(now.Add(-8 * 24 * time.Hour))},
+			wantClaimed: []bool{false, true},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, order := dueSettlement("gate")
+			f := newSettlementFixture(t, buffer, func() time.Time { return now })
+			f.held(s, order)
+			f.publishedEvent(s.EventID)
+			// Each run reads the start time again, in order.
+			for _, start := range tc.startTimes {
+				f.starts.EXPECT().GetEventStartTime(mock.Anything, s.EventID).Return(tokyoEventStart(start), nil).Once()
+			}
+			if slices.Contains(tc.wantClaimed, true) {
+				f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
+				f.claimsAndStarts(t, s)
+			}
+
+			var started int
+			for run := range tc.startTimes {
+				require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+				assert.Equal(t, tc.wantClaimed[run], len(f.releases) > started, "run %d", run+1)
+				started = len(f.releases)
+			}
+		})
+	}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Cancelled event: the publish state is read on every run, before any payment
+// provider call
+// ─────────────────────────────────────────────────────────────────────────────
+
+func TestSettlementUseCase_ReleaseDueSettlements_CancelledEvent(t *testing.T) {
+	t.Parallel()
+
+	const buffer = 7 * 24 * time.Hour
+	now := dueNow
+
+	t.Run("pay nothing for a cancelled event past the buffer", func(t *testing.T) {
+		// @spec components/usecase/settlement/release-due-settlements "Cancelled event past the buffer"
+		t.Parallel()
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithWriter(&logs))
+		require.NoError(t, err)
+		s, order := dueSettlement("cancel")
+		f := newSettlementFixtureWith(t, buffer, func() time.Time { return now }, logger)
+		f.held(s, order)
+		f.startsAt(s.EventID, new(now.Add(-8*24*time.Hour)))
+		f.events.EXPECT().Get(mock.Anything, s.EventID).
+			Return(eventInState(s.EventID, entity.PublishStateCancelled), nil).Once()
+		// The Organizer's payout account is Active, and the run never reads it:
+		// the strict mocks fail on any payment provider call.
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+
+		f.assertNotClaimed(t)
+		assert.Equal(t, entity.SettlementStatusHeld, s.Status)
+		assert.Contains(t, logs.String(), "payout sweep: event cancelled; payout withheld")
+		assert.NotContains(t, logs.String(), "failed to release settlement", "no error is raised for the Settlement")
+	})
+
+	t.Run("skip a settlement whose event does not exist", func(t *testing.T) {
+		t.Parallel()
+		f := newSettlementFixture(t, buffer, func() time.Time { return now })
+		f.held(&entity.Settlement{ID: "settle-gone", OrderID: "order-gone", EventID: "event-gone", Status: entity.SettlementStatusHeld},
+			&entity.Order{ID: "order-gone"})
+		f.events.EXPECT().Get(mock.Anything, "event-gone").Return(nil, apperr.New(codes.NotFound, "event not found")).Once()
+
+		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+		f.assertNotClaimed(t)
+	})
+}
+
 // paysOut expects the charge of providerPaymentID to be resolved to
 // providerChargeID and one payout to be created as providerPayoutID, once.
 func (f *settlementFixture) paysOut(providerPaymentID, providerChargeID, providerPayoutID string) {
@@ -84,391 +471,5 @@ func (f *settlementFixture) paysOut(providerPaymentID, providerChargeID, provide
 func (f *settlementFixture) assertNotPaidOut(t *testing.T) {
 	t.Helper()
 	f.settlements.AssertNotCalled(t, "CreatePayout", mock.Anything, mock.Anything)
-	f.settlements.AssertNotCalled(t, "MarkReleased", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Invalid splits: the entity refuses the release, the sweep skips it
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_InvalidSplitsAreSkipped(t *testing.T) {
-	t.Parallel()
-
-	const (
-		orgID             = "org-1"
-		eventID           = "event-1"
-		providerAccountID = "acct_test"
-	)
-	pastStartVal := time.Now().Add(-30 * 24 * time.Hour)
-	order := &entity.Order{ID: "order-1", Amount: 10000, Currency: "JPY", Payment: entity.Payment{ProviderPaymentID: "pi_test"}}
-	// The rules of a valid split are the entity's (TestSettlement_ReleasePlan).
-	settlement := &entity.Settlement{ID: "settle-1", OrderID: order.ID, OrganizerID: orgID, EventID: eventID, Status: entity.SettlementStatusHeld}
-
-	f := newSettlementFixture(t, 30*24*time.Hour, time.Now)
-	f.held(settlement, order)
-	f.publishedEvent(eventID)
-	f.startsAt(eventID, &pastStartVal)
-	f.account(&entity.PayoutAccount{OrganizerID: orgID, ProviderAccountID: providerAccountID, Status: entity.PayoutOnboardingStatusActive}, entity.PayoutOnboardingStatusActive)
-
-	// The sweep returns nil: a per-settlement error is logged and skipped.
-	require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
-	f.assertNotPaidOut(t)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Happy path: held → released (ch_ resolved, tr_ recorded)
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_HappyPath(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	pastStartVal := time.Now().Add(-30 * 24 * time.Hour)
-	pastStart := &pastStartVal
-
-	const (
-		settleID          = entity.SettlementID("settle-happy")
-		orderID           = entity.OrderID("order-happy")
-		orgID             = "org-happy"
-		eventID           = "event-happy"
-		providerPaymentID = "pi_happy"
-		providerChargeID  = "ch_happy"
-		providerPayoutID  = "tr_happy"
-		providerAccountID = "acct_happy"
-	)
-
-	settlement := &entity.Settlement{
-		ID:          settleID,
-		OrderID:     orderID,
-		OrganizerID: orgID,
-		EventID:     eventID,
-		Splits:      []entity.SettlementSplit{{PayeeOrganizerID: orgID, Amount: 9000}},
-		Status:      entity.SettlementStatusHeld,
-	}
-
-	f := newSettlementFixture(t, 30*24*time.Hour, time.Now)
-	f.held(settlement, &entity.Order{
-		ID: orderID, Amount: 10000, Currency: "JPY",
-		Payment: entity.Payment{ProviderPaymentID: providerPaymentID},
-	})
-	f.publishedEvent(eventID)
-	f.startsAt(eventID, pastStart)
-	f.account(&entity.PayoutAccount{
-		OrganizerID: orgID, ProviderAccountID: providerAccountID,
-		Status: entity.PayoutOnboardingStatusActive,
-	}, entity.PayoutOnboardingStatusActive)
-	f.orders.EXPECT().GetProviderChargeID(mock.Anything, providerPaymentID).Return(providerChargeID, nil).Once()
-	f.settlements.EXPECT().CreatePayout(mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, p entity.PayoutParams) (string, error) {
-			assert.Equal(t, providerChargeID, p.ProviderChargeID)
-			assert.Equal(t, providerAccountID, p.PayeeProviderAccountID)
-			assert.Equal(t, int64(9000), p.Amount)
-			return providerPayoutID, nil
-		}).Once()
-	var releasedSplits []entity.SettlementSplit
-	f.settlements.EXPECT().MarkReleased(mock.Anything, settleID, providerChargeID, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, _ entity.SettlementID, _ string, _ time.Time, splits []entity.SettlementSplit) error {
-			releasedSplits = splits
-			return nil
-		}).Once()
-
-	require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
-	require.Len(t, releasedSplits, 1)
-	assert.Equal(t, providerPayoutID, releasedSplits[0].ProviderPayoutID)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Organizer account not Active → payout withheld (not failed)
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_OrganizerNotActive_PayoutWithheld(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	pastStartVal := time.Now().Add(-30 * 24 * time.Hour)
-	pastStart := &pastStartVal
-
-	settlement := &entity.Settlement{
-		ID: "settle-pending", OrderID: "order-pending",
-		OrganizerID: "org-pending", EventID: "event-pending",
-		Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-pending", Amount: 9000}},
-		Status: entity.SettlementStatusHeld,
-	}
-
-	f := newSettlementFixture(t, 30*24*time.Hour, time.Now)
-	f.held(settlement, &entity.Order{ID: "order-pending", Amount: 10000, Currency: "JPY",
-		Payment: entity.Payment{ProviderPaymentID: "pi_pending"}})
-	f.publishedEvent("event-pending")
-	f.startsAt("event-pending", pastStart)
-	f.account(&entity.PayoutAccount{
-		OrganizerID: "org-pending", ProviderAccountID: "acct_pending",
-		Status: entity.PayoutOnboardingStatusPending,
-	}, entity.PayoutOnboardingStatusPending)
-
-	require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
-	// Transfer must NOT be created and MarkReleased must NOT be called when
-	// the account is Pending.
-	f.assertNotPaidOut(t)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Release gate not passed → no transfer
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_GateNotPassed_NoTransfer(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	futureStartVal := time.Now().Add(30 * 24 * time.Hour)
-	futureStart := &futureStartVal
-
-	settlement := &entity.Settlement{
-		ID: "settle-future", OrderID: "order-future",
-		OrganizerID: "org-future", EventID: "event-future",
-		Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-future", Amount: 9000}},
-		Status: entity.SettlementStatusHeld,
-	}
-
-	f := newSettlementFixture(t, 7*24*time.Hour, time.Now)
-	f.held(settlement, &entity.Order{ID: "order-future", Amount: 10000, Currency: "JPY",
-		Payment: entity.Payment{ProviderPaymentID: "pi_future"}})
-	f.publishedEvent("event-future")
-	f.startsAt("event-future", futureStart)
-
-	require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
-	// Transfer must NOT be created and MarkReleased must NOT be called before
-	// the gate passes.
-	f.assertNotPaidOut(t)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Release gate: the event's current start time is read on every run
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_ReleaseGate(t *testing.T) {
-	t.Parallel()
-
-	const buffer = 7 * 24 * time.Hour
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	ptr := func(t time.Time) *time.Time { return &t }
-
-	tests := []struct {
-		name string
-		// startTimes is the event start time returned on each successive run;
-		// nil means the event has no start time yet.
-		startTimes []*time.Time
-		// wantReleased is whether the Settlement is released on each run.
-		wantReleased []bool
-	}{
-		{
-			// @spec components/usecase/settlement/release-due-settlements "Before the event plus 7 days"
-			name:         "keep the settlement held when the event started 3 days ago",
-			startTimes:   []*time.Time{ptr(now.Add(-3 * 24 * time.Hour))},
-			wantReleased: []bool{false},
-		},
-		{
-			// @spec components/usecase/settlement/release-due-settlements "Event start unknown"
-			name:         "keep the settlement held when the event has no start time",
-			startTimes:   []*time.Time{nil},
-			wantReleased: []bool{false},
-		},
-		{
-			// @spec components/usecase/settlement/release-due-settlements "Start time filled in after the purchase"
-			name:         "release on the next run once a start time 8 days ago is filled in",
-			startTimes:   []*time.Time{nil, ptr(now.Add(-8 * 24 * time.Hour))},
-			wantReleased: []bool{false, true},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			settlement := &entity.Settlement{
-				ID: "settle-gate", OrderID: "order-gate",
-				OrganizerID: "org-gate", EventID: "event-gate",
-				Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-gate", Amount: 9000}},
-				Status: entity.SettlementStatusHeld,
-			}
-
-			f := newSettlementFixture(t, buffer, func() time.Time { return now })
-			f.held(settlement, &entity.Order{ID: "order-gate", Amount: 10000, Currency: "JPY",
-				Payment: entity.Payment{ProviderPaymentID: "pi_gate"}})
-			f.publishedEvent("event-gate")
-			// Each run reads the start time again, in order.
-			for _, start := range tc.startTimes {
-				f.starts.EXPECT().GetEventStartTime(mock.Anything, "event-gate").Return(tokyoEventStart(start), nil).Once()
-			}
-			released := false
-			if slices.Contains(tc.wantReleased, true) {
-				f.account(&entity.PayoutAccount{
-					OrganizerID: "org-gate", ProviderAccountID: "acct_gate",
-					Status: entity.PayoutOnboardingStatusActive,
-				}, entity.PayoutOnboardingStatusActive)
-				f.paysOut("pi_gate", "ch_gate", "tr_gate")
-				f.settlements.EXPECT().MarkReleased(mock.Anything, settlement.ID, "ch_gate", now, mock.Anything).
-					RunAndReturn(func(context.Context, entity.SettlementID, string, time.Time, []entity.SettlementSplit) error {
-						released = true
-						return nil
-					}).Once()
-			}
-
-			for run := range tc.startTimes {
-				released = false
-				require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
-				assert.Equal(t, tc.wantReleased[run], released, "run %d", run+1)
-			}
-		})
-	}
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Idempotent re-run: MarkReleased returns FailedPrecondition (concurrent
-// release) → sweep returns nil, no double error
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_IdempotentRerun_NoDoubleTransfer(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	pastStartVal := time.Now().Add(-30 * 24 * time.Hour)
-	pastStart := &pastStartVal
-
-	settlement := &entity.Settlement{
-		ID: "settle-idem", OrderID: "order-idem",
-		OrganizerID: "org-idem", EventID: "event-idem",
-		Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-idem", Amount: 9000}},
-		Status: entity.SettlementStatusHeld,
-	}
-
-	f := newSettlementFixture(t, 30*24*time.Hour, time.Now)
-	f.held(settlement, &entity.Order{ID: "order-idem", Amount: 10000, Currency: "JPY",
-		Payment: entity.Payment{ProviderPaymentID: "pi_idem"}})
-	f.publishedEvent("event-idem")
-	f.startsAt("event-idem", pastStart)
-	f.account(&entity.PayoutAccount{
-		OrganizerID: "org-idem", ProviderAccountID: "acct_idem",
-		Status: entity.PayoutOnboardingStatusActive,
-	}, entity.PayoutOnboardingStatusActive)
-	// Transfer is called (before MarkReleased) but the Stripe idempotency key
-	// ensures no double charge at the provider level: exactly once per tick.
-	f.paysOut("pi_idem", "ch_test", "tr_idem")
-	// Simulate another sweep pod that already released this settlement.
-	f.settlements.EXPECT().MarkReleased(mock.Anything, settlement.ID, mock.Anything, mock.Anything, mock.Anything).
-		Return(apperr.New(codes.FailedPrecondition, "settlement already released")).Once()
-
-	// Must not return an error even though MarkReleased signalled FailedPrecondition.
-	require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Cancelled event: the publish state is read on every run, before any payment
-// provider call
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestSettlementUseCase_ReleaseDueSettlements_CancelledEvent(t *testing.T) {
-	t.Parallel()
-
-	const buffer = 7 * 24 * time.Hour
-	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	started := now.Add(-8 * 24 * time.Hour)
-	account := &entity.PayoutAccount{
-		OrganizerID: "org-cancel", ProviderAccountID: "acct_cancel",
-		Status: entity.PayoutOnboardingStatusActive,
-	}
-	// due returns a fixture whose one Held Settlement is of an event that
-	// started 8 days ago.
-	due := func(t *testing.T) (*settlementFixture, *entity.Settlement) {
-		t.Helper()
-		settlement := &entity.Settlement{
-			ID: "settle-cancel", OrderID: "order-cancel",
-			OrganizerID: "org-cancel", EventID: "event-cancel",
-			Splits: []entity.SettlementSplit{{PayeeOrganizerID: "org-cancel", Amount: 9000}},
-			Status: entity.SettlementStatusHeld,
-		}
-		f := newSettlementFixture(t, buffer, func() time.Time { return now })
-		f.held(settlement, &entity.Order{ID: "order-cancel", Amount: 10000, Currency: "JPY",
-			Payment: entity.Payment{ProviderPaymentID: "pi_cancel"}})
-		f.startsAt("event-cancel", &started)
-		return f, settlement
-	}
-
-	t.Run("pay nothing for a cancelled event past the buffer", func(t *testing.T) {
-		// @spec components/usecase/settlement/release-due-settlements "Cancelled event past the buffer"
-		t.Parallel()
-		f, settlement := due(t)
-		f.events.EXPECT().Get(mock.Anything, "event-cancel").
-			Return(eventInState("event-cancel", entity.PublishStateCancelled), nil).Once()
-		// The Organizer's payout account is Active, and the run never reads it:
-		// the strict mocks fail on any payment provider call.
-		var logs bytes.Buffer
-		logger, err := logging.New(logging.WithWriter(&logs))
-		require.NoError(t, err)
-		uc := usecase.NewSettlementUseCase(f.settlements, f.orders, f.accounts, f.events, f.starts, buffer,
-			func() time.Time { return now }, logger)
-
-		require.NoError(t, uc.ReleaseDueSettlements(context.Background()))
-
-		f.assertNotPaidOut(t)
-		assert.Equal(t, entity.SettlementStatusHeld, settlement.Status)
-		assert.Contains(t, logs.String(), "payout sweep: event cancelled; payout withheld")
-		assert.NotContains(t, logs.String(), "failed to release settlement", "no error is raised for the Settlement")
-	})
-
-	t.Run("pay the split when the event is cancelled after the run read it", func(t *testing.T) {
-		// @spec components/usecase/settlement/release-due-settlements "Cancelled after the run read the event"
-		t.Parallel()
-		f, settlement := due(t)
-		state := entity.PublishStatePublished
-		f.events.EXPECT().Get(mock.Anything, "event-cancel").
-			RunAndReturn(func(context.Context, string) (*entity.Event, error) {
-				return eventInState("event-cancel", state), nil
-			}).Once()
-		// The cancellation is stored once the run is past the read.
-		f.accounts.EXPECT().GetByOrganizerID(mock.Anything, account.OrganizerID).
-			RunAndReturn(func(context.Context, string) (*entity.PayoutAccount, error) {
-				state = entity.PublishStateCancelled
-				return account, nil
-			}).Once()
-		f.accounts.EXPECT().GetStatus(mock.Anything, account.ProviderAccountID).Return(entity.PayoutOnboardingStatusActive, nil).Once()
-		f.paysOut("pi_cancel", "ch_cancel", "tr_cancel")
-		f.settlements.EXPECT().MarkReleased(mock.Anything, settlement.ID, "ch_cancel", now, []entity.SettlementSplit{
-			{PayeeOrganizerID: "org-cancel", Amount: 9000, ProviderPayoutID: "tr_cancel"},
-		}).Return(nil).Once()
-
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
-		assert.Equal(t, entity.PublishStateCancelled, state, "the event was cancelled during the run")
-	})
-
-	t.Run("leave an unrecorded payout alone once the event is cancelled", func(t *testing.T) {
-		// @spec components/usecase/settlement/release-due-settlements "Cancelled before a failed release is recorded"
-		t.Parallel()
-		f, settlement := due(t)
-		f.events.EXPECT().Get(mock.Anything, "event-cancel").
-			Return(eventInState("event-cancel", entity.PublishStatePublished), nil).Once()
-		f.account(account, entity.PayoutOnboardingStatusActive)
-		f.paysOut("pi_cancel", "ch_cancel", "tr_cancel")
-		f.settlements.EXPECT().MarkReleased(mock.Anything, settlement.ID, "ch_cancel", now, mock.Anything).
-			Return(apperr.New(codes.Unavailable, "database unavailable")).Once()
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
-
-		f.events.EXPECT().Get(mock.Anything, "event-cancel").
-			Return(eventInState("event-cancel", entity.PublishStateCancelled), nil).Once()
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
-
-		f.settlements.AssertNumberOfCalls(t, "CreatePayout", 1)
-		f.settlements.AssertNumberOfCalls(t, "MarkReleased", 1)
-		assert.Equal(t, entity.SettlementStatusHeld, settlement.Status)
-	})
-
-	t.Run("skip a settlement whose event does not exist", func(t *testing.T) {
-		t.Parallel()
-		f := newSettlementFixture(t, buffer, func() time.Time { return now })
-		f.held(&entity.Settlement{ID: "settle-gone", OrderID: "order-gone", EventID: "event-gone", Status: entity.SettlementStatusHeld},
-			&entity.Order{ID: "order-gone"})
-		f.events.EXPECT().Get(mock.Anything, "event-gone").Return(nil, apperr.New(codes.NotFound, "event not found")).Once()
-
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
-		f.assertNotPaidOut(t)
-	})
+	f.settlements.AssertNotCalled(t, "MarkReleased", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }

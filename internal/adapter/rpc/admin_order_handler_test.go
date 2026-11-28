@@ -31,18 +31,23 @@ func (s *refundUCStub) Refund(_ context.Context, orderID entity.OrderID, reason 
 	return s.fn(orderID)
 }
 
-func newAdminOrderHandler(t *testing.T, orderUC usecase.OrderUseCase, refundUC usecase.OrderRefunder) *handler.AdminOrderHandler {
+func newAdminOrderHandler(t *testing.T, orderUC usecase.OrderUseCase, refundUC orderRefunder) *handler.AdminOrderHandler {
 	t.Helper()
 	logger, err := logging.New()
 	require.NoError(t, err)
 	return handler.NewAdminOrderHandler(orderWithRefund{OrderUseCase: orderUC, refunder: refundUC}, logger)
 }
 
+// orderRefunder answers the admin OrderService's Refund.
+type orderRefunder interface {
+	Refund(ctx context.Context, orderID entity.OrderID, reason usecase.RefundReason) (*entity.Order, error)
+}
+
 // orderWithRefund serves the admin OrderService from orderUC, with Refund
 // answered by refunder.
 type orderWithRefund struct {
 	usecase.OrderUseCase
-	refunder usecase.OrderRefunder
+	refunder orderRefunder
 }
 
 func (o orderWithRefund) Refund(ctx context.Context, orderID entity.OrderID, reason usecase.RefundReason) (*entity.Order, error) {
