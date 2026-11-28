@@ -62,7 +62,8 @@ type sameConcertDecision struct {
 // stored, the one decision discovery (CreateFromDiscovered) and approval
 // (Approve) share. artistEvents are the Artist's events (at any Venue; those
 // on other dates than the found one are ignored), venueEvents the events at the found Venue and date (of any
-// Artist), and claimed the unknown-start events this batch already filled.
+// Artist), and claimed the unknown-start events this batch already filled or
+// matched.
 // The rules are tried in order (create-from-discovered spec, "Re-discovery
 // of the artist's own event", "Start time held by another Event", "Same
 // Artist at another venue at the same time", "Collision is staged, anything

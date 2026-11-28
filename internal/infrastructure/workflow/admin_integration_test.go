@@ -199,3 +199,55 @@ func TestAdmin_DeleteOldWorkflows(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, int64(1), value, "the old failed workflow is still reported for an admin")
 }
+
+// An admin's resume or fork of a discovery run keeps it on the discovery
+// queue, which runs one workflow at a time.
+//
+// @spec components/usecase/concert/create-from-discovered "Run again by an admin"
+func TestAdmin_ResumeAndForkKeepTheDiscoveryQueue(t *testing.T) {
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+	waits := func(ctx context.Context, f usecase.Flow, how string) (string, error) {
+		if how == "fail" {
+			return fails(ctx, f, how)
+		}
+		_, _, err := f.Recv(ctx, "never-sent", 24*time.Hour)
+		return "", err
+	}
+	startWorker(t, dsn, func(rt *workflow.Runtime) {
+		require.NoError(t, rt.RegisterQueue(usecase.ConcertDiscoveryQueue, usecase.ConcertDiscoveryQueueConcurrency))
+		workflow.Register(rt, usecase.WorkflowCreateFromDiscovered, waits)
+	})
+	client := newClient(t, dsn)
+	queue := usecase.WithQueue(usecase.ConcertDiscoveryQueue)
+
+	require.NoError(t, client.Start(ctx, usecase.WorkflowCreateFromDiscovered, "failed-batch", "fail", queue))
+	var got string
+	require.Error(t, client.Await(ctx, "failed-batch", waitLimit, &got))
+	forked, err := client.Fork(ctx, "failed-batch", 0)
+	require.NoError(t, err)
+	assert.Equal(t, usecase.ConcertDiscoveryQueue, workflowQueue(t, dsn, forked))
+	require.Error(t, client.Await(ctx, forked, waitLimit, &got))
+
+	// DBOS clears the queue of a run it cancels at its deadline.
+	require.NoError(t, client.Start(ctx, usecase.WorkflowCreateFromDiscovered, "cancelled-batch", "wait",
+		queue, usecase.WithDeadline(time.Now().Add(3*time.Second))))
+	require.Eventually(t, func() bool { return workflowStatus(t, dsn, "cancelled-batch") == "CANCELLED" }, waitLimit, 100*time.Millisecond)
+	require.NoError(t, client.Resume(ctx, "cancelled-batch"))
+	assert.Equal(t, usecase.ConcertDiscoveryQueue, workflowQueue(t, dsn, "cancelled-batch"))
+
+	_, err = client.Fork(ctx, "no-such-workflow", 0)
+	assert.ErrorIs(t, err, apperr.ErrNotFound)
+}
+
+// workflowQueue returns the queue of the workflow id, "" for none.
+func workflowQueue(t *testing.T, dsn, id string) string {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(ctx)) }()
+	var queue string
+	require.NoError(t, conn.QueryRow(ctx, `SELECT coalesce(queue_name, '') FROM dbos.workflow_status WHERE workflow_uuid = $1`, id).Scan(&queue))
+	return queue
+}

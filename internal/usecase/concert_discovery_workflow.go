@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
+
 	"github.com/liverty-music/backend/internal/entity"
 )
 
@@ -23,6 +26,22 @@ const (
 	ConcertDiscoveryQueue            = "concert-discovery"
 	ConcertDiscoveryQueueConcurrency = 1
 )
+
+// QueueOfWorkflow returns the queue a run of the workflow name belongs on
+// when an admin runs it again, "" when none must hold it. DBOS forgets the
+// queue of a run it cancels, so an admin's resume cannot read it back, and a
+// run resumed outside its queue would break the queue's concurrency: one
+// discovery batch at a time, and the cap on concurrent searches.
+func QueueOfWorkflow(name string) string {
+	switch name {
+	case WorkflowCreateFromDiscovered, WorkflowRemoveEmptyDiscoveredSeries:
+		return ConcertDiscoveryQueue
+	case WorkflowSearchConcerts:
+		return ConcertSearchQueue
+	default:
+		return ""
+	}
+}
 
 // discoveryQueueDeadline bounds a run on [ConcertDiscoveryQueue]. The
 // workflow runtime turns the deadline into a DBOS timeout, which DBOS counts
@@ -106,9 +125,16 @@ func (uc *concertCreationUseCase) ScheduleEmptySeriesRemoval(ctx context.Context
 }
 
 // RunRemoveEmptyDiscoveredSeries implements [ConcertCreationUseCase]. A
-// failure ends the run, and the next day's run removes the Series.
+// failure ends the run, and the next day's run removes the Series. The step
+// reports Aborted, which is not retried: retries would keep the run on the
+// discovery queue and hold every batch behind it.
 func (uc *concertCreationUseCase) RunRemoveEmptyDiscoveredSeries(ctx context.Context, f Flow, scheduled time.Time) (struct{}, error) {
 	return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.RemoveEmptyDiscoveredSeries(ctx, scheduled)
+		if err := uc.RemoveEmptyDiscoveredSeries(ctx, scheduled); err != nil {
+			// A new error, not a wrap: the cause must not match a retried code.
+			return struct{}{}, apperr.New(codes.Aborted, "the removal failed; the next day's run removes the Series",
+				slog.String("cause", err.Error()))
+		}
+		return struct{}{}, nil
 	})
 }

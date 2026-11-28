@@ -134,6 +134,9 @@ func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data
 	// Avoids redundant Places API calls for the same venue within one batch,
 	// shared across every series of this artist's batch.
 	newPlaces := make(map[string]*entity.VenuePlace)
+	// Unknown-start events the batch has filled or matched, across all its
+	// series, so each takes at most one found start time.
+	claimed := make(map[string]bool)
 	tally := &ingestTally{}
 
 	// Every batch reports what it did, a failed one included with what it had
@@ -166,7 +169,7 @@ func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data
 			continue
 		}
 
-		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, newPlaces, tally); err != nil {
+		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, newPlaces, claimed, tally); err != nil {
 			return err
 		}
 	}
@@ -195,6 +198,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 	artistID string,
 	series *entity.DiscoveredSeries,
 	newPlaces map[string]*entity.VenuePlace,
+	claimed map[string]bool,
 	tally *ingestTally,
 ) error {
 	artistEvents, err := uc.findArtistEvents(ctx, artistID, series.Events)
@@ -210,7 +214,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 		return err
 	}
 
-	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, artistEvents: artistEvents, claimed: map[string]bool{}, tally: tally}
+	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, artistEvents: artistEvents, claimed: claimed, tally: tally}
 	for _, p := range placed {
 		if err := uc.decideEvent(ctx, b, p); err != nil {
 			return err
@@ -406,8 +410,8 @@ type seriesBatch struct {
 	// artistEvents are the Artist's events on the series' dates, kept
 	// current with what the series filled, merged and plans to publish.
 	artistEvents []*entity.Concert
-	// claimed are the unknown-start events this series already filled, so
-	// one is filled by at most one of its events.
+	// claimed are the unknown-start events the batch already filled or
+	// matched, shared by all its series.
 	claimed map[string]bool
 	// toPublish are the Concerts stored together in one Concert.Create call.
 	toPublish []*entity.Concert
@@ -490,13 +494,14 @@ func (b *seriesBatch) plan(c *entity.Concert) {
 }
 
 // collidingPlanned returns the Concert already decided for publication in
-// this series that the found event collides with: the same Venue and date
-// and the same start time (or both unknown), or, with no found start, any
-// start time.
+// this series that the found event collides with: the same Venue and date,
+// and the same start time or an unknown one on either side. A planned Concert
+// is not stored yet, so a found start time cannot fill it, and publishing both
+// would leave a timed and a start-less event of one show.
 func collidingPlanned(toPublish []*entity.Concert, found foundEvent) *entity.Concert {
 	return firstOf(toPublish, func(c *entity.Concert) bool {
 		return c.VenueID == found.venueID && c.LocalDate.Equal(found.localDate) &&
-			(c.HasStartTime(found.startTime) || (found.startTime == nil && c.StartTime != nil))
+			(c.StartTime == nil || found.startTime == nil || c.HasStartTime(found.startTime))
 	})
 }
 

@@ -58,6 +58,12 @@ func TestSameTourTitle(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "Roman numerals keep their case",
+			a:    "TOUR Ⅱ",
+			b:    "TOUR ⅱ",
+			want: false,
+		},
+		{
 			// @spec components/entity/series "Circled numerals differ"
 			name: "Circled numerals differ",
 			a:    "VOL.①",
