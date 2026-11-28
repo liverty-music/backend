@@ -7,7 +7,8 @@ fully isolated. A `test`-mode key can never touch livemode.
 
 ## What it verifies
 
-`make test-stripe-e2e` runs the opt-in suites in `internal/infrastructure/payment/`:
+`make test-stripe-e2e` starts the test PostgreSQL and runs the opt-in suites in
+`internal/infrastructure/payment/` and `cmd/worker/`:
 
 | Suite | Leg | Asserts |
 |---|---|---|
@@ -15,6 +16,7 @@ fully isolated. A `test`-mode key can never touch livemode.
 | `TestStripeDisputes_Integration` | charge with a dispute test card → read → submit evidence or concede | the dispute port against real chargebacks and inquiries |
 | `TestStripePayoutAccounts_Create_Integration` | create a recipient account | the account request the production adapter sends is accepted |
 | `TestStripeSettlementPayouts_MoneyOut_Integration` | capture → transfer → refund → reversal | the production settlement adapter; skips when the sandbox has no account that can receive transfers |
+| `TestWorker_StripeDisputes_Integration` (`cmd/worker`) | the workflow worker with its database → dispute test cards → the workflows the webhook starts | each dispute's status, the Order and the Settlement: contested, won and paid out, accepted, reviewed by an admin, inquiry, escalation, two disputes on one payment. It fails without a connected account that can receive transfers (the suites above provision one) and waits for the 5-minute release sweep. A fraud claim on a 3D-Secure-authenticated payment is not covered: no server call completes the authentication |
 | `TestStripeConnect_Settlement_PoC` (money-out) | self-provision JP recipient account → platform charge → transfer (`source_transaction`) → payout | separate charges & transfers; platform fee kept as the non-transferred remainder (no `application_fee_amount`); payout best-effort in test mode |
 
 The ⑤ issuance logic (the `Issue` workflow → Order + N tickets → ticket-journey
