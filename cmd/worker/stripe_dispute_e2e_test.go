@@ -13,10 +13,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/server"
 	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -146,38 +148,43 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 		require.NoError(t, e.workflows.Delete(context.Background(), review))
 	})
 
-	t.Run("an inquiry is recorded and contested as an inquiry", func(t *testing.T) {
+	// Stripe's inquiry card claims fraud, which on an unauthenticated payment
+	// the platform accepts, by refunding the inquiry.
+	t.Run("an inquiry is recorded as one and accepted with a refund", func(t *testing.T) {
 		t.Parallel()
 		p := e.purchase(t, "pm_card_createDisputeInquiry", admitted)
 		id := e.disputes(t, p, 1)[0]
 
 		e.respond(t, p, id, false)
 
-		e.eventually(t, time.Minute, func(c *assert.CollectT) {
+		e.eventually(t, 2*time.Minute, func(c *assert.CollectT) {
 			d := e.dispute(c, id)
 			assert.True(c, d.inquiry)
-			assert.Equal(c, entity.DisputeStatusContested, d.status)
+			assert.Equal(c, entity.DisputeStatusAccepted, d.status)
+			assert.True(c, d.settled)
+			assert.Equal(c, entity.OrderStatusRefunded, e.orderStatus(c, p))
+			assert.Equal(c, entity.SettlementStatusReversed, e.settlementStatus(c, p))
 		})
-		assert.Equal(t, entity.SettlementStatusHeld, e.settlementStatus(t, p))
+		refunds := e.stripe.V1Refunds.List(context.Background(), &stripe.RefundListParams{PaymentIntent: stripe.String(p.paymentID)})
+		var refunded int64
+		for r, err := range refunds.All(context.Background()) {
+			require.NoError(t, err)
+			refunded += r.Amount
+		}
+		assert.Equal(t, int64(5000), refunded)
 	})
 
 	// Stripe does not document whether an escalation is the same dispute or a
-	// new one (design Risks), so the test records which. Nobody is admitted
-	// when the inquiry opens, so no evidence is submitted for it and Stripe
-	// still takes the value that escalates it.
+	// new one (design Risks), so the test records which. The inquiry is only
+	// synced, as the first step of its answer does, so that it is still open
+	// when it escalates.
 	t.Run("an escalated inquiry is answered as a chargeback", func(t *testing.T) {
 		t.Parallel()
-		p := e.purchase(t, "pm_card_createDisputeInquiry", nobodyAdmitted)
+		p := e.purchase(t, "pm_card_createDisputeInquiry", admitted)
 		id := e.disputes(t, p, 1)[0]
-		e.respond(t, p, id, false)
-		// The review run reschedules itself once it has decided; admitting
-		// earlier would let it submit evidence.
-		e.eventually(t, time.Minute, func(c *assert.CollectT) {
-			assert.True(c, e.dispute(c, id).inquiry)
-			assert.Positive(c, e.workflowCount(c, "dispute-evidence:"+id+":%:review"))
-		})
-		inquiryDue := e.evidenceDue(t, id)
-		e.admit(t, p)
+		stored, _, err := e.store.Sync(context.Background(), p.orderID, id)
+		require.NoError(t, err)
+		require.True(t, stored.Inquiry)
 		e.submitTestEvidence(t, id, escalateInquiryEvidence)
 
 		var chargeback string
@@ -196,26 +203,14 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 		// opening run for a new one.
 		e.respond(t, p, chargeback, same)
 
-		answer := "dispute:" + chargeback
-		if same {
-			answer += ":escalated"
-		}
-		e.eventually(t, time.Minute, func(c *assert.CollectT) {
-			assert.Equal(c, "SUCCESS", e.workflowStatus(c, answer))
-			assert.False(c, e.dispute(c, chargeback).inquiry)
+		e.eventually(t, 2*time.Minute, func(c *assert.CollectT) {
+			d := e.dispute(c, chargeback)
+			assert.False(c, d.inquiry)
+			assert.Equal(c, entity.DisputeStatusAccepted, d.status)
+			assert.True(c, d.settled)
+			assert.Equal(c, entity.OrderStatusRefunded, e.orderStatus(c, p))
 		})
-		// The chargeback's evidence run is named after its due time. When the
-		// same dispute keeps the due time, the inquiry's rescheduled run is the
-		// one that answers it.
-		due := e.evidenceDue(t, chargeback)
-		run := "dispute-evidence:" + chargeback + ":" + due
-		if same && due == inquiryDue {
-			run += ":review"
-		}
-		e.eventually(t, time.Minute, func(c *assert.CollectT) {
-			assert.Equal(c, 1, e.workflowCount(c, run), "the chargeback's evidence is scheduled")
-		})
-		t.Logf("chargeback %s: status %s, evidence due %s (inquiry's %s)", chargeback, e.dispute(t, chargeback).status, due, inquiryDue)
+		assert.Equal(t, stripe.DisputeStatusLost, e.stripeDispute(t, chargeback).Status)
 	})
 
 	t.Run("two disputes on one payment are each handled", func(t *testing.T) {
@@ -256,6 +251,8 @@ type disputeE2E struct {
 	uc     usecase.DisputeUseCase
 	payee  string
 	logger *logging.Logger
+	// store is the Dispute's repository, for a sync without an answer.
+	store entity.DisputeRepository
 }
 
 func newDisputeE2E(t *testing.T, key string) *disputeE2E {
@@ -288,7 +285,15 @@ func newDisputeE2E(t *testing.T, key string) *disputeE2E {
 	require.NoError(t, err)
 	t.Cleanup(db.Close)
 
-	e := &disputeE2E{key: key, stripe: stripe.NewClient(key), db: db, workflows: workflows, logger: logger}
+	appDB, err := rdb.New(ctx, config.DatabaseConfig{
+		Host: "127.0.0.1", Port: testutil.DatabasePort(), Name: database, User: "test-user",
+		SSLMode: "disable", Schema: "app", MaxOpenConns: 2, MaxIdleConns: 1, ConnMaxLifetime: 1800,
+		MaxConnIdleTime: 600, HealthCheckPeriod: 60,
+	}, true, logger)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, appDB.Close()) })
+
+	e := &disputeE2E{store: rdb.NewDisputeRepository(appDB, payment.NewStripeDisputes(key, logger)), key: key, stripe: stripe.NewClient(key), db: db, workflows: workflows, logger: logger}
 	e.uc = usecase.NewDisputeUseCase(usecase.DisputeDeps{Workflows: workflows, Clock: time.Now, Logger: logger})
 	for account, err := range e.stripe.V1Accounts.List(ctx, &stripe.AccountListParams{}).All(ctx) {
 		require.NoError(t, err)
@@ -347,8 +352,8 @@ func (e *disputeE2E) purchase(t *testing.T, paymentMethod string, who attendance
 		_, err := e.db.Exec(ctx, query, args...)
 		require.NoError(t, err, query)
 	}
-	exec(`INSERT INTO users (id, provider_user_id, name, email, preferred_language) VALUES ($1, $2, 'Test Fan', 'fan@example.com', 'ja')`,
-		userID, "e2e-"+userID)
+	exec(`INSERT INTO users (id, provider_user_id, name, email, preferred_language) VALUES ($1, $2, 'Test Fan', $3, 'ja')`,
+		userID, "e2e-"+userID, "fan-"+userID+"@example.com")
 	exec(`INSERT INTO organizers (id, name, owner_email, status, short_name) VALUES ($1, 'E2E Organizer', 'owner@example.com', $2, $3)`,
 		organizerID, int16(entity.OrganizerStatusActive), "e2e-"+organizerID[len(organizerID)-12:])
 	exec(`INSERT INTO payout_accounts (organizer_id, provider_account_id, status) VALUES ($1, $2, $3)`,
@@ -403,30 +408,6 @@ func (e *disputeE2E) holdEventDaysAgo(t *testing.T, p e2ePurchase, days int) {
 		`UPDATE events SET local_event_date = $2 WHERE id = (SELECT event_id FROM tickets WHERE order_id = $1)`,
 		string(p.orderID), time.Now().AddDate(0, 0, -days).Format(time.DateOnly))
 	require.NoError(t, err)
-}
-
-// evidenceDue is the dispute's evidence due time at Stripe, as workflow ids
-// write it.
-func (e *disputeE2E) evidenceDue(t *testing.T, id string) string {
-	t.Helper()
-	d := e.stripeDispute(t, id)
-	require.NotNil(t, d.EvidenceDetails)
-	return time.Unix(d.EvidenceDetails.DueBy, 0).UTC().Format(time.RFC3339)
-}
-
-// workflowCount counts the workflows whose id matches the LIKE pattern.
-func (e *disputeE2E) workflowCount(t require.TestingT, pattern string) int {
-	var n int
-	require.NoError(t, e.db.QueryRow(context.Background(),
-		`SELECT count(*) FROM dbos.workflow_status WHERE workflow_uuid LIKE $1`, pattern).Scan(&n))
-	return n
-}
-
-func (e *disputeE2E) workflowStatus(t require.TestingT, id string) string {
-	var status string
-	require.NoError(t, e.db.QueryRow(context.Background(),
-		`SELECT status FROM dbos.workflow_status WHERE workflow_uuid = $1`, id).Scan(&status))
-	return status
 }
 
 func (e *disputeE2E) listDisputes(t require.TestingT, p e2ePurchase) []*stripe.Dispute {
