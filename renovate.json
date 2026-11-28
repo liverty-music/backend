@@ -10,7 +10,22 @@
     "gomodTidy",
     "gomodUpdateImportPaths"
   ],
+  "kubernetes": {
+    "managerFilePatterns": [
+      "/^k8s/.+\\.yaml$/"
+    ]
+  },
   "packageRules": [
+    {
+      "description": "PostgreSQL stays on the major of the Cloud SQL instance (POSTGRES_18): the Atlas dev databases (k8s/atlas/overlays), CI and compose plan and test migrations against it. Raise this with the Cloud SQL major upgrade. Without the cap a floating or newer image plans migrations on a major production does not run, which `postgres:latest` did once PostgreSQL 19 was released.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres"
+      ],
+      "allowedVersions": "<19"
+    },
     {
       "description": "Go `tool` directive entries, grouped to keep build tooling to one pull request rather than four. These are independent CLIs and are NOT version-coupled — nothing breaks if they are split, so this grouping may be undone at any time. Stated explicitly because two neighbouring groups were removed for being presented as coupling when they were not.",
       "matchManagers": [
