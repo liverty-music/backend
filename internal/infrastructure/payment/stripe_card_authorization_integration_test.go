@@ -124,6 +124,19 @@ func TestStripeCardAuthorizationProvider_Integration(t *testing.T) {
 		require.NoError(t, lottery.Release(ctx, three.ProviderID))
 	})
 
+	t.Run("an ordinary card has to authenticate", func(t *testing.T) {
+		for _, repo := range []*payment.StripeCardAuthorizationProvider{lottery, checkout} {
+			opened, _ := open(t, repo)
+			pi, err := stripe.NewClient(key).V1PaymentIntents.Confirm(ctx, opened.ProviderID, &stripe.PaymentIntentConfirmParams{
+				PaymentMethod: stripe.String("pm_card_visa"),
+				ReturnURL:     stripe.String("https://example.com/return"),
+			})
+			require.NoError(t, err)
+			assert.Equal(t, stripe.PaymentIntentStatusRequiresAction, pi.Status)
+			require.NoError(t, repo.Release(ctx, opened.ProviderID))
+		}
+	})
+
 	t.Run("unknown id", func(t *testing.T) {
 		// @spec components/entity/card-authorization/get "Unknown id"
 		_, err := lottery.Get(ctx, "pi_does_not_exist")
@@ -192,13 +205,20 @@ func stripeTestKey(t *testing.T) string {
 	return key
 }
 
-// confirmWith confirms the PaymentIntent with a non-3DS test payment method,
-// driving it to requires_capture, as the frontend does after card
-// authentication.
+// confirmWith confirms the PaymentIntent with a test payment method, driving
+// it to requires_capture, as the frontend does after card authentication. A
+// card authorization asks 3D Secure of every card (request_three_d_secure
+// "any"), and nothing can complete that authentication from a server, so the
+// confirmation lowers it to "automatic" for this test only.
 func confirmWith(t *testing.T, key, id, paymentMethod string) {
 	t.Helper()
 	pi, err := stripe.NewClient(key).V1PaymentIntents.Confirm(context.Background(), id, &stripe.PaymentIntentConfirmParams{
 		PaymentMethod: stripe.String(paymentMethod),
+		PaymentMethodOptions: &stripe.PaymentIntentPaymentMethodOptionsParams{
+			Card: &stripe.PaymentIntentPaymentMethodOptionsCardParams{
+				RequestThreeDSecure: stripe.String("automatic"),
+			},
+		},
 	})
 	require.NoError(t, err)
 	require.Equal(t, stripe.PaymentIntentStatusRequiresCapture, pi.Status)
