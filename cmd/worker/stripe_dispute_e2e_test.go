@@ -464,7 +464,7 @@ func (e *disputeE2E) submitTestEvidence(t *testing.T, id, value string) {
 	t.Helper()
 	_, err := e.stripe.V1Disputes.Update(context.Background(), id, &stripe.DisputeUpdateParams{
 		Evidence: &stripe.DisputeUpdateEvidenceParams{UncategorizedText: stripe.String(value)},
-		Submit:   stripe.Bool(true),
+		Submit:   new(true),
 	})
 	require.NoError(t, err)
 }
