@@ -872,8 +872,8 @@ func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, 
 	return summary, nil
 }
 
-// refreshSlot refreshes, one at a time, every artist in the summary's slot,
-// recording the outcome in summary. It stops after
+// refreshSlot refreshes, one at a time, every Verified artist in the
+// summary's slot, recording the outcome in summary. It stops after
 // entity.ArtistRefreshMaxConsecutiveFailures failures in a row, and when ctx is
 // done it stops without counting or logging the interrupted artist.
 func (uc *artistUseCase) refreshSlot(ctx context.Context, summary *ArtistRefreshSummary) error {
@@ -890,6 +890,12 @@ func (uc *artistUseCase) refreshSlot(ctx context.Context, summary *ArtistRefresh
 	for _, artist := range artists {
 		if ctx.Err() != nil {
 			break
+		}
+		// An artist whose MBID is not Verified may carry a namesake's MBID:
+		// adopting that namesake's name would change the name its namesakes
+		// are looked up by. It is not offered to fans either.
+		if artist.MBIDStatus != entity.MBIDStatusVerified {
+			continue
 		}
 
 		summary.Attempted++

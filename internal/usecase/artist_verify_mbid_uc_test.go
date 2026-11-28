@@ -382,7 +382,7 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		var calls []string
-		slotArtist := &entity.Artist{ID: "slot-1", Name: "Slot Band", MBID: "11111111-0000-4000-8000-000000000000"}
+		slotArtist := &entity.Artist{ID: "slot-1", Name: "Slot Band", MBID: "11111111-0000-4000-8000-000000000000", MBIDStatus: entity.MBIDStatusVerified}
 		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).
 			Run(func(context.Context, int, int) { calls = append(calls, "slot") }).Return([]*entity.Artist{slotArtist}, nil).Once()
 		// The catalog no longer knows it: Refresh changes nothing and succeeds.
@@ -402,8 +402,8 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		d := newArtistTestDeps(t)
 		stopCtx, stop := context.WithCancel(ctx)
 		slot := []*entity.Artist{
-			{ID: "slot-1", Name: "One", MBID: "11111111-0000-4000-8000-000000000000"},
-			{ID: "slot-2", Name: "Two", MBID: "22222222-0000-4000-8000-000000000000"},
+			{ID: "slot-1", Name: "One", MBID: "11111111-0000-4000-8000-000000000000", MBIDStatus: entity.MBIDStatusVerified},
+			{ID: "slot-2", Name: "Two", MBID: "22222222-0000-4000-8000-000000000000", MBIDStatus: entity.MBIDStatusVerified},
 		}
 		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(slot, nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, slot[0].MBID).RunAndReturn(func(context.Context, string) (*entity.Artist, error) {
@@ -418,6 +418,25 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		assert.Zero(t, summary.Failed)
 		assert.False(t, summary.CircuitBroken)
 		assert.NotContains(t, d.logs.String(), "failed to refresh artist")
+	})
+
+	// @spec components/usecase/artist/refresh "Unverified artist in the slot"
+	t.Run("the daily refresh skips artists whose MBID is not verified", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		slot := []*entity.Artist{
+			{ID: "slot-u", Name: "Penthouse", MBID: ukBand, ListeningMBID: ukBand, MBIDStatus: entity.MBIDStatusUnverified},
+			{ID: "slot-a", Name: "Yama", MBID: jpBand, ListeningMBID: jpBand, MBIDStatus: entity.MBIDStatusAmbiguous},
+		}
+		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(slot, nil).Once()
+		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Once()
+		// No catalog read and no write for either: the mocks fail the test on one.
+
+		summary, err := d.uc.RefreshDue(ctx)
+
+		require.NoError(t, err)
+		assert.Equal(t, 2, summary.Listed)
+		assert.Zero(t, summary.Attempted)
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Run stopped while verifying"
