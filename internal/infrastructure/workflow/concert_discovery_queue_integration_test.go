@@ -18,6 +18,9 @@ import (
 // concert-discovery queue, so a worker runs one of them at a time. The
 // workflows here only record their start and wait, since what is under test is
 // the queue, registered with the name and concurrency the workflow worker uses.
+// Of the batch scenario this covers the waiting only: that the later batch
+// then adds its Artist to the Event it finds is the ordinary handling of
+// another Artist's slot, tested with CreateFromDiscovered.
 //
 // @spec components/usecase/concert/create-from-discovered "Two Artists of one concert found together"
 // @spec components/usecase/series/remove-empty-discovered-series "Batch being processed"
