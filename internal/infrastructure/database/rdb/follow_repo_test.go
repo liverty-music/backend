@@ -43,7 +43,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 						{ID: "200", URL: "https://assets.fanart.tv/background.jpg", Likes: 10, Lang: "ja"},
 					},
 				}
-				err = artistRepo.UpdateFanart(ctx, artistID, fanart, time.Date(2026, 3, 16, 10, 0, 0, 0, time.UTC))
+				err = artistRepo.UpdateFanart(ctx, artistID, artistMBID(t, db, artistID), fanart, time.Date(2026, 3, 16, 10, 0, 0, 0, time.UTC))
 				require.NoError(t, err)
 
 				err = followRepo.Follow(ctx, userID, artistID)
@@ -97,7 +97,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 						{ID: "300", URL: "https://assets.fanart.tv/mixed-thumb.jpg", Likes: 3, Lang: "en"},
 					},
 				}
-				err = artistRepo.UpdateFanart(ctx, created[0].ID, fanart, time.Date(2026, 3, 16, 10, 0, 0, 0, time.UTC))
+				err = artistRepo.UpdateFanart(ctx, created[0].ID, artistMBID(t, db, created[0].ID), fanart, time.Date(2026, 3, 16, 10, 0, 0, 0, time.UTC))
 				require.NoError(t, err)
 
 				userID := seedUser(t, db, "Mixed User", "mixed@example.com", "ext-mixed-01")
@@ -447,7 +447,7 @@ func TestFollowRepository_ListAll(t *testing.T) {
 	t.Run("Followed artist whose activity has ended", func(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "ListAll Ended", "a4000000-0000-0000-0000-000000000005")
-		require.NoError(t, artistRepo.UpdateActivityEnded(ctx, artistID, true))
+		require.NoError(t, artistRepo.UpdateActivityEnded(ctx, artistID, artistMBID(t, db, artistID), true))
 		userID := seedUser(t, db, "ListAll User 4", "listall-user4@test.com", "ext-listall-04")
 		require.NoError(t, followRepo.Follow(ctx, userID, artistID))
 

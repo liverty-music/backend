@@ -452,6 +452,142 @@ func (_c *MockArtistRepository_List_Call) RunAndReturn(run func(ctx context.Cont
 	return _c
 }
 
+// ListByKnownNames provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) ListByKnownNames(ctx context.Context, names []string) ([]*entity.Artist, error) {
+	ret := _mock.Called(ctx, names)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByKnownNames")
+	}
+
+	var r0 []*entity.Artist
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string) ([]*entity.Artist, error)); ok {
+		return returnFunc(ctx, names)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string) []*entity.Artist); ok {
+		r0 = returnFunc(ctx, names)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Artist)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []string) error); ok {
+		r1 = returnFunc(ctx, names)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockArtistRepository_ListByKnownNames_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKnownNames'
+type MockArtistRepository_ListByKnownNames_Call struct {
+	*mock.Call
+}
+
+// ListByKnownNames is a helper method to define mock.On call
+//   - ctx context.Context
+//   - names []string
+func (_e *MockArtistRepository_Expecter) ListByKnownNames(ctx any, names any) *MockArtistRepository_ListByKnownNames_Call {
+	return &MockArtistRepository_ListByKnownNames_Call{Call: _e.mock.On("ListByKnownNames", ctx, names)}
+}
+
+func (_c *MockArtistRepository_ListByKnownNames_Call) Run(run func(ctx context.Context, names []string)) *MockArtistRepository_ListByKnownNames_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []string
+		if args[1] != nil {
+			arg1 = args[1].([]string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_ListByKnownNames_Call) Return(artists []*entity.Artist, err error) *MockArtistRepository_ListByKnownNames_Call {
+	_c.Call.Return(artists, err)
+	return _c
+}
+
+func (_c *MockArtistRepository_ListByKnownNames_Call) RunAndReturn(run func(ctx context.Context, names []string) ([]*entity.Artist, error)) *MockArtistRepository_ListByKnownNames_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByMBIDStatus provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) ListByMBIDStatus(ctx context.Context, status entity.MBIDStatus) ([]*entity.Artist, error) {
+	ret := _mock.Called(ctx, status)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByMBIDStatus")
+	}
+
+	var r0 []*entity.Artist
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.MBIDStatus) ([]*entity.Artist, error)); ok {
+		return returnFunc(ctx, status)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.MBIDStatus) []*entity.Artist); ok {
+		r0 = returnFunc(ctx, status)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Artist)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.MBIDStatus) error); ok {
+		r1 = returnFunc(ctx, status)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockArtistRepository_ListByMBIDStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByMBIDStatus'
+type MockArtistRepository_ListByMBIDStatus_Call struct {
+	*mock.Call
+}
+
+// ListByMBIDStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - status entity.MBIDStatus
+func (_e *MockArtistRepository_Expecter) ListByMBIDStatus(ctx any, status any) *MockArtistRepository_ListByMBIDStatus_Call {
+	return &MockArtistRepository_ListByMBIDStatus_Call{Call: _e.mock.On("ListByMBIDStatus", ctx, status)}
+}
+
+func (_c *MockArtistRepository_ListByMBIDStatus_Call) Run(run func(ctx context.Context, status entity.MBIDStatus)) *MockArtistRepository_ListByMBIDStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.MBIDStatus
+		if args[1] != nil {
+			arg1 = args[1].(entity.MBIDStatus)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_ListByMBIDStatus_Call) Return(artists []*entity.Artist, err error) *MockArtistRepository_ListByMBIDStatus_Call {
+	_c.Call.Return(artists, err)
+	return _c
+}
+
+func (_c *MockArtistRepository_ListByMBIDStatus_Call) RunAndReturn(run func(ctx context.Context, status entity.MBIDStatus) ([]*entity.Artist, error)) *MockArtistRepository_ListByMBIDStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListByMBIDs provides a mock function for the type MockArtistRepository
 func (_mock *MockArtistRepository) ListByMBIDs(ctx context.Context, mbids []string) ([]*entity.Artist, error) {
 	ret := _mock.Called(ctx, mbids)
@@ -754,6 +890,63 @@ func (_c *MockArtistRepository_ListStaleOrMissingFanart_Call) RunAndReturn(run f
 	return _c
 }
 
+// MarkMBIDAmbiguous provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id string) error {
+	ret := _mock.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for MarkMBIDAmbiguous")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) error); ok {
+		r0 = returnFunc(ctx, id)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockArtistRepository_MarkMBIDAmbiguous_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MarkMBIDAmbiguous'
+type MockArtistRepository_MarkMBIDAmbiguous_Call struct {
+	*mock.Call
+}
+
+// MarkMBIDAmbiguous is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+func (_e *MockArtistRepository_Expecter) MarkMBIDAmbiguous(ctx any, id any) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+	return &MockArtistRepository_MarkMBIDAmbiguous_Call{Call: _e.mock.On("MarkMBIDAmbiguous", ctx, id)}
+}
+
+func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) Run(run func(ctx context.Context, id string)) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) Return(err error) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) RunAndReturn(run func(ctx context.Context, id string) error) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // MarkOfficialSiteChecked provides a mock function for the type MockArtistRepository
 func (_mock *MockArtistRepository) MarkOfficialSiteChecked(ctx context.Context, artistID string, checkTime time.Time) error {
 	ret := _mock.Called(ctx, artistID, checkTime)
@@ -818,16 +1011,16 @@ func (_c *MockArtistRepository_MarkOfficialSiteChecked_Call) RunAndReturn(run fu
 }
 
 // UpdateActivityEnded provides a mock function for the type MockArtistRepository
-func (_mock *MockArtistRepository) UpdateActivityEnded(ctx context.Context, id string, ended bool) error {
-	ret := _mock.Called(ctx, id, ended)
+func (_mock *MockArtistRepository) UpdateActivityEnded(ctx context.Context, id string, mbid string, ended bool) error {
+	ret := _mock.Called(ctx, id, mbid, ended)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpdateActivityEnded")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, bool) error); ok {
-		r0 = returnFunc(ctx, id, ended)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, bool) error); ok {
+		r0 = returnFunc(ctx, id, mbid, ended)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -842,12 +1035,13 @@ type MockArtistRepository_UpdateActivityEnded_Call struct {
 // UpdateActivityEnded is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id string
+//   - mbid string
 //   - ended bool
-func (_e *MockArtistRepository_Expecter) UpdateActivityEnded(ctx any, id any, ended any) *MockArtistRepository_UpdateActivityEnded_Call {
-	return &MockArtistRepository_UpdateActivityEnded_Call{Call: _e.mock.On("UpdateActivityEnded", ctx, id, ended)}
+func (_e *MockArtistRepository_Expecter) UpdateActivityEnded(ctx any, id any, mbid any, ended any) *MockArtistRepository_UpdateActivityEnded_Call {
+	return &MockArtistRepository_UpdateActivityEnded_Call{Call: _e.mock.On("UpdateActivityEnded", ctx, id, mbid, ended)}
 }
 
-func (_c *MockArtistRepository_UpdateActivityEnded_Call) Run(run func(ctx context.Context, id string, ended bool)) *MockArtistRepository_UpdateActivityEnded_Call {
+func (_c *MockArtistRepository_UpdateActivityEnded_Call) Run(run func(ctx context.Context, id string, mbid string, ended bool)) *MockArtistRepository_UpdateActivityEnded_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -857,14 +1051,19 @@ func (_c *MockArtistRepository_UpdateActivityEnded_Call) Run(run func(ctx contex
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 bool
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(bool)
+			arg2 = args[2].(string)
+		}
+		var arg3 bool
+		if args[3] != nil {
+			arg3 = args[3].(bool)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -875,22 +1074,22 @@ func (_c *MockArtistRepository_UpdateActivityEnded_Call) Return(err error) *Mock
 	return _c
 }
 
-func (_c *MockArtistRepository_UpdateActivityEnded_Call) RunAndReturn(run func(ctx context.Context, id string, ended bool) error) *MockArtistRepository_UpdateActivityEnded_Call {
+func (_c *MockArtistRepository_UpdateActivityEnded_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string, ended bool) error) *MockArtistRepository_UpdateActivityEnded_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // UpdateFanart provides a mock function for the type MockArtistRepository
-func (_mock *MockArtistRepository) UpdateFanart(ctx context.Context, id string, fanart *entity.Fanart, syncTime time.Time) error {
-	ret := _mock.Called(ctx, id, fanart, syncTime)
+func (_mock *MockArtistRepository) UpdateFanart(ctx context.Context, id string, mbid string, fanart *entity.Fanart, syncTime time.Time) error {
+	ret := _mock.Called(ctx, id, mbid, fanart, syncTime)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpdateFanart")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.Fanart, time.Time) error); ok {
-		r0 = returnFunc(ctx, id, fanart, syncTime)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, *entity.Fanart, time.Time) error); ok {
+		r0 = returnFunc(ctx, id, mbid, fanart, syncTime)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -905,13 +1104,14 @@ type MockArtistRepository_UpdateFanart_Call struct {
 // UpdateFanart is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id string
+//   - mbid string
 //   - fanart *entity.Fanart
 //   - syncTime time.Time
-func (_e *MockArtistRepository_Expecter) UpdateFanart(ctx any, id any, fanart any, syncTime any) *MockArtistRepository_UpdateFanart_Call {
-	return &MockArtistRepository_UpdateFanart_Call{Call: _e.mock.On("UpdateFanart", ctx, id, fanart, syncTime)}
+func (_e *MockArtistRepository_Expecter) UpdateFanart(ctx any, id any, mbid any, fanart any, syncTime any) *MockArtistRepository_UpdateFanart_Call {
+	return &MockArtistRepository_UpdateFanart_Call{Call: _e.mock.On("UpdateFanart", ctx, id, mbid, fanart, syncTime)}
 }
 
-func (_c *MockArtistRepository_UpdateFanart_Call) Run(run func(ctx context.Context, id string, fanart *entity.Fanart, syncTime time.Time)) *MockArtistRepository_UpdateFanart_Call {
+func (_c *MockArtistRepository_UpdateFanart_Call) Run(run func(ctx context.Context, id string, mbid string, fanart *entity.Fanart, syncTime time.Time)) *MockArtistRepository_UpdateFanart_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -921,13 +1121,87 @@ func (_c *MockArtistRepository_UpdateFanart_Call) Run(run func(ctx context.Conte
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 *entity.Fanart
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(*entity.Fanart)
+			arg2 = args[2].(string)
 		}
-		var arg3 time.Time
+		var arg3 *entity.Fanart
 		if args[3] != nil {
-			arg3 = args[3].(time.Time)
+			arg3 = args[3].(*entity.Fanart)
+		}
+		var arg4 time.Time
+		if args[4] != nil {
+			arg4 = args[4].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_UpdateFanart_Call) Return(err error) *MockArtistRepository_UpdateFanart_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockArtistRepository_UpdateFanart_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string, fanart *entity.Fanart, syncTime time.Time) error) *MockArtistRepository_UpdateFanart_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateKnownNames provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) UpdateKnownNames(ctx context.Context, id string, mbid string, names []string) error {
+	ret := _mock.Called(ctx, id, mbid, names)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateKnownNames")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, []string) error); ok {
+		r0 = returnFunc(ctx, id, mbid, names)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockArtistRepository_UpdateKnownNames_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateKnownNames'
+type MockArtistRepository_UpdateKnownNames_Call struct {
+	*mock.Call
+}
+
+// UpdateKnownNames is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - mbid string
+//   - names []string
+func (_e *MockArtistRepository_Expecter) UpdateKnownNames(ctx any, id any, mbid any, names any) *MockArtistRepository_UpdateKnownNames_Call {
+	return &MockArtistRepository_UpdateKnownNames_Call{Call: _e.mock.On("UpdateKnownNames", ctx, id, mbid, names)}
+}
+
+func (_c *MockArtistRepository_UpdateKnownNames_Call) Run(run func(ctx context.Context, id string, mbid string, names []string)) *MockArtistRepository_UpdateKnownNames_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 []string
+		if args[3] != nil {
+			arg3 = args[3].([]string)
 		}
 		run(
 			arg0,
@@ -939,27 +1213,27 @@ func (_c *MockArtistRepository_UpdateFanart_Call) Run(run func(ctx context.Conte
 	return _c
 }
 
-func (_c *MockArtistRepository_UpdateFanart_Call) Return(err error) *MockArtistRepository_UpdateFanart_Call {
+func (_c *MockArtistRepository_UpdateKnownNames_Call) Return(err error) *MockArtistRepository_UpdateKnownNames_Call {
 	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockArtistRepository_UpdateFanart_Call) RunAndReturn(run func(ctx context.Context, id string, fanart *entity.Fanart, syncTime time.Time) error) *MockArtistRepository_UpdateFanart_Call {
+func (_c *MockArtistRepository_UpdateKnownNames_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string, names []string) error) *MockArtistRepository_UpdateKnownNames_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // UpdateMBID provides a mock function for the type MockArtistRepository
-func (_mock *MockArtistRepository) UpdateMBID(ctx context.Context, id string, mbid string) error {
-	ret := _mock.Called(ctx, id, mbid)
+func (_mock *MockArtistRepository) UpdateMBID(ctx context.Context, id string, mbid string, name string, activityEnded bool, knownNames []string) error {
+	ret := _mock.Called(ctx, id, mbid, name, activityEnded, knownNames)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpdateMBID")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
-		r0 = returnFunc(ctx, id, mbid)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, bool, []string) error); ok {
+		r0 = returnFunc(ctx, id, mbid, name, activityEnded, knownNames)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -975,11 +1249,14 @@ type MockArtistRepository_UpdateMBID_Call struct {
 //   - ctx context.Context
 //   - id string
 //   - mbid string
-func (_e *MockArtistRepository_Expecter) UpdateMBID(ctx any, id any, mbid any) *MockArtistRepository_UpdateMBID_Call {
-	return &MockArtistRepository_UpdateMBID_Call{Call: _e.mock.On("UpdateMBID", ctx, id, mbid)}
+//   - name string
+//   - activityEnded bool
+//   - knownNames []string
+func (_e *MockArtistRepository_Expecter) UpdateMBID(ctx any, id any, mbid any, name any, activityEnded any, knownNames any) *MockArtistRepository_UpdateMBID_Call {
+	return &MockArtistRepository_UpdateMBID_Call{Call: _e.mock.On("UpdateMBID", ctx, id, mbid, name, activityEnded, knownNames)}
 }
 
-func (_c *MockArtistRepository_UpdateMBID_Call) Run(run func(ctx context.Context, id string, mbid string)) *MockArtistRepository_UpdateMBID_Call {
+func (_c *MockArtistRepository_UpdateMBID_Call) Run(run func(ctx context.Context, id string, mbid string, name string, activityEnded bool, knownNames []string)) *MockArtistRepository_UpdateMBID_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -993,10 +1270,25 @@ func (_c *MockArtistRepository_UpdateMBID_Call) Run(run func(ctx context.Context
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 bool
+		if args[4] != nil {
+			arg4 = args[4].(bool)
+		}
+		var arg5 []string
+		if args[5] != nil {
+			arg5 = args[5].([]string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
+			arg4,
+			arg5,
 		)
 	})
 	return _c
@@ -1007,26 +1299,35 @@ func (_c *MockArtistRepository_UpdateMBID_Call) Return(err error) *MockArtistRep
 	return _c
 }
 
-func (_c *MockArtistRepository_UpdateMBID_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string) error) *MockArtistRepository_UpdateMBID_Call {
+func (_c *MockArtistRepository_UpdateMBID_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string, name string, activityEnded bool, knownNames []string) error) *MockArtistRepository_UpdateMBID_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // UpdateName provides a mock function for the type MockArtistRepository
-func (_mock *MockArtistRepository) UpdateName(ctx context.Context, id string, name string) error {
-	ret := _mock.Called(ctx, id, name)
+func (_mock *MockArtistRepository) UpdateName(ctx context.Context, id string, mbid string, name string) (bool, error) {
+	ret := _mock.Called(ctx, id, mbid, name)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpdateName")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
-		r0 = returnFunc(ctx, id, name)
-	} else {
-		r0 = ret.Error(0)
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) (bool, error)); ok {
+		return returnFunc(ctx, id, mbid, name)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) bool); ok {
+		r0 = returnFunc(ctx, id, mbid, name)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string) error); ok {
+		r1 = returnFunc(ctx, id, mbid, name)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockArtistRepository_UpdateName_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateName'
@@ -1037,12 +1338,13 @@ type MockArtistRepository_UpdateName_Call struct {
 // UpdateName is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id string
+//   - mbid string
 //   - name string
-func (_e *MockArtistRepository_Expecter) UpdateName(ctx any, id any, name any) *MockArtistRepository_UpdateName_Call {
-	return &MockArtistRepository_UpdateName_Call{Call: _e.mock.On("UpdateName", ctx, id, name)}
+func (_e *MockArtistRepository_Expecter) UpdateName(ctx any, id any, mbid any, name any) *MockArtistRepository_UpdateName_Call {
+	return &MockArtistRepository_UpdateName_Call{Call: _e.mock.On("UpdateName", ctx, id, mbid, name)}
 }
 
-func (_c *MockArtistRepository_UpdateName_Call) Run(run func(ctx context.Context, id string, name string)) *MockArtistRepository_UpdateName_Call {
+func (_c *MockArtistRepository_UpdateName_Call) Run(run func(ctx context.Context, id string, mbid string, name string)) *MockArtistRepository_UpdateName_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -1056,21 +1358,26 @@ func (_c *MockArtistRepository_UpdateName_Call) Run(run func(ctx context.Context
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
 }
 
-func (_c *MockArtistRepository_UpdateName_Call) Return(err error) *MockArtistRepository_UpdateName_Call {
-	_c.Call.Return(err)
+func (_c *MockArtistRepository_UpdateName_Call) Return(stored bool, err error) *MockArtistRepository_UpdateName_Call {
+	_c.Call.Return(stored, err)
 	return _c
 }
 
-func (_c *MockArtistRepository_UpdateName_Call) RunAndReturn(run func(ctx context.Context, id string, name string) error) *MockArtistRepository_UpdateName_Call {
+func (_c *MockArtistRepository_UpdateName_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string, name string) (bool, error)) *MockArtistRepository_UpdateName_Call {
 	_c.Call.Return(run)
 	return _c
 }

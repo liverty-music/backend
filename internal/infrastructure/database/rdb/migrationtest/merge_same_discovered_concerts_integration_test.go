@@ -10,11 +10,11 @@ import (
 
 const (
 	// mergeSameConcertsPrevious is the last migration before
-	// 20261128100814_merge_same_discovered_concerts.sql.
-	mergeSameConcertsPrevious = "20261128071639"
+	// 20261128151800_merge_same_discovered_concerts.sql.
+	mergeSameConcertsPrevious = "20261128142253"
 	// mergeSameConcertsVersion is
-	// 20261128100814_merge_same_discovered_concerts.sql.
-	mergeSameConcertsVersion = "20261128100814"
+	// 20261128151800_merge_same_discovered_concerts.sql.
+	mergeSameConcertsVersion = "20261128151800"
 )
 
 // Ids the migration lists: one duplicate pair (Lucky Kilimanjaro, 2027-03-13)
@@ -35,7 +35,7 @@ const (
 // Series (a discovered ticket sale on each, the member's on the same method
 // and start date as the canonical one's and with a reminder log row, plus a
 // second sale on the member), applies
-// 20261128100814_merge_same_discovered_concerts.sql, and checks one event with
+// 20261128151800_merge_same_discovered_concerts.sql, and checks one event with
 // both names, the times and the journey, one Series, and one sale per method
 // and start date.
 func TestMigration_MergeSameDiscoveredConcerts(t *testing.T) {
@@ -52,7 +52,7 @@ func TestMigration_MergeSameDiscoveredConcerts(t *testing.T) {
 	mustExec(`INSERT INTO country_time_zones (country_code, time_zone) VALUES ('JP', 'Asia/Tokyo') ON CONFLICT DO NOTHING`)
 	mustExec(`INSERT INTO areas (code, kind, country_code, name_en) VALUES ('JP-04', 'subdivision', 'JP', 'Miyagi') ON CONFLICT DO NOTHING`)
 	artist, venue, pairSeries, tourEvent1, tourEvent2, fan := id(1), id(2), id(3), id(4), id(5), id(6)
-	mustExec(`INSERT INTO artists (id, name, mbid) VALUES ($1, 'Artist', '00000000-0000-0000-0000-000000000001')`, artist)
+	mustExec(`INSERT INTO artists (id, name, mbid, listening_mbid) VALUES ($1, 'Artist', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001')`, artist)
 	mustExec(`INSERT INTO venues (id, name, admin_area, time_zone) VALUES ($1, 'SENDAI PIT', 'JP-04', 'Asia/Tokyo')`, venue)
 	mustExec(`INSERT INTO users (id, provider_user_id, name, email, preferred_language) VALUES ($1, 'fan', 'Fan', 'fan@example.com', 'ja')`, fan)
 
