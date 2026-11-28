@@ -2,8 +2,10 @@ name: Stripe Sandbox E2E
 
 # Opt-in Stripe SANDBOX (test-mode) end-to-end suite.
 #
-# These tests hit the real Stripe test API (no DB), so they are network-bound and
-# subject to Stripe rate limits — running them on every PR would be flaky. Instead
+# These tests hit the real Stripe test API, so they are network-bound and subject
+# to Stripe rate limits — running them on every PR would be flaky. The dispute
+# suite of cmd/worker also runs the workflow worker against the test PostgreSQL
+# of compose.yml, which `make test-stripe-e2e` starts. Instead
 # they run nightly on a schedule plus on manual dispatch, and this workflow is NOT
 # a required status check.
 #
@@ -29,7 +31,7 @@ jobs:
   stripe-sandbox-e2e:
     name: Stripe Sandbox E2E
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 

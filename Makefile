@@ -81,11 +81,15 @@ test-integration:
 ## test-stripe-e2e: opt-in Stripe SANDBOX (test-mode) end-to-end — NO real money.
 ## Requires a test-mode key in STRIPE_SECRET_KEY (rk_test_…/sk_test_…); charges use
 ## test cards and fake balances. Runs the ④ authorize→capture integration test and
-## the Connect settlement money-out PoC (self-provisions its recipient account).
+## the Connect settlement money-out PoC (self-provisions its recipient account),
+## then the dispute cases against the workflow worker and the test PostgreSQL.
 ## See docs/stripe-sandbox-e2e.md for setup and what each leg verifies.
 test-stripe-e2e:
+	scripts/test-postgres.sh up
 	STRIPE_INTEGRATION_TEST=1 STRIPE_CONNECT_POC=1 \
 		go test -count=1 -v -run 'Integration|Settlement_PoC' ./internal/infrastructure/payment/
+	STRIPE_INTEGRATION_TEST=1 \
+		go test -count=1 -v -timeout 20m -run 'Integration' ./cmd/worker/
 
 ## check: full local pre-commit check (lint + schema lint + test)
 check: lint lint-schema modernize test
