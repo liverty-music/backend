@@ -49,8 +49,8 @@ func (_m *MockSeriesRepository) EXPECT() *MockSeriesRepository_Expecter {
 }
 
 // CancelEvents provides a mock function for the type MockSeriesRepository
-func (_mock *MockSeriesRepository) CancelEvents(ctx context.Context, seriesID string, eventIDs []string) ([]string, error) {
-	ret := _mock.Called(ctx, seriesID, eventIDs)
+func (_mock *MockSeriesRepository) CancelEvents(ctx context.Context, seriesID string, eventIDs []string, now time.Time) ([]string, error) {
+	ret := _mock.Called(ctx, seriesID, eventIDs, now)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CancelEvents")
@@ -58,18 +58,18 @@ func (_mock *MockSeriesRepository) CancelEvents(ctx context.Context, seriesID st
 
 	var r0 []string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []string) ([]string, error)); ok {
-		return returnFunc(ctx, seriesID, eventIDs)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []string, time.Time) ([]string, error)); ok {
+		return returnFunc(ctx, seriesID, eventIDs, now)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []string) []string); ok {
-		r0 = returnFunc(ctx, seriesID, eventIDs)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []string, time.Time) []string); ok {
+		r0 = returnFunc(ctx, seriesID, eventIDs, now)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]string)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, []string) error); ok {
-		r1 = returnFunc(ctx, seriesID, eventIDs)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, []string, time.Time) error); ok {
+		r1 = returnFunc(ctx, seriesID, eventIDs, now)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -85,11 +85,12 @@ type MockSeriesRepository_CancelEvents_Call struct {
 //   - ctx context.Context
 //   - seriesID string
 //   - eventIDs []string
-func (_e *MockSeriesRepository_Expecter) CancelEvents(ctx any, seriesID any, eventIDs any) *MockSeriesRepository_CancelEvents_Call {
-	return &MockSeriesRepository_CancelEvents_Call{Call: _e.mock.On("CancelEvents", ctx, seriesID, eventIDs)}
+//   - now time.Time
+func (_e *MockSeriesRepository_Expecter) CancelEvents(ctx any, seriesID any, eventIDs any, now any) *MockSeriesRepository_CancelEvents_Call {
+	return &MockSeriesRepository_CancelEvents_Call{Call: _e.mock.On("CancelEvents", ctx, seriesID, eventIDs, now)}
 }
 
-func (_c *MockSeriesRepository_CancelEvents_Call) Run(run func(ctx context.Context, seriesID string, eventIDs []string)) *MockSeriesRepository_CancelEvents_Call {
+func (_c *MockSeriesRepository_CancelEvents_Call) Run(run func(ctx context.Context, seriesID string, eventIDs []string, now time.Time)) *MockSeriesRepository_CancelEvents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -103,10 +104,15 @@ func (_c *MockSeriesRepository_CancelEvents_Call) Run(run func(ctx context.Conte
 		if args[2] != nil {
 			arg2 = args[2].([]string)
 		}
+		var arg3 time.Time
+		if args[3] != nil {
+			arg3 = args[3].(time.Time)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -117,7 +123,7 @@ func (_c *MockSeriesRepository_CancelEvents_Call) Return(cancelledEventIDs []str
 	return _c
 }
 
-func (_c *MockSeriesRepository_CancelEvents_Call) RunAndReturn(run func(ctx context.Context, seriesID string, eventIDs []string) ([]string, error)) *MockSeriesRepository_CancelEvents_Call {
+func (_c *MockSeriesRepository_CancelEvents_Call) RunAndReturn(run func(ctx context.Context, seriesID string, eventIDs []string, now time.Time) ([]string, error)) *MockSeriesRepository_CancelEvents_Call {
 	_c.Call.Return(run)
 	return _c
 }

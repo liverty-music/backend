@@ -2,6 +2,7 @@ package entity
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -175,10 +176,12 @@ type CancelPlan struct {
 }
 
 // PlanCancel decides, from the Series' stored events by id, what cancelling the
-// given ids does: a PUBLISHED event is cancelled ([Event.CanTransitionTo]) and a
-// DRAFT one removed. An id that is not an event of the Series, or one already
-// cancelled, fails with FailedPrecondition.
-func PlanCancel(stored map[string]*Event, ids []string) (CancelPlan, error) {
+// given ids at now does: a PUBLISHED event still cancellable then
+// ([Event.IsCancellableAt]) is cancelled and a DRAFT one removed. An id that is
+// not an event of the Series, one already cancelled, or a PUBLISHED one past its
+// cancellation limit fails with FailedPrecondition. The stored events carry
+// their Venue's time zone, which the limit is computed in.
+func PlanCancel(stored map[string]*Event, ids []string, now time.Time) (CancelPlan, error) {
 	var plan CancelPlan
 	for _, id := range ids {
 		e := stored[id]
@@ -186,10 +189,13 @@ func PlanCancel(stored map[string]*Event, ids []string) (CancelPlan, error) {
 		case e == nil:
 			return CancelPlan{}, apperr.New(codes.FailedPrecondition, "a given event is not an event of the series",
 				slog.String("event_id", id))
-		case e.CanTransitionTo(PublishStateCancelled):
+		case e.IsCancellableAt(now):
 			plan.Cancel = append(plan.Cancel, id)
 		case e.HasPublishState(PublishStateDraft):
 			plan.Remove = append(plan.Remove, id)
+		case e.HasPublishState(PublishStatePublished):
+			return CancelPlan{}, apperr.New(codes.FailedPrecondition, "a given event started 24 hours or more ago and can no longer be cancelled",
+				slog.String("event_id", id))
 		default:
 			return CancelPlan{}, apperr.New(codes.FailedPrecondition, "a given event is already cancelled",
 				slog.String("event_id", id))

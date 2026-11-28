@@ -2,6 +2,7 @@ package entity_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
@@ -140,13 +141,13 @@ func TestPlanCancel(t *testing.T) {
 		"cancelled": storedEvent("cancelled", entity.PublishStateCancelled, nil),
 	}
 
-	plan, err := entity.PlanCancel(stored, []string{"published", "draft"})
+	plan, err := entity.PlanCancel(stored, []string{"published", "draft"}, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, entity.CancelPlan{Cancel: []string{"published"}, Remove: []string{"draft"}}, plan, "a published event is cancelled, a draft removed")
 
-	_, err = entity.PlanCancel(stored, []string{"cancelled"})
+	_, err = entity.PlanCancel(stored, []string{"cancelled"}, time.Now())
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "already cancelled")
-	_, err = entity.PlanCancel(stored, []string{"published", "missing"})
+	_, err = entity.PlanCancel(stored, []string{"published", "missing"}, time.Now())
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "not an event of the series")
 }
 

@@ -887,7 +887,7 @@ func TestSeriesUseCase_Cancel_Lifecycle(t *testing.T) {
 		d := newAuthoringDeps(t)
 		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
 			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(eventsIn(entity.PublishStatePublished, 3), nil), nil).Once()
-		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, ids).Return(ids, nil).Once()
+		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, ids, authoringNow).Return(ids, nil).Once()
 
 		require.NoError(t, d.uc.Cancel(ctx, authoringOrgID, lifecycleSeriesID, nil))
 	})
@@ -899,7 +899,7 @@ func TestSeriesUseCase_Cancel_Lifecycle(t *testing.T) {
 		d := newAuthoringDeps(t)
 		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
 			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(eventsIn(entity.PublishStateDraft, 2), nil), nil).Once()
-		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, ids[:2]).Return(nil, nil).Once()
+		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, ids[:2], authoringNow).Return(nil, nil).Once()
 
 		require.NoError(t, d.uc.Cancel(ctx, authoringOrgID, lifecycleSeriesID, nil))
 	})
@@ -914,7 +914,43 @@ func TestSeriesUseCase_Cancel_Lifecycle(t *testing.T) {
 		err := d.uc.Cancel(ctx, authoringOrgID, lifecycleSeriesID, nil)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		d.seriesRepo.AssertNotCalled(t, "CancelEvents", mock.Anything, mock.Anything, mock.Anything)
+		d.seriesRepo.AssertNotCalled(t, "CancelEvents", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	// A tour with one date that started 30 hours before authoringNow (12:00
+	// in Tokyo on 2026-10-12) and two in the future.
+	tourWithHeldDate := func() []*entity.Event {
+		start := &entity.TimeOfDay{Hour: 6}
+		return []*entity.Event{
+			lifecycleEvent(ids[0], entity.PublishStatePublished, time.Date(2026, 10, 11, 0, 0, 0, 0, time.UTC), start),
+			lifecycleEvent(ids[1], entity.PublishStatePublished, date, start),
+			lifecycleEvent(ids[2], entity.PublishStatePublished, date.AddDate(0, 0, 1), start),
+		}
+	}
+
+	t.Run("leave out the held date when no date is named", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/series/cancel "Rest of a tour"
+		d := newAuthoringDeps(t)
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
+			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(tourWithHeldDate(), nil), nil).Once()
+		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, ids[1:], authoringNow).Return(ids[1:], nil).Once()
+
+		require.NoError(t, d.uc.Cancel(ctx, authoringOrgID, lifecycleSeriesID, nil))
+	})
+
+	t.Run("pass a named held date on and return its refusal", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/series/cancel "Held concert named"
+		d := newAuthoringDeps(t)
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
+			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(tourWithHeldDate(), nil), nil).Once()
+		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, ids[:1], authoringNow).
+			Return(nil, apperr.New(codes.FailedPrecondition, "past its cancellation limit")).Once()
+
+		err := d.uc.Cancel(ctx, authoringOrgID, lifecycleSeriesID, ids[:1])
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("cancel only the named date of three", func(t *testing.T) {
@@ -923,7 +959,7 @@ func TestSeriesUseCase_Cancel_Lifecycle(t *testing.T) {
 		d := newAuthoringDeps(t)
 		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
 			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(eventsIn(entity.PublishStatePublished, 3), nil), nil).Once()
-		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, []string{ids[1]}).Return([]string{ids[1]}, nil).Once()
+		d.seriesRepo.EXPECT().CancelEvents(mock.Anything, lifecycleSeriesID, []string{ids[1]}, authoringNow).Return([]string{ids[1]}, nil).Once()
 
 		require.NoError(t, d.uc.Cancel(ctx, authoringOrgID, lifecycleSeriesID, []string{ids[1]}))
 	})
