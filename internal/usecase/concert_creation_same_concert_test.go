@@ -588,6 +588,27 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		assert.Empty(t, h.staged)
 	})
 
+	t.Run("Same start time of two series beside an Organizer's unknown-start event", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		own := ownUnknown()
+		own.ListedVenueName, own.PublishState = &zepp, published()
+		h.findsArtistEvents(a, own)
+		h.findsArtistEvents(a, own)
+		h.createsSeries(2)
+		h.resolvesTo("Zepp Haneda", "venue-v")
+		h.venueHolds("venue-v", dec31, own)
+		h.venueHolds("venue-v", dec31, own)
+		h.stages(1)
+		data := discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))
+		data.Series = append(data.Series, discovered(a, "Countdown again", entity.SeriesTypeSingle, found("Zepp Haneda", dec31, at18)).Series...)
+
+		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+
+		assert.Empty(t, h.createdConcerts, "the same show under another name is not published beside the Organizer's event")
+		require.Len(t, h.staged, 1)
+	})
+
 	t.Run("Start time beside a start-less event of the batch", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/create-from-discovered "Start time beside a start-less event of the batch"

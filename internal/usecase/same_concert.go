@@ -63,7 +63,7 @@ type sameConcertDecision struct {
 // (Approve) share. artistEvents are the Artist's events (at any Venue; those
 // on other dates than the found one are ignored), venueEvents the events at the found Venue and date (of any
 // Artist), and claimed the unknown-start events this batch already filled or
-// matched.
+// matched, with the start time each took.
 // The rules are tried in order (create-from-discovered spec, "Re-discovery
 // of the artist's own event", "Start time held by another Event", "Same
 // Artist at another venue at the same time", "Collision is staged, anything
@@ -81,7 +81,8 @@ type sameConcertDecision struct {
 //     venues at once (checked before a fill, so an approval reports it as a
 //     collision and a discovery never fills such a time);
 //  6. with a found start, an unknown-start event of the Artist at the Venue
-//     not yet claimed → Fill (for an Organizer's event: Nothing when it is
+//     that already took that start time → Nothing when it is listed under
+//     the found name, Stage otherwise; else one not yet claimed → Fill (for an Organizer's event: Nothing when it is
 //     listed under the found name, Stage otherwise), unless
 //     another event holds the slot: MergeInto
 //     it when it is listed under the found name and neither has a publish
@@ -94,7 +95,7 @@ type sameConcertDecision struct {
 //
 // An event with a publish state (an Organizer's event) is never a target of
 // AddPerformer or MergeInto, nor a source of MergeInto.
-func decideFoundEvent(found foundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]bool) sameConcertDecision {
+func decideFoundEvent(found foundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]*entity.TimeOfDay) sameConcertDecision {
 	var own, others []*entity.Concert
 	for _, e := range venueEvents {
 		if e.HasPerformer(found.artistID) {
@@ -137,11 +138,14 @@ func decideAgainstOwn(found foundEvent, own []*entity.Concert) (sameConcertDecis
 // decideFill applies rule 6 of decideFoundEvent: a found start time for the
 // Artist's unknown-start event at the Venue; ok is false when it does not
 // apply.
-func decideFill(found foundEvent, own, others []*entity.Concert, claimed map[string]bool) (sameConcertDecision, bool) {
+func decideFill(found foundEvent, own, others []*entity.Concert, claimed map[string]*entity.TimeOfDay) (sameConcertDecision, bool) {
 	if found.startTime == nil {
 		return sameConcertDecision{}, false
 	}
-	unknown := firstOf(own, func(e *entity.Concert) bool { return e.StartTime == nil && !claimed[e.ID] })
+	if d, ok := decideTakenAgain(found, own, claimed); ok {
+		return d, true
+	}
+	unknown := firstOf(own, func(e *entity.Concert) bool { return e.StartTime == nil && claimed[e.ID] == nil })
 	if unknown == nil {
 		return sameConcertDecision{}, false
 	}
@@ -160,6 +164,24 @@ func decideFill(found foundEvent, own, others []*entity.Concert, claimed map[str
 		return sameConcertDecision{outcome: outcomeMergeInto, event: holder, source: unknown}, true
 	default:
 		return sameConcertDecision{outcome: outcomeStage, event: holder}, true
+	}
+}
+
+// decideTakenAgain applies rule 6 to a start time an unknown-start event of
+// the Artist already took in this batch: listed again, in another series, it
+// is the show that event stands for, not a new one; ok is false when no event
+// took it.
+func decideTakenAgain(found foundEvent, own []*entity.Concert, claimed map[string]*entity.TimeOfDay) (sameConcertDecision, bool) {
+	e := firstOf(own, func(e *entity.Concert) bool {
+		return e.StartTime == nil && claimed[e.ID] != nil && entity.SameTimeOfDay(claimed[e.ID], found.startTime)
+	})
+	switch {
+	case e == nil:
+		return sameConcertDecision{}, false
+	case e.ListedUnder(found.listedVenueName):
+		return sameConcertDecision{outcome: outcomeNothing, event: e}, true
+	default:
+		return sameConcertDecision{outcome: outcomeStage, event: e}, true
 	}
 }
 

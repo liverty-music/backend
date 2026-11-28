@@ -63,7 +63,7 @@ type FoundEvent struct {
 // ExportedDecideFoundEvent exposes decideFoundEvent for black-box tests. It
 // returns the outcome's name, the id of the event it is about and, for a
 // merge, the id of the event merged away.
-func ExportedDecideFoundEvent(found FoundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]bool) (outcome, eventID, sourceID string) {
+func ExportedDecideFoundEvent(found FoundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]*entity.TimeOfDay) (outcome, eventID, sourceID string) {
 	d := decideFoundEvent(foundEvent{
 		artistID: found.ArtistID, listedVenueName: found.ListedVenueName, venueID: found.VenueID,
 		localDate: found.LocalDate, startTime: found.StartTime,

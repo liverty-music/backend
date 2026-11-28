@@ -60,7 +60,7 @@ func TestDecideFoundEvent(t *testing.T) {
 		found        usecase.FoundEvent
 		artistEvents []*entity.Concert
 		venueEvents  []*entity.Concert
-		claimed      map[string]bool
+		claimed      map[string]*entity.TimeOfDay
 		wantOutcome  string
 		wantEvent    string
 		wantSource   string
@@ -156,7 +156,7 @@ func TestDecideFoundEvent(t *testing.T) {
 				stored("e1", venue, "13:00", zeppHa, nil, "", a),
 				stored("e3", venue, "", zeppHa, nil, "", a),
 			},
-			claimed:     map[string]bool{"e3": true},
+			claimed:     map[string]*entity.TimeOfDay{"e3": todAt(11, 0)},
 			wantOutcome: "publish",
 		},
 		{
@@ -231,7 +231,7 @@ func TestDecideFoundEvent(t *testing.T) {
 			t.Parallel()
 			claimed := tt.claimed
 			if claimed == nil {
-				claimed = map[string]bool{}
+				claimed = map[string]*entity.TimeOfDay{}
 			}
 			outcome, eventID, sourceID := usecase.ExportedDecideFoundEvent(tt.found, tt.artistEvents, tt.venueEvents, claimed)
 			assert.Equal(t, tt.wantOutcome, outcome)

@@ -284,7 +284,7 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 	// Decided on every call, so a two-phase reconcile re-validates. Nothing
 	// changes before a conflict is returned.
 	found := foundEvent{artistID: sc.ArtistID, listedVenueName: sc.ListedVenueName, venueID: venueID, localDate: sc.LocalDate, startTime: sc.StartTime}
-	d := decideFoundEvent(found, artistEvents, venueEvents, map[string]bool{})
+	d := decideFoundEvent(found, artistEvents, venueEvents, map[string]*entity.TimeOfDay{})
 	switch d.outcome {
 	case outcomeFill, outcomePublish:
 		return uc.publishCandidate(ctx, sc, venueID, d)

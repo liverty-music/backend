@@ -221,12 +221,14 @@ func TestAdmin_ResumeAndForkKeepTheDiscoveryQueue(t *testing.T) {
 	client := newClient(t, dsn)
 	queue := usecase.WithQueue(usecase.ConcertDiscoveryQueue)
 
-	require.NoError(t, client.Start(ctx, usecase.WorkflowCreateFromDiscovered, "failed-batch", "fail", queue))
+	require.NoError(t, client.Start(ctx, usecase.WorkflowCreateFromDiscovered, "failed-batch", "fail", queue,
+		usecase.WithDeadline(time.Now().Add(time.Hour))))
 	var got string
 	require.Error(t, client.Await(ctx, "failed-batch", waitLimit, &got))
 	forked, err := client.Fork(ctx, "failed-batch", 0)
 	require.NoError(t, err)
 	assert.Equal(t, usecase.ConcertDiscoveryQueue, workflowQueue(t, dsn, forked))
+	assert.Positive(t, workflowTimeoutMillis(t, dsn, forked), "the fork keeps a limit, so it cannot hold the queue without end")
 	require.Error(t, client.Await(ctx, forked, waitLimit, &got))
 
 	// DBOS clears the queue of a run it cancels at its deadline.
@@ -250,4 +252,16 @@ func workflowQueue(t *testing.T, dsn, id string) string {
 	var queue string
 	require.NoError(t, conn.QueryRow(ctx, `SELECT coalesce(queue_name, '') FROM dbos.workflow_status WHERE workflow_uuid = $1`, id).Scan(&queue))
 	return queue
+}
+
+// workflowTimeoutMillis returns the timeout of the workflow id, 0 for none.
+func workflowTimeoutMillis(t *testing.T, dsn, id string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(ctx)) }()
+	var ms int64
+	require.NoError(t, conn.QueryRow(ctx, `SELECT coalesce(workflow_timeout_ms, 0) FROM dbos.workflow_status WHERE workflow_uuid = $1`, id).Scan(&ms))
+	return ms
 }

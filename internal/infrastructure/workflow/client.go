@@ -212,6 +212,9 @@ func (c *Client) Fork(ctx context.Context, id string, startStep uint) (string, e
 		StartStep:          startStep,
 		ApplicationVersion: ApplicationVersion,
 		QueueName:          rerunQueue(found[0]),
+		// DBOS gives a fork no timeout of its own. Without the original's, a
+		// run retrying an Unavailable step would hold its queue without end.
+		Timeout: found[0].Timeout,
 	})
 	if err != nil {
 		return "", toAppErr(err, "fork workflow "+id)
