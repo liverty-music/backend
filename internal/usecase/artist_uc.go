@@ -863,6 +863,9 @@ func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, 
 	if err := uc.refreshSlot(ctx, &summary); err != nil {
 		return summary, err
 	}
+	if ctx.Err() != nil {
+		return summary, nil
+	}
 	if err := uc.verifyUnverified(ctx, &summary); err != nil {
 		return summary, err
 	}
