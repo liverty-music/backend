@@ -170,9 +170,13 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 		p := e.purchase(t, "pm_card_createDisputeInquiry", nobodyAdmitted)
 		id := e.disputes(t, p, 1)[0]
 		e.respond(t, p, id, false)
+		// The review run reschedules itself once it has decided; admitting
+		// earlier would let it submit evidence.
 		e.eventually(t, time.Minute, func(c *assert.CollectT) {
 			assert.True(c, e.dispute(c, id).inquiry)
+			assert.Positive(c, e.workflowCount(c, "dispute-evidence:"+id+":%:review"))
 		})
+		inquiryDue := e.evidenceDue(t, id)
 		e.admit(t, p)
 		e.submitTestEvidence(t, id, escalateInquiryEvidence)
 
@@ -200,16 +204,18 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 			assert.Equal(c, "SUCCESS", e.workflowStatus(c, answer))
 			assert.False(c, e.dispute(c, chargeback).inquiry)
 		})
+		// The chargeback's evidence run is named after its due time. When the
+		// same dispute keeps the due time, the inquiry's rescheduled run is the
+		// one that answers it.
+		due := e.evidenceDue(t, chargeback)
+		run := "dispute-evidence:" + chargeback + ":" + due
+		if same && due == inquiryDue {
+			run += ":review"
+		}
 		e.eventually(t, time.Minute, func(c *assert.CollectT) {
-			var evidence int
-			require.NoError(c, e.db.QueryRow(context.Background(),
-				`SELECT count(*) FROM dbos.workflow_status WHERE workflow_uuid LIKE $1`,
-				"dispute-evidence:"+chargeback+":%").Scan(&evidence))
-			assert.Positive(c, evidence, "the chargeback's evidence is scheduled")
+			assert.Equal(c, 1, e.workflowCount(c, run), "the chargeback's evidence is scheduled")
 		})
-		due := e.stripeDispute(t, chargeback).EvidenceDetails.DueBy
-		t.Logf("chargeback %s: status %s, evidence due %s", chargeback, e.dispute(t, chargeback).status,
-			time.Unix(due, 0).UTC().Format(time.RFC3339))
+		t.Logf("chargeback %s: status %s, evidence due %s (inquiry's %s)", chargeback, e.dispute(t, chargeback).status, due, inquiryDue)
 	})
 
 	t.Run("two disputes on one payment are each handled", func(t *testing.T) {
@@ -397,6 +403,23 @@ func (e *disputeE2E) holdEventDaysAgo(t *testing.T, p e2ePurchase, days int) {
 		`UPDATE events SET local_event_date = $2 WHERE id = (SELECT event_id FROM tickets WHERE order_id = $1)`,
 		string(p.orderID), time.Now().AddDate(0, 0, -days).Format(time.DateOnly))
 	require.NoError(t, err)
+}
+
+// evidenceDue is the dispute's evidence due time at Stripe, as workflow ids
+// write it.
+func (e *disputeE2E) evidenceDue(t *testing.T, id string) string {
+	t.Helper()
+	d := e.stripeDispute(t, id)
+	require.NotNil(t, d.EvidenceDetails)
+	return time.Unix(d.EvidenceDetails.DueBy, 0).UTC().Format(time.RFC3339)
+}
+
+// workflowCount counts the workflows whose id matches the LIKE pattern.
+func (e *disputeE2E) workflowCount(t require.TestingT, pattern string) int {
+	var n int
+	require.NoError(t, e.db.QueryRow(context.Background(),
+		`SELECT count(*) FROM dbos.workflow_status WHERE workflow_uuid LIKE $1`, pattern).Scan(&n))
+	return n
 }
 
 func (e *disputeE2E) workflowStatus(t require.TestingT, id string) string {
