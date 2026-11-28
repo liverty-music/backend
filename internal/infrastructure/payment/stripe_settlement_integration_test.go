@@ -224,6 +224,14 @@ func TestStripeSettlementPayouts_MoneyOut_Integration(t *testing.T) {
 	})
 	require.NoError(t, err, "a retried reversal must be a safe no-op")
 	assert.Equal(t, providerPayoutReversalID, replayReversal, "retry must replay the original reversal")
+
+	// The reversal carries the claw-back's key, which is how a retry finds it
+	// once Stripe has pruned the idempotency key.
+	reversal, err := sc.V1TransferReversals.Retrieve(ctx, providerPayoutReversalID, &stripe.TransferReversalRetrieveParams{
+		ID: stripe.String(providerPayoutID),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "settlement-reversal:"+string(settlementID)+":"+providerPayoutID, reversal.Metadata["claw_back"])
 }
 
 // findActiveRecipient returns a connected account whose transfers capability is

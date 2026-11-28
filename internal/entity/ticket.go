@@ -224,6 +224,15 @@ type TicketRepository interface {
 	//  - Internal: database query failure.
 	ListByUserAndEvent(ctx context.Context, userID UserID, eventID string) ([]*Ticket, error)
 
+	// ListByOrder returns every ticket the Order issued, Issued and Voided
+	// alike, oldest issue time first; empty when it issued none or does not
+	// exist.
+	//
+	// # Possible errors
+	//
+	//  - Internal: database query failure.
+	ListByOrder(ctx context.Context, orderID OrderID) ([]*Ticket, error)
+
 	// Admit admits the ticket through the Scanner at admittedTime, at
 	// most once. When the ticket is admissible it sets the admitted time and
 	// stores the [Admission] in one indivisible step (a per-ticket conditional

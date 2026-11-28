@@ -74,6 +74,10 @@ const (
 	// AdmissionCode presents at most 10 tickets, and a companion group enters
 	// together with one code.
 	EventMaxPerAccountLimit = 10
+	// eventCancellationWindow is how long after its start an Event can still
+	// be cancelled: a concert stopped midway late at night can be cancelled the
+	// next day, and from then on it is a concert that took place.
+	eventCancellationWindow = 24 * time.Hour
 )
 
 // HeldTickets is what one account holds for one event: the issued Tickets of
@@ -167,10 +171,33 @@ func (e *Event) HasPublishState(state PublishState) bool {
 	return e.PublishState != nil && *e.PublishState == state
 }
 
+// CancellationLimit returns the instant from which the event can no longer be
+// cancelled, 24 hours after its current start, computed as
+// [Event.StartInstant] computes the start. It reports false when the start is
+// unknown: such an event has no limit.
+func (e *Event) CancellationLimit() (time.Time, bool) {
+	return cancellationLimitOf(e.StartInstant())
+}
+
+// IsCancellableAt reports whether the event can become CANCELLED at t: it is
+// PUBLISHED and t is before its [Event.CancellationLimit], or it has none.
+func (e *Event) IsCancellableAt(t time.Time) bool {
+	limit, ok := e.CancellationLimit()
+	return e.CanTransitionTo(PublishStateCancelled) && (!ok || t.Before(limit))
+}
+
+func cancellationLimitOf(start time.Time, known bool) (time.Time, bool) {
+	if !known {
+		return time.Time{}, false
+	}
+	return start.Add(eventCancellationWindow), true
+}
+
 // CanTransitionTo reports whether the event may move to next. The only
 // transitions are DRAFT to PUBLISHED and PUBLISHED to CANCELLED: a draft that
 // will not happen is removed, never cancelled, and CANCELLED is terminal. An
-// Event of a discovered series has no transitions.
+// Event of a discovered series has no transitions. PUBLISHED to CANCELLED is
+// further limited in time ([Event.IsCancellableAt]).
 func (e *Event) CanTransitionTo(next PublishState) bool {
 	switch {
 	case e.HasPublishState(PublishStateDraft):
@@ -355,6 +382,12 @@ func (s EventStart) Instant() (time.Time, bool) {
 	}
 	instant, err := LocalInstant(s.LocalDate, *s.StartTime, loc)
 	return instant, err == nil
+}
+
+// CancellationLimit returns the event's [Event.CancellationLimit] from its
+// current start, and false when [EventStart.Instant] has none.
+func (s EventStart) CancellationLimit() (time.Time, bool) {
+	return cancellationLimitOf(s.Instant())
 }
 
 // EventRepository reads one [Event]'s current date, times and publish state.

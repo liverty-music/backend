@@ -31,18 +31,23 @@ func (s *refundUCStub) Refund(_ context.Context, orderID entity.OrderID, reason 
 	return s.fn(orderID)
 }
 
-func newAdminOrderHandler(t *testing.T, orderUC usecase.OrderUseCase, refundUC usecase.OrderRefunder) *handler.AdminOrderHandler {
+func newAdminOrderHandler(t *testing.T, orderUC usecase.OrderUseCase, refundUC orderRefunder) *handler.AdminOrderHandler {
 	t.Helper()
 	logger, err := logging.New()
 	require.NoError(t, err)
 	return handler.NewAdminOrderHandler(orderWithRefund{OrderUseCase: orderUC, refunder: refundUC}, logger)
 }
 
+// orderRefunder answers the admin OrderService's Refund.
+type orderRefunder interface {
+	Refund(ctx context.Context, orderID entity.OrderID, reason usecase.RefundReason) (*entity.Order, error)
+}
+
 // orderWithRefund serves the admin OrderService from orderUC, with Refund
 // answered by refunder.
 type orderWithRefund struct {
 	usecase.OrderUseCase
-	refunder usecase.OrderRefunder
+	refunder orderRefunder
 }
 
 func (o orderWithRefund) Refund(ctx context.Context, orderID entity.OrderID, reason usecase.RefundReason) (*entity.Order, error) {
@@ -81,6 +86,19 @@ func TestAdminOrderHandler_Refund(t *testing.T) {
 		}, h.Refund)
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 		assert.False(t, uc.called, "nothing is refunded")
+	})
+
+	t.Run("dispute reason is refused", func(t *testing.T) {
+		t.Parallel()
+		logger, err := logging.New()
+		require.NoError(t, err)
+		// The real use case refuses the reason before it reads anything.
+		h := newAdminOrderHandler(t, ucmocks.NewMockOrderUseCase(t), usecase.NewOrderUseCase(usecase.OrderDeps{Logger: logger}))
+		_, err = callThroughAdminPipeline(t, adminCtx(), &adminorderv1.RefundRequest{
+			OrderId: &entityv1.OrderId{Value: refundTestOrderID},
+			Reason:  adminorderv1.RefundReason_REFUND_REASON_DISPUTE,
+		}, h.Refund)
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	})
 
 	t.Run("unknown order", func(t *testing.T) {

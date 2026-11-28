@@ -710,7 +710,8 @@ func (uc *seriesUseCase) Publish(
 	return published, publishedConcerts, nil
 }
 
-// Cancel cancels the named events of a series, or all PUBLISHED and DRAFT ones.
+// Cancel cancels the named events of a series, or every DRAFT one and every
+// PUBLISHED one still cancellable.
 func (uc *seriesUseCase) Cancel(ctx context.Context, callerOrgID, seriesID string, eventIDs []string) error {
 	series, concerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
 	if err != nil {
@@ -724,19 +725,20 @@ func (uc *seriesUseCase) Cancel(ctx context.Context, callerOrgID, seriesID strin
 		return err
 	}
 
+	now := uc.now()
 	targets := eventIDs
 	if len(targets) == 0 {
 		for _, e := range events {
-			if e.HasPublishState(entity.PublishStatePublished) || e.HasPublishState(entity.PublishStateDraft) {
+			if e.IsCancellableAt(now) || e.HasPublishState(entity.PublishStateDraft) {
 				targets = append(targets, e.ID)
 			}
 		}
 		if len(targets) == 0 {
-			return apperr.New(codes.FailedPrecondition, "the concert has no published or draft date to cancel")
+			return apperr.New(codes.FailedPrecondition, "the concert has no draft date or cancellable published date to cancel")
 		}
 	}
 
-	if _, err := uc.seriesRepo.CancelEvents(ctx, seriesID, targets); err != nil {
+	if _, err := uc.seriesRepo.CancelEvents(ctx, seriesID, targets, now); err != nil {
 		return fmt.Errorf("cancel events: %w", err)
 	}
 	return nil

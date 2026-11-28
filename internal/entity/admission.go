@@ -38,4 +38,11 @@ type AdmissionRepository interface {
 	//  - NotFound: the Ticket has no Admission.
 	//  - Internal: database failure.
 	GetByTicket(ctx context.Context, ticketID TicketID) (*Admission, error)
+	// CountByEvent returns how many Admissions the event has; 0 when it has
+	// none or does not exist.
+	//
+	// # Possible errors
+	//
+	//  - Internal: database failure.
+	CountByEvent(ctx context.Context, eventID string) (int, error)
 }

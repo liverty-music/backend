@@ -7,6 +7,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -63,6 +64,7 @@ func TestEvent_PublishState(t *testing.T) {
 		// @spec components/entity/event "Draft is not cancellable"
 		ev := eventAt(testVenueA, nil, new(entity.PublishStateDraft))
 		assert.False(t, ev.CanTransitionTo(entity.PublishStateCancelled))
+		assert.False(t, ev.IsCancellableAt(testDate.AddDate(0, 0, -1)))
 		assert.True(t, ev.CanTransitionTo(entity.PublishStatePublished))
 	})
 
@@ -72,6 +74,58 @@ func TestEvent_PublishState(t *testing.T) {
 		ev := eventAt(testVenueA, nil, new(entity.PublishStateCancelled))
 		assert.False(t, ev.CanTransitionTo(entity.PublishStateDraft))
 		assert.False(t, ev.CanTransitionTo(entity.PublishStatePublished))
+	})
+}
+
+func TestEvent_IsCancellableAt(t *testing.T) {
+	t.Parallel()
+
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
+	// concert starts at 18:00 in Tokyo on 2026-12-05.
+	concert := func(state entity.PublishState, start *entity.TimeOfDay) *entity.Event {
+		return &entity.Event{
+			LocalDate:    time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC),
+			StartTime:    start,
+			PublishState: &state,
+			Venue:        &entity.Venue{TimeZone: new("Asia/Tokyo")},
+		}
+	}
+
+	t.Run("cancellable the morning after the start", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Stopped midway, recorded the next morning"
+		ev := concert(entity.PublishStatePublished, &testAt18)
+		assert.True(t, ev.IsCancellableAt(time.Date(2026, 12, 6, 9, 0, 0, 0, tokyo)))
+	})
+
+	t.Run("not cancellable 24 hours after the start", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "24 hours after the start"
+		ev := concert(entity.PublishStatePublished, &testAt18)
+		assert.False(t, ev.IsCancellableAt(time.Date(2026, 12, 6, 18, 0, 0, 0, tokyo)))
+		assert.True(t, ev.IsCancellableAt(time.Date(2026, 12, 6, 17, 59, 59, 0, tokyo)))
+		limit, ok := ev.CancellationLimit()
+		require.True(t, ok)
+		fromStart, ok := entity.EventStart{LocalDate: ev.LocalDate, StartTime: ev.StartTime, TimeZone: "Asia/Tokyo"}.CancellationLimit()
+		require.True(t, ok)
+		assert.True(t, limit.Equal(fromStart))
+	})
+
+	t.Run("cancellable while the start time is not known", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Start time not known"
+		ev := concert(entity.PublishStatePublished, nil)
+		assert.True(t, ev.IsCancellableAt(time.Date(2027, 1, 1, 0, 0, 0, 0, tokyo)))
+		_, ok := ev.CancellationLimit()
+		assert.False(t, ok)
+	})
+
+	t.Run("a DRAFT event is not cancellable before its date", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Draft"
+		ev := concert(entity.PublishStateDraft, &testAt18)
+		assert.False(t, ev.IsCancellableAt(time.Date(2026, 12, 1, 0, 0, 0, 0, tokyo)))
 	})
 }
 

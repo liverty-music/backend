@@ -196,15 +196,62 @@ func TestSettlement_ReleasePlan(t *testing.T) {
 func TestSettlement_Status(t *testing.T) {
 	t.Parallel()
 
-	for status, want := range map[entity.SettlementStatus][2]bool{
-		entity.SettlementStatusHeld:     {false, false},
-		entity.SettlementStatusReleased: {false, true},
-		entity.SettlementStatusReversed: {true, false},
+	for status, want := range map[entity.SettlementStatus]struct{ claimable, reversible, reversed bool }{
+		entity.SettlementStatusHeld:      {claimable: true, reversible: true},
+		entity.SettlementStatusReleasing: {},
+		entity.SettlementStatusReleased:  {reversible: true},
+		entity.SettlementStatusReversed:  {reversed: true},
 	} {
 		s := &entity.Settlement{Status: status}
-		assert.Equal(t, want[0], s.IsReversed(), status.String())
-		assert.Equal(t, want[1], s.HasPaidOut(), status.String())
+		assert.Equal(t, want.claimable, s.CanBeClaimed(), status.String())
+		assert.Equal(t, want.reversible, s.CanBeReversed(), status.String())
+		assert.Equal(t, want.reversed, s.IsReversed(), status.String())
+		assert.True(t, status.IsValid(), status.String())
 	}
+}
+
+func TestSettlement_ReleasedOnlyFromHeld(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a reversed settlement is not releasable", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/settlement "Reversed settlement"
+		assert.False(t, (&entity.Settlement{Status: entity.SettlementStatusReversed}).CanBeClaimed())
+	})
+
+	t.Run("a releasing settlement is neither claimed again nor reversed", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/settlement "Releasing settlement"
+		s := &entity.Settlement{Status: entity.SettlementStatusReleasing}
+		assert.False(t, s.CanBeClaimed())
+		assert.False(t, s.CanBeReversed())
+	})
+}
+
+func TestIsReleaseEligible_Disputes(t *testing.T) {
+	t.Parallel()
+
+	const buffer = 7 * 24 * time.Hour
+	start := time.Date(2026, 9, 1, 18, 0, 0, 0, time.UTC)
+	due := start.Add(buffer + time.Hour)
+	published := entity.PublishStatePublished
+	eligible := func(disputes ...*entity.Dispute) bool {
+		return entity.IsReleaseEligible(due, &published, start, buffer, disputes)
+	}
+
+	t.Run("a contested dispute withholds the payout", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/settlement "Payment disputed"
+		assert.False(t, eligible(&entity.Dispute{Status: entity.DisputeStatusContested}))
+	})
+
+	t.Run("a lost dispute not yet settled withholds the payout", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/settlement "Lost dispute not yet settled"
+		assert.False(t, eligible(&entity.Dispute{Status: entity.DisputeStatusLost}))
+		assert.True(t, eligible(&entity.Dispute{Status: entity.DisputeStatusLost, SettleTime: &due}))
+		assert.True(t, eligible(&entity.Dispute{Status: entity.DisputeStatusWon}))
+	})
 }
 
 // TestIsReleaseEligible verifies the release gate: the event is not CANCELLED
@@ -267,7 +314,7 @@ func TestIsReleaseEligible(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, entity.IsReleaseEligible(tc.now, tc.state, tc.startTime, buffer))
+			assert.Equal(t, tc.want, entity.IsReleaseEligible(tc.now, tc.state, tc.startTime, buffer, nil))
 		})
 	}
 }

@@ -114,6 +114,12 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 	return toAppErr(err, "register the workflow queue "+name)
 }
 
+// Start enqueues the named workflow once per id, as [Client.Start] does, for
+// a step of a scheduled workflow that starts others.
+func (r *Runtime) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
+	return start(r.ctx, ctx, workflow, id, input, opts...)
+}
+
 // registered adapts a usecase workflow method to DBOS. Each is registered as
 // a configured instance named after the workflow: DBOS identifies a workflow
 // function by its symbol, and every adapter shares one symbol per type pair,

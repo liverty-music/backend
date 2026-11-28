@@ -13,3 +13,15 @@ func NewStripeCardAuthorizationProviderForTest(secretKey, apiURL string, policy 
 func NewStripeOrderPaymentsForTest(secretKey, apiURL string, logger *logging.Logger) *StripeOrderPayments {
 	return &StripeOrderPayments{newStripeConnectAt(secretKey, apiURL, logger)}
 }
+
+// NewStripeSettlementPayoutsForTest points the Settlement's payouts at a stub
+// Stripe API.
+func NewStripeSettlementPayoutsForTest(secretKey, apiURL string, logger *logging.Logger) *StripeSettlementPayouts {
+	return &StripeSettlementPayouts{newStripeConnectAt(secretKey, apiURL, logger)}
+}
+
+// NewStripeDisputesForTest points the Dispute's provider operations at a stub
+// Stripe API.
+func NewStripeDisputesForTest(secretKey, apiURL string, logger *logging.Logger) *StripeDisputes {
+	return &StripeDisputes{newStripeConnectAt(secretKey, apiURL, logger)}
+}

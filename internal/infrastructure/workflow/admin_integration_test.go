@@ -124,6 +124,11 @@ func TestAdmin_UnexpectedErrorIsReported(t *testing.T) {
 	runSchedule(t, client, workflow.ReportScheduleName)
 	assert.Equal(t, 1, needsAdminLogLines(t, logs, "unexpected-error"), "a workflow is logged once, not on every run")
 
+	// DBOS leaves a workflow in ERROR as it is when asked to resume it, so
+	// the command refuses and says to fork it.
+	assert.ErrorIs(t, client.Resume(ctx, "unexpected-error"), apperr.ErrFailedPrecondition)
+	assert.ErrorIs(t, client.Resume(ctx, "no-such-workflow"), apperr.ErrNotFound)
+
 	require.NoError(t, client.Delete(ctx, "unexpected-error"))
 	runSchedule(t, client, workflow.ReportScheduleName)
 	value, ok = needsAdminGauge(t, reader, "fails", "ERROR")

@@ -7,17 +7,26 @@ fully isolated. A `test`-mode key can never touch livemode.
 
 ## What it verifies
 
-`make test-stripe-e2e` runs two opt-in suites in `internal/infrastructure/payment/`:
+`make test-stripe-e2e` runs the opt-in suites in `internal/infrastructure/payment/`:
 
 | Suite | Leg | Asserts |
 |---|---|---|
-| `TestStripeCardAuthorizationProvider_Integration` (④) | authorize hold → confirm (test card) → capture / cancel | manual-capture hold model; a repeated capture or cancel succeeds from the PaymentIntent's status, without an idempotency key of ours; amount-mismatch verify rejects |
+| `TestStripeCardAuthorizationProvider_Integration` (④) | authorize hold → confirm (test card) → capture / cancel | manual-capture hold model; a repeated capture or cancel succeeds from the PaymentIntent's status, without an idempotency key of ours; amount-mismatch verify rejects; an ordinary card is asked to authenticate |
+| `TestStripeDisputes_Integration` | charge with a dispute test card → read → submit evidence or concede | the dispute port against real chargebacks and inquiries |
+| `TestStripePayoutAccounts_Create_Integration` | create a recipient account | the account request the production adapter sends is accepted |
+| `TestStripeSettlementPayouts_MoneyOut_Integration` | capture → transfer → refund → reversal | the production settlement adapter; skips when the sandbox has no account that can receive transfers |
 | `TestStripeConnect_Settlement_PoC` (money-out) | self-provision JP recipient account → platform charge → transfer (`source_transaction`) → payout | separate charges & transfers; platform fee kept as the non-transferred remainder (no `application_fee_amount`); payout best-effort in test mode |
 
 The ⑤ issuance logic (the `Issue` workflow → Order + N tickets → ticket-journey
 PAID, idempotency, not-Won guard) is covered by the unit tests and the lottery
 story tests on the workflow runtime (`make test`); this harness covers the
 Stripe-facing legs those replace with a fake.
+
+A card authorization asks 3D Secure of every card
+(`request_three_d_secure: any`), and no server call can complete that
+authentication. The tests therefore confirm their PaymentIntents with
+`request_three_d_secure: automatic`, and one subtest confirms without that
+override to check that an ordinary card is asked to authenticate.
 
 ## Environment sandboxes
 
@@ -45,16 +54,18 @@ Each context has its own Stripe sandbox. Keys live in env/secret vaults,
 ## Get a restricted key
 
 In the sandbox's API keys page (`dashboard.stripe.com/<acct>/test/apikeys`), create a
-**restricted key** with **Write** on: PaymentIntents, Charges, Transfers, Payouts,
-and the **Connect** section (covers connected-account create + Persons + External
-Accounts); **Read** on Balance. Copy the `rk_test_…` once (shown only at creation).
+**restricted key** with **Write** on: PaymentIntents, Charges and Refunds, Payment
+Disputes, Transfers, Payouts, and the **Connect** section (covers connected-account
+create + Persons + External Accounts); **Read** on Balance. A key without Payment
+Disputes fails the dispute suite with 403, and one without Accounts v2 fails the
+payout account suite. Copy the `rk_test_…` once (shown only at creation).
 
 ## Run
 
 ```bash
 # local
 export STRIPE_SECRET_KEY=rk_test_…          # test-mode restricted key
-make test-stripe-e2e                        # ④ integration + Connect money-out PoC
+make test-stripe-e2e                        # every opt-in suite
 
 # money-out PoC only, with the optional payout leg
 STRIPE_CONNECT_POC=1 STRIPE_CONNECT_POC_PAYOUT=1 STRIPE_SECRET_KEY=rk_test_… \
@@ -64,16 +75,15 @@ STRIPE_CONNECT_POC=1 STRIPE_CONNECT_POC_PAYOUT=1 STRIPE_SECRET_KEY=rk_test_… \
 STRIPE_CONNECT_ACCOUNT=acct_… …
 ```
 
-Both suites are opt-in: with no key set they `t.Skip`, so `make check` and CI stay
+The suites are opt-in: with no key set they `t.Skip`, so `make check` and CI stay
 network-free.
 
 ## Exercise inbound webhooks locally
 
 The suites above drive Stripe outbound (charge, transfer, payout). The inbound half —
 refund/dispute events reaching `StripeWebhookHandler`, and the idempotency of a repeated
-delivery — needs Stripe to call us. Since no deployed environment has a registered
-endpoint (see **Environment sandboxes**), forward events to the local webhook server with
-the Stripe CLI instead:
+delivery — needs Stripe to call us. To check a local change, forward events to the local
+webhook server with the Stripe CLI:
 
 ```bash
 # Terminal 1 — run the API server; the webhook listener binds :9090
@@ -83,8 +93,8 @@ make run   # or however you start the server locally
 # export it so the handler can verify signatures, then restart the server.
 stripe listen --api-key rk_test_… \
   --forward-to localhost:9090/stripe-webhook \
-  --events charge.refunded,charge.dispute.created,charge.dispute.closed,\
-transfer.created,transfer.reversed,payout.paid,payout.failed
+  --events charge.refunded,charge.dispute.created,charge.dispute.funds_withdrawn,\
+charge.dispute.closed,transfer.created,transfer.reversed,payout.paid,payout.failed
 
 # Terminal 3 — fire an event, twice, to check idempotency
 stripe trigger charge.dispute.created --api-key rk_test_…

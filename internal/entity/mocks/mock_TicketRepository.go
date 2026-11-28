@@ -126,6 +126,74 @@ func (_c *MockTicketRepository_Admit_Call) RunAndReturn(run func(ctx context.Con
 	return _c
 }
 
+// ListByOrder provides a mock function for the type MockTicketRepository
+func (_mock *MockTicketRepository) ListByOrder(ctx context.Context, orderID entity.OrderID) ([]*entity.Ticket, error) {
+	ret := _mock.Called(ctx, orderID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByOrder")
+	}
+
+	var r0 []*entity.Ticket
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) ([]*entity.Ticket, error)); ok {
+		return returnFunc(ctx, orderID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) []*entity.Ticket); ok {
+		r0 = returnFunc(ctx, orderID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Ticket)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.OrderID) error); ok {
+		r1 = returnFunc(ctx, orderID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTicketRepository_ListByOrder_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByOrder'
+type MockTicketRepository_ListByOrder_Call struct {
+	*mock.Call
+}
+
+// ListByOrder is a helper method to define mock.On call
+//   - ctx context.Context
+//   - orderID entity.OrderID
+func (_e *MockTicketRepository_Expecter) ListByOrder(ctx any, orderID any) *MockTicketRepository_ListByOrder_Call {
+	return &MockTicketRepository_ListByOrder_Call{Call: _e.mock.On("ListByOrder", ctx, orderID)}
+}
+
+func (_c *MockTicketRepository_ListByOrder_Call) Run(run func(ctx context.Context, orderID entity.OrderID)) *MockTicketRepository_ListByOrder_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.OrderID
+		if args[1] != nil {
+			arg1 = args[1].(entity.OrderID)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTicketRepository_ListByOrder_Call) Return(tickets []*entity.Ticket, err error) *MockTicketRepository_ListByOrder_Call {
+	_c.Call.Return(tickets, err)
+	return _c
+}
+
+func (_c *MockTicketRepository_ListByOrder_Call) RunAndReturn(run func(ctx context.Context, orderID entity.OrderID) ([]*entity.Ticket, error)) *MockTicketRepository_ListByOrder_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListByUser provides a mock function for the type MockTicketRepository
 func (_mock *MockTicketRepository) ListByUser(ctx context.Context, userID entity.UserID) ([]*entity.Ticket, error) {
 	ret := _mock.Called(ctx, userID)

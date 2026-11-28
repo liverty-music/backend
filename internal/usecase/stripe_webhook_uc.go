@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
@@ -19,9 +20,15 @@ const (
 	// StripeEventChargeRefunded fires when a Stripe Refund is applied against
 	// a Charge. Used to confirm refund-initiated state changes.
 	StripeEventChargeRefunded StripeEventType = "charge.refunded"
-	// StripeEventChargeDisputeCreated fires when a chargeback is opened. The
-	// platform must respond and may need to reverse the Organizer's Transfer.
+	// StripeEventChargeDisputeCreated fires when a card issuer opens a dispute
+	// (an inquiry or a chargeback). It is answered by DisputeUseCase.Respond.
 	StripeEventChargeDisputeCreated StripeEventType = "charge.dispute.created"
+	// StripeEventChargeDisputeFundsWithdrawn fires when the disputed money is
+	// taken back: for every chargeback, an escalated inquiry included.
+	StripeEventChargeDisputeFundsWithdrawn StripeEventType = "charge.dispute.funds_withdrawn"
+	// StripeEventChargeDisputeClosed fires when a dispute closes. It is settled
+	// by DisputeUseCase.Settle.
+	StripeEventChargeDisputeClosed StripeEventType = "charge.dispute.closed"
 	// StripeEventTransferReversed fires when a Transfer is reversed via a
 	// transfer_reversal. Used for audit confirmation.
 	StripeEventTransferReversed StripeEventType = "transfer.reversed"
@@ -41,11 +48,14 @@ const (
 	StripeEventPaymentIntentAmountCapturableUpdated StripeEventType = "payment_intent.amount_capturable_updated"
 )
 
-// OrderRefunder refunds an Order under the refund policy. OrderUseCase
-// satisfies it. Interfaces are defined where consumed (AGENTS.md rule).
-type OrderRefunder interface {
-	// Refund applies the refund policy for the reason; see [OrderUseCase].
-	Refund(ctx context.Context, orderID entity.OrderID, reason RefundReason) (*entity.Order, error)
+// DisputeStarter starts the workflows that answer and settle a dispute.
+// DisputeUseCase satisfies it. Interfaces are defined where consumed
+// (AGENTS.md rule).
+type DisputeStarter interface {
+	// StartRespond is [DisputeUseCase.StartRespond].
+	StartRespond(ctx context.Context, req RespondDisputeRequest, evidenceDueTime *time.Time) error
+	// StartSettle is [DisputeUseCase.StartSettle].
+	StartSettle(ctx context.Context, req SettleDisputeRequest) error
 }
 
 // StripeWebhookEvent carries the parsed, signature-verified payload from a
@@ -64,10 +74,18 @@ type StripeWebhookEvent struct {
 	// ProviderPaymentID is the payment provider's ID for the payment ("pi_...") of the
 	// charge, if the handler could extract it from the event payload. The use
 	// case layer resolves this to an Order via OrderRepository. For
-	// charge.dispute.created Stripe embeds the payment_intent field on the
-	// Charge object inside the event data.
+	// charge.dispute.* events it is the dispute's payment_intent field.
 	// May be empty when unavailable or for non-charge events.
 	ProviderPaymentID string
+	// ProviderDisputeID is the dispute of a charge.dispute.* event ("du_...");
+	// empty otherwise.
+	ProviderDisputeID string
+	// ProviderDisputeStatus is the provider's status of that dispute, as the
+	// notice carries it.
+	ProviderDisputeStatus string
+	// EvidenceDueTime is the evidence due time the dispute notice carries; nil
+	// when it carries none.
+	EvidenceDueTime *time.Time
 }
 
 // StripeWebhookService processes incoming Stripe webhook events idempotently.
@@ -103,15 +121,9 @@ type StripeWebhookService interface {
 // stripeWebhookService implements [StripeWebhookService].
 type stripeWebhookService struct {
 	processedRepo ProcessedWebhookEventRepository
-	// orderRepo is used to resolve a dispute's provider payment ID → Order, the
-	// real production path for the dispute handler. Previously these fields
-	// were injected but never called — the handler early-returned because it
-	// relied on the HTTP handler to pre-resolve the OrderID (which it could
-	// not, since extracting the pi_ from the event data was not being passed
-	// through). Fixed: the HTTP handler now extracts ProviderChargeID+ProviderPaymentID;
-	// this service calls GetByProviderPaymentID.
+	// orderRepo resolves a dispute's provider payment ID to its Order.
 	orderRepo          entity.OrderRepository
-	refunder           OrderRefunder
+	disputes           DisputeStarter
 	cardAuthorizations entity.CardAuthorizationRepository
 	lotteryEntries     LotteryEntryUseCase
 	resaleEntries      ResaleEntryUseCase
@@ -126,7 +138,7 @@ var _ StripeWebhookService = (*stripeWebhookService)(nil)
 func NewStripeWebhookService(
 	processedRepo ProcessedWebhookEventRepository,
 	orderRepo entity.OrderRepository,
-	refunder OrderRefunder,
+	disputes DisputeStarter,
 	cardAuthorizations entity.CardAuthorizationRepository,
 	lotteryEntries LotteryEntryUseCase,
 	resaleEntries ResaleEntryUseCase,
@@ -135,7 +147,7 @@ func NewStripeWebhookService(
 	return &stripeWebhookService{
 		processedRepo:      processedRepo,
 		orderRepo:          orderRepo,
-		refunder:           refunder,
+		disputes:           disputes,
 		cardAuthorizations: cardAuthorizations,
 		lotteryEntries:     lotteryEntries,
 		resaleEntries:      resaleEntries,
@@ -199,7 +211,11 @@ func (s *stripeWebhookService) applyOnce(ctx context.Context, providerEventID st
 func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhookEvent) error {
 	switch event.Type {
 	case StripeEventChargeDisputeCreated:
-		return s.handleDisputeCreated(ctx, event)
+		return s.startRespond(ctx, event, false)
+	case StripeEventChargeDisputeFundsWithdrawn:
+		return s.startRespond(ctx, event, true)
+	case StripeEventChargeDisputeClosed:
+		return s.startSettle(ctx, event)
 	case StripeEventPaymentIntentAmountCapturableUpdated:
 		return s.confirmEntry(ctx, event)
 	case StripeEventPaymentIntentSucceeded:
@@ -221,9 +237,6 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 		return nil
 	case StripeEventTransferReversed, StripeEventPayoutPaid, StripeEventPayoutFailed:
 		// Informational events: log and mark processed; no additional action.
-		// Reserve / chargeback-after-payout concerns (task 4.2) are handled
-		// in the dispute path. The platform's reserve strategy is a Stripe
-		// account configuration concern (cloud-provisioning task 5.1), not code.
 		s.logger.Info(ctx, "stripe webhook: informational event received",
 			slog.String("event_id", event.ProviderEventID),
 			slog.String("event_type", string(event.Type)),
@@ -239,77 +252,76 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 	}
 }
 
-// handleDisputeCreated handles charge.dispute.created — a chargeback opened
-// by the fan through their card issuer.
-//
-// Order resolution: the HTTP handler extracts the charge ref and the
-// provider payment ID from the dispute event data. This method uses the pi_ to
-// resolve the Order via OrderRepository.GetByProviderPaymentID. Previously this
-// path was dead because the HTTP handler was not extracting the pi_ and
-// the service was checking a pre-set OrderID field that was always empty.
-//
-// If the Order is not found (test event or external charge) we warn and accept
-// with no retry. Any other error propagates → 500 → Stripe retries.
-//
-// Reserve / negative-balance responsibility:
-//
-//	A chargeback debits the platform balance. The platform absorbs it
-//	(losses_collector = application, per design). Stripe debits the charge
-//	amount + dispute fee. The transfer_reversal re-credits the platform with
-//	the Organizer's share. The reserve itself is a Stripe account-level setting
-//	(cloud-provisioning task 5.1) — no code action required here.
-func (s *stripeWebhookService) handleDisputeCreated(ctx context.Context, event StripeWebhookEvent) error {
-	if event.ProviderPaymentID == "" {
-		// No pi_ in the event data — cannot resolve the Order. Log a warning
-		// and accept the event (no retry). Admin must handle manually.
-		s.logger.Warn(ctx, "stripe webhook: dispute.created with no provider payment ID; manual review required",
-			slog.String("event_id", event.ProviderEventID),
-			slog.String("provider_charge_id", event.ProviderChargeID),
-		)
-		return nil
+// startRespond starts the answer to a dispute opened against an Order's
+// payment, or, for the notice that the money was taken back, to its escalation.
+func (s *stripeWebhookService) startRespond(ctx context.Context, event StripeWebhookEvent, escalation bool) error {
+	orderID, ok, err := s.disputedOrder(ctx, event)
+	if err != nil || !ok {
+		return err
 	}
-
-	// Resolve the Order from the provider payment ID. This is the real
-	// production resolution path — the HTTP handler can extract pi_ from the
-	// charge event data; the use case resolves it to an Order via the repo.
-	order, err := s.orderRepo.GetByProviderPaymentID(ctx, event.ProviderPaymentID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			// Possibly a test event or a charge not issued by our platform.
-			// Accept without retry; admin must handle manually.
-			s.logger.Warn(ctx, "stripe webhook: dispute.created for unknown provider payment ID; manual review required",
-				slog.String("event_id", event.ProviderEventID),
-				slog.String("provider_payment_id", event.ProviderPaymentID),
-				slog.String("provider_charge_id", event.ProviderChargeID),
-			)
-			return nil
-		}
-		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to resolve order for dispute")
+	if err := s.disputes.StartRespond(ctx, RespondDisputeRequest{
+		OrderID:           orderID,
+		ProviderDisputeID: event.ProviderDisputeID,
+		Escalation:        escalation,
+	}, event.EvidenceDueTime); err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to start the answer to a dispute")
 	}
-
-	// Delegate to OrderUseCase.Refund with reason=DISPUTE. Idempotent: if the
-	// Order is already Refunded (e.g. admin ran RefundOrder before the webhook
-	// arrived) the call is a no-op that returns the existing order.
-	if _, err := s.refunder.Refund(ctx, order.ID, RefundReasonDispute); err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			// Order disappeared between resolution and refund; very unlikely —
-			// accept without retry.
-			s.logger.Warn(ctx, "stripe webhook: order disappeared during dispute refund; manual review required",
-				slog.String("event_id", event.ProviderEventID),
-				slog.String("order_id", string(order.ID)),
-			)
-			return nil
-		}
-		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to process dispute refund")
-	}
-
-	s.logger.Info(ctx, "stripe webhook: dispute refund executed",
-		slog.String("event_id", event.ProviderEventID),
-		slog.String("order_id", string(order.ID)),
-		slog.String("provider_charge_id", event.ProviderChargeID),
-		slog.String("provider_payment_id", event.ProviderPaymentID),
-	)
 	return nil
+}
+
+// startSettle starts the settlement of a closed dispute: Won when it was won or
+// an inquiry closed without a chargeback, Lost when it was lost or a
+// prevention service refunded the cardholder.
+func (s *stripeWebhookService) startSettle(ctx context.Context, event StripeWebhookEvent) error {
+	var outcome DisputeOutcome
+	switch event.ProviderDisputeStatus {
+	case "won", "warning_closed":
+		outcome = DisputeOutcomeWon
+	case "lost", "prevented":
+		outcome = DisputeOutcomeLost
+	default:
+		// A status this code does not know cannot be settled: fail so the
+		// notice is delivered again and the failures alert an admin.
+		return apperr.New(codes.Internal, "stripe webhook: a dispute closed with an unknown status",
+			slog.String("event_id", event.ProviderEventID), slog.String("status", event.ProviderDisputeStatus))
+	}
+	orderID, ok, err := s.disputedOrder(ctx, event)
+	if err != nil || !ok {
+		return err
+	}
+	if err := s.disputes.StartSettle(ctx, SettleDisputeRequest{
+		OrderID:           orderID,
+		ProviderDisputeID: event.ProviderDisputeID,
+		Outcome:           outcome,
+	}); err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to start the settlement of a dispute")
+	}
+	return nil
+}
+
+// disputedOrder finds the Order of a dispute notice by its provider payment ID.
+// It reports false, with no error, when the notice names no payment or one of
+// no Order: it is acknowledged and left for manual review.
+func (s *stripeWebhookService) disputedOrder(ctx context.Context, event StripeWebhookEvent) (entity.OrderID, bool, error) {
+	attrs := []slog.Attr{
+		slog.String("event_id", event.ProviderEventID),
+		slog.String("provider_dispute_id", event.ProviderDisputeID),
+		slog.String("provider_payment_id", event.ProviderPaymentID),
+	}
+	if event.ProviderPaymentID == "" || event.ProviderDisputeID == "" {
+		s.logger.Warn(ctx, "stripe webhook: dispute notice without a payment or dispute ID; manual review required", attrs...)
+		return "", false, nil
+	}
+	order, err := s.orderRepo.GetByProviderPaymentID(ctx, event.ProviderPaymentID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		// Possibly a test event or a charge not issued by our platform.
+		s.logger.Warn(ctx, "stripe webhook: dispute notice for unknown provider payment ID; manual review required", attrs...)
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, apperr.Wrap(err, codes.Internal, "stripe webhook: failed to resolve the order of a dispute")
+	}
+	return order.ID, true, nil
 }
 
 // confirmEntry finds the card authorization the payment provider reports

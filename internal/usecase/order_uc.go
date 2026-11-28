@@ -54,48 +54,32 @@ type OrderUseCase interface {
 	//  - Internal: database query failure.
 	ListByEvent(ctx context.Context, eventID string) ([]*entity.Order, error)
 
-	// Refund refunds one Paid Order for the given reason: it moves the money,
-	// then records the Order as Refunded with the reason, the amount refunded
-	// to the fan's card and the time, voids its Tickets and marks its
-	// Settlement Reversed.
+	// Refund refunds one Paid Order for the cancellation (中止) of its Event:
+	// it moves the money, then records the refund. An Order already Refunded is
+	// returned unchanged.
 	//
-	// It is IDEMPOTENT: a replayed call on an already-refunded Order is a
-	// no-op that returns the existing Order.
-	//
-	// # Policy by reason
-	//
-	// Only a Paid Order is refunded, for either reason.
-	//
-	//   - CANCELLATION: allowed only when the Order's Event is CANCELLED.
-	//     The fan is refunded the price of the Order's Tickets that are still
-	//     Issued: the Order's amount divided by its number of Tickets, times
-	//     the number still Issued. Tickets resold through official resale
-	//     were refunded then and are not refunded again; with no Ticket
-	//     still Issued, no refund is issued.
-	//   - DISPUTE: accepted whatever the Event's state. No refund is issued,
-	//     because the dispute has already returned the money to the fan.
-	//
-	// For either reason, every split of the Settlement that was paid out and
-	// is not yet reversed is clawed back; a Held Settlement is marked
-	// Reversed so it is never paid out.
+	// The fan is refunded the price of the Order's Tickets that are still
+	// Issued (the Order's amount divided by its number of Tickets, times the
+	// number still Issued) less what its settled partial Disputes returned.
+	// Tickets resold through official resale were refunded then; with nothing
+	// left, no refund is issued. A Held Settlement becomes Reversed so it is
+	// never paid out. A dispute is not refunded here: its outcome settles it
+	// ([DisputeUseCase.Settle]).
 	//
 	// # Atomicity
 	//
-	// Stripe money movements (CreateRefund, ReversePayout) are performed
-	// before the DB commit. Both are idempotent, so a crash between Stripe and
-	// the DB commit is recovered safely: on retry the Stripe calls replay via
-	// idempotency keys and the DB commit is reattempted.
+	// The refund is made before the database commit with a stable idempotency
+	// key, so a crash between them is recovered by calling again.
 	//
 	// # Possible errors
 	//
-	//  - NotFound: the Order does not exist.
-	//  - FailedPrecondition: the Order is not refundable (not Paid), the
-	//    reason is CANCELLATION and the Order's Event is not CANCELLED, or a
-	//    refund is due and the Order's payment provider cannot issue refunds
-	//    or the Order has no provider payment ID.
-	//  - InvalidArgument: the reason is UNSPECIFIED.
-	//  - Internal: database or payment provider failure, or the Paid Order
-	//    has no Settlement (nothing is refunded).
+	//   - NotFound: the Order does not exist.
+	//   - InvalidArgument: the reason is not Cancellation.
+	//   - FailedPrecondition: the Order is not refundable (not Paid), its
+	//     payment is disputed, its Event is not CANCELLED, or its payment
+	//     provider cannot issue refunds or it has no provider payment ID.
+	//   - Internal: database or payment provider failure, the Paid Order has
+	//     no Settlement, or its Settlement was released.
 	Refund(ctx context.Context, orderID entity.OrderID, reason RefundReason) (*entity.Order, error)
 
 	// Issue is the issue workflow of one Order's source ([WorkflowIssue],
@@ -205,6 +189,7 @@ type orderUseCase struct {
 	cardAuthorizations       entity.CardAuthorizationRepository
 	clock                    Clock
 	refundRepo               entity.RefundRepository
+	disputeRepo              entity.DisputeRepository
 	settlementRepo           entity.SettlementRepository
 	workflows                Workflows
 	logger                   *logging.Logger
@@ -237,7 +222,10 @@ type OrderDeps struct {
 	CardAuthorizations entity.CardAuthorizationRepository
 	Clock              Clock
 	RefundRepo         entity.RefundRepository
-	SettlementRepo     entity.SettlementRepository
+	// DisputeRepo reads an Order's Disputes: a disputed Order is not
+	// refunded.
+	DisputeRepo    entity.DisputeRepository
+	SettlementRepo entity.SettlementRepository
 	// Workflows starts the workflows that follow a drawn entry and the issue
 	// of a placed Checkout; a process that never starts them may leave it nil.
 	Workflows Workflows
@@ -263,6 +251,7 @@ func NewOrderUseCase(d OrderDeps) OrderUseCase {
 		cardAuthorizations:       d.CardAuthorizations,
 		clock:                    d.Clock,
 		refundRepo:               d.RefundRepo,
+		disputeRepo:              d.DisputeRepo,
 		settlementRepo:           d.SettlementRepo,
 		workflows:                d.Workflows,
 		logger:                   d.Logger,

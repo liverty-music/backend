@@ -91,3 +91,38 @@ func (p *NoopSettlementPayouts) ReversePayout(ctx context.Context, params entity
 		slog.String("provider_payout_id", params.ProviderPayoutID))
 	return "", apperr.New(codes.Unavailable, "payment provider is not configured")
 }
+
+// NoopDisputes is the Dispute's no-op provider side.
+type NoopDisputes struct{ noopConnect }
+
+// NewNoopDisputes creates the Dispute's no-op provider side.
+func NewNoopDisputes(logger *logging.Logger) *NoopDisputes {
+	return &NoopDisputes{noopConnect{logger: logger}}
+}
+
+// errNoDisputes is the failure of every dispute call without a Stripe key.
+var errNoDisputes = apperr.New(codes.Unavailable, "payment provider is not configured")
+
+// Retrieve returns Unavailable because no Stripe key is configured.
+func (p *NoopDisputes) Retrieve(context.Context, string) (*entity.ProviderDispute, error) {
+	return nil, errNoDisputes
+}
+
+// Concede returns Unavailable because no Stripe key is configured.
+func (p *NoopDisputes) Concede(context.Context, string) error { return errNoDisputes }
+
+// SubmitEvidence returns Unavailable because no Stripe key is configured.
+func (p *NoopDisputes) SubmitEvidence(context.Context, string, bool, *entity.DisputeEvidence) error {
+	return errNoDisputes
+}
+
+// IsPaymentAuthenticated returns Unavailable because no Stripe key is
+// configured.
+func (p *NoopOrderPayments) IsPaymentAuthenticated(context.Context, string) (bool, error) {
+	return false, apperr.New(codes.Unavailable, "payment provider is not configured")
+}
+
+// FindRefund returns Unavailable because no Stripe key is configured.
+func (p *NoopOrderPayments) FindRefund(context.Context, string, entity.RefundPurpose) (*entity.ProviderRefund, error) {
+	return nil, apperr.New(codes.Unavailable, "payment provider is not configured")
+}

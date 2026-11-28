@@ -60,6 +60,13 @@ type Workflows interface {
 	Cancel(ctx context.Context, id string) (bool, error)
 }
 
+// WorkflowStarter starts workflows, for a usecase that does no more with them.
+// [Workflows] and the workflow worker's runtime satisfy it.
+type WorkflowStarter interface {
+	// Start is [Workflows.Start].
+	Start(ctx context.Context, workflow, id string, input any, opts ...StartOption) error
+}
+
 // StartOptions are the settings of one Start; build them with NewStartOptions.
 type StartOptions struct {
 	// Deadline is when the workflow stops and is reported for an admin if it

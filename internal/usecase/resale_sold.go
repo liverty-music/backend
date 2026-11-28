@@ -20,6 +20,8 @@ import (
 type ResaleListingSoldEmails interface {
 	// Get returns the listing with the given id.
 	Get(ctx context.Context, id entity.ResaleListingID) (*entity.ResaleListing, error)
+	// ListByOrder returns every listing of the Order's Tickets.
+	ListByOrder(ctx context.Context, orderID entity.OrderID) ([]*entity.ResaleListing, error)
 	// MarkSoldEmailSent sets the listing's sold email send time when it is
 	// unset.
 	//

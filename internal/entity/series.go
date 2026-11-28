@@ -459,16 +459,18 @@ type SeriesRepository interface {
 	PublishEvents(ctx context.Context, seriesID string, eventIDs []string, token *string) (publishedEventIDs []string, err error)
 
 	// CancelEvents cancels the given events of a first-party series in a
-	// single transaction: a PUBLISHED event becomes CANCELLED and is kept, a
-	// DRAFT event is removed, and a series left with no event is removed. It
-	// returns the ids of the events it made CANCELLED.
+	// single transaction: a PUBLISHED event cancellable at now
+	// ([Event.IsCancellableAt]) becomes CANCELLED and is kept, a DRAFT event is
+	// removed, and a series left with no event is removed. It returns the ids
+	// of the events it made CANCELLED.
 	//
 	// # Possible errors
 	//
 	//  - InvalidArgument: If no event is given.
 	//  - NotFound: If the series does not exist.
-	//  - FailedPrecondition: If a given event is not an event of the series
-	//    or is already CANCELLED. Nothing changes.
+	//  - FailedPrecondition: If a given event is not an event of the series,
+	//    is already CANCELLED, or is PUBLISHED and no longer cancellable at
+	//    now. Nothing changes.
 	//  - Unavailable: If an announcement cannot be recorded. Nothing changes.
 	//
 	// # Announces
@@ -476,7 +478,7 @@ type SeriesRepository interface {
 	// EVENT.cancelled once per event made CANCELLED, with the Event as
 	// CANCELLED, together with the cancellation. Nothing for a removed DRAFT
 	// event, and nothing when CancelEvents fails.
-	CancelEvents(ctx context.Context, seriesID string, eventIDs []string) (cancelledEventIDs []string, err error)
+	CancelEvents(ctx context.Context, seriesID string, eventIDs []string, now time.Time) (cancelledEventIDs []string, err error)
 
 	// ListByOrganizer retrieves all first-party series owned by the given organizer,
 	// ordered by creation time descending (newest first).

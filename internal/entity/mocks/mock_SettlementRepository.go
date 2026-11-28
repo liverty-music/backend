@@ -48,6 +48,69 @@ func (_m *MockSettlementRepository) EXPECT() *MockSettlementRepository_Expecter 
 	return &MockSettlementRepository_Expecter{mock: &_m.Mock}
 }
 
+// Claim provides a mock function for the type MockSettlementRepository
+func (_mock *MockSettlementRepository) Claim(ctx context.Context, id entity.SettlementID, releaseClaim string) error {
+	ret := _mock.Called(ctx, id, releaseClaim)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Claim")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.SettlementID, string) error); ok {
+		r0 = returnFunc(ctx, id, releaseClaim)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSettlementRepository_Claim_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Claim'
+type MockSettlementRepository_Claim_Call struct {
+	*mock.Call
+}
+
+// Claim is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id entity.SettlementID
+//   - releaseClaim string
+func (_e *MockSettlementRepository_Expecter) Claim(ctx any, id any, releaseClaim any) *MockSettlementRepository_Claim_Call {
+	return &MockSettlementRepository_Claim_Call{Call: _e.mock.On("Claim", ctx, id, releaseClaim)}
+}
+
+func (_c *MockSettlementRepository_Claim_Call) Run(run func(ctx context.Context, id entity.SettlementID, releaseClaim string)) *MockSettlementRepository_Claim_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.SettlementID
+		if args[1] != nil {
+			arg1 = args[1].(entity.SettlementID)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettlementRepository_Claim_Call) Return(err error) *MockSettlementRepository_Claim_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSettlementRepository_Claim_Call) RunAndReturn(run func(ctx context.Context, id entity.SettlementID, releaseClaim string) error) *MockSettlementRepository_Claim_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreatePayout provides a mock function for the type MockSettlementRepository
 func (_mock *MockSettlementRepository) CreatePayout(ctx context.Context, params entity.PayoutParams) (string, error) {
 	ret := _mock.Called(ctx, params)
@@ -182,6 +245,75 @@ func (_c *MockSettlementRepository_GetByOrderID_Call) RunAndReturn(run func(ctx 
 	return _c
 }
 
+// GiveUpDisputedShare provides a mock function for the type MockSettlementRepository
+func (_mock *MockSettlementRepository) GiveUpDisputedShare(ctx context.Context, id entity.SettlementID, disputeID entity.DisputeID, settleTime time.Time) error {
+	ret := _mock.Called(ctx, id, disputeID, settleTime)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GiveUpDisputedShare")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.SettlementID, entity.DisputeID, time.Time) error); ok {
+		r0 = returnFunc(ctx, id, disputeID, settleTime)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSettlementRepository_GiveUpDisputedShare_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GiveUpDisputedShare'
+type MockSettlementRepository_GiveUpDisputedShare_Call struct {
+	*mock.Call
+}
+
+// GiveUpDisputedShare is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id entity.SettlementID
+//   - disputeID entity.DisputeID
+//   - settleTime time.Time
+func (_e *MockSettlementRepository_Expecter) GiveUpDisputedShare(ctx any, id any, disputeID any, settleTime any) *MockSettlementRepository_GiveUpDisputedShare_Call {
+	return &MockSettlementRepository_GiveUpDisputedShare_Call{Call: _e.mock.On("GiveUpDisputedShare", ctx, id, disputeID, settleTime)}
+}
+
+func (_c *MockSettlementRepository_GiveUpDisputedShare_Call) Run(run func(ctx context.Context, id entity.SettlementID, disputeID entity.DisputeID, settleTime time.Time)) *MockSettlementRepository_GiveUpDisputedShare_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.SettlementID
+		if args[1] != nil {
+			arg1 = args[1].(entity.SettlementID)
+		}
+		var arg2 entity.DisputeID
+		if args[2] != nil {
+			arg2 = args[2].(entity.DisputeID)
+		}
+		var arg3 time.Time
+		if args[3] != nil {
+			arg3 = args[3].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettlementRepository_GiveUpDisputedShare_Call) Return(err error) *MockSettlementRepository_GiveUpDisputedShare_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSettlementRepository_GiveUpDisputedShare_Call) RunAndReturn(run func(ctx context.Context, id entity.SettlementID, disputeID entity.DisputeID, settleTime time.Time) error) *MockSettlementRepository_GiveUpDisputedShare_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListHeld provides a mock function for the type MockSettlementRepository
 func (_mock *MockSettlementRepository) ListHeld(ctx context.Context) ([]*entity.Settlement, error) {
 	ret := _mock.Called(ctx)
@@ -244,17 +376,79 @@ func (_c *MockSettlementRepository_ListHeld_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// ListReleasing provides a mock function for the type MockSettlementRepository
+func (_mock *MockSettlementRepository) ListReleasing(ctx context.Context) ([]*entity.Settlement, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListReleasing")
+	}
+
+	var r0 []*entity.Settlement
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*entity.Settlement, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []*entity.Settlement); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Settlement)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockSettlementRepository_ListReleasing_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListReleasing'
+type MockSettlementRepository_ListReleasing_Call struct {
+	*mock.Call
+}
+
+// ListReleasing is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockSettlementRepository_Expecter) ListReleasing(ctx any) *MockSettlementRepository_ListReleasing_Call {
+	return &MockSettlementRepository_ListReleasing_Call{Call: _e.mock.On("ListReleasing", ctx)}
+}
+
+func (_c *MockSettlementRepository_ListReleasing_Call) Run(run func(ctx context.Context)) *MockSettlementRepository_ListReleasing_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettlementRepository_ListReleasing_Call) Return(settlements []*entity.Settlement, err error) *MockSettlementRepository_ListReleasing_Call {
+	_c.Call.Return(settlements, err)
+	return _c
+}
+
+func (_c *MockSettlementRepository_ListReleasing_Call) RunAndReturn(run func(ctx context.Context) ([]*entity.Settlement, error)) *MockSettlementRepository_ListReleasing_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // MarkReleased provides a mock function for the type MockSettlementRepository
-func (_mock *MockSettlementRepository) MarkReleased(ctx context.Context, id entity.SettlementID, providerChargeID string, releasedAt time.Time, splits []entity.SettlementSplit) error {
-	ret := _mock.Called(ctx, id, providerChargeID, releasedAt, splits)
+func (_mock *MockSettlementRepository) MarkReleased(ctx context.Context, id entity.SettlementID, releaseClaim string, providerChargeID string, releasedAt time.Time, splits []entity.SettlementSplit) error {
+	ret := _mock.Called(ctx, id, releaseClaim, providerChargeID, releasedAt, splits)
 
 	if len(ret) == 0 {
 		panic("no return value specified for MarkReleased")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.SettlementID, string, time.Time, []entity.SettlementSplit) error); ok {
-		r0 = returnFunc(ctx, id, providerChargeID, releasedAt, splits)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.SettlementID, string, string, time.Time, []entity.SettlementSplit) error); ok {
+		r0 = returnFunc(ctx, id, releaseClaim, providerChargeID, releasedAt, splits)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -269,14 +463,15 @@ type MockSettlementRepository_MarkReleased_Call struct {
 // MarkReleased is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id entity.SettlementID
+//   - releaseClaim string
 //   - providerChargeID string
 //   - releasedAt time.Time
 //   - splits []entity.SettlementSplit
-func (_e *MockSettlementRepository_Expecter) MarkReleased(ctx any, id any, providerChargeID any, releasedAt any, splits any) *MockSettlementRepository_MarkReleased_Call {
-	return &MockSettlementRepository_MarkReleased_Call{Call: _e.mock.On("MarkReleased", ctx, id, providerChargeID, releasedAt, splits)}
+func (_e *MockSettlementRepository_Expecter) MarkReleased(ctx any, id any, releaseClaim any, providerChargeID any, releasedAt any, splits any) *MockSettlementRepository_MarkReleased_Call {
+	return &MockSettlementRepository_MarkReleased_Call{Call: _e.mock.On("MarkReleased", ctx, id, releaseClaim, providerChargeID, releasedAt, splits)}
 }
 
-func (_c *MockSettlementRepository_MarkReleased_Call) Run(run func(ctx context.Context, id entity.SettlementID, providerChargeID string, releasedAt time.Time, splits []entity.SettlementSplit)) *MockSettlementRepository_MarkReleased_Call {
+func (_c *MockSettlementRepository_MarkReleased_Call) Run(run func(ctx context.Context, id entity.SettlementID, releaseClaim string, providerChargeID string, releasedAt time.Time, splits []entity.SettlementSplit)) *MockSettlementRepository_MarkReleased_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -290,13 +485,17 @@ func (_c *MockSettlementRepository_MarkReleased_Call) Run(run func(ctx context.C
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
-		var arg3 time.Time
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(time.Time)
+			arg3 = args[3].(string)
 		}
-		var arg4 []entity.SettlementSplit
+		var arg4 time.Time
 		if args[4] != nil {
-			arg4 = args[4].([]entity.SettlementSplit)
+			arg4 = args[4].(time.Time)
+		}
+		var arg5 []entity.SettlementSplit
+		if args[5] != nil {
+			arg5 = args[5].([]entity.SettlementSplit)
 		}
 		run(
 			arg0,
@@ -304,6 +503,7 @@ func (_c *MockSettlementRepository_MarkReleased_Call) Run(run func(ctx context.C
 			arg2,
 			arg3,
 			arg4,
+			arg5,
 		)
 	})
 	return _c
@@ -314,7 +514,7 @@ func (_c *MockSettlementRepository_MarkReleased_Call) Return(err error) *MockSet
 	return _c
 }
 
-func (_c *MockSettlementRepository_MarkReleased_Call) RunAndReturn(run func(ctx context.Context, id entity.SettlementID, providerChargeID string, releasedAt time.Time, splits []entity.SettlementSplit) error) *MockSettlementRepository_MarkReleased_Call {
+func (_c *MockSettlementRepository_MarkReleased_Call) RunAndReturn(run func(ctx context.Context, id entity.SettlementID, releaseClaim string, providerChargeID string, releasedAt time.Time, splits []entity.SettlementSplit) error) *MockSettlementRepository_MarkReleased_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -381,6 +581,69 @@ func (_c *MockSettlementRepository_ReversePayout_Call) Return(providerPayoutReve
 }
 
 func (_c *MockSettlementRepository_ReversePayout_Call) RunAndReturn(run func(ctx context.Context, params entity.ReversePayoutParams) (string, error)) *MockSettlementRepository_ReversePayout_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Unclaim provides a mock function for the type MockSettlementRepository
+func (_mock *MockSettlementRepository) Unclaim(ctx context.Context, id entity.SettlementID, releaseClaim string) error {
+	ret := _mock.Called(ctx, id, releaseClaim)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Unclaim")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.SettlementID, string) error); ok {
+		r0 = returnFunc(ctx, id, releaseClaim)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSettlementRepository_Unclaim_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Unclaim'
+type MockSettlementRepository_Unclaim_Call struct {
+	*mock.Call
+}
+
+// Unclaim is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id entity.SettlementID
+//   - releaseClaim string
+func (_e *MockSettlementRepository_Expecter) Unclaim(ctx any, id any, releaseClaim any) *MockSettlementRepository_Unclaim_Call {
+	return &MockSettlementRepository_Unclaim_Call{Call: _e.mock.On("Unclaim", ctx, id, releaseClaim)}
+}
+
+func (_c *MockSettlementRepository_Unclaim_Call) Run(run func(ctx context.Context, id entity.SettlementID, releaseClaim string)) *MockSettlementRepository_Unclaim_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.SettlementID
+		if args[1] != nil {
+			arg1 = args[1].(entity.SettlementID)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettlementRepository_Unclaim_Call) Return(err error) *MockSettlementRepository_Unclaim_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSettlementRepository_Unclaim_Call) RunAndReturn(run func(ctx context.Context, id entity.SettlementID, releaseClaim string) error) *MockSettlementRepository_Unclaim_Call {
 	_c.Call.Return(run)
 	return _c
 }

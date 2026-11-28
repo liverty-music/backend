@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/entity"
@@ -31,12 +32,14 @@ const (
 	`
 
 	// lockSeriesEventsQuery reads and locks every event of the series with
-	// the fields a lifecycle write decides on.
+	// the fields a lifecycle write decides on, with its Venue's time zone, in
+	// which its start is read. Only the event rows are locked.
 	lockSeriesEventsQuery = `
-		SELECT id, venue_id, local_event_date, local_start_time::text, local_open_time::text, publish_state, per_account_limit
-		FROM events
-		WHERE series_id = $1
-		FOR UPDATE
+		SELECT e.id, e.venue_id, e.local_event_date, e.local_start_time::text, e.local_open_time::text, e.publish_state, e.per_account_limit, v.time_zone
+		FROM events e
+		JOIN venues v ON v.id = e.venue_id
+		WHERE e.series_id = $1
+		FOR UPDATE OF e
 	`
 
 	insertAuthoredEventQuery = `
@@ -169,12 +172,14 @@ func lockSeriesEvents(ctx context.Context, tx pgx.Tx, seriesID string) (map[stri
 			limit     sql.NullInt32
 			startText *string
 			openText  *string
+			timeZone  string
 		)
-		if err := rows.Scan(&e.ID, &e.VenueID, &e.LocalDate, &startText, &openText, &state, &limit); err != nil {
+		if err := rows.Scan(&e.ID, &e.VenueID, &e.LocalDate, &startText, &openText, &state, &limit, &timeZone); err != nil {
 			return nil, toAppErr(err, "failed to scan series event")
 		}
 		e.StartTime = timeOfDayFromText(startText)
 		e.OpenTime = timeOfDayFromText(openText)
+		e.Venue = &entity.Venue{ID: e.VenueID, TimeZone: &timeZone}
 		e.SeriesID = seriesID
 		e.PublishState = nullPublishState(state)
 		e.PerAccountLimit = optionalInt(limit)
@@ -575,7 +580,7 @@ func (r *SeriesRepository) announcePublished(ctx context.Context, tx pgx.Tx, ser
 // CancelEvents cancels the given events of a first-party series in a single
 // transaction, and records EVENT.cancelled for each event it makes
 // CANCELLED in it.
-func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, eventIDs []string) ([]string, error) {
+func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, eventIDs []string, now time.Time) ([]string, error) {
 	if len(eventIDs) == 0 {
 		return nil, apperr.New(codes.InvalidArgument, "at least one event must be given to cancel")
 	}
@@ -594,7 +599,7 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 		return nil, err
 	}
 
-	plan, err := entity.PlanCancel(stored, eventIDs)
+	plan, err := entity.PlanCancel(stored, eventIDs, now)
 	if err != nil {
 		return nil, err
 	}
@@ -609,6 +614,9 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 			e := *stored[id]
 			state := entity.PublishStateCancelled
 			e.PublishState = &state
+			// Venue was read only for its time zone; an announced Event
+			// carries the venue's id alone.
+			e.Venue = nil
 			announcements = append(announcements, &e)
 		}
 		if err := announceAll(ctx, r.outbox, tx, entity.SubjectEventCancelled, announcements); err != nil {

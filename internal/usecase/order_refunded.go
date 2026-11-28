@@ -52,14 +52,17 @@ func (uc *notificationUseCase) RunNotifyOrderRefunded(ctx context.Context, f Flo
 type refundContent struct {
 	order   *entity.Order
 	concert *entity.Concert
-	// refunded is the number of tickets the refund paid back; resold the
-	// rest of the Order's tickets, refunded at their resale.
+	// refunded is the number of tickets refunded: the Order's tickets not
+	// sold through resale. resold is the rest, refunded at their resale.
 	refunded, resold int64
+	// partReturned means the refund amount is below the price of the tickets
+	// refunded: the card issuer already returned the rest through a dispute.
+	partReturned bool
 }
 
 // readRefundNotice reads the refund notice of the Order. It sends nothing for
 // an Order that no longer exists, that was refunded for a dispute, or whose
-// refund amount is 0 because every ticket was resold.
+// tickets were all resold.
 func (uc *notificationUseCase) readRefundNotice(ctx context.Context, orderID entity.OrderID) (orderNoticeMessage, error) {
 	d := uc.orderConfirmation
 	order, err := d.Orders.Get(ctx, orderID)
@@ -90,10 +93,24 @@ func (uc *notificationUseCase) readRefundNotice(ctx context.Context, orderID ent
 			slog.String("order_id", string(orderID)))
 	}
 
-	// The refund Voided every Ticket, so the number refunded comes from the
-	// amount, not from the Tickets.
-	content := refundContent{order: order, concert: concerts[0], refunded: order.RefundedTicketCount()}
-	content.resold = int64(order.TicketCount) - content.refunded
+	// The refund Voided every Ticket, so the resold ones are read from the
+	// listings that sold.
+	listings, err := d.ResaleListings.ListByOrder(ctx, orderID)
+	if err != nil {
+		return orderNoticeMessage{}, err
+	}
+	var resold int64
+	for _, l := range listings {
+		if l.Status == entity.ResaleListingStatusSold {
+			resold++
+		}
+	}
+	content := refundContent{order: order, concert: concerts[0], resold: resold, refunded: int64(order.TicketCount) - resold}
+	if content.refunded <= 0 {
+		// Every ticket was resold: nothing was refunded for the cancellation.
+		return orderNoticeMessage{}, nil
+	}
+	content.partReturned = order.Refund.Amount < content.refunded*order.UnitPrice()
 
 	email := content.email(user.EmailLanguage())
 	return orderNoticeMessage{
@@ -117,6 +134,9 @@ func (c refundContent) email(lang string) entity.OrderEmail {
 		fmt.Fprintf(&b, "[Concert (cancelled)]\n%s\nDate: %s\nVenue: %s\n\n", confirmation.concertTitle(), date.Format("Jan 2, 2006 (Mon)"), confirmation.venueName())
 		fmt.Fprintf(&b, "[Refund]\nTickets: %d\nAmount: JPY %s (tax included)\nRefunded to: credit card (%s ending in %s)\nWhen the refund shows on your card statement depends on your card issuer.\n",
 			c.refunded, entity.FormatYen(amount), card, c.order.Payment.CardLast4)
+		if c.partReturned {
+			fmt.Fprintf(&b, "\nThe rest of the ticket price was already returned to your card through your card issuer.\n")
+		}
 		if c.resold > 0 {
 			fmt.Fprintf(&b, "\nThe %d ticket(s) you resold through official resale were already refunded when they were sold.\n", c.resold)
 		}
@@ -128,6 +148,9 @@ func (c refundContent) email(lang string) entity.OrderEmail {
 		confirmation.concertTitle(), date.Year(), int(date.Month()), date.Day(), entity.WeekdaysJA[date.Weekday()], confirmation.venueName())
 	fmt.Fprintf(&b, "■ 返金\n枚数: %d枚\n金額: %s円（税込）\n返金先: クレジットカード（%s 末尾%s）\n返金がカードのご利用明細に反映される時期は、カード会社によって異なります。\n",
 		c.refunded, entity.FormatYen(amount), card, c.order.Payment.CardLast4)
+	if c.partReturned {
+		fmt.Fprintf(&b, "\n残りのチケット代金は、カード会社を通じてすでにカードへ返金されています。\n")
+	}
 	if c.resold > 0 {
 		fmt.Fprintf(&b, "\n公式リセールで譲渡された%d枚は、リセール成立時に返金済みです。\n", c.resold)
 	}

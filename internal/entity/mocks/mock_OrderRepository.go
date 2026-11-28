@@ -602,6 +602,146 @@ func (_c *MockOrderRepository_GetProviderChargeID_Call) RunAndReturn(run func(ct
 	return _c
 }
 
+// GetProviderRefund provides a mock function for the type MockOrderRepository
+func (_mock *MockOrderRepository) GetProviderRefund(ctx context.Context, id entity.OrderID, purpose entity.RefundPurpose) (*entity.ProviderRefund, error) {
+	ret := _mock.Called(ctx, id, purpose)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetProviderRefund")
+	}
+
+	var r0 *entity.ProviderRefund
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID, entity.RefundPurpose) (*entity.ProviderRefund, error)); ok {
+		return returnFunc(ctx, id, purpose)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID, entity.RefundPurpose) *entity.ProviderRefund); ok {
+		r0 = returnFunc(ctx, id, purpose)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*entity.ProviderRefund)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.OrderID, entity.RefundPurpose) error); ok {
+		r1 = returnFunc(ctx, id, purpose)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockOrderRepository_GetProviderRefund_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetProviderRefund'
+type MockOrderRepository_GetProviderRefund_Call struct {
+	*mock.Call
+}
+
+// GetProviderRefund is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id entity.OrderID
+//   - purpose entity.RefundPurpose
+func (_e *MockOrderRepository_Expecter) GetProviderRefund(ctx any, id any, purpose any) *MockOrderRepository_GetProviderRefund_Call {
+	return &MockOrderRepository_GetProviderRefund_Call{Call: _e.mock.On("GetProviderRefund", ctx, id, purpose)}
+}
+
+func (_c *MockOrderRepository_GetProviderRefund_Call) Run(run func(ctx context.Context, id entity.OrderID, purpose entity.RefundPurpose)) *MockOrderRepository_GetProviderRefund_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.OrderID
+		if args[1] != nil {
+			arg1 = args[1].(entity.OrderID)
+		}
+		var arg2 entity.RefundPurpose
+		if args[2] != nil {
+			arg2 = args[2].(entity.RefundPurpose)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockOrderRepository_GetProviderRefund_Call) Return(providerRefund *entity.ProviderRefund, err error) *MockOrderRepository_GetProviderRefund_Call {
+	_c.Call.Return(providerRefund, err)
+	return _c
+}
+
+func (_c *MockOrderRepository_GetProviderRefund_Call) RunAndReturn(run func(ctx context.Context, id entity.OrderID, purpose entity.RefundPurpose) (*entity.ProviderRefund, error)) *MockOrderRepository_GetProviderRefund_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// IsCardholderAuthenticated provides a mock function for the type MockOrderRepository
+func (_mock *MockOrderRepository) IsCardholderAuthenticated(ctx context.Context, id entity.OrderID) (bool, error) {
+	ret := _mock.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for IsCardholderAuthenticated")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) (bool, error)); ok {
+		return returnFunc(ctx, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID) bool); ok {
+		r0 = returnFunc(ctx, id)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.OrderID) error); ok {
+		r1 = returnFunc(ctx, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockOrderRepository_IsCardholderAuthenticated_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IsCardholderAuthenticated'
+type MockOrderRepository_IsCardholderAuthenticated_Call struct {
+	*mock.Call
+}
+
+// IsCardholderAuthenticated is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id entity.OrderID
+func (_e *MockOrderRepository_Expecter) IsCardholderAuthenticated(ctx any, id any) *MockOrderRepository_IsCardholderAuthenticated_Call {
+	return &MockOrderRepository_IsCardholderAuthenticated_Call{Call: _e.mock.On("IsCardholderAuthenticated", ctx, id)}
+}
+
+func (_c *MockOrderRepository_IsCardholderAuthenticated_Call) Run(run func(ctx context.Context, id entity.OrderID)) *MockOrderRepository_IsCardholderAuthenticated_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.OrderID
+		if args[1] != nil {
+			arg1 = args[1].(entity.OrderID)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockOrderRepository_IsCardholderAuthenticated_Call) Return(b bool, err error) *MockOrderRepository_IsCardholderAuthenticated_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockOrderRepository_IsCardholderAuthenticated_Call) RunAndReturn(run func(ctx context.Context, id entity.OrderID) (bool, error)) *MockOrderRepository_IsCardholderAuthenticated_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListByEvent provides a mock function for the type MockOrderRepository
 func (_mock *MockOrderRepository) ListByEvent(ctx context.Context, eventID string) ([]*entity.Order, error) {
 	ret := _mock.Called(ctx, eventID)

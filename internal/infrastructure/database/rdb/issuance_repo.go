@@ -79,6 +79,18 @@ const (
 	// Listed listings allocated to the entry. Rows are locked tickets first,
 	// then listings, then settlements, as CommitRefund does, so the two never
 	// deadlock.
+	// issuanceLockResoldOrdersQuery locks the Orders whose Tickets the
+	// entry's listings sell, before their Tickets, in the order every write of
+	// an Order's rows locks (see lockOrderQuery).
+	issuanceLockResoldOrdersQuery = `
+		SELECT o.id FROM orders o
+		WHERE o.id IN (
+			SELECT t.order_id FROM tickets t
+			JOIN resale_listings rl ON rl.ticket_id = t.id
+			WHERE rl.resale_entry_id = $1 AND rl.status = 1)
+		ORDER BY o.id
+		FOR UPDATE
+	`
 	issuanceLockResoldTicketsQuery = `
 		SELECT t.id FROM tickets t
 		JOIN resale_listings rl ON rl.ticket_id = t.id
@@ -314,6 +326,9 @@ func allocateListings(ctx context.Context, tx pgx.Tx, entryID string, order *ent
 	}
 	if entity.ResaleEntryState(state) != entity.ResaleEntryStateWon {
 		return nil, nil, nil, apperr.New(codes.FailedPrecondition, "the resale entry is not won", attrs)
+	}
+	if _, err := tx.Exec(ctx, issuanceLockResoldOrdersQuery, entryID); err != nil {
+		return nil, nil, nil, toAppErr(err, "failed to lock the resold tickets' orders", attrs)
 	}
 	if _, err := tx.Exec(ctx, issuanceLockResoldTicketsQuery, entryID); err != nil {
 		return nil, nil, nil, toAppErr(err, "failed to lock resold tickets", attrs)

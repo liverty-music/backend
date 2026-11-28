@@ -6,7 +6,8 @@ import (
 )
 
 // WorkflowReleaseDueSettlements is the stable name of the scheduled workflow
-// that pays out every held Settlement whose release gate has passed.
+// that claims every held Settlement whose release gate has passed and starts
+// its release.
 const WorkflowReleaseDueSettlements = "release-due-settlements"
 
 // ReleaseDueSettlementsSchedule runs [WorkflowReleaseDueSettlements] at second
@@ -17,13 +18,13 @@ const ReleaseDueSettlementsSchedule = "0 */5 * * * *"
 // schedules as [WorkflowReleaseDueSettlements]: it runs
 // [SettlementUseCase.ReleaseDueSettlements] as one step.
 //
-// The sweep reads the held Settlements and calls Stripe, so it runs inside a
-// step, never in the workflow body. Running it again is safe: a released
-// Settlement is skipped by the status guard of MarkReleased, and a Stripe
-// Transfer carries an idempotency key made of the Settlement and the payee, so
-// two overlapping runs never pay the same split twice. A failure of the work
-// list is returned as it is, which ends the run and reports it to an admin; the
-// next tick sweeps again.
+// The sweep reads the Settlements, claims them and starts their releases, so it
+// runs inside a step, never in the workflow body. Running it again is safe: a
+// Settlement is claimed once ([entity.SettlementRepository.Claim]) and a
+// release runs once per claim, so nothing pays without a claim. The step
+// sequence is unchanged from the sweep that paid in one step, so no patch is
+// needed. A failure of a work list is returned as it is, which ends the run and
+// reports it to an admin; the next tick sweeps again.
 //
 // It replaces the sweeper that ran in every fan API process (OpenSpec change
 // add-prod-preview-release, design D10): the worker is the only process that

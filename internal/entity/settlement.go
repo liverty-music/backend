@@ -3,6 +3,7 @@ package entity
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -31,6 +32,10 @@ const (
 	// SettlementStatusReversed means the Transfer(s) were reversed on a refund
 	// or dispute clawback.
 	SettlementStatusReversed SettlementStatus = 3
+	// SettlementStatusReleasing means a release claimed the Settlement and is
+	// paying it out. It becomes Released once every split is paid, or Held
+	// again when the payout could not start.
+	SettlementStatusReleasing SettlementStatus = 4
 )
 
 // String returns the lowercase status name.
@@ -42,6 +47,8 @@ func (s SettlementStatus) String() string {
 		return "released"
 	case SettlementStatusReversed:
 		return "reversed"
+	case SettlementStatusReleasing:
+		return "releasing"
 	default:
 		return "UNSPECIFIED"
 	}
@@ -49,7 +56,7 @@ func (s SettlementStatus) String() string {
 
 // IsValid reports whether s is a recognized, persistable status.
 func (s SettlementStatus) IsValid() bool {
-	return s >= SettlementStatusHeld && s <= SettlementStatusReversed
+	return s >= SettlementStatusHeld && s <= SettlementStatusReleasing
 }
 
 // SettlementSplit is one payee's share of a Settlement.
@@ -106,8 +113,11 @@ type Settlement struct {
 	Splits []SettlementSplit
 	// Status is the settlement's own lifecycle status.
 	Status SettlementStatus
+	// ReleaseClaim names the release that claimed the Settlement: set while
+	// Releasing, kept once Released, empty otherwise.
+	ReleaseClaim string
 	// ReleaseTime is when the payout was released (Transfer(s) created). Zero
-	// while still held.
+	// while held or releasing.
 	ReleaseTime time.Time
 	// CreateTime is when this settlement row was created (= Order issuance
 	// time; inserted atomically by [IssuanceRepository.Issue]).
@@ -160,10 +170,108 @@ func (s *Settlement) IsReversed() bool {
 	return s.Status == SettlementStatusReversed
 }
 
-// HasPaidOut reports whether the payout was released, so a refund has
-// transfers to reverse.
-func (s *Settlement) HasPaidOut() bool {
-	return s.Status == SettlementStatusReleased
+// CanBeClaimed reports whether a release may claim the Settlement: only a Held
+// one is released.
+func (s *Settlement) CanBeClaimed() bool {
+	return s.Status == SettlementStatusHeld
+}
+
+// CanBeReversed reports whether the Settlement may become Reversed from its
+// status: a Releasing one may not until its release has ended.
+func (s *Settlement) CanBeReversed() bool {
+	return s.Status == SettlementStatusHeld || s.Status == SettlementStatusReleased
+}
+
+// DisputeShares is what is left of a Settlement and its Order's claim after the
+// settled partial Disputes.
+type DisputeShares struct {
+	// Splits is what is left of each split, in the order of Settlement.Splits:
+	// its amount less the claw-backs made for partial Disputes after the
+	// payout. A share given up before the payout already lowered the amount.
+	Splits []int64
+	// RemainingClaim is what the fan can still claim on the Order.
+	RemainingClaim int64
+}
+
+// RemainingShare is what is left of the Organizer's splits together.
+func (d DisputeShares) RemainingShare() int64 {
+	var total int64
+	for _, s := range d.Splits {
+		total += s
+	}
+	return total
+}
+
+// ShareOf is the Organizer's share of a partial dispute of amount, spread over
+// what is left of the splits.
+func (d DisputeShares) ShareOf(amount int64) []int64 {
+	return SpreadShare(OrganizerShare(amount, d.RemainingShare(), d.RemainingClaim), d.Splits)
+}
+
+// SharesAfter returns what the settled partial Disputes of the Order left of
+// the Settlement and of the fan's claim. resold is how many of the Order's
+// Tickets were Sold through resale, and disputes are the Order's Disputes.
+//
+// A claw-back after the payout records only its provider payout reversal IDs, so
+// its amount is computed again, in the order the Disputes were settled, from
+// what was left when it was made.
+func (s *Settlement) SharesAfter(order *Order, resold int, disputes []*Dispute) DisputeShares {
+	var settled []*Dispute
+	for _, d := range disputes {
+		if d.IsSettled() {
+			settled = append(settled, d)
+		}
+	}
+	slices.SortStableFunc(settled, func(a, b *Dispute) int { return a.SettleTime.Compare(*b.SettleTime) })
+
+	shares := DisputeShares{
+		Splits:         make([]int64, len(s.Splits)),
+		RemainingClaim: order.UnitPrice() * int64(order.TicketCount-resold),
+	}
+	for i, split := range s.Splits {
+		shares.Splits[i] = split.Amount
+	}
+	for _, d := range settled {
+		if len(d.ProviderPayoutReversalIDs) > 0 {
+			for i, part := range shares.ShareOf(d.Amount) {
+				shares.Splits[i] -= part
+			}
+		}
+		shares.RemainingClaim = max(shares.RemainingClaim-d.Amount, 0)
+	}
+	return shares
+}
+
+// GiveUpDisputedShare takes the Organizer's share of the partial Dispute off the
+// Held Settlement's splits, each in proportion to its amount and rounded down.
+// When nothing is left to pay out the Settlement becomes Reversed instead,
+// keeping its splits. It fails with FailedPrecondition, which callers return as
+// it is.
+func (s *Settlement) GiveUpDisputedShare(d *Dispute, shares DisputeShares) error {
+	if s.Status != SettlementStatusHeld {
+		return apperr.New(codes.FailedPrecondition, fmt.Sprintf("only a Held settlement gives up a disputed share, not a %s one", s.Status))
+	}
+	if d.Status != DisputeStatusLost && d.Status != DisputeStatusAccepted {
+		return apperr.New(codes.FailedPrecondition, fmt.Sprintf("only a lost or accepted dispute takes a share, not a %s one", d.Status))
+	}
+	if d.CoversWholeOrder(shares.RemainingClaim) {
+		// Another dispute settled meanwhile: this one now covers all the fan
+		// can claim, and is settled as the whole Order's.
+		return apperr.New(codes.FailedPrecondition, "the dispute now covers the whole order")
+	}
+	parts := shares.ShareOf(d.Amount)
+	var left int64
+	for i := range s.Splits {
+		left += s.Splits[i].Amount - parts[i]
+	}
+	if left <= 0 {
+		s.Status = SettlementStatusReversed
+		return nil
+	}
+	for i := range s.Splits {
+		s.Splits[i].Amount -= parts[i]
+	}
+	return nil
 }
 
 // ValidateSplits reports whether the Settlement can be released against the
@@ -227,18 +335,57 @@ type SettlementRepository interface {
 	//  - Internal: database query failure.
 	ListHeld(ctx context.Context) ([]*Settlement, error)
 
-	// MarkReleased atomically sets the settlement to Released, records the
-	// resolved ProviderChargeID, and stores the Transfer reference(s) on each split.
-	// The update is conditional on the current status being Held to prevent a
-	// double-release (idempotency guard).
+	// Claim makes the Held Settlement Releasing under the release claim, when
+	// its Order has no open and no unsettled Dispute.
 	//
 	// # Possible errors
 	//
-	//  - NotFound: no Settlement with the id exists.
-	//  - FailedPrecondition: settlement is not in Held status (already released
-	//    or reversed).
+	//  - FailedPrecondition: the Settlement is not Held, its Order has an open
+	//    or unsettled Dispute, or no Settlement has the id; nothing changes.
 	//  - Internal: database execution failure.
-	MarkReleased(ctx context.Context, id SettlementID, providerChargeID string, releasedAt time.Time, splits []SettlementSplit) error
+	Claim(ctx context.Context, id SettlementID, releaseClaim string) error
+	// Unclaim makes the Settlement Releasing under the release claim Held
+	// again and clears the claim.
+	//
+	// # Possible errors
+	//
+	//  - FailedPrecondition: the Settlement is not Releasing under the claim, a
+	//    split of it has a provider payout ID, or no Settlement has the id;
+	//    nothing changes.
+	//  - Internal: database execution failure.
+	Unclaim(ctx context.Context, id SettlementID, releaseClaim string) error
+	// ListReleasing returns every Releasing Settlement with its release claim
+	// and splits, oldest first; an empty list when none is.
+	//
+	// # Possible errors
+	//
+	//  - Internal: database query failure.
+	ListReleasing(ctx context.Context) ([]*Settlement, error)
+	// GiveUpDisputedShare lowers the Held Settlement's splits by the
+	// Organizer's share of the lost or accepted partial Dispute of its Order
+	// ([Settlement.GiveUpDisputedShare]) and records the Dispute's settle
+	// time, together. It takes the Order row for update first. A Dispute that
+	// already has a settle time changes nothing.
+	//
+	// # Possible errors
+	//
+	//  - FailedPrecondition: the Settlement is not Held, or the Dispute is not
+	//    Lost or Accepted; nothing changes.
+	//  - NotFound: no Settlement or no Dispute has the id.
+	//  - Internal: database transaction or query failure.
+	GiveUpDisputedShare(ctx context.Context, id SettlementID, disputeID DisputeID, settleTime time.Time) error
+	// MarkReleased sets the Settlement Releasing under the release claim to
+	// Released, records the provider charge ID and release time, and stores
+	// each split's provider payout ID, together. A Settlement already Released
+	// under the claim with the same provider payout IDs stays as it is and the
+	// call succeeds.
+	//
+	// # Possible errors
+	//
+	//  - FailedPrecondition: otherwise, when the Settlement is not Releasing
+	//    under the claim or no Settlement has the id; nothing changes.
+	//  - Internal: database execution failure.
+	MarkReleased(ctx context.Context, id SettlementID, releaseClaim, providerChargeID string, releasedAt time.Time, splits []SettlementSplit) error
 
 	// CreatePayout creates a Stripe Transfer from the platform balance to
 	// the Organizer's payout account (source_transaction = the charge).
@@ -249,18 +396,25 @@ type SettlementRepository interface {
 	// # Possible errors
 	//
 	//  - InvalidArgument: amount is zero or negative.
-	//  - Unavailable: the payment provider is unreachable.
+	//  - Unavailable: the payment provider is unreachable or refused the
+	//    request unprocessed.
+	//  - Internal: the outcome is unknown.
 	CreatePayout(ctx context.Context, params PayoutParams) (providerPayoutID string, err error)
 
-	// ReversePayout creates a transfer_reversal for one split's Transfer,
-	// clawing back the Organizer's share to the platform balance. Returns the
-	// payment provider's ID for the reversal ("trr_..."). Idempotency is keyed on
-	// SettlementID+ProviderPayoutID so a replay never double-reverses.
+	// ReversePayout moves params.Amount of one split's payout back to the
+	// platform for the claw-back params names (the Order's refund, or one
+	// Dispute) and returns the provider payout reversal ID ("trr_..."). A
+	// repeated call for the same Settlement, payout and claw-back reverses only
+	// once and returns the same ID, however long after, also when the payout
+	// has since been fully reversed.
 	//
 	// # Possible errors
 	//
 	//  - InvalidArgument: amount is zero or negative.
-	//  - Unavailable: the payment provider is unreachable.
+	//  - FailedPrecondition: less than the amount is left to reverse.
+	//  - Unavailable: the payment provider is unreachable or refused the
+	//    request unprocessed.
+	//  - Internal: the outcome is unknown.
 	ReversePayout(ctx context.Context, params ReversePayoutParams) (providerPayoutReversalID string, err error)
 }
 
@@ -290,10 +444,10 @@ type PayoutParams struct {
 // refund is issued against the Charge (ch_) rather than the payment so
 // that the settlement's source_transaction reference remains coherent.
 //
-// A refund has a purpose: the Order's own refund (cancellation), or the
-// refund of one ResaleListing of the Order. Each purpose refunds at most once,
-// and refunds of different purposes are separate refunds of parts of the same
-// charge.
+// A refund has a purpose: the Order's own refund (cancellation), the refund of
+// one ResaleListing of the Order, or the refund of one Dispute of the Order (an
+// accepted inquiry). Each purpose refunds at most once, and refunds of different
+// purposes are separate refunds of parts of the same charge.
 type RefundParams struct {
 	// OrderID is always present. For the Order's own refund it derives a
 	// stable, per-order idempotency key ("order-refund:<orderID>") so retried
@@ -306,6 +460,9 @@ type RefundParams struct {
 	// the ResaleListing of the Order whose refund amount this refunds, keyed
 	// "resale-listing-refund:<listingID>".
 	ResaleListingID ResaleListingID
+	// DisputeID names the accepted inquiry whose Dispute this refunds, keyed
+	// "dispute-refund:<disputeID>"; empty for another purpose.
+	DisputeID DisputeID
 	// ProviderChargeID is the captured charge reference (ch_...) to refund.
 	ProviderChargeID string
 	// Amount is the refund amount in the Order currency's smallest unit.
@@ -321,6 +478,9 @@ type ReversePayoutParams struct {
 	// SettlementID is used to derive a stable idempotency key together with
 	// the ProviderPayoutID.
 	SettlementID SettlementID
+	// DisputeID names the partial Dispute the claw-back is for; empty for the
+	// claw-back of the Order's refund.
+	DisputeID DisputeID
 	// ProviderPayoutID is the provider Transfer reference (tr_...) to reverse.
 	ProviderPayoutID string
 	// Amount is the reversal amount. For a full refund this equals the split's
@@ -351,6 +511,7 @@ func PlatformFee(amountJPY int64, rateBps int) int64 {
 //  1. The event is not CANCELLED.
 //  2. The event's current start has passed (counter-performance gate).
 //  3. A dispute-safety buffer has elapsed since the event started.
+//  4. The Order is not disputed ([IsDisputed]).
 //
 // The caller reads the event's current publish state and start time from the
 // database on every sweep, so a cancellation or a start time filled in after the
@@ -359,7 +520,10 @@ func PlatformFee(amountJPY int64, rateBps int) int64 {
 // is not yet published; the settlement is withheld (not failed).
 //
 // This is a pure function so it can be unit-tested without a database.
-func IsReleaseEligible(now time.Time, publishState *PublishState, eventStartTime time.Time, disputeBuffer time.Duration) bool {
+func IsReleaseEligible(now time.Time, publishState *PublishState, eventStartTime time.Time, disputeBuffer time.Duration, disputes []*Dispute) bool {
+	if IsDisputed(disputes) {
+		return false
+	}
 	if publishState != nil && *publishState == PublishStateCancelled {
 		return false
 	}

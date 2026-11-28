@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -20,7 +21,7 @@ import (
 type webhookFixture struct {
 	processed *ucmocks.MockProcessedWebhookEventRepository
 	orders    *entitymocks.MockOrderRepository
-	refunds   *ucmocks.MockOrderRefunder
+	disputes  *ucmocks.MockDisputeStarter
 	cards     *entitymocks.MockCardAuthorizationRepository
 	lottery   *ucmocks.MockLotteryEntryUseCase
 	resale    *ucmocks.MockResaleEntryUseCase
@@ -32,12 +33,12 @@ func newWebhookFixture(t *testing.T) *webhookFixture {
 	f := &webhookFixture{
 		processed: ucmocks.NewMockProcessedWebhookEventRepository(t),
 		orders:    entitymocks.NewMockOrderRepository(t),
-		refunds:   ucmocks.NewMockOrderRefunder(t),
+		disputes:  ucmocks.NewMockDisputeStarter(t),
 		cards:     entitymocks.NewMockCardAuthorizationRepository(t),
 		lottery:   ucmocks.NewMockLotteryEntryUseCase(t),
 		resale:    ucmocks.NewMockResaleEntryUseCase(t),
 	}
-	f.svc = usecase.NewStripeWebhookService(f.processed, f.orders, f.refunds, f.cards, f.lottery, f.resale, newTestLogger(t))
+	f.svc = usecase.NewStripeWebhookService(f.processed, f.orders, f.disputes, f.cards, f.lottery, f.resale, newTestLogger(t))
 	return f
 }
 
@@ -56,161 +57,183 @@ func (f *webhookFixture) paidOrderOf(providerPaymentID string, orderID entity.Or
 	}, nil)
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Duplicate event — applied at most once (idempotency)
-// ─────────────────────────────────────────────────────────────────────────────
+// disputeEvent returns a verified dispute notice of the payment.
+func disputeEvent(id string, typ usecase.StripeEventType, providerPaymentID, status string) usecase.StripeWebhookEvent {
+	return usecase.StripeWebhookEvent{
+		ProviderEventID:       id,
+		Type:                  typ,
+		ProviderChargeID:      "ch_1",
+		ProviderPaymentID:     providerPaymentID,
+		ProviderDisputeID:     "du_1",
+		ProviderDisputeStatus: status,
+		EvidenceDueTime:       new(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)),
+	}
+}
 
 func TestStripeWebhook_DuplicateEvent_AppliedOnce(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-
-	// The order repo resolves pi_ → Order for the dispute path.
-	const (
-		providerPaymentID = "pi_dup"
-		orderID           = entity.OrderID("order-dup")
-	)
 	f := newWebhookFixture(t)
 	// First delivery: processed and marked once. Second delivery: already
-	// processed, so neither Refund nor MarkProcessed runs again.
+	// processed, so nothing runs again.
 	f.firstDelivery("evt_dup_001")
 	f.processed.EXPECT().IsProcessed(mock.Anything, "evt_dup_001").Return(true, nil).Once()
-	f.paidOrderOf(providerPaymentID, orderID)
-	f.refunds.EXPECT().Refund(mock.Anything, orderID, usecase.RefundReasonDispute).
-		Return(&entity.Order{Status: entity.OrderStatusRefunded}, nil).Once()
+	f.paidOrderOf("pi_dup", "order-dup")
+	f.disputes.EXPECT().StartRespond(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	event := disputeEvent("evt_dup_001", usecase.StripeEventChargeDisputeCreated, "pi_dup", "needs_response")
 
-	event := usecase.StripeWebhookEvent{
-		ProviderEventID:   "evt_dup_001",
-		Type:              usecase.StripeEventChargeDisputeCreated,
-		ProviderChargeID:  "ch_dup",
-		ProviderPaymentID: providerPaymentID, // real production path: pi_ used to resolve Order
+	require.NoError(t, f.svc.HandleEvent(ctx, event))
+	require.NoError(t, f.svc.HandleEvent(ctx, event))
+}
+
+func TestStripeWebhook_DisputeIsAnswered(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	due := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+
+	t.Run("a dispute on a platform order starts its answer", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Dispute on a platform order"
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+		f.paidOrderOf("pi_1", "order-1")
+		f.disputes.EXPECT().StartRespond(mock.Anything,
+			usecase.RespondDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1"}, &due).Return(nil).Once()
+
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_1", "needs_response")))
+	})
+
+	t.Run("a dispute on a refunded order is answered too", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Refund already applied"
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+		f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_1").
+			Return(&entity.Order{ID: "order-1", Status: entity.OrderStatusRefunded}, nil).Once()
+		f.disputes.EXPECT().StartRespond(mock.Anything,
+			usecase.RespondDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1"}, &due).Return(nil).Once()
+
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_1", "needs_response")))
+	})
+
+	t.Run("money taken back starts the answer of an escalation", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Inquiry escalated"
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+		f.paidOrderOf("pi_1", "order-1")
+		f.disputes.EXPECT().StartRespond(mock.Anything,
+			usecase.RespondDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1", Escalation: true}, &due).Return(nil).Once()
+
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeFundsWithdrawn, "pi_1", "needs_response")))
+	})
+
+	t.Run("a notice delivered again after its handling failed is acknowledged", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Notice delivered again after its handling failed"
+		f := newWebhookFixture(t)
+		// The first delivery started the answer and failed to be recorded.
+		f.processed.EXPECT().IsProcessed(mock.Anything, "evt_1").Return(false, nil).Twice()
+		f.processed.EXPECT().MarkProcessed(mock.Anything, "evt_1").Return(apperr.New(codes.Unavailable, "database down")).Once()
+		f.processed.EXPECT().MarkProcessed(mock.Anything, "evt_1").Return(nil).Once()
+		f.paidOrderOf("pi_1", "order-1")
+		// Starting an answer that already started starts nothing and succeeds.
+		f.disputes.EXPECT().StartRespond(mock.Anything, mock.Anything, mock.Anything).Return(nil).Twice()
+		event := disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_1", "needs_response")
+
+		require.Error(t, f.svc.HandleEvent(ctx, event))
+		require.NoError(t, f.svc.HandleEvent(ctx, event))
+	})
+
+	t.Run("a dispute on an unknown payment is acknowledged", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Dispute on an unknown payment"
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+		f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_none").Return(nil, apperr.ErrNotFound).Once()
+
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_none", "needs_response")))
+	})
+
+	t.Run("a dispute without a payment is acknowledged", func(t *testing.T) {
+		t.Parallel()
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "", "needs_response")))
+	})
+
+	t.Run("an answer that cannot start fails with Internal", func(t *testing.T) {
+		t.Parallel()
+		f := newWebhookFixture(t)
+		f.processed.EXPECT().IsProcessed(mock.Anything, "evt_1").Return(false, nil).Once()
+		f.paidOrderOf("pi_1", "order-1")
+		f.disputes.EXPECT().StartRespond(mock.Anything, mock.Anything, mock.Anything).
+			Return(apperr.New(codes.Unavailable, "workflows down")).Once()
+
+		err := f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_1", "needs_response"))
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
+}
+
+func TestStripeWebhook_ClosedDisputeIsSettled(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	for _, tt := range []struct {
+		name    string
+		status  string
+		outcome usecase.DisputeOutcome
+	}{
+		// @spec components/adapter/fan/api/webhook/payment-events "Dispute won"
+		{"a won dispute", "won", usecase.DisputeOutcomeWon},
+		// @spec components/adapter/fan/api/webhook/payment-events "Inquiry closed"
+		{"a closed inquiry", "warning_closed", usecase.DisputeOutcomeWon},
+		// @spec components/adapter/fan/api/webhook/payment-events "Accepted dispute closed"
+		{"a lost dispute, an accepted one included", "lost", usecase.DisputeOutcomeLost},
+		{"a dispute a prevention service refunded", "prevented", usecase.DisputeOutcomeLost},
+	} {
+		t.Run(tt.name+" starts its settlement", func(t *testing.T) {
+			t.Parallel()
+			f := newWebhookFixture(t)
+			f.firstDelivery("evt_1")
+			f.paidOrderOf("pi_1", "order-1")
+			// An already started settlement of the outcome starts nothing and
+			// succeeds.
+			f.disputes.EXPECT().StartSettle(mock.Anything,
+				usecase.SettleDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1", Outcome: tt.outcome}).Return(nil).Once()
+
+			require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeClosed, "pi_1", tt.status)))
+		})
 	}
 
-	// First delivery — should process and mark.
-	require.NoError(t, f.svc.HandleEvent(ctx, event))
-	f.refunds.AssertNumberOfCalls(t, "Refund", 1)
-	f.processed.AssertNumberOfCalls(t, "MarkProcessed", 1)
+	t.Run("a lost dispute later won starts a settlement of its own", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Lost dispute later won"
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_lost")
+		f.firstDelivery("evt_won")
+		f.paidOrderOf("pi_1", "order-1")
+		f.disputes.EXPECT().StartSettle(mock.Anything,
+			usecase.SettleDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1", Outcome: usecase.DisputeOutcomeLost}).Return(nil).Once()
+		f.disputes.EXPECT().StartSettle(mock.Anything,
+			usecase.SettleDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1", Outcome: usecase.DisputeOutcomeWon}).Return(nil).Once()
 
-	// Second delivery — should be a no-op (idempotency fast-path).
-	require.NoError(t, f.svc.HandleEvent(ctx, event))
-	f.refunds.AssertNumberOfCalls(t, "Refund", 1)
-	f.processed.AssertNumberOfCalls(t, "MarkProcessed", 1)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Dispute event — resolved via ProviderPaymentID → Order → RefundOrder(DISPUTE)
-//
-// Fix #1: the real production path. Previously OrderID was pre-set in the event
-// (which the HTTP handler could never do). Now the handler extracts ProviderChargeID +
-// ProviderPaymentID; the service calls GetByProviderPaymentID to resolve the Order.
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestStripeWebhook_DisputeCreated_ResolvesViaProviderPaymentID(t *testing.T) {
-	// @spec components/adapter/fan/api/webhook/payment-events "Dispute on a platform order"
-	t.Parallel()
-
-	ctx := context.Background()
-
-	const (
-		providerPaymentID = "pi_dispute_wh"
-		providerChargeID  = "ch_dispute_wh"
-		orderID           = entity.OrderID("order-dispute-wh")
-	)
-
-	f := newWebhookFixture(t)
-	f.firstDelivery("evt_dispute_001")
-	// The order repo is the real resolution path: pi_ → Order.
-	f.paidOrderOf(providerPaymentID, orderID)
-	// RefundOrder must be called with the resolved OrderID, for a dispute.
-	f.refunds.EXPECT().Refund(mock.Anything, orderID, usecase.RefundReasonDispute).
-		Return(&entity.Order{ID: orderID, Status: entity.OrderStatusRefunded}, nil).Once()
-
-	require.NoError(t, f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
-		ProviderEventID:   "evt_dispute_001",
-		Type:              usecase.StripeEventChargeDisputeCreated,
-		ProviderChargeID:  providerChargeID,
-		ProviderPaymentID: providerPaymentID,
-	}))
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Dispute with no ProviderPaymentID — logs warning, returns nil (no retry)
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestStripeWebhook_DisputeCreated_NoProviderPaymentID_NoError(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-
-	f := newWebhookFixture(t)
-	f.firstDelivery("evt_dispute_no_pi")
-
-	// No ProviderPaymentID — cannot resolve Order; handler warns and accepts.
-	err := f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
-		ProviderEventID:   "evt_dispute_no_pi",
-		Type:              usecase.StripeEventChargeDisputeCreated,
-		ProviderChargeID:  "ch_no_pi",
-		ProviderPaymentID: "", // missing
-	})
-	require.NoError(t, err)
-	f.refunds.AssertNotCalled(t, "Refund", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Dispute for payment intent with no matching Order — accept without retry
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestStripeWebhook_DisputeCreated_OrderNotFound_NoError(t *testing.T) {
-	// @spec components/adapter/fan/api/webhook/payment-events "Dispute on an unknown payment"
-	t.Parallel()
-
-	ctx := context.Background()
-
-	f := newWebhookFixture(t)
-	f.firstDelivery("evt_dispute_notfound")
-	f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_notfound").Return(nil, apperr.ErrNotFound)
-
-	err := f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
-		ProviderEventID:   "evt_dispute_notfound",
-		Type:              usecase.StripeEventChargeDisputeCreated,
-		ProviderChargeID:  "ch_notfound",
-		ProviderPaymentID: "pi_notfound",
-	})
-	require.NoError(t, err)
-	f.refunds.AssertNotCalled(t, "Refund", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Dispute for an Order an admin already refunded — acknowledged, stays Refunded
-// ─────────────────────────────────────────────────────────────────────────────
-
-func TestStripeWebhook_DisputeCreated_AlreadyRefunded_Acknowledged(t *testing.T) {
-	// @spec components/adapter/fan/api/webhook/payment-events "Refund already applied"
-	t.Parallel()
-
-	const orderID = entity.OrderID("order-already-refunded")
-	f := newWebhookFixture(t)
-	f.firstDelivery("evt_dispute_after_refund")
-	f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_after_refund").
-		Return(&entity.Order{ID: orderID, Status: entity.OrderStatusRefunded}, nil)
-	var got *entity.Order
-	// RefundOrder is idempotent: an already refunded Order comes back as is.
-	f.refunds.EXPECT().Refund(mock.Anything, orderID, usecase.RefundReasonDispute).
-		RunAndReturn(func(_ context.Context, id entity.OrderID, _ usecase.RefundReason) (*entity.Order, error) {
-			got = &entity.Order{ID: id, Status: entity.OrderStatusRefunded}
-			return got, nil
-		}).Once()
-
-	err := f.svc.HandleEvent(context.Background(), usecase.StripeWebhookEvent{
-		ProviderEventID:   "evt_dispute_after_refund",
-		Type:              usecase.StripeEventChargeDisputeCreated,
-		ProviderChargeID:  "ch_after_refund",
-		ProviderPaymentID: "pi_after_refund",
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_lost", usecase.StripeEventChargeDisputeClosed, "pi_1", "lost")))
+		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_won", usecase.StripeEventChargeDisputeClosed, "pi_1", "won")))
 	})
 
-	require.NoError(t, err, "the notice is acknowledged")
-	require.NotNil(t, got)
-	assert.Equal(t, entity.OrderStatusRefunded, got.Status, "the Order stays Refunded")
+	t.Run("a status the platform does not know fails with Internal", func(t *testing.T) {
+		t.Parallel()
+		f := newWebhookFixture(t)
+		f.processed.EXPECT().IsProcessed(mock.Anything, "evt_1").Return(false, nil).Once()
+
+		err := f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeClosed, "pi_1", "something_new"))
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -232,7 +255,6 @@ func TestStripeWebhook_ChargeRefunded_Informational(t *testing.T) {
 		ProviderChargeID: "ch_refunded",
 	})
 	require.NoError(t, err)
-	f.refunds.AssertNotCalled(t, "Refund", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -292,8 +314,7 @@ func TestStripeWebhook_MarkProcessedFailure_Propagated(t *testing.T) {
 
 	f := newWebhookFixture(t)
 	f.paidOrderOf(providerPaymentID, orderID)
-	f.refunds.EXPECT().Refund(mock.Anything, orderID, usecase.RefundReasonDispute).
-		Return(&entity.Order{ID: orderID, Status: entity.OrderStatusRefunded}, nil).Once()
+	f.disputes.EXPECT().StartRespond(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 	f.processed.EXPECT().IsProcessed(mock.Anything, "evt_mark_fail").Return(false, nil).Once()
 	// Simulate a transient DB failure when recording the processed event.
 	f.processed.EXPECT().MarkProcessed(mock.Anything, "evt_mark_fail").
@@ -304,6 +325,7 @@ func TestStripeWebhook_MarkProcessedFailure_Propagated(t *testing.T) {
 		Type:              usecase.StripeEventChargeDisputeCreated,
 		ProviderChargeID:  "ch_mark_fail",
 		ProviderPaymentID: providerPaymentID,
+		ProviderDisputeID: "du_mark_fail",
 	})
 	// Fix #4: error must propagate so handler returns 500 → Stripe retries.
 	require.Error(t, err, "MarkProcessed failure must propagate so Stripe retries")

@@ -38,6 +38,7 @@ type noticeFixture struct {
 	orders    *entitymocks.MockOrderRepository
 	users     *entitymocks.MockUserRepository
 	tickets   *entitymocks.MockTicketRepository
+	listings  *entitymocks.MockResaleListingRepository
 	mailer    *entitymocks.MockOrderMailer
 	workflows *ucmocks.MockWorkflows
 	// starts lists the order notice workflows f.uc started.
@@ -54,6 +55,7 @@ func newNoticeFixture(t *testing.T) *noticeFixture {
 		orders:    entitymocks.NewMockOrderRepository(t),
 		users:     entitymocks.NewMockUserRepository(t),
 		tickets:   entitymocks.NewMockTicketRepository(t),
+		listings:  entitymocks.NewMockResaleListingRepository(t),
 		mailer:    entitymocks.NewMockOrderMailer(t),
 		workflows: ucmocks.NewMockWorkflows(t),
 		emails:    map[entity.OrderID][]entity.OrderEmail{},
@@ -66,13 +68,14 @@ func newNoticeFixture(t *testing.T) *noticeFixture {
 	f.uc = usecase.NewNotificationUseCase(entitymocks.NewMockNotificationRepository(t), entitymocks.NewMockPushSubscriptionRepository(t),
 		entitymocks.NewMockPushNotificationSender(t), f.workflows, anyPushMetrics(t), newTestLogger(t),
 		usecase.OrderConfirmationDeps{
-			Now:      time.Now,
-			Orders:   f.orders,
-			Users:    f.users,
-			Concerts: concertReader(t, concert),
-			Tickets:  f.tickets,
-			Mailer:   f.mailer,
-			TimeZone: tsJST,
+			Now:            time.Now,
+			Orders:         f.orders,
+			Users:          f.users,
+			Concerts:       concertReader(t, concert),
+			Tickets:        f.tickets,
+			ResaleListings: f.listings,
+			Mailer:         f.mailer,
+			TimeZone:       tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 	f.mailer.EXPECT().SendCancellationEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, id entity.OrderID, _ string, m entity.OrderEmail) error {
@@ -127,6 +130,11 @@ func (f *noticeFixture) readable(o *entity.Order, issued, resold int) {
 	// A Ticket of another Order of the fan is never counted.
 	tickets = append(tickets, &entity.Ticket{OrderID: "other-order", UserID: o.UserID, Status: entity.TicketStatusIssued})
 	f.tickets.EXPECT().ListByUserAndEvent(mock.Anything, o.UserID, "event-1").Return(tickets, nil).Maybe()
+	var listings []*entity.ResaleListing
+	for range resold {
+		listings = append(listings, &entity.ResaleListing{OrderID: o.ID, Status: entity.ResaleListingStatusSold})
+	}
+	f.listings.EXPECT().ListByOrder(mock.Anything, o.ID).Return(listings, nil).Maybe()
 }
 
 // notices returns the input of each notice workflow the use case started, in
@@ -404,7 +412,7 @@ func rebuildWithMailer(t *testing.T, f *noticeFixture) usecase.NotificationUseCa
 		entitymocks.NewMockPushNotificationSender(t), f.workflows, anyPushMetrics(t), newTestLogger(t),
 		usecase.OrderConfirmationDeps{
 			Now:    time.Now,
-			Orders: f.orders, Users: f.users, Concerts: concertReader(t, concert), Tickets: f.tickets, Mailer: f.mailer, TimeZone: tsJST,
+			Orders: f.orders, Users: f.users, Concerts: concertReader(t, concert), Tickets: f.tickets, ResaleListings: f.listings, Mailer: f.mailer, TimeZone: tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 }
 
@@ -435,7 +443,7 @@ func TestNotificationUseCase_SendOrderRefunded(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-order-refunded "One ticket resold"
 		f := newNoticeFixture(t)
-		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 3000), 0, 0)
+		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 3000), 1, 1)
 
 		_, err := f.uc.RunNotifyOrderRefunded(ctx, &noticeFlow{}, in)
 
@@ -447,11 +455,28 @@ func TestNotificationUseCase_SendOrderRefunded(t *testing.T) {
 		}
 	})
 
+	t.Run("part returned through a dispute", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-order-refunded "Part returned through a dispute"
+		f := newNoticeFixture(t)
+		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 3000), 2, 0)
+
+		_, err := f.uc.RunNotifyOrderRefunded(ctx, &noticeFlow{}, in)
+
+		require.NoError(t, err)
+		require.Len(t, f.emails["order-a"], 1)
+		body := f.emails["order-a"][0].TextBody
+		for _, want := range []string{"枚数: 2枚", "3,000円（税込）", "残りのチケット代金は、カード会社を通じてすでにカードへ返金されています"} {
+			assert.Contains(t, body, want)
+		}
+		assert.NotContains(t, body, "公式リセール")
+	})
+
 	t.Run("every ticket resold", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-order-refunded "Every ticket resold"
 		f := newNoticeFixture(t)
-		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 0), 0, 0)
+		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 0), 0, 2)
 		flow := &noticeFlow{}
 
 		_, err := f.uc.RunNotifyOrderRefunded(ctx, flow, in)

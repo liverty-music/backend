@@ -730,6 +730,9 @@ func TestSeriesRepository_PublishEvents_ShareToken(t *testing.T) {
 	})
 }
 
+// cancelAt is a time before every fixture event's cancellation limit.
+var cancelAt = authoredFirstDate.AddDate(0, 0, -1)
+
 func TestSeriesRepository_CancelEvents(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -739,7 +742,7 @@ func TestSeriesRepository_CancelEvents(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStatePublished, entity.PublishStatePublished)
 
-		got, err := f.repo.CancelEvents(f.ctx, seriesID, ids[1:2])
+		got, err := f.repo.CancelEvents(f.ctx, seriesID, ids[1:2], cancelAt)
 
 		require.NoError(t, err)
 		assert.Equal(t, ids[1:2], got)
@@ -755,7 +758,7 @@ func TestSeriesRepository_CancelEvents(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft, entity.PublishStateDraft)
 
-		got, err := f.repo.CancelEvents(f.ctx, seriesID, ids)
+		got, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		require.NoError(t, err)
 		assert.Empty(t, got)
@@ -768,7 +771,7 @@ func TestSeriesRepository_CancelEvents(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStateDraft)
 
-		got, err := f.repo.CancelEvents(f.ctx, seriesID, ids)
+		got, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		require.NoError(t, err)
 		assert.Equal(t, ids[:1], got)
@@ -783,18 +786,36 @@ func TestSeriesRepository_CancelEvents(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateCancelled, entity.PublishStatePublished)
 
-		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids)
+		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		state, _ := f.state(ids[1])
 		assert.Equal(t, "PUBLISHED", state)
 	})
 
+	t.Run("fail with FAILED_PRECONDITION and change nothing for a concert that started 30 hours ago", func(t *testing.T) {
+		// @spec components/entity/series/cancel-events "Concert already held"
+		f := newAuthoredFixture(t, db)
+		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStatePublished)
+		f.exec(`UPDATE events SET local_start_time = '18:00' WHERE id = $1`, ids[0])
+		tokyo, err := time.LoadLocation("Asia/Tokyo")
+		require.NoError(t, err)
+		now := time.Date(2027, 7, 1, 18, 0, 0, 0, tokyo).Add(30 * time.Hour)
+
+		_, err = f.repo.CancelEvents(f.ctx, seriesID, ids, now)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		for _, id := range ids {
+			state, _ := f.state(id)
+			assert.Equal(t, "PUBLISHED", state)
+		}
+	})
+
 	t.Run("fail with NOT_FOUND for an unknown series", func(t *testing.T) {
 		// @spec components/entity/series/cancel-events "Unknown series"
 		f := newAuthoredFixture(t, db)
 
-		_, err := f.repo.CancelEvents(f.ctx, entity.NewID(), []string{entity.NewID()})
+		_, err := f.repo.CancelEvents(f.ctx, entity.NewID(), []string{entity.NewID()}, cancelAt)
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
@@ -818,7 +839,7 @@ func TestSeriesRepository_CancelEvents_Announces(t *testing.T) {
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStatePublished)
 		mark := outboxMark(t, db)
 
-		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids)
+		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		require.NoError(t, err)
 		got := cancelledOf(t, db, mark, ids...)
@@ -833,7 +854,7 @@ func TestSeriesRepository_CancelEvents_Announces(t *testing.T) {
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStateDraft)
 		mark := outboxMark(t, db)
 
-		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids)
+		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		require.NoError(t, err)
 		assert.Len(t, cancelledOf(t, db, mark, ids[0]), 1)
@@ -845,7 +866,7 @@ func TestSeriesRepository_CancelEvents_Announces(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStateDraft)
 
-		_, err := rdb.NewSeriesRepository(db, failingOutbox{}).CancelEvents(f.ctx, seriesID, ids)
+		_, err := rdb.NewSeriesRepository(db, failingOutbox{}).CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		state, ok := f.state(ids[0])

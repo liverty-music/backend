@@ -21,6 +21,7 @@ packages:
       ConcertRepository: {}
       ConcertSearchRepository: {}
       ConcertSearcher: {}
+      DisputeRepository: {}
       EmailCodeVerifier: {}
       EmailVerifier: {}
       EventRepository: {}
@@ -121,7 +122,7 @@ packages:
       LotteryEntryUseCase: {}
       NotificationUseCase: {}
       OfficialSiteUseCase: {}
-      OrderRefunder: {}
+      DisputeStarter: {}
       OrderUseCase: {}
       OrganizerMetrics: {}
       OrganizerUseCase: {}

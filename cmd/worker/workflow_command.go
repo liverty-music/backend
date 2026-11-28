@@ -23,7 +23,9 @@ commands:
   list [-status STATUS,...] [-limit N]   workflows, newest first (statuses: PENDING, ENQUEUED,
                                          DELAYED, SUCCESS, ERROR, CANCELLED, MAX_RECOVERY_ATTEMPTS_EXCEEDED)
   steps ID                               the recorded steps of a workflow, with outputs and errors
-  resume ID                              run a workflow again from its last completed step
+  resume ID                              run a CANCELLED or MAX_RECOVERY_ATTEMPTS_EXCEEDED
+                                         workflow again from its last completed step
+                                         (fork one in ERROR)
   fork ID -step N                        start a new workflow that reuses the steps before N
   delete ID                              delete a workflow an admin resolved by hand
 

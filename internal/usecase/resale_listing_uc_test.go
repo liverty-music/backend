@@ -196,6 +196,39 @@ func TestResaleListingUseCase_Create(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied)
 	})
 
+	t.Run("ticket of a disputed order", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-listing/create "Ticket of a disputed order"
+		f := newResaleFixture(t, resaleWeekBefore)
+		f.expectTicketToListing(fanTicket(), true, "checkout")
+		f.state.EXPECT().IsEventPublished(mock.Anything, "event-1").Return(true, nil)
+		f.expectEvent()
+		f.listings.EXPECT().Create(mock.Anything, mock.Anything).
+			Return(nil, apperr.New(codes.FailedPrecondition, "the ticket's payment is disputed"))
+
+		got, err := f.uc.Create(ctx, "fan-1", "t-1")
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		assert.Nil(t, got)
+	})
+
+	t.Run("dispute won", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-listing/create "Dispute won"
+		f := newResaleFixture(t, resaleWeekBefore)
+		f.expectTicketToListing(fanTicket(), true, "checkout")
+		f.state.EXPECT().IsEventPublished(mock.Anything, "event-1").Return(true, nil)
+		f.expectEvent()
+		// With the Order's only Dispute Won, ResaleListing.Create stores it.
+		f.listings.EXPECT().Create(mock.Anything, mock.Anything).
+			RunAndReturn(func(_ context.Context, l *entity.ResaleListing) (*entity.ResaleListing, error) { return l, nil })
+
+		got, err := f.uc.Create(ctx, "fan-1", "t-1")
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.ResaleListingStatusListed, got.Status)
+	})
+
 	t.Run("listed twice", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/resale-listing/create "Listed twice"

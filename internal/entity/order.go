@@ -370,12 +370,12 @@ func (o *Order) GetsCancellationNotice() bool {
 }
 
 // GetsRefundNotice reports whether the fan is told about the Order's refund:
-// only a refund for the event's cancellation with an amount to return. A
-// refund for a dispute is told by the dispute, and an Order whose tickets were
-// all resold has nothing left to refund.
+// only a refund for the event's cancellation. A refund for a dispute is told by
+// the card issuer. An Order whose tickets were all resold gets no notice either,
+// which the notice decides from the Order's resale listings.
 func (o *Order) GetsRefundNotice() bool {
 	r := o.Refund
-	return r != nil && r.Reason == RefundReasonCancellation && r.Amount > 0
+	return r != nil && r.Reason == RefundReasonCancellation
 }
 
 // ConfirmationEmailDue reports whether the Order's purchase confirmation email
@@ -438,12 +438,13 @@ func (o *Order) UnitPrice() int64 {
 	return o.Amount / int64(o.TicketCount)
 }
 
-// RefundableAmount is the price of the Order's Tickets that are still Issued
-// among tickets: the Order's amount divided by the number of its Tickets,
-// times the number still Issued. A Ticket resold or Voided was already
-// refunded or never paid, and a Ticket of another Order is ignored. It is 0
-// when none is left.
-func (o *Order) RefundableAmount(tickets []*Ticket) int64 {
+// RefundableAmount is what a cancellation refunds of the Order: the price of
+// its Tickets that are still Issued among tickets (the Order's amount divided by
+// the number of its Tickets, times the number still Issued) less the amounts of
+// its settled partial Disputes, which the fan already got back, and never below
+// 0. A Ticket resold or Voided was already refunded or never paid, and a Ticket
+// of another Order is ignored.
+func (o *Order) RefundableAmount(tickets []*Ticket, disputes []*Dispute) int64 {
 	var total, issued int64
 	for _, t := range tickets {
 		if t.OrderID != o.ID {
@@ -457,39 +458,28 @@ func (o *Order) RefundableAmount(tickets []*Ticket) int64 {
 	if issued == 0 {
 		return 0
 	}
-	return o.Amount / total * issued
+	amount := o.Amount / total * issued
+	for _, d := range disputes {
+		if d.IsSettled() {
+			amount -= d.Amount
+		}
+	}
+	return max(amount, 0)
 }
 
-// RefundedTicketCount is how many Tickets a Refunded Order's refund paid
-// for: its refund amount divided by [Order.UnitPrice], or all of them for a
-// price of 0. It is 0 for an Order without a refund.
-func (o *Order) RefundedTicketCount() int64 {
-	if o.Refund == nil {
-		return 0
-	}
-	if price := o.UnitPrice(); price > 0 {
-		return o.Refund.Amount / price
-	}
-	return int64(o.TicketCount)
-}
-
-// CheckRefundable reports whether the Order may be refunded for reason: it is
-// Paid (a Pending or Void Order has no captured payment); a Cancellation
-// refund is for an Order of a cancelled event, which the caller passes (nil
-// for any other reason); and, unless the reason is a Dispute, whose money the
-// card issuer already returned, the payment is a Stripe payment with its
-// provider payment ID. It fails with FailedPrecondition otherwise. An Order
-// already Refunded is the caller's idempotent replay, not refundable again.
-func (o *Order) CheckRefundable(reason RefundReason, event *Event) error {
+// CheckRefundable reports whether the Order may be refunded for the
+// cancellation of its event, which the caller passes (nil when it did not read
+// one): it is Paid (a Pending or Void Order has no captured payment), the event
+// is CANCELLED, and the payment is a Stripe payment with its provider payment
+// ID. It fails with FailedPrecondition otherwise. An Order already Refunded is
+// the caller's idempotent replay, not refundable again.
+func (o *Order) CheckRefundable(event *Event) error {
 	attrs := slog.String("order_id", string(o.ID))
 	if o.Status != OrderStatusPaid {
 		return apperr.New(codes.FailedPrecondition, "order is not in a refundable state (must be paid)", attrs)
 	}
-	if reason == RefundReasonCancellation && (event == nil || !event.HasPublishState(PublishStateCancelled)) {
+	if event == nil || !event.HasPublishState(PublishStateCancelled) {
 		return apperr.New(codes.FailedPrecondition, "a cancellation refund needs the order's event to be cancelled", attrs)
-	}
-	if reason == RefundReasonDispute {
-		return nil
 	}
 	if o.Payment.Provider != PaymentProviderStripe {
 		return apperr.New(codes.FailedPrecondition, "refund via Stripe is only supported for Stripe-backed orders", attrs)
@@ -597,10 +587,17 @@ type RefundCommit struct {
 	ProviderRefundID string
 	// RefundTime is when the Order is refunded.
 	RefundTime time.Time
-	// SettlementID is the settlement to flip to Reversed. Empty means no
-	// settlement row exists yet (payout sweep hasn't run); in that case no
-	// settlement mutation is performed but the order and tickets still flip.
+	// SettlementID is the settlement to flip to Reversed. Empty means there is
+	// none to change; in that case no settlement mutation is performed but the
+	// order and tickets still flip.
 	SettlementID SettlementID
+	// SettlementStatus is the status the caller read the Settlement in: Held,
+	// when nothing was clawed back, or Released, when every paid split was.
+	// The Settlement becomes Reversed only from it. Required with SettlementID.
+	SettlementStatus SettlementStatus
+	// DisputeID is the Dispute this refund settles; its settle time is
+	// RefundTime. Empty for a Cancellation.
+	DisputeID DisputeID
 	// ReversedSplits are the settlement splits with their ProviderPayoutReversalID
 	// values populated after ReversePayout calls. Ignored when SettlementID
 	// is empty. Only splits with a non-empty ProviderPayoutReversalID are updated.
@@ -618,24 +615,32 @@ type RefundRepository interface {
 	//  2. Its Issued Tickets become Voided and their Listed ResaleListings
 	//     Cancelled; a Ticket Voided by a resale and its Sold listing stay as
 	//     they are.
-	//  3. When SettlementID is set, the Settlement becomes Reversed and each
-	//     given split's provider payout reversal ID is recorded.
+	//  3. When SettlementID is set, the Settlement becomes Reversed from
+	//     SettlementStatus and each given split's provider payout reversal ID
+	//     is recorded.
+	//  4. When DisputeID is set, that Dispute gets its settle time.
+	//
+	// It takes the Order row for update first. A Cancellation that returned no
+	// money (no ProviderRefundID) is refused for a disputed Order, checked
+	// under that lock: the dispute's answer decides the money. One whose money
+	// already moved is recorded.
 	//
 	// The money moves before the call, idempotently, so a crash between the
 	// payment provider and the database is recovered by calling again.
 	//
 	// When the Order is already Refunded, because an earlier call made it
-	// so, CommitRefund changes nothing and keeps the first refund's reason,
-	// amount, provider refund ID and time. A Settlement already Reversed
-	// fails the call with FailedPrecondition, so a concurrent second call
-	// with a Settlement fails that way. An Order that is Pending or Void was
+	// so, CommitRefund changes nothing else and keeps the first refund's
+	// reason, amount, provider refund ID and time, and still records a given
+	// Dispute's settle time. A Settlement no longer in SettlementStatus fails
+	// the call with FailedPrecondition. An Order that is Pending or Void was
 	// never paid, so a refund recorded against it is an error, not a repeat.
 	//
 	// # Possible errors
 	//
 	//   - InvalidArgument: no reason is given, or the amount is below 0.
-	//   - FailedPrecondition: the Settlement is already Reversed (concurrent
-	//     refund), or the Order is Pending or Void; nothing changes.
+	//   - FailedPrecondition: the Settlement is no longer in SettlementStatus,
+	//     the Order is Pending or Void, or a Cancellation that returned no money
+	//     is for a disputed Order; nothing changes.
 	//   - NotFound: no Order has the id; nothing changes.
 	//   - Unavailable: the announcement cannot be recorded; nothing changes.
 	//   - Internal: database transaction or query failure.
@@ -801,8 +806,8 @@ type OrderRepository interface {
 	GetHeldForEvent(ctx context.Context, userID UserID, eventID string, except *OrderID, at time.Time) (HeldTickets, error)
 
 	// CreateRefund refunds params.Amount of the captured Charge to the fan for
-	// the purpose params names (the Order's own refund, or one ResaleListing
-	// of the Order) and returns the payment provider's ID for the refund
+	// the purpose params names (the Order's own refund, one ResaleListing of
+	// the Order, or one Dispute of it), which the refund carries, and returns the payment provider's ID for the refund
 	// ("re_..."). A repeated call for the same Order and purpose refunds only
 	// once and returns the same ID; refunds for different purposes are
 	// separate refunds, each of part of the charge.
@@ -825,6 +830,44 @@ type OrderRepository interface {
 	//  - NotFound: the payment does not exist.
 	//  - Unavailable: the payment provider is unreachable.
 	GetProviderChargeID(ctx context.Context, providerPaymentID string) (providerChargeID string, err error)
+	// IsCardholderAuthenticated reports whether the cardholder verified the
+	// Order's captured payment: the card issuer authenticated them (3D
+	// Secure), or a device wallet did. An attempt the issuer only acknowledged
+	// does not count.
+	//
+	// # Possible errors
+	//
+	//  - FailedPrecondition: the Order has no captured payment.
+	//  - NotFound: no Order has the id.
+	//  - Unavailable: the payment provider is unreachable.
+	IsCardholderAuthenticated(ctx context.Context, id OrderID) (bool, error)
+	// GetProviderRefund returns the refund the payment provider made from the
+	// Order's captured payment for the purpose, recorded or not, and nil when
+	// there is none. Refunds made for other purposes do not count.
+	//
+	// # Possible errors
+	//
+	//  - FailedPrecondition: the Order has no captured payment.
+	//  - NotFound: no Order has the id.
+	//  - Unavailable: the payment provider is unreachable.
+	GetProviderRefund(ctx context.Context, id OrderID, purpose RefundPurpose) (*ProviderRefund, error)
+}
+
+// RefundPurpose names one refund of an Order's payment: the Order's own refund
+// (the zero value), or the refund of one Dispute, an accepted inquiry.
+type RefundPurpose struct {
+	// DisputeID is the Dispute refunded; empty for the Order's own refund.
+	DisputeID DisputeID
+}
+
+// ProviderRefund is a refund as the payment provider holds it.
+type ProviderRefund struct {
+	// ProviderRefundID is the payment provider's ID for the refund ("re_...").
+	ProviderRefundID string
+	// Amount is the amount refunded.
+	Amount int64
+	// RefundTime is when the provider made it.
+	RefundTime time.Time
 }
 
 // CapturedPayment is the read-back of ④'s captured winning payment from the

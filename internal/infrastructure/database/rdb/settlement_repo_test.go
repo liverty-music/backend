@@ -104,39 +104,65 @@ func TestSettlementRepository_Integration(t *testing.T) {
 	}
 	assert.True(t, found, "Held settlement must appear in ListHeld")
 
-	// @spec components/entity/settlement/mark-released "Held settlement released"
-	// @spec components/entity/settlement/mark-released "Already released or reversed"
-	t.Run("MarkReleased happy path flips status and persists every split's provider_payout_id together", func(t *testing.T) {
+	// claim makes the settlement Releasing under a new claim.
+	claim := func(t *testing.T, id entity.SettlementID) string {
+		t.Helper()
+		claim := entity.NewID()
+		require.NoError(t, settlementRepo.Claim(ctx, id, claim))
+		return claim
+	}
+
+	// @spec components/entity/settlement/mark-released "Releasing settlement released"
+	// @spec components/entity/settlement/mark-released "Recorded before a lost response"
+	// @spec components/entity/settlement/mark-released "Not claimed"
+	t.Run("MarkReleased records a releasing settlement once", func(t *testing.T) {
 		payeeID := entity.NewID()
 		insertSettlementSplit(t, db, created.ID, payeeID, 8000)
-
 		releasedAt := settledAt.Add(48 * time.Hour)
-		err := settlementRepo.MarkReleased(ctx, created.ID, "ch_settlement_itest", releasedAt, []entity.SettlementSplit{
-			{PayeeOrganizerID: payeeID, Amount: 8000, ProviderPayoutID: "tr_settlement_itest"},
-		})
-		require.NoError(t, err)
+		splits := []entity.SettlementSplit{{PayeeOrganizerID: payeeID, Amount: 8000, ProviderPayoutID: "tr_settlement_itest"}}
+
+		// A Held settlement is not claimed.
+		err := settlementRepo.MarkReleased(ctx, created.ID, entity.NewID(), "ch_held", releasedAt, splits)
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+
+		releaseClaim := claim(t, created.ID)
+		err = settlementRepo.MarkReleased(ctx, created.ID, entity.NewID(), "ch_other_claim", releasedAt, splits)
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "another claim records nothing")
+
+		require.NoError(t, settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_settlement_itest", releasedAt, splits))
 
 		got, err := settlementRepo.GetByOrderID(ctx, created.OrderID)
 		require.NoError(t, err)
 		assert.Equal(t, entity.SettlementStatusReleased, got.Status)
+		assert.Equal(t, releaseClaim, got.ReleaseClaim)
 		assert.Equal(t, "ch_settlement_itest", got.ProviderChargeID)
 		require.Len(t, got.Splits, 1)
 		assert.Equal(t, "tr_settlement_itest", got.Splits[0].ProviderPayoutID)
 
-		// A second MarkReleased on an already-Released settlement must fail the
-		// status = Held guard and change nothing.
-		err = settlementRepo.MarkReleased(ctx, created.ID, "ch_other", releasedAt, nil)
-		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "re-releasing an already-Released settlement must be rejected")
+		// The record written again under the claim succeeds and changes nothing.
+		require.NoError(t, settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_settlement_itest", releasedAt.Add(time.Hour), splits))
+		again, err := settlementRepo.GetByOrderID(ctx, created.OrderID)
+		require.NoError(t, err)
+		assert.True(t, releasedAt.Equal(again.ReleaseTime), "the first record is kept")
+
+		// Other payouts under the claim are refused.
+		other := []entity.SettlementSplit{{PayeeOrganizerID: payeeID, Amount: 8000, ProviderPayoutID: "tr_other"}}
+		err = settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_settlement_itest", releasedAt, other)
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		_, err = db.Pool.Exec(ctx, `UPDATE settlements SET status = 3 WHERE id = $1`, string(created.ID))
+		require.NoError(t, err)
+		err = settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_settlement_itest", releasedAt, splits)
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "a reversed settlement is not claimed")
 	})
 
 	// @spec components/entity/settlement/mark-released "Unknown id"
 	t.Run("MarkReleased on an unknown id fails with FailedPrecondition", func(t *testing.T) {
-		err := settlementRepo.MarkReleased(ctx, entity.SettlementID(entity.NewID()), "ch_unknown", settledAt, nil)
+		err := settlementRepo.MarkReleased(ctx, entity.SettlementID(entity.NewID()), entity.NewID(), "ch_unknown", settledAt, nil)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	// #477: a failing split update must roll back the whole MarkReleased,
-	// leaving the settlement Held with no split touched (atomicity).
+	// leaving the settlement Releasing with no split touched (atomicity).
 	// @spec components/entity/settlement/mark-released "Failure changes nothing"
 	t.Run("MarkReleased rolls back the status flip when a split update fails", func(t *testing.T) {
 		// A fresh user keeps one entry per user, sale and event.
@@ -148,12 +174,13 @@ func TestSettlementRepository_Integration(t *testing.T) {
 		payeeBad := entity.NewID()
 		insertSettlementSplit(t, db, created.ID, payeeOK, 3000)
 		insertSettlementSplit(t, db, created.ID, payeeBad, 5000)
+		releaseClaim := claim(t, created.ID)
 
 		releasedAt := settledAt.Add(48 * time.Hour)
 		// The first split's provider_payout_id update would succeed; the second's
 		// empty ProviderPayoutID violates chk_settlement_splits_provider_payout_id_not_empty,
 		// forcing the whole transaction to roll back.
-		err := settlementRepo.MarkReleased(ctx, created.ID, "ch_should_not_persist", releasedAt, []entity.SettlementSplit{
+		err := settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_should_not_persist", releasedAt, []entity.SettlementSplit{
 			{PayeeOrganizerID: payeeOK, Amount: 3000, ProviderPayoutID: "tr_would_succeed"},
 			{PayeeOrganizerID: payeeBad, Amount: 5000, ProviderPayoutID: ""},
 		})
@@ -162,7 +189,7 @@ func TestSettlementRepository_Integration(t *testing.T) {
 
 		got, err := settlementRepo.GetByOrderID(ctx, created.OrderID)
 		require.NoError(t, err)
-		assert.Equal(t, entity.SettlementStatusHeld, got.Status, "settlement must stay Held when the split update fails")
+		assert.Equal(t, entity.SettlementStatusReleasing, got.Status, "settlement must stay Releasing when the split update fails")
 		assert.Empty(t, got.ProviderChargeID, "provider_charge_id must not be persisted on rollback")
 		assert.True(t, got.ReleaseTime.IsZero(), "release_time must not be persisted on rollback")
 		require.Len(t, got.Splits, 2)
@@ -170,9 +197,9 @@ func TestSettlementRepository_Integration(t *testing.T) {
 			assert.Empty(t, split.ProviderPayoutID, "no split's provider_payout_id may be persisted when the transaction rolls back")
 		}
 
-		// The settlement being still Held means a retry can succeed once the
-		// bad split is fixed.
-		err = settlementRepo.MarkReleased(ctx, created.ID, "ch_retry", releasedAt, []entity.SettlementSplit{
+		// The settlement being still Releasing means the release can record it
+		// once the bad split is fixed.
+		err = settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_retry", releasedAt, []entity.SettlementSplit{
 			{PayeeOrganizerID: payeeOK, Amount: 3000, ProviderPayoutID: "tr_retry_ok"},
 			{PayeeOrganizerID: payeeBad, Amount: 5000, ProviderPayoutID: "tr_retry_bad"},
 		})
