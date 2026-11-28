@@ -82,6 +82,11 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 
 		e.respond(t, p, id, false)
 		e.settle(t, p, id, usecase.DisputeOutcomeWon)
+		e.eventually(t, time.Minute, func(c *assert.CollectT) {
+			assert.Equal(c, entity.DisputeStatusWon, e.dispute(c, id).status)
+		})
+		// The release buffer passes only now, with the won Dispute stored.
+		e.holdEventDaysAgo(t, p, 9)
 
 		e.eventually(t, releaseWait, func(c *assert.CollectT) {
 			assert.Equal(c, entity.DisputeStatusWon, e.dispute(c, id).status)
@@ -157,11 +162,18 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 	})
 
 	// Stripe does not document whether an escalation is the same dispute or a
-	// new one (design Risks), so the test records which.
-	t.Run("an escalated inquiry becomes a chargeback", func(t *testing.T) {
+	// new one (design Risks), so the test records which. Nobody is admitted
+	// when the inquiry opens, so no evidence is submitted for it and Stripe
+	// still takes the value that escalates it.
+	t.Run("an escalated inquiry is answered as a chargeback", func(t *testing.T) {
 		t.Parallel()
-		p := e.purchase(t, "pm_card_createDisputeInquiry", admitted)
+		p := e.purchase(t, "pm_card_createDisputeInquiry", nobodyAdmitted)
 		id := e.disputes(t, p, 1)[0]
+		e.respond(t, p, id, false)
+		e.eventually(t, time.Minute, func(c *assert.CollectT) {
+			assert.True(c, e.dispute(c, id).inquiry)
+		})
+		e.admit(t, p)
 		e.submitTestEvidence(t, id, escalateInquiryEvidence)
 
 		var chargeback string
@@ -173,15 +185,31 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 			}
 			assert.NotEmpty(c, chargeback)
 		})
-		t.Logf("escalation of inquiry %s arrived as dispute %s (same object: %t)", id, chargeback, chargeback == id)
+		same := chargeback == id
+		t.Logf("escalation of inquiry %s arrived as dispute %s (same object: %t)", id, chargeback, same)
 
-		e.respond(t, p, chargeback, chargeback == id)
+		// The webhook starts the escalation run for the same dispute, and the
+		// opening run for a new one.
+		e.respond(t, p, chargeback, same)
 
+		answer := "dispute:" + chargeback
+		if same {
+			answer += ":escalated"
+		}
 		e.eventually(t, time.Minute, func(c *assert.CollectT) {
-			d := e.dispute(c, chargeback)
-			assert.False(c, d.inquiry)
-			assert.NotEqual(c, entity.DisputeStatusUnspecified, d.status)
+			assert.Equal(c, "SUCCESS", e.workflowStatus(c, answer))
+			assert.False(c, e.dispute(c, chargeback).inquiry)
 		})
+		e.eventually(t, time.Minute, func(c *assert.CollectT) {
+			var evidence int
+			require.NoError(c, e.db.QueryRow(context.Background(),
+				`SELECT count(*) FROM dbos.workflow_status WHERE workflow_uuid LIKE $1`,
+				"dispute-evidence:"+chargeback+":%").Scan(&evidence))
+			assert.Positive(c, evidence, "the chargeback's evidence is scheduled")
+		})
+		due := e.stripeDispute(t, chargeback).EvidenceDetails.DueBy
+		t.Logf("chargeback %s: status %s, evidence due %s", chargeback, e.dispute(t, chargeback).status,
+			time.Unix(due, 0).UTC().Format(time.RFC3339))
 	})
 
 	t.Run("two disputes on one payment are each handled", func(t *testing.T) {
@@ -280,8 +308,10 @@ type e2ePurchase struct {
 }
 
 // purchase charges the card and stores the Paid Order it pays for, with its
-// Ticket and Held Settlement, on an Event held 9 days ago: past its
-// cancellation limit and its release buffer.
+// Ticket and Held Settlement, on an Event held 3 days ago: past its
+// cancellation limit, so evidence is due at once, and inside its release
+// buffer, so the sweep leaves the Settlement alone while Stripe opens the
+// dispute.
 func (e *disputeE2E) purchase(t *testing.T, paymentMethod string, who attendance) e2ePurchase {
 	t.Helper()
 	ctx := context.Background()
@@ -306,7 +336,7 @@ func (e *disputeE2E) purchase(t *testing.T, paymentMethod string, who attendance
 
 	organizerID, venueID, seriesID, seatTypeID := entity.NewID(), entity.NewID(), entity.NewID(), entity.NewID()
 	authorizationID, ticketID, settlementID := entity.NewID(), entity.NewID(), entity.NewID()
-	held := time.Now().AddDate(0, 0, -9)
+	held := time.Now().AddDate(0, 0, -3)
 	exec := func(query string, args ...any) {
 		_, err := e.db.Exec(ctx, query, args...)
 		require.NoError(t, err, query)
@@ -334,17 +364,46 @@ func (e *disputeE2E) purchase(t *testing.T, paymentMethod string, who attendance
 	exec(`INSERT INTO settlements (id, order_id, organizer_id, event_id, status, create_time) VALUES ($1, $2, $3, $4, $5, $6)`,
 		settlementID, orderID, organizerID, eventID, int16(entity.SettlementStatusHeld), held.AddDate(0, 0, -1))
 	exec(`INSERT INTO settlement_splits (settlement_id, payee_organizer_id, amount) VALUES ($1, $2, $3)`, settlementID, organizerID, net)
+	p := e2ePurchase{orderID: entity.OrderID(orderID), paymentID: opened.ProviderID}
 	if who == admitted {
-		scannerID := entity.NewID()
-		tokenHash := sha256.Sum256([]byte(scannerID))
-		publicKey := append([]byte{4}, make([]byte, 64)...)
-		exec(`INSERT INTO scanners (id, event_id, number, link_token_hash, bound_public_key, status, bind_time) VALUES ($1, $2, 1, $3, $4, $5, $6)`,
-			scannerID, eventID, tokenHash[:], publicKey, int16(entity.ScannerStatusInUse), held)
-		exec(`UPDATE tickets SET admit_time = $2 WHERE id = $1`, ticketID, held)
-		exec(`INSERT INTO admissions (ticket_id, event_id, scanner_id, admit_time) VALUES ($1, $2, $3, $4)`,
-			ticketID, eventID, scannerID, held)
+		e.admit(t, p)
 	}
-	return e2ePurchase{orderID: entity.OrderID(orderID), paymentID: opened.ProviderID}
+	return p
+}
+
+// admit admits the Order's Ticket at its Event's entrance.
+func (e *disputeE2E) admit(t *testing.T, p e2ePurchase) {
+	t.Helper()
+	ctx := context.Background()
+	scannerID := entity.NewID()
+	tokenHash := sha256.Sum256([]byte(scannerID))
+	publicKey := append([]byte{4}, make([]byte, 64)...)
+	var ticketID, eventID string
+	require.NoError(t, e.db.QueryRow(ctx, `SELECT id, event_id FROM tickets WHERE order_id = $1`, string(p.orderID)).Scan(&ticketID, &eventID))
+	_, err := e.db.Exec(ctx, `INSERT INTO scanners (id, event_id, number, link_token_hash, bound_public_key, status, bind_time) VALUES ($1, $2, 1, $3, $4, $5, now())`,
+		scannerID, eventID, tokenHash[:], publicKey, int16(entity.ScannerStatusInUse))
+	require.NoError(t, err)
+	_, err = e.db.Exec(ctx, `UPDATE tickets SET admit_time = now() WHERE id = $1`, ticketID)
+	require.NoError(t, err)
+	_, err = e.db.Exec(ctx, `INSERT INTO admissions (ticket_id, event_id, scanner_id, admit_time) VALUES ($1, $2, $3, now())`,
+		ticketID, eventID, scannerID)
+	require.NoError(t, err)
+}
+
+// holdEventDaysAgo moves the Order's Event to the day that many days ago.
+func (e *disputeE2E) holdEventDaysAgo(t *testing.T, p e2ePurchase, days int) {
+	t.Helper()
+	_, err := e.db.Exec(context.Background(),
+		`UPDATE events SET local_event_date = $2 WHERE id = (SELECT event_id FROM tickets WHERE order_id = $1)`,
+		string(p.orderID), time.Now().AddDate(0, 0, -days).Format(time.DateOnly))
+	require.NoError(t, err)
+}
+
+func (e *disputeE2E) workflowStatus(t require.TestingT, id string) string {
+	var status string
+	require.NoError(t, e.db.QueryRow(context.Background(),
+		`SELECT status FROM dbos.workflow_status WHERE workflow_uuid = $1`, id).Scan(&status))
+	return status
 }
 
 func (e *disputeE2E) listDisputes(t require.TestingT, p e2ePurchase) []*stripe.Dispute {
