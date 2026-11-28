@@ -71,7 +71,7 @@ func (p *StripeOrderPayments) FindRefund(ctx context.Context, providerPaymentID 
 	params.Limit = new(int64(100))
 	for refund, err := range p.client.V1Refunds.List(ctx, params).All(ctx) {
 		if err != nil {
-			return nil, toPaymentAppErr(ctx, err, "failed to list the charge's refunds", p.logger)
+			return nil, toRetriedReadAppErr(ctx, err, "failed to list the charge's refunds", p.logger)
 		}
 		if refund.Status == stripe.RefundStatusFailed || refund.Status == stripe.RefundStatusCanceled {
 			continue
@@ -102,7 +102,7 @@ func (p *StripeOrderPayments) capturedCharge(ctx context.Context, providerPaymen
 	params.AddExpand("latest_charge")
 	pi, err := p.client.V1PaymentIntents.Retrieve(ctx, providerPaymentID, params)
 	if err != nil {
-		return nil, toPaymentAppErr(ctx, err, "failed to retrieve the PaymentIntent", p.logger)
+		return nil, toRetriedReadAppErr(ctx, err, "failed to retrieve the PaymentIntent", p.logger)
 	}
 	if pi.Status != stripe.PaymentIntentStatusSucceeded || pi.LatestCharge == nil || pi.LatestCharge.ID == "" {
 		return nil, apperr.New(codes.FailedPrecondition, "the payment has no captured charge")

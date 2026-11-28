@@ -202,12 +202,8 @@ func NewDisputeUseCase(d DisputeDeps) DisputeUseCase {
 
 // StartRespond implements [DisputeUseCase].
 func (uc *disputeUseCase) StartRespond(ctx context.Context, req RespondDisputeRequest, evidenceDueTime *time.Time) error {
-	deadline := uc.Clock().Add(disputeRetryFloor)
-	if evidenceDueTime != nil && evidenceDueTime.After(deadline) {
-		deadline = *evidenceDueTime
-	}
 	return uc.Workflows.Start(ctx, WorkflowRespondDispute, respondWorkflowID(req.ProviderDisputeID, req.Escalation), req,
-		WithQueue(PaymentQueue), WithDeadline(deadline))
+		WithQueue(PaymentQueue), WithDeadline(respondDeadline(uc.Clock(), evidenceDueTime)))
 }
 
 // StartSettle implements [DisputeUseCase].
@@ -547,6 +543,9 @@ func (uc *disputeUseCase) SubmitEvidence(ctx context.Context, f Flow, req Submit
 	if d.Status != entity.DisputeStatusOpen {
 		return struct{}{}, nil
 	}
+	if synced.Escalated {
+		return struct{}{}, uc.startEscalationAnswer(ctx, f, req, d)
+	}
 	decision, err := disputeStep(ctx, f, "decide", func(ctx context.Context) (disputeDecision, error) {
 		return uc.decide(ctx, req.OrderID, &d)
 	})
@@ -579,12 +578,45 @@ func (uc *disputeUseCase) SubmitEvidence(ctx context.Context, f Flow, req Submit
 	if err != nil {
 		return struct{}{}, err
 	}
-	if after.Dispute.Status != entity.DisputeStatusOpen || after.Dispute.Inquiry != d.Inquiry {
-		// Closed, or escalated: an escalation is answered by its own Respond.
+	if after.Dispute.Status != entity.DisputeStatusOpen {
+		return struct{}{}, nil
+	}
+	if after.Escalated {
+		return struct{}{}, uc.startEscalationAnswer(ctx, f, req, after.Dispute)
+	}
+	if after.Dispute.Inquiry != d.Inquiry {
+		// Escalated, as the run that recorded it answers it.
 		return struct{}{}, nil
 	}
 	// Still open: the dispute cannot be contested.
 	return struct{}{}, uc.accept(ctx, f, req.OrderID, after.Dispute, 1)
+}
+
+// startEscalationAnswer starts the answer of an escalation this submission's
+// sync recorded. The run for the notice of the escalation then finds it
+// already recorded and leaves it, so only the run that recorded it can have it
+// answered.
+func (uc *disputeUseCase) startEscalationAnswer(ctx context.Context, f Flow, req SubmitDisputeEvidenceRequest, d entity.Dispute) error {
+	deadline, err := disputeStep(ctx, f, "escalation deadline", func(context.Context) (time.Time, error) {
+		return respondDeadline(uc.Clock(), d.EvidenceDueTime), nil
+	})
+	if err != nil {
+		return err
+	}
+	return f.Start(context.WithoutCancel(ctx), WorkflowRespondDispute,
+		respondWorkflowID(req.ProviderDisputeID, true)+":submit",
+		RespondDisputeRequest{OrderID: req.OrderID, ProviderDisputeID: req.ProviderDisputeID},
+		WithQueue(PaymentQueue), WithDeadline(deadline))
+}
+
+// respondDeadline is when an answer's retries stop: the evidence due time, or
+// an hour from now when that is absent or nearer.
+func respondDeadline(now time.Time, evidenceDueTime *time.Time) time.Time {
+	deadline := now.Add(disputeRetryFloor)
+	if evidenceDueTime != nil && evidenceDueTime.After(deadline) {
+		return *evidenceDueTime
+	}
+	return deadline
 }
 
 // evidence gathers what the platform shows the card issuer about the Order.

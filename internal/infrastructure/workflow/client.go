@@ -168,9 +168,23 @@ func (c *Client) Steps(ctx context.Context, id string) ([]dbos.StepInfo, error) 
 }
 
 // Resume runs the workflow id again from its last completed step, under the
-// same id, once its cause is fixed.
+// same id, once its cause is fixed. DBOS resumes no workflow that ended
+// successfully or in an error, and reports no failure when asked to, so Resume
+// fails with FailedPrecondition for one: [Client.Fork] runs it again.
 func (c *Client) Resume(ctx context.Context, id string) error {
-	_, err := dbos.ResumeWorkflow[json.RawMessage](c.c, id)
+	found, err := dbos.ListWorkflows(c.c, dbos.WithFilterWorkflowIDs(id),
+		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
+	if err != nil {
+		return toAppErr(err, "find workflow "+id)
+	}
+	if len(found) == 0 {
+		return apperr.New(codes.NotFound, "no workflow has the id "+id)
+	}
+	if s := found[0].Status; s == dbos.WorkflowStatusError || s == dbos.WorkflowStatusSuccess {
+		return apperr.New(codes.FailedPrecondition,
+			"workflow "+id+" ended in "+string(s)+" and cannot be resumed; fork it from the step to run again")
+	}
+	_, err = dbos.ResumeWorkflow[json.RawMessage](c.c, id)
 	return toAppErr(err, "resume workflow "+id)
 }
 

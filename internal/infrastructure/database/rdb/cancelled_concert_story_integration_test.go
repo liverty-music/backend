@@ -45,6 +45,11 @@ func (r *storyRefunder) GetProviderChargeID(_ context.Context, providerPaymentID
 	return "ch_" + strings.TrimPrefix(providerPaymentID, "pi_"), nil
 }
 
+// GetProviderRefund reports no refund made before the story's.
+func (r *storyRefunder) GetProviderRefund(context.Context, entity.OrderID, entity.RefundPurpose) (*entity.ProviderRefund, error) {
+	return nil, nil
+}
+
 func (r *storyRefunder) CreateRefund(_ context.Context, params entity.RefundParams) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

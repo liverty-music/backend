@@ -96,7 +96,7 @@ func (p *StripeOrderPayments) GetProviderChargeID(ctx context.Context, providerP
 
 	pi, err := p.client.V1PaymentIntents.Retrieve(ctx, providerPaymentID, params)
 	if err != nil {
-		return "", toPaymentAppErr(ctx, err, "failed to retrieve PaymentIntent for charge resolution", p.logger)
+		return "", toRetriedReadAppErr(ctx, err, "failed to retrieve PaymentIntent for charge resolution", p.logger)
 	}
 
 	if pi.Status != stripe.PaymentIntentStatusSucceeded {

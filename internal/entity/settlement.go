@@ -254,6 +254,11 @@ func (s *Settlement) GiveUpDisputedShare(d *Dispute, shares DisputeShares) error
 	if d.Status != DisputeStatusLost && d.Status != DisputeStatusAccepted {
 		return apperr.New(codes.FailedPrecondition, fmt.Sprintf("only a lost or accepted dispute takes a share, not a %s one", d.Status))
 	}
+	if d.CoversWholeOrder(shares.RemainingClaim) {
+		// Another dispute settled meanwhile: this one now covers all the fan
+		// can claim, and is settled as the whole Order's.
+		return apperr.New(codes.FailedPrecondition, "the dispute now covers the whole order")
+	}
 	parts := shares.ShareOf(d.Amount)
 	var left int64
 	for i := range s.Splits {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -36,6 +37,12 @@ type disputeSettleState struct {
 
 // Settle implements [DisputeUseCase].
 func (uc *disputeUseCase) Settle(ctx context.Context, f Flow, req SettleDisputeRequest) (struct{}, error) {
+	if req.Outcome == DisputeOutcomeWon {
+		accepted, err := uc.acceptRefundedInquiry(ctx, f, req)
+		if err != nil || accepted {
+			return struct{}{}, err
+		}
+	}
 	synced, err := uc.sync(ctx, f, "sync", req.OrderID, req.ProviderDisputeID)
 	if err != nil {
 		return struct{}{}, err
@@ -66,8 +73,14 @@ func (uc *disputeUseCase) Settle(ctx context.Context, f Flow, req SettleDisputeR
 		return struct{}{}, err
 	}
 
+	return uc.pageOwed(ctx, f, facts, &d, partial)
+}
+
+// pageOwed ends the settlement in error, which pages an admin, when the fan was
+// paid twice or the rest of a cancellation refund is owed.
+func (uc *disputeUseCase) pageOwed(ctx context.Context, f Flow, facts disputeSettleFacts, d *entity.Dispute, partial bool) (struct{}, error) {
 	attrs := []slog.Attr{
-		slog.String("order_id", string(req.OrderID)),
+		slog.String("order_id", string(facts.Order.ID)),
 		slog.String("provider_dispute_id", d.ProviderDisputeID),
 	}
 	var owed error
@@ -83,6 +96,43 @@ func (uc *disputeUseCase) Settle(ctx context.Context, f Flow, req SettleDisputeR
 	return disputeStep(ctx, f, "page an admin", func(context.Context) (struct{}, error) {
 		return struct{}{}, owed
 	})
+}
+
+// acceptRefundedInquiry records Accepted an Open inquiry whose refund was
+// made but whose acceptance was not recorded yet, before the sync of a won
+// notice would close it Won: the provider closes a refunded inquiry that way,
+// and a Won dispute would keep the refunded Order paid out. It then starts the
+// settlement of the acceptance and reports true.
+func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req SettleDisputeRequest) (bool, error) {
+	accepted, err := disputeStep(ctx, f, "accept a refunded inquiry", func(ctx context.Context) (bool, error) {
+		disputes, err := uc.Disputes.ListByOrder(ctx, req.OrderID)
+		if err != nil {
+			return false, err
+		}
+		for _, d := range disputes {
+			if d.ProviderDisputeID != req.ProviderDisputeID || !d.Inquiry || d.Status != entity.DisputeStatusOpen {
+				continue
+			}
+			refund, err := uc.Orders.GetProviderRefund(ctx, req.OrderID, entity.RefundPurpose{DisputeID: d.ID})
+			if err != nil || refund == nil {
+				return false, err
+			}
+			return true, uc.Disputes.Accept(ctx, d.ID, uc.Clock())
+		}
+		return false, nil
+	})
+	if err != nil || !accepted {
+		return false, err
+	}
+	lost := SettleDisputeRequest{OrderID: req.OrderID, ProviderDisputeID: req.ProviderDisputeID, Outcome: DisputeOutcomeLost}
+	deadline, err := disputeStep(ctx, f, "settle deadline", func(context.Context) (time.Time, error) {
+		return uc.Clock().Add(disputeSettleDeadline), nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return true, f.Start(context.WithoutCancel(ctx), WorkflowSettleDispute, settleWorkflowID(req.ProviderDisputeID, lost.Outcome), lost,
+		WithDeadline(deadline))
 }
 
 // settleWon leaves the money of a won dispute, unless the Event was cancelled

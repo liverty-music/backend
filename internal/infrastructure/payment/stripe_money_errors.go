@@ -40,3 +40,14 @@ func toMoneyAppErr(ctx context.Context, err error, msg string, logger *logging.L
 	)
 	return apperr.Wrap(err, code, msg)
 }
+
+// toRetriedReadAppErr maps a failed read as [toPaymentAppErr] does, except
+// that a rate limit or a 503 is Unavailable, which a workflow retries: nothing
+// was processed.
+func toRetriedReadAppErr(ctx context.Context, err error, msg string, logger *logging.Logger) error {
+	if stripeErr, ok := errors.AsType[*stripe.Error](err); ok &&
+		(stripeErr.HTTPStatusCode == http.StatusTooManyRequests || stripeErr.HTTPStatusCode == http.StatusServiceUnavailable) {
+		return toMoneyAppErr(ctx, err, msg, logger)
+	}
+	return toPaymentAppErr(ctx, err, msg, logger)
+}

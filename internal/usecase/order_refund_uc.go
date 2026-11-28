@@ -72,9 +72,9 @@ func (uc *orderUseCase) Refund(ctx context.Context, orderID entity.OrderID, reas
 		return nil, err
 	}
 
-	// The refund carries a stable idempotency key ("order-refund:<orderID>"):
-	// a crash after the provider but before the database commit is replayed by
-	// the next call, which refunds nothing again.
+	// The refund carries a stable idempotency key ("order-refund:<orderID>"),
+	// and one made but not recorded, found at the provider also after the key
+	// was pruned, is recorded instead of made again.
 	refundAmount, providerRefundID, err := uc.refundToCard(ctx, order, disputes, settlement)
 	if err != nil {
 		return nil, err
@@ -127,6 +127,13 @@ func (uc *orderUseCase) refundSettlement(ctx context.Context, orderID entity.Ord
 // already refunded less the resale fee. The processor fee is not subtracted:
 // the platform absorbs it, which is the JP norm.
 func (uc *orderUseCase) refundToCard(ctx context.Context, order *entity.Order, disputes []*entity.Dispute, settlement *entity.Settlement) (int64, string, error) {
+	made, err := uc.orderRepo.GetProviderRefund(ctx, order.ID, entity.RefundPurpose{})
+	if err != nil {
+		return 0, "", err
+	}
+	if made != nil {
+		return made.Amount, made.ProviderRefundID, nil
+	}
 	tickets, err := uc.ticketRepo.ListByOrder(ctx, order.ID)
 	if err != nil {
 		return 0, "", err

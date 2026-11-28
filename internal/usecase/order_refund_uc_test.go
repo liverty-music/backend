@@ -32,6 +32,8 @@ type refundFixture struct {
 	disputes    *entitymocks.MockDisputeRepository
 	// disputed is what the Order's Disputes are read as.
 	disputed []*entity.Dispute
+	// made is the Order's own refund the provider already holds.
+	made *entity.ProviderRefund
 	// now is the time the use case's clock reads.
 	now time.Time
 	uc  usecase.OrderUseCase
@@ -48,6 +50,10 @@ func newRefundFixture(t *testing.T) *refundFixture {
 		disputes:    entitymocks.NewMockDisputeRepository(t),
 		now:         time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC),
 	}
+	f.orders.EXPECT().GetProviderRefund(mock.Anything, mock.Anything, entity.RefundPurpose{}).
+		RunAndReturn(func(context.Context, entity.OrderID, entity.RefundPurpose) (*entity.ProviderRefund, error) {
+			return f.made, nil
+		}).Maybe()
 	f.disputes.EXPECT().ListByOrder(mock.Anything, mock.Anything).
 		RunAndReturn(func(context.Context, entity.OrderID) ([]*entity.Dispute, error) { return f.disputed, nil }).Maybe()
 	f.uc = usecase.NewOrderUseCase(usecase.OrderDeps{
@@ -199,6 +205,24 @@ func TestOrderUseCase_Refund_ReleasedSettlement(t *testing.T) {
 			assert.Equal(t, entity.OrderStatusPaid, order.Status, "the Order stays Paid")
 		})
 	}
+}
+
+func TestOrderUseCase_Refund_MadeNotRecorded(t *testing.T) {
+	t.Parallel()
+	order := paidOrder("order-unrecorded", 10000, "pi_unrecorded", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	f := newRefundFixture(t)
+	f.reads(order)
+	f.cancelledEvent(order.ID)
+	f.heldSettlement(order.ID)
+	f.made = &entity.ProviderRefund{ProviderRefundID: "re_made", Amount: 10000}
+	commit := f.commits(order)
+	// No CreateRefund is expected: the refund made earlier is recorded.
+
+	_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
+
+	require.NoError(t, err)
+	assert.Equal(t, "re_made", commit.ProviderRefundID)
+	assert.Equal(t, int64(10000), commit.Amount)
 }
 
 func TestOrderUseCase_Refund_Disputed(t *testing.T) {
