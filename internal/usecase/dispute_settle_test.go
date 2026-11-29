@@ -98,7 +98,7 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 	refundedOutside := func(f *disputeFixture, amount int64) *entity.Dispute {
 		d := f.open(entity.DisputeReasonDuplicate, 10000)
 		d.Inquiry, d.Status = true, entity.DisputeStatusContested
-		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
+		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Twice()
 		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
 		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).
 			Return(&entity.ProviderRefund{ProviderRefundID: "re_dashboard", Amount: amount}, nil).Once()
@@ -129,6 +129,27 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.Empty(t, flow.started, "the inquiry stays as it is")
+	})
+
+	t.Run("leave a second inquiry won when the outside refund answered the first", func(t *testing.T) {
+		t.Parallel()
+		f := newDisputeFixture(t)
+		first := &entity.Dispute{ID: "dispute-0", Inquiry: true, Status: entity.DisputeStatusAccepted, Amount: 5000, SettleTime: new(disputeNow.Add(-time.Hour))}
+		d := f.open(entity.DisputeReasonDuplicate, 5000)
+		d.Inquiry, d.Status = true, entity.DisputeStatusContested
+		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{first, d}, nil).Twice()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: first.ID}).Return(nil, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).
+			Return(&entity.ProviderRefund{ProviderRefundID: "re_dashboard", Amount: 5000}, nil).Once()
+		won := f.closed(entity.DisputeStatusWon, 5000)
+		f.syncs(won, false)
+		f.readable(0)
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
+
+		assert.Empty(t, flow.started)
 	})
 
 	t.Run("change nothing when an accepted inquiry closes", func(t *testing.T) {

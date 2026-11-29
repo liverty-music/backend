@@ -366,6 +366,10 @@ func TestStripeOrderPayments_FindRefund(t *testing.T) {
 		assert.Equal(t, int64(5000), got.Amount)
 		assert.Nil(t, find(t, entity.RefundPurpose{}, dashboard))
 		assert.Nil(t, find(t, entity.RefundPurpose{OutsidePlatform: true}, own, resale))
+		both := find(t, entity.RefundPurpose{OutsidePlatform: true}, refund("re_second", 4000, nil), refund("re_first", 6000, nil))
+		require.NotNil(t, both)
+		assert.Equal(t, int64(10000), both.Amount, "refunds made in parts count together")
+		assert.Equal(t, "re_second", both.ProviderRefundID)
 	})
 
 	t.Run("a failed refund does not count", func(t *testing.T) {
