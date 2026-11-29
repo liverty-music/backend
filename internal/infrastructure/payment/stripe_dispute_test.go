@@ -356,6 +356,22 @@ func TestStripeOrderPayments_FindRefund(t *testing.T) {
 		assert.Nil(t, find(t, entity.RefundPurpose{}, resale))
 	})
 
+	t.Run("a refund made outside the platform", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/order/get-provider-refund "Refund made outside the platform"
+		dashboard := refund("re_dashboard", 5000, map[string]any{})
+		got := find(t, entity.RefundPurpose{OutsidePlatform: true}, own, inquiry("re_1", "dispute-1"), resale, dashboard)
+		require.NotNil(t, got)
+		assert.Equal(t, "re_dashboard", got.ProviderRefundID)
+		assert.Equal(t, int64(5000), got.Amount)
+		assert.Nil(t, find(t, entity.RefundPurpose{}, dashboard))
+		assert.Nil(t, find(t, entity.RefundPurpose{OutsidePlatform: true}, own, resale))
+		both := find(t, entity.RefundPurpose{OutsidePlatform: true}, refund("re_second", 4000, nil), refund("re_first", 6000, nil))
+		require.NotNil(t, both)
+		assert.Equal(t, int64(10000), both.Amount, "refunds made in parts count together")
+		assert.Equal(t, "re_second", both.ProviderRefundID)
+	})
+
 	t.Run("a failed refund does not count", func(t *testing.T) {
 		t.Parallel()
 		failed := refund("re_failed", 10000, map[string]any{"purpose": "order_refund"})

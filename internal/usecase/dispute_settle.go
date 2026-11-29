@@ -98,10 +98,12 @@ func (uc *disputeUseCase) pageOwed(ctx context.Context, f Flow, facts disputeSet
 	})
 }
 
-// acceptRefundedInquiry records Accepted an Open inquiry whose refund was
-// made but whose acceptance was not recorded yet, before the sync of a won
-// notice would close it Won: the provider closes a refunded inquiry that way,
-// and a Won dispute would keep the refunded Order paid out. It then starts the
+// acceptRefundedInquiry records Accepted an inquiry whose payment was refunded
+// but whose acceptance was not recorded, before the sync of a won notice would
+// close it Won: the provider closes a refunded inquiry that way, and a Won
+// dispute would keep the refunded Order paid out. The refund is the platform's
+// own for the inquiry, or one an admin made at the provider; the latter must
+// cover the disputed amount, or an admin is paged. It then starts the
 // settlement of the acceptance and reports true.
 func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req SettleDisputeRequest) (bool, error) {
 	accepted, err := disputeStep(ctx, f, "accept a refunded inquiry", func(ctx context.Context) (bool, error) {
@@ -113,9 +115,14 @@ func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req
 			if d.ProviderDisputeID != req.ProviderDisputeID || !awaitsAcceptedSettlement(d) {
 				continue
 			}
-			refund, err := uc.Orders.GetProviderRefund(ctx, req.OrderID, entity.RefundPurpose{DisputeID: d.ID})
+			refund, err := uc.inquiryRefund(ctx, req.OrderID, d)
 			if err != nil || refund == nil {
 				return false, err
+			}
+			if refund.Amount < d.Amount {
+				return false, apperr.New(codes.FailedPrecondition, "less than the disputed amount was refunded: resolve the inquiry's refund",
+					slog.String("order_id", string(req.OrderID)), slog.String("provider_dispute_id", d.ProviderDisputeID),
+					slog.String("provider_refund_id", refund.ProviderRefundID))
 			}
 			return true, uc.Disputes.Accept(ctx, d.ID, uc.Clock())
 		}
@@ -136,12 +143,51 @@ func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req
 }
 
 // awaitsAcceptedSettlement reports whether a refunded Dispute still has its
-// acceptance or its settlement to do: an inquiry that is Open, or already
-// recorded Accepted and not settled (an earlier attempt may have recorded it and
-// stopped before saying so; starting a settlement that started starts nothing).
+// acceptance or its settlement to do: an inquiry that is Open or Contested, or
+// already recorded Accepted and not settled (an earlier attempt may have
+// recorded it and stopped before saying so; starting a settlement that started
+// starts nothing).
 func awaitsAcceptedSettlement(d *entity.Dispute) bool {
-	return d.Inquiry && (d.Status == entity.DisputeStatusOpen ||
+	return d.Inquiry && (d.IsOpen() ||
 		(d.Status == entity.DisputeStatusAccepted && d.SettleTime == nil))
+}
+
+// inquiryRefund returns the refund that answered the inquiry: the platform's
+// own for the Dispute, or else what was refunded at the provider without the
+// platform, up to the disputed amount; nil when there is neither. What was
+// refunded outside the platform answers each inquiry once: the amounts of the
+// Order's other inquiries accepted that way are not counted again.
+func (uc *disputeUseCase) inquiryRefund(ctx context.Context, orderID entity.OrderID, d *entity.Dispute) (*entity.ProviderRefund, error) {
+	own, err := uc.Orders.GetProviderRefund(ctx, orderID, entity.RefundPurpose{DisputeID: d.ID})
+	if err != nil || own != nil {
+		return own, err
+	}
+	outside, err := uc.Orders.GetProviderRefund(ctx, orderID, entity.RefundPurpose{OutsidePlatform: true})
+	if err != nil || outside == nil {
+		return nil, err
+	}
+	disputes, err := uc.Disputes.ListByOrder(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	left := *outside
+	for _, other := range disputes {
+		if other.ID == d.ID || !other.Inquiry || other.Status != entity.DisputeStatusAccepted {
+			continue
+		}
+		refunded, err := uc.Orders.GetProviderRefund(ctx, orderID, entity.RefundPurpose{DisputeID: other.ID})
+		if err != nil {
+			return nil, err
+		}
+		if refunded == nil {
+			left.Amount -= other.Amount
+		}
+	}
+	if left.Amount <= 0 {
+		return nil, nil
+	}
+	left.Amount = min(left.Amount, d.Amount)
+	return &left, nil
 }
 
 // settleWon leaves the money of a won dispute, unless the Event was cancelled
@@ -190,7 +236,7 @@ func (uc *disputeUseCase) settleFacts(ctx context.Context, orderID entity.OrderI
 	}
 	out.OwnRefundMade = ownRefund != nil
 	if d.Inquiry && d.Status == entity.DisputeStatusAccepted {
-		if out.InquiryRefund, err = uc.Orders.GetProviderRefund(ctx, orderID, entity.RefundPurpose{DisputeID: d.ID}); err != nil {
+		if out.InquiryRefund, err = uc.inquiryRefund(ctx, orderID, d); err != nil {
 			return out, err
 		}
 	}

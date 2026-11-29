@@ -213,6 +213,32 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 		assert.Equal(t, stripe.DisputeStatusLost, e.stripeDispute(t, chargeback).Status)
 	})
 
+	// An admin who refunds an inquiry in the Stripe Dashboard closes it as if
+	// it were won; the platform has to see the refund. The inquiry is only
+	// synced, so that no answer refunds it first.
+	t.Run("an inquiry refunded outside the platform is accepted when it closes", func(t *testing.T) {
+		t.Parallel()
+		p := e.purchase(t, "pm_card_createDisputeInquiry", admitted)
+		id := e.disputes(t, p, 1)[0]
+		_, _, err := e.store.Sync(context.Background(), p.orderID, id)
+		require.NoError(t, err)
+
+		_, err = e.stripe.V1Refunds.Create(context.Background(), &stripe.RefundCreateParams{PaymentIntent: stripe.String(p.paymentID)})
+		require.NoError(t, err)
+		e.eventually(t, 2*time.Minute, func(c *assert.CollectT) {
+			assert.Equal(c, stripe.DisputeStatusWarningClosed, e.stripeDispute(c, id).Status)
+		})
+		e.settle(t, p, id, usecase.DisputeOutcomeWon)
+
+		e.eventually(t, 2*time.Minute, func(c *assert.CollectT) {
+			d := e.dispute(c, id)
+			assert.Equal(c, entity.DisputeStatusAccepted, d.status)
+			assert.True(c, d.settled)
+			assert.Equal(c, entity.OrderStatusRefunded, e.orderStatus(c, p))
+			assert.Equal(c, entity.SettlementStatusReversed, e.settlementStatus(c, p))
+		})
+	})
+
 	t.Run("two disputes on one payment are each handled", func(t *testing.T) {
 		t.Parallel()
 		p := e.purchase(t, "pm_card_createMultipleDisputes", admitted)

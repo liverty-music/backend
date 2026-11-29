@@ -54,8 +54,9 @@ func (p *StripeOrderPayments) IsPaymentAuthenticated(ctx context.Context, provid
 }
 
 // FindRefund returns the refund of the payment's charge that carries the
-// purpose, and nil when there is none. A failed or canceled refund returned no
-// money and does not count.
+// purpose, and nil when there is none. The refunds made outside the platform
+// are returned as one: their total, with the latest one's id and time. A failed
+// or canceled refund returned no money and does not count.
 //
 // # Possible errors
 //
@@ -69,6 +70,7 @@ func (p *StripeOrderPayments) FindRefund(ctx context.Context, providerPaymentID 
 	}
 	params := &stripe.RefundListParams{Charge: stripe.String(chargeID)}
 	params.Limit = new(int64(100))
+	var found *entity.ProviderRefund
 	for refund, err := range p.client.V1Refunds.List(ctx, params).All(ctx) {
 		if err != nil {
 			return nil, toRetriedReadAppErr(ctx, err, "failed to list the charge's refunds", p.logger)
@@ -79,16 +81,23 @@ func (p *StripeOrderPayments) FindRefund(ctx context.Context, providerPaymentID 
 		if !refundHasPurpose(refund.Metadata, purpose) {
 			continue
 		}
-		return &entity.ProviderRefund{
-			ProviderRefundID: refund.ID,
-			Amount:           refund.Amount,
-			RefundTime:       time.Unix(refund.Created, 0).UTC(),
-		}, nil
+		// The list is newest first.
+		if found == nil {
+			found = &entity.ProviderRefund{ProviderRefundID: refund.ID, RefundTime: time.Unix(refund.Created, 0).UTC()}
+		}
+		found.Amount += refund.Amount
+		if !purpose.OutsidePlatform {
+			break
+		}
 	}
-	return nil, nil
+	return found, nil
 }
 
 func refundHasPurpose(metadata map[string]string, purpose entity.RefundPurpose) bool {
+	if purpose.OutsidePlatform {
+		// Every refund the platform makes carries its purpose.
+		return metadata[refundMetadataPurpose] == ""
+	}
 	if purpose.DisputeID != "" {
 		return metadata[refundMetadataPurpose] == refundPurposeDispute &&
 			metadata[refundMetadataDisputeID] == string(purpose.DisputeID)
