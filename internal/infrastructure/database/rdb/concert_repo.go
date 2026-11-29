@@ -1293,8 +1293,8 @@ const (
 	lockMergedSeriesQuery = `SELECT 1 FROM series WHERE id = $1 FOR UPDATE NOWAIT`
 	// mergeSourceSellsAloneQuery reports whether the source ($1) is the last
 	// event of its Series ($2) and that Series has a TicketSale: removing the
-	// source would leave the sales on a Series without events, which the
-	// Series sweep removes with them. A ConcertCandidate of the Series does
+	// source would leave the sales on a Series without events, where no fan
+	// can find them. A ConcertCandidate of the Series does
 	// not count: the one being approved is removed right after.
 	mergeSourceSellsAloneQuery = `
 		SELECT EXISTS (SELECT 1 FROM ticket_sales ts WHERE ts.series_id = $2)

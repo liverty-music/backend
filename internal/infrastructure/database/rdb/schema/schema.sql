@@ -399,7 +399,8 @@ COMMENT ON COLUMN notifications.read_time IS 'Timestamp when the user marked the
 -- (Google Places) runs at staging time and only its place id is kept on the row,
 -- so the reviewer can judge venue accuracy; the canonical venues row is created
 -- only on approval. This table holds only pending rows — both approve and reject delete
--- the row, so a re-discovered concert can re-enter the queue after a rejection.
+-- the row. Discovery leaves out a listing that rejected_concerts holds, so only a
+-- corrected listing re-enters the queue.
 CREATE TABLE IF NOT EXISTS concert_candidates (
     id UUID PRIMARY KEY,
     artist_id UUID NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
@@ -417,7 +418,7 @@ CREATE TABLE IF NOT EXISTS concert_candidates (
     CONSTRAINT chk_concert_candidates_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7')
 );
 
-COMMENT ON TABLE concert_candidates IS 'Approval queue for AI-discovered concerts. Holds only pending rows; approve publishes and deletes, reject logs and deletes. Re-discovery dedup consults this table plus published events, but never the rejection log.';
+COMMENT ON TABLE concert_candidates IS 'Approval queue for AI-discovered concerts. Holds only pending rows; approve publishes and deletes, reject logs and deletes. Discovery leaves out concerts already published, pending here, or held as the same listing in rejected_concerts.';
 COMMENT ON COLUMN concert_candidates.id IS 'Unique concert candidate identifier (UUIDv7, application-generated). Exposed to the admin console as ConcertCandidateId.';
 COMMENT ON COLUMN concert_candidates.artist_id IS 'The performing artist this concert was discovered for.';
 COMMENT ON COLUMN concert_candidates.series_id IS 'Parent series this staged event belongs to. The series row is created at discovery time (when the group series_id is resolved), so this is a real foreign key by staging time; approval inserts the event under it without minting a new series. type/title/source_url live on the series row.';

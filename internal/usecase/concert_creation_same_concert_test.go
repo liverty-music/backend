@@ -565,6 +565,73 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		assert.Empty(t, h.staged)
 	})
 
+	t.Run("Two start times of two series beside an Organizer's unknown-start event", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert/create-from-discovered "Two series each bring a start time beside an Organizer's unknown-start event"
+		h := newCreationHarness(t)
+		own := ownUnknown()
+		own.ListedVenueName, own.PublishState = &zepp, published()
+		h.findsArtistEvents(a, own)
+		h.findsArtistEvents(a, own)
+		h.createsSeries(1)
+		h.createsSeries(1)
+		h.venueHolds("venue-v", dec31, own)
+		h.venueHolds("venue-v", dec31, own)
+		h.publishes(1)
+		data := discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, todAt(13, 0)))
+		data.Series = append(data.Series, discovered(a, "Countdown late", entity.SeriesTypeSingle, found(zepp, dec31, at18)).Series...)
+
+		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+
+		require.Len(t, h.createdConcerts, 1, "the second series' start time is a new event")
+		assert.Equal(t, at18, h.createdConcerts[0].StartTime)
+		assert.Empty(t, h.staged)
+	})
+
+	t.Run("Same start time of two series beside an Organizer's unknown-start event", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert/create-from-discovered "Same start time of two series beside an Organizer's unknown-start event"
+		h := newCreationHarness(t)
+		own := ownUnknown()
+		own.ListedVenueName, own.PublishState = &zepp, published()
+		h.findsArtistEvents(a, own)
+		h.findsArtistEvents(a, own)
+		h.createsSeries(2)
+		h.resolvesTo("Zepp Haneda", "venue-v")
+		h.venueHolds("venue-v", dec31, own)
+		h.venueHolds("venue-v", dec31, own)
+		h.stages(1)
+		data := discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))
+		data.Series = append(data.Series, discovered(a, "Countdown again", entity.SeriesTypeSingle, found("Zepp Haneda", dec31, at18)).Series...)
+
+		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+
+		assert.Empty(t, h.createdConcerts, "the same show under another name is not published beside the Organizer's event")
+		require.Len(t, h.staged, 1)
+	})
+
+	t.Run("Start time beside a start-less event of the batch", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert/create-from-discovered "Start time beside a start-less event of the batch"
+		h := newCreationHarness(t)
+		h.findsArtistEvents(a)
+		h.createsSeries(1)
+		h.resolvesTo("Hall W", "venue-w")
+		h.storedVenue("place-venue-w", "venue-w")
+		h.venueHolds("venue-w", dec31)
+		h.venueHolds("venue-w", dec31)
+		h.stages(1)
+		h.publishes(1)
+
+		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(),
+			discovered(a, "Countdown", entity.SeriesTypeSingle, found("Hall W", dec31, nil), found("Hall W", dec31, at18))))
+
+		require.Len(t, h.createdConcerts, 1, "no timed and start-less pair of one show is published")
+		assert.Nil(t, h.createdConcerts[0].StartTime)
+		require.Len(t, h.staged, 1)
+		assert.Equal(t, at18, h.staged[0].StartTime)
+	})
+
 	t.Run("Series being written during a merge", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/create-from-discovered "Series being written during a merge"

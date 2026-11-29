@@ -170,7 +170,8 @@ func (c *Client) Steps(ctx context.Context, id string) ([]dbos.StepInfo, error) 
 // Resume runs the workflow id again from its last completed step, under the
 // same id, once its cause is fixed. DBOS resumes no workflow that ended
 // successfully or in an error, and reports no failure when asked to, so Resume
-// fails with FailedPrecondition for one: [Client.Fork] runs it again.
+// fails with FailedPrecondition for one: [Client.Fork] runs it again. A run
+// of a workflow that belongs on a queue goes back on it (rerunQueue).
 func (c *Client) Resume(ctx context.Context, id string) error {
 	found, err := dbos.ListWorkflows(c.c, dbos.WithFilterWorkflowIDs(id),
 		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
@@ -184,22 +185,52 @@ func (c *Client) Resume(ctx context.Context, id string) error {
 		return apperr.New(codes.FailedPrecondition,
 			"workflow "+id+" ended in "+string(s)+" and cannot be resumed; fork it from the step to run again")
 	}
-	_, err = dbos.ResumeWorkflow[json.RawMessage](c.c, id)
+	var opts []dbos.ResumeWorkflowOption
+	if queue := rerunQueue(found[0]); queue != "" {
+		// Without it DBOS resumes the run on its internal queue, outside the
+		// queue's concurrency.
+		opts = append(opts, dbos.WithResumeQueue(queue))
+	}
+	_, err = dbos.ResumeWorkflow[json.RawMessage](c.c, id, opts...)
 	return toAppErr(err, "resume workflow "+id)
 }
 
 // Fork starts a new workflow from the steps of id before startStep, which it
-// runs again, and returns the new workflow's id.
+// runs again, on the queue id belongs on (rerunQueue), and returns the new
+// workflow's id.
 func (c *Client) Fork(ctx context.Context, id string, startStep uint) (string, error) {
+	found, err := dbos.ListWorkflows(c.c, dbos.WithFilterWorkflowIDs(id),
+		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
+	if err != nil {
+		return "", toAppErr(err, "find workflow "+id)
+	}
+	if len(found) == 0 {
+		return "", apperr.New(codes.NotFound, "no workflow has the id "+id)
+	}
 	handle, err := dbos.ForkWorkflow[json.RawMessage](c.c, dbos.ForkWorkflowInput{
 		OriginalWorkflowID: id,
 		StartStep:          startStep,
 		ApplicationVersion: ApplicationVersion,
+		QueueName:          rerunQueue(found[0]),
+		// DBOS gives a fork no timeout of its own. Without the original's, a
+		// run retrying an Unavailable step would hold its queue without end.
+		Timeout: found[0].Timeout,
 	})
 	if err != nil {
 		return "", toAppErr(err, "fork workflow "+id)
 	}
 	return handle.GetWorkflowID(), nil
+}
+
+// rerunQueue returns the queue the run s is run again on: the one its record
+// still names, else the one its workflow belongs on
+// ([usecase.QueueOfWorkflow]), since DBOS clears the queue of a run it
+// cancels; "" for none.
+func rerunQueue(s dbos.WorkflowStatus) string {
+	if s.QueueName != "" {
+		return s.QueueName
+	}
+	return usecase.QueueOfWorkflow(s.Name)
 }
 
 // Delete deletes the record of the workflow id, after an admin handled it by

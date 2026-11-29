@@ -134,6 +134,9 @@ func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data
 	// Avoids redundant Places API calls for the same venue within one batch,
 	// shared across every series of this artist's batch.
 	newPlaces := make(map[string]*entity.VenuePlace)
+	// Unknown-start events the batch has filled or matched, across all its
+	// series, so each takes at most one found start time.
+	claimed := make(map[string]*entity.TimeOfDay)
 	tally := &ingestTally{}
 
 	// Every batch reports what it did, a failed one included with what it had
@@ -166,7 +169,7 @@ func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data
 			continue
 		}
 
-		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, newPlaces, tally); err != nil {
+		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, newPlaces, claimed, tally); err != nil {
 			return err
 		}
 	}
@@ -195,6 +198,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 	artistID string,
 	series *entity.DiscoveredSeries,
 	newPlaces map[string]*entity.VenuePlace,
+	claimed map[string]*entity.TimeOfDay,
 	tally *ingestTally,
 ) error {
 	artistEvents, err := uc.findArtistEvents(ctx, artistID, series.Events)
@@ -210,7 +214,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 		return err
 	}
 
-	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, artistEvents: artistEvents, claimed: map[string]bool{}, tally: tally}
+	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, artistEvents: artistEvents, claimed: claimed, tally: tally}
 	for _, p := range placed {
 		if err := uc.decideEvent(ctx, b, p); err != nil {
 			return err
@@ -406,9 +410,9 @@ type seriesBatch struct {
 	// artistEvents are the Artist's events on the series' dates, kept
 	// current with what the series filled, merged and plans to publish.
 	artistEvents []*entity.Concert
-	// claimed are the unknown-start events this series already filled, so
-	// one is filled by at most one of its events.
-	claimed map[string]bool
+	// claimed maps each unknown-start event the batch already filled or
+	// matched to the start time it took, shared by all its series.
+	claimed map[string]*entity.TimeOfDay
 	// toPublish are the Concerts stored together in one Concert.Create call.
 	toPublish []*entity.Concert
 	tally     *ingestTally
@@ -477,7 +481,7 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 // batch is a new event.
 func (b *seriesBatch) claimMatched(e *entity.Concert, found *entity.TimeOfDay) {
 	if e.StartTime == nil && found != nil {
-		b.claimed[e.ID] = true
+		b.claimed[e.ID] = found
 	}
 }
 
@@ -490,13 +494,14 @@ func (b *seriesBatch) plan(c *entity.Concert) {
 }
 
 // collidingPlanned returns the Concert already decided for publication in
-// this series that the found event collides with: the same Venue and date
-// and the same start time (or both unknown), or, with no found start, any
-// start time.
+// this series that the found event collides with: the same Venue and date,
+// and the same start time or an unknown one on either side. A planned Concert
+// is not stored yet, so a found start time cannot fill it, and publishing both
+// would leave a timed and a start-less event of one show.
 func collidingPlanned(toPublish []*entity.Concert, found foundEvent) *entity.Concert {
 	return firstOf(toPublish, func(c *entity.Concert) bool {
 		return c.VenueID == found.venueID && c.LocalDate.Equal(found.localDate) &&
-			(c.HasStartTime(found.startTime) || (found.startTime == nil && c.StartTime != nil))
+			(c.StartTime == nil || found.startTime == nil || c.HasStartTime(found.startTime))
 	})
 }
 
@@ -504,7 +509,7 @@ func collidingPlanned(toPublish []*entity.Concert, found foundEvent) *entity.Con
 // event. Another event taking the slot meanwhile (AlreadyExists) stages the
 // event instead of failing the batch.
 func (uc *concertCreationUseCase) fill(ctx context.Context, b *seriesBatch, candidate *entity.ConcertCandidate, target *entity.Concert, ev *entity.DiscoveredEvent) error {
-	b.claimed[target.ID] = true
+	b.claimed[target.ID] = ev.StartTime
 	err := uc.concertRepo.FillEventStartTimes(ctx, []string{target.ID}, []*entity.TimeOfDay{ev.StartTime}, []*entity.TimeOfDay{ev.OpenTime})
 	if errors.Is(err, apperr.ErrAlreadyExists) {
 		return uc.stage(ctx, b, candidate, &target.Event, "slot taken while filling")

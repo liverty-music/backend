@@ -31,7 +31,9 @@ func tourTitleKey(title string) string {
 		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
 			continue
 		}
-		if unicode.Is(unicode.Latin, r) {
+		// Letters only: a Roman numeral is a Latin-script number, and numbers
+		// are kept as they are.
+		if unicode.IsLetter(r) && unicode.Is(unicode.Latin, r) {
 			r = unicode.ToLower(r)
 		}
 		b.WriteRune(r)
