@@ -95,7 +95,10 @@ const (
 		WHERE id = $1
 	`
 
-	disputeAcceptQuery = `UPDATE disputes SET status = 3, close_time = $2 WHERE id = $1 AND status = 1`
+	disputeAcceptQuery = `
+		UPDATE disputes SET status = 3, close_time = $2
+		WHERE id = $1 AND (status = 1 OR (status = 2 AND inquiry))
+	`
 
 	// disputeContestQuery matches the inquiry the evidence was submitted for,
 	// so an escalation recorded meanwhile stays Open for its own answer.
@@ -218,12 +221,13 @@ func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID, clo
 		return err
 	}
 	attrs := slog.String("dispute_id", string(id))
-	switch d.Status {
-	case entity.DisputeStatusAccepted:
+	switch {
+	case d.Status == entity.DisputeStatusAccepted:
 		return nil
-	case entity.DisputeStatusOpen:
+	case d.Status == entity.DisputeStatusOpen, d.Status == entity.DisputeStatusContested && d.Inquiry:
 	default:
-		return apperr.New(codes.FailedPrecondition, "only an open dispute is accepted", attrs, slog.String("status", d.Status.String()))
+		return apperr.New(codes.FailedPrecondition, "only an open dispute or a contested inquiry is accepted", attrs,
+			slog.String("status", d.Status.String()))
 	}
 	if !d.Inquiry {
 		if err := r.provider.Concede(ctx, d.ProviderDisputeID); err != nil {

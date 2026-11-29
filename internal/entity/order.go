@@ -854,10 +854,14 @@ type OrderRepository interface {
 }
 
 // RefundPurpose names one refund of an Order's payment: the Order's own refund
-// (the zero value), or the refund of one Dispute, an accepted inquiry.
+// (the zero value), the refund of one Dispute, an accepted inquiry, or one the
+// platform did not make.
 type RefundPurpose struct {
-	// DisputeID is the Dispute refunded; empty for the Order's own refund.
+	// DisputeID is the Dispute refunded; empty otherwise.
 	DisputeID DisputeID
+	// OutsidePlatform asks for a refund made at the payment provider without
+	// the platform, as by an admin in its dashboard.
+	OutsidePlatform bool
 }
 
 // ProviderRefund is a refund as the payment provider holds it.

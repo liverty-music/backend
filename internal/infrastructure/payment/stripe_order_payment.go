@@ -89,6 +89,10 @@ func (p *StripeOrderPayments) FindRefund(ctx context.Context, providerPaymentID 
 }
 
 func refundHasPurpose(metadata map[string]string, purpose entity.RefundPurpose) bool {
+	if purpose.OutsidePlatform {
+		// Every refund the platform makes carries its purpose.
+		return metadata[refundMetadataPurpose] == ""
+	}
 	if purpose.DisputeID != "" {
 		return metadata[refundMetadataPurpose] == refundPurposeDispute &&
 			metadata[refundMetadataDisputeID] == string(purpose.DisputeID)

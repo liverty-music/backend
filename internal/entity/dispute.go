@@ -407,16 +407,17 @@ type DisputeRepository interface {
 	//
 	//   - Internal: database failure.
 	ListByOrder(ctx context.Context, orderID OrderID) ([]*Dispute, error)
-	// Accept concedes the Open Dispute and records it Accepted with the close
-	// time. A chargeback is first conceded to the payment provider; an inquiry
-	// is conceded by the refund the caller has already made. A Dispute already
-	// Accepted, or already conceded at the provider, is recorded Accepted
-	// without conceding again.
+	// Accept concedes the Open Dispute, or a Contested inquiry, and records it
+	// Accepted with the close time. A chargeback is first conceded to the
+	// payment provider; an inquiry is conceded by the refund already made. A
+	// Dispute already Accepted, or already conceded at the provider, is
+	// recorded Accepted without conceding again.
 	//
 	// # Possible errors
 	//
-	//   - FailedPrecondition: the Dispute is Contested, Won or Lost, or the
-	//     provider reports it closed with another outcome or escalated.
+	//   - FailedPrecondition: the Dispute is a Contested chargeback, Won or
+	//     Lost, or the provider reports it closed with another outcome or
+	//     escalated.
 	//   - NotFound: no Dispute has the id.
 	//   - Unavailable: the payment provider cannot be reached; nothing is
 	//     recorded.

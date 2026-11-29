@@ -93,6 +93,44 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 		assertSettles(t, flow)
 	})
 
+	// refundedOutside is a Contested inquiry of 10000 yen refunded at the
+	// provider without the platform.
+	refundedOutside := func(f *disputeFixture, amount int64) *entity.Dispute {
+		d := f.open(entity.DisputeReasonDuplicate, 10000)
+		d.Inquiry, d.Status = true, entity.DisputeStatusContested
+		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).
+			Return(&entity.ProviderRefund{ProviderRefundID: "re_dashboard", Amount: amount}, nil).Once()
+		return d
+	}
+
+	t.Run("accept an inquiry an admin refunded at the provider", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/dispute/settle "Inquiry refunded outside the platform"
+		f := newDisputeFixture(t)
+		refundedOutside(f, 10000)
+		f.accepted()
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
+
+		assertSettles(t, flow)
+	})
+
+	t.Run("page an admin when the refund outside the platform is too small", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/dispute/settle "Inquiry partly refunded outside the platform"
+		f := newDisputeFixture(t)
+		refundedOutside(f, 4000)
+		flow := &inlineFlow{}
+
+		err := f.settleRun(flow, usecase.DisputeOutcomeWon)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		assert.Empty(t, flow.started, "the inquiry stays as it is")
+	})
+
 	t.Run("change nothing when an accepted inquiry closes", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/dispute/settle "Accepted inquiry closed"
@@ -153,6 +191,26 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 
 func TestDisputeUseCase_Settle_Whole(t *testing.T) {
 	t.Parallel()
+
+	t.Run("record the refund made outside the platform for an accepted inquiry", func(t *testing.T) {
+		t.Parallel()
+		f := newDisputeFixture(t)
+		d := f.closed(entity.DisputeStatusAccepted, 10000)
+		d.Inquiry = true
+		f.syncs(d, false)
+		f.readable(0)
+		f.ledger(nil, d)
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).
+			Return(&entity.ProviderRefund{ProviderRefundID: "re_dashboard", Amount: 10000}, nil).Once()
+		got := f.commits()
+
+		require.NoError(t, f.settleRun(&inlineFlow{}, usecase.DisputeOutcomeLost))
+
+		assert.Equal(t, "re_dashboard", (*got)[0].ProviderRefundID)
+		assert.Equal(t, int64(10000), (*got)[0].Amount)
+		assert.Equal(t, entity.SettlementStatusHeld, (*got)[0].SettlementStatus)
+	})
 
 	t.Run("reverse a held settlement and refund the order", func(t *testing.T) {
 		t.Parallel()

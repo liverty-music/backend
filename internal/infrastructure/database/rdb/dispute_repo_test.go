@@ -298,6 +298,22 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		assert.Equal(t, entity.DisputeStatusContested, got.Status)
 	})
 
+	t.Run("contested inquiry refunded", func(t *testing.T) {
+		// @spec components/entity/dispute/accept "Contested inquiry refunded"
+		provider := newDisputeProvider()
+		repo := rdb.NewDisputeRepository(db, provider)
+		id := seedDispute(t, db, p.orderID, entity.DisputeStatusContested, disputeOpenTime, false)
+		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
+		require.NoError(t, err)
+
+		require.NoError(t, repo.Accept(ctx, id, disputeNow))
+
+		got, err := repo.Get(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entity.DisputeStatusAccepted, got.Status)
+		assert.Empty(t, provider.conceded)
+	})
+
 	t.Run("payment provider unreachable", func(t *testing.T) {
 		// @spec components/entity/dispute/accept "Payment provider unreachable"
 		provider := newDisputeProvider()
