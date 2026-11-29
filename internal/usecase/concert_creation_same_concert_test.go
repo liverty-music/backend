@@ -567,7 +567,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 
 	t.Run("Two start times of two series beside an Organizer's unknown-start event", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/concert/create-from-discovered "Two start times beside an Organizer's unknown-start event"
+		// @spec components/usecase/concert/create-from-discovered "Two series each bring a start time beside an Organizer's unknown-start event"
 		h := newCreationHarness(t)
 		own := ownUnknown()
 		own.ListedVenueName, own.PublishState = &zepp, published()
@@ -590,6 +590,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 
 	t.Run("Same start time of two series beside an Organizer's unknown-start event", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/concert/create-from-discovered "Same start time of two series beside an Organizer's unknown-start event"
 		h := newCreationHarness(t)
 		own := ownUnknown()
 		own.ListedVenueName, own.PublishState = &zepp, published()
