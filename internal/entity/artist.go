@@ -39,6 +39,12 @@ type Artist struct {
 	// MBIDStatus records whether MBID was checked against the music
 	// catalog's artists of the same name.
 	MBIDStatus MBIDStatus
+	// MBIDCandidates are the catalog artists the MBID check compared when it
+	// marked the artist Ambiguous, in the order an admin is shown them: the
+	// artist's own MBID first, then its namesakes, each with the official site
+	// read for it at that time. Nil unless MBIDStatus is Ambiguous. Only
+	// [ArtistRepository.Get] fills it.
+	MBIDCandidates []*CatalogArtist
 	// Fanart holds cached community-curated images from fanart.tv.
 	// nil when image data has not been fetched yet.
 	Fanart *Fanart
@@ -343,7 +349,8 @@ type ArtistRepository interface {
 	//   - Internal: database query failure.
 	List(ctx context.Context) ([]*Artist, error)
 
-	// Get retrieves a specific artist by their internal UUID.
+	// Get retrieves a specific artist by their internal UUID, with its
+	// MBIDCandidates.
 	//
 	// # Possible errors:
 	//
@@ -426,8 +433,9 @@ type ArtistRepository interface {
 	// service's results still find the same artist. When the MBID changes, the
 	// same change clears what was read from the replaced MBID's person: the
 	// images and their sync time, the official site and the official site
-	// check time. Given the artist's own MBID it sets the name, the activity
-	// status, the known names and the MBIDStatus and clears nothing. It checks and writes under
+	// check time. Either way it clears MBIDCandidates. Given the artist's own
+	// MBID it sets the name, the activity status, the known names and the
+	// MBIDStatus and clears nothing else. It checks and writes under
 	// the lock Create shares, so a registration cannot take the MBID in
 	// between.
 	//
@@ -444,9 +452,11 @@ type ArtistRepository interface {
 	// Nothing.
 	UpdateMBID(ctx context.Context, id, mbid, name string, activityEnded bool, knownNames []string) error
 
-	// MarkMBIDAmbiguous sets the MBIDStatus of the artist with the given id to
-	// Ambiguous and changes nothing else. An artist already Ambiguous stays
-	// so.
+	// MarkMBIDAmbiguous sets, in one change, the MBIDStatus of the artist with
+	// the given id to Ambiguous and its MBIDCandidates to candidates (the
+	// catalog artists the check compared, in the order to show them),
+	// replacing earlier ones, and changes nothing else. An artist already
+	// Ambiguous stays so with the new candidates.
 	//
 	// # Possible errors:
 	//
@@ -456,7 +466,7 @@ type ArtistRepository interface {
 	// # Announces
 	//
 	// Nothing.
-	MarkMBIDAmbiguous(ctx context.Context, id string) error
+	MarkMBIDAmbiguous(ctx context.Context, id string, candidates []*CatalogArtist) error
 
 	// ListByMBIDStatus returns every artist whose MBIDStatus is status, in the
 	// order the artists were registered, oldest first. It is empty when no

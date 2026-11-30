@@ -891,16 +891,16 @@ func (_c *MockArtistRepository_ListStaleOrMissingFanart_Call) RunAndReturn(run f
 }
 
 // MarkMBIDAmbiguous provides a mock function for the type MockArtistRepository
-func (_mock *MockArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id string) error {
-	ret := _mock.Called(ctx, id)
+func (_mock *MockArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id string, candidates []*entity.CatalogArtist) error {
+	ret := _mock.Called(ctx, id, candidates)
 
 	if len(ret) == 0 {
 		panic("no return value specified for MarkMBIDAmbiguous")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) error); ok {
-		r0 = returnFunc(ctx, id)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []*entity.CatalogArtist) error); ok {
+		r0 = returnFunc(ctx, id, candidates)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -915,11 +915,12 @@ type MockArtistRepository_MarkMBIDAmbiguous_Call struct {
 // MarkMBIDAmbiguous is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id string
-func (_e *MockArtistRepository_Expecter) MarkMBIDAmbiguous(ctx any, id any) *MockArtistRepository_MarkMBIDAmbiguous_Call {
-	return &MockArtistRepository_MarkMBIDAmbiguous_Call{Call: _e.mock.On("MarkMBIDAmbiguous", ctx, id)}
+//   - candidates []*entity.CatalogArtist
+func (_e *MockArtistRepository_Expecter) MarkMBIDAmbiguous(ctx any, id any, candidates any) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+	return &MockArtistRepository_MarkMBIDAmbiguous_Call{Call: _e.mock.On("MarkMBIDAmbiguous", ctx, id, candidates)}
 }
 
-func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) Run(run func(ctx context.Context, id string)) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) Run(run func(ctx context.Context, id string, candidates []*entity.CatalogArtist)) *MockArtistRepository_MarkMBIDAmbiguous_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -929,9 +930,14 @@ func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) Run(run func(ctx context.
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
+		var arg2 []*entity.CatalogArtist
+		if args[2] != nil {
+			arg2 = args[2].([]*entity.CatalogArtist)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -942,7 +948,7 @@ func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) Return(err error) *MockAr
 	return _c
 }
 
-func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) RunAndReturn(run func(ctx context.Context, id string) error) *MockArtistRepository_MarkMBIDAmbiguous_Call {
+func (_c *MockArtistRepository_MarkMBIDAmbiguous_Call) RunAndReturn(run func(ctx context.Context, id string, candidates []*entity.CatalogArtist) error) *MockArtistRepository_MarkMBIDAmbiguous_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -14,8 +14,8 @@ import (
 var _ admincatalogartistv1connect.CatalogArtistServiceHandler = (*AdminCatalogArtistHandler)(nil)
 
 // AdminCatalogArtistHandler implements the admin CatalogArtistService Connect
-// interface: the music catalog's namesakes of a registered Artist, for the
-// admin console's Artist MBIDs screen. Admin authorization is enforced at the
+// interface: the namesakes recorded for an Ambiguous Artist, for the admin
+// console's Artist MBIDs screen. Admin authorization is enforced at the
 // admin server boundary by its server-wide RequireRoleInterceptor (admin
 // role), and requests are validated by the server's protovalidate interceptor
 // before this runs.
@@ -28,8 +28,9 @@ func NewAdminCatalogArtistHandler(catalogArtistUC usecase.CatalogArtistUseCase) 
 	return &AdminCatalogArtistHandler{catalogArtistUC: catalogArtistUC}
 }
 
-// ListByArtist returns the Artist's namesake candidates in the usecase's
-// order. Usecase errors (NotFound, Unavailable) are returned unchanged.
+// ListByArtist returns the Artist's recorded namesake candidates in the
+// usecase's order. It reads no music catalog. Usecase errors (NotFound) are
+// returned unchanged.
 func (h *AdminCatalogArtistHandler) ListByArtist(
 	ctx context.Context,
 	req *admincatalogartistv1.ListByArtistRequest,

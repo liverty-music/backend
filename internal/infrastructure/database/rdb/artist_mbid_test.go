@@ -128,6 +128,27 @@ func TestArtistRepository_UpdateMBID(t *testing.T) {
 		assert.NoError(t, err, "the official site is kept")
 	})
 
+	// @spec components/entity/artist/update-mbid "Candidates removed"
+	t.Run("Candidates removed", func(t *testing.T) {
+		for name, newMBID := range map[string]string{"own MBID": mbidA, "another MBID": mbidB} {
+			t.Run(name, func(t *testing.T) {
+				cleanTables(t, db)
+				id := seedArtist(t, db, "Penthouse", mbidA)
+				require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id, candidatesOf()))
+				marked, err := repo.Get(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, marked.MBIDCandidates, 3)
+
+				require.NoError(t, repo.UpdateMBID(ctx, id, newMBID, "Penthouse", false, nil))
+
+				after, err := repo.Get(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, entity.MBIDStatusVerified, after.MBIDStatus)
+				assert.Nil(t, after.MBIDCandidates)
+			})
+		}
+	})
+
 	// @spec components/entity/artist/update-mbid "MBID of another artist"
 	t.Run("MBID of another artist", func(t *testing.T) {
 		cleanTables(t, db)
@@ -261,6 +282,18 @@ func TestArtistRepository_UpdateMBID(t *testing.T) {
 	})
 }
 
+// candidatesOf returns three catalog artists with every field set, the way
+// VerifyMBID records the artists it compared.
+func candidatesOf() []*entity.CatalogArtist {
+	uk, jp, none := "GB", "JP", "no homepage"
+	site := "https://penthouse.example/"
+	return []*entity.CatalogArtist{
+		{MBID: mbidA, Name: "Penthouse", Country: &uk, Begin: &entity.ActivityDate{Year: 1995, Month: 10}, End: &entity.ActivityDate{Year: 2002, Month: 11, Day: 3}, ActivityEnded: true, Disambiguation: &none},
+		{MBID: mbidB, Name: "Penthouse", Country: &jp, Begin: &entity.ActivityDate{Year: 1998}, OfficialSiteURL: &site},
+		{MBID: mbidC, Name: "Penthouse"},
+	}
+}
+
 func TestArtistRepository_MarkMBIDAmbiguous(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -275,11 +308,13 @@ func TestArtistRepository_MarkMBIDAmbiguous(t *testing.T) {
 		require.NoError(t, err)
 		announced := countAnnouncements(t, db)
 
-		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id))
+		candidates := candidatesOf()
+		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id, candidates))
 
 		after, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, entity.MBIDStatusAmbiguous, after.MBIDStatus)
+		assert.Equal(t, candidates, after.MBIDCandidates, "the candidates come back in the given order with every field")
 		assert.Equal(t, before.MBID, after.MBID)
 		assert.Equal(t, before.ListeningMBID, after.ListeningMBID)
 		assert.Equal(t, before.Name, after.Name)
@@ -290,22 +325,22 @@ func TestArtistRepository_MarkMBIDAmbiguous(t *testing.T) {
 	t.Run("Already ambiguous", func(t *testing.T) {
 		cleanTables(t, db)
 		id := seedArtist(t, db, "Penthouse", mbidA)
-		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id))
-		before, err := repo.Get(ctx, id)
-		require.NoError(t, err)
+		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id, candidatesOf()))
 
-		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id))
+		replacement := candidatesOf()[:1]
+		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id, replacement))
 
 		after, err := repo.Get(ctx, id)
 		require.NoError(t, err)
-		assert.Equal(t, before, after)
+		assert.Equal(t, entity.MBIDStatusAmbiguous, after.MBIDStatus)
+		assert.Equal(t, replacement, after.MBIDCandidates, "the new candidates replace the earlier ones")
 	})
 
 	// @spec components/entity/artist/mark-mbid-ambiguous "Unknown artist"
 	t.Run("Unknown artist", func(t *testing.T) {
 		cleanTables(t, db)
 
-		assert.ErrorIs(t, repo.MarkMBIDAmbiguous(ctx, entity.NewID()), apperr.ErrNotFound)
+		assert.ErrorIs(t, repo.MarkMBIDAmbiguous(ctx, entity.NewID(), candidatesOf()), apperr.ErrNotFound)
 	})
 }
 
@@ -321,8 +356,8 @@ func TestArtistRepository_ListByMBIDStatus(t *testing.T) {
 		first := seedArtist(t, db, "First", mbidA)
 		seedArtist(t, db, "Unverified", mbidB)
 		second := seedArtist(t, db, "Second", mbidC)
-		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, second))
-		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, first))
+		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, second, nil))
+		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, first, nil))
 
 		got, err := repo.ListByMBIDStatus(ctx, entity.MBIDStatusAmbiguous)
 

@@ -64,6 +64,13 @@ const (
 		FROM artists a
 		WHERE a.id = $1
 	`
+	// getArtistWithCandidatesQuery is getArtistQuery with mbid_candidates as
+	// one more column; only ArtistRepository.Get reads it.
+	getArtistWithCandidatesQuery = `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
+		FROM artists a
+		WHERE a.id = $1
+	`
 	getArtistByMBIDQuery = `
 		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
@@ -136,7 +143,7 @@ const (
 		ORDER BY a.id
 	`
 	markArtistMBIDAmbiguousQuery = `
-		UPDATE artists SET mbid_status = 'ambiguous' WHERE id = $1
+		UPDATE artists SET mbid_status = 'ambiguous', mbid_candidates = $2 WHERE id = $1
 	`
 	lockArtistForMBIDUpdateQuery = `
 		SELECT mbid FROM artists WHERE id = $1 FOR UPDATE
@@ -155,6 +162,7 @@ const (
 		    name = $3,
 		    activity_ended = $4,
 		    mbid_status = 'verified',
+		    mbid_candidates = NULL,
 		    known_names = $5,
 		    fanart = NULL,
 		    fanart_sync_time = NULL,
@@ -162,7 +170,7 @@ const (
 		WHERE id = $1
 	`
 	verifyArtistMBIDQuery = `
-		UPDATE artists SET name = $2, activity_ended = $3, known_names = $4, mbid_status = 'verified' WHERE id = $1
+		UPDATE artists SET name = $2, activity_ended = $3, known_names = $4, mbid_status = 'verified', mbid_candidates = NULL WHERE id = $1
 	`
 	deleteArtistOfficialSiteQuery = `
 		DELETE FROM artist_official_site WHERE artist_id = $1
@@ -184,14 +192,16 @@ const artistOrganizerColumn = `(SELECT oa.organizer_id FROM organizer_artists oa
 // scanArtist scans a row into an Artist entity including nullable fanart and
 // official site check columns. The row selects id, name, mbid, fanart,
 // fanart_sync_time, official_site_check_time, activity_ended, listening_mbid,
-// mbid_status, known_names and artistOrganizerColumn, in that order.
-func scanArtist(scan func(dest ...any) error) (*entity.Artist, error) {
+// mbid_status, known_names and artistOrganizerColumn, in that order, then the
+// columns extra scans into (Get adds mbid_candidates).
+func scanArtist(scan func(dest ...any) error, extra ...any) (*entity.Artist, error) {
 	var a entity.Artist
 	var fanartJSON []byte
 	var syncedAt *time.Time
 	var officialSiteCheckedAt sql.NullTime
 
-	if err := scan(&a.ID, &a.Name, &a.MBID, &fanartJSON, &syncedAt, &officialSiteCheckedAt, &a.ActivityEnded, &a.ListeningMBID, &a.MBIDStatus, &a.KnownNames, &a.OrganizerID); err != nil {
+	dest := append([]any{&a.ID, &a.Name, &a.MBID, &fanartJSON, &syncedAt, &officialSiteCheckedAt, &a.ActivityEnded, &a.ListeningMBID, &a.MBIDStatus, &a.KnownNames, &a.OrganizerID}, extra...)
+	if err := scan(dest...); err != nil {
 		return nil, err
 	}
 	if officialSiteCheckedAt.Valid {
@@ -472,10 +482,14 @@ func (r *ArtistRepository) List(ctx context.Context) ([]*entity.Artist, error) {
 
 // Get retrieves an artist by ID.
 func (r *ArtistRepository) Get(ctx context.Context, id string) (*entity.Artist, error) {
-	row := r.db.Pool.QueryRow(ctx, getArtistQuery, id)
-	a, err := scanArtist(row.Scan)
+	row := r.db.Pool.QueryRow(ctx, getArtistWithCandidatesQuery, id)
+	var candidatesJSON []byte
+	a, err := scanArtist(row.Scan, &candidatesJSON)
 	if err != nil {
 		return nil, toAppErr(err, "failed to get artist", slog.String("id", id))
+	}
+	if a.MBIDCandidates, err = decodeMBIDCandidates(candidatesJSON); err != nil {
+		return nil, toAppErr(err, "failed to read the mbid candidates of the artist", slog.String("id", id))
 	}
 	return a, nil
 }
@@ -613,13 +627,18 @@ func (r *ArtistRepository) UpdateMBID(ctx context.Context, id, mbid, name string
 	return nil
 }
 
-// MarkMBIDAmbiguous sets the artist's MBID status to ambiguous.
+// MarkMBIDAmbiguous sets the artist's MBID status to ambiguous and records the
+// catalog artists that were compared, in one UPDATE.
 //
 // # Announces
 //
 // Nothing.
-func (r *ArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id string) error {
-	tag, err := r.db.Pool.Exec(ctx, markArtistMBIDAmbiguousQuery, id)
+func (r *ArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id string, candidates []*entity.CatalogArtist) error {
+	encoded, err := encodeMBIDCandidates(candidates)
+	if err != nil {
+		return toAppErr(err, "failed to encode the mbid candidates", slog.String("id", id))
+	}
+	tag, err := r.db.Pool.Exec(ctx, markArtistMBIDAmbiguousQuery, id, encoded)
 	if err != nil {
 		return toAppErr(err, "failed to mark artist mbid ambiguous", slog.String("id", id))
 	}

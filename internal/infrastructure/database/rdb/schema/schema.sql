@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS artists (
     mbid TEXT NOT NULL,
     listening_mbid TEXT NOT NULL,
     mbid_status TEXT NOT NULL DEFAULT 'unverified',
+    mbid_candidates JSONB,
     fanart JSONB,
     fanart_sync_time TIMESTAMPTZ,
     official_site_check_time TIMESTAMPTZ,
@@ -69,6 +70,7 @@ COMMENT ON COLUMN artists.name IS 'Artist or band name as displayed to users';
 COMMENT ON COLUMN artists.mbid IS 'The artist''s own MusicBrainz Identifier (MBID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx); differs from listening_mbid when the listening service files the artist under a namesake''s MBID';
 COMMENT ON COLUMN artists.listening_mbid IS 'The MBID the listening service (Last.fm) files the artist under: name search, charts and similar artists return it, and similar artists are looked up by it. Equal to mbid until the mbid is corrected; it never changes. An MBID is the mbid or listening_mbid of at most one artist (checked by the application under an advisory lock).';
 COMMENT ON COLUMN artists.mbid_status IS 'Whether mbid was checked against the music catalog''s artists of the same name: unverified (not yet), verified (checked, automatically or by an admin), ambiguous (an admin must choose). Only verified artists whose activity has not ended are offered to fans.';
+COMMENT ON COLUMN artists.mbid_candidates IS 'The music catalog''s artists the MBID check compared when it marked the artist ambiguous, as a JSON array in the order the admin console lists them (the artist''s own MBID first), each with its name, country, life span, disambiguation and official site as read at that time. NULL unless mbid_status is ambiguous; written with the status and cleared when the MBID is verified.';
 COMMENT ON COLUMN artists.fanart IS 'Cached fanart.tv API response containing community-curated artist images (thumb, background, logo, banner)';
 COMMENT ON COLUMN artists.fanart_sync_time IS 'Timestamp of the last successful fanart.tv API sync for this artist';
 COMMENT ON COLUMN artists.official_site_check_time IS 'Timestamp of the last official-site check in MusicBrainz for this artist, whatever the check found. NULL when never checked.';
