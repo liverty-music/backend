@@ -934,6 +934,9 @@ func TestRunSearch_Outcome(t *testing.T) {
 		level string
 	}{
 		{name: "logs a permanent failure at ERROR", err: apperr.New(codes.FailedPrecondition, "credits depleted"), level: "ERROR"},
+		// A reached spending cap keeps the ResourceExhausted code of every 429
+		// and still alerts: only Unavailable and DeadlineExceeded are transient.
+		{name: "logs a reached spending cap at ERROR", err: apperr.New(codes.ResourceExhausted, "monthly spending cap reached"), level: "ERROR"},
 		{name: "logs a busy answer at INFO", err: apperr.New(codes.Unavailable, "busy"), level: "INFO"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

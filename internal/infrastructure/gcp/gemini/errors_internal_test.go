@@ -47,10 +47,10 @@ func TestToAppErr_GeminiHTTP401And403(t *testing.T) {
 			want: codes.Unauthenticated,
 		},
 		{
-			name: "403 is a denial, such as a spent spend cap",
+			name: "403 is a denial, such as a restricted project",
 			err: genai.APIError{
 				Code:    http.StatusForbidden,
-				Message: "Spend cap breached for project",
+				Message: "Your project has been denied access. Please contact support.",
 				Status:  "PERMISSION_DENIED",
 			},
 			want: codes.PermissionDenied,
@@ -66,5 +66,23 @@ func TestToAppErr_GeminiHTTP401And403(t *testing.T) {
 			require.True(t, ok, "expected AppErr, got %T", err)
 			assert.Equal(t, tt.want, appErr.Code)
 		})
+	}
+}
+
+// A 429 keeps the ResourceExhausted code whether it is a rate limit or a
+// reached spending cap: the ticket-sale specs require it for the cap, and the
+// concert search stops retrying through isRetryable, not through the code.
+func TestToAppErr_Gemini429KeepsResourceExhausted(t *testing.T) {
+	t.Parallel()
+
+	for _, msg := range []string{
+		"Resource exhausted",
+		"Your project has exceeded its monthly spending cap.",
+	} {
+		err := toAppErr(genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: msg}, "failed to call Gemini API")
+
+		appErr, ok := errors.AsType[*apperr.AppErr](err)
+		require.True(t, ok, "expected AppErr, got %T", err)
+		assert.Equal(t, codes.ResourceExhausted, appErr.Code, msg)
 	}
 }

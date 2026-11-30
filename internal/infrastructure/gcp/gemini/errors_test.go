@@ -53,6 +53,34 @@ func TestIsRetryable(t *testing.T) {
 			want: true,
 		},
 		{
+			// Observed in prod on 2026-09-30 (AI Studio monthly cap).
+			name: "429 that names a reached spending cap is not retryable",
+			err: genai.APIError{
+				Code:    http.StatusTooManyRequests,
+				Status:  "RESOURCE_EXHAUSTED",
+				Message: "Your project has exceeded its monthly spending cap. Please go to AI Studio to manage your project spend cap.",
+			},
+			want: false,
+		},
+		{
+			// Not observed: the wording of Cloud Billing's own spend cap.
+			name: "429 that names a spend cap is not retryable",
+			err:  genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "Spend cap reached for the billing account"},
+			want: false,
+		},
+		{
+			// Not observed: a forum report; the docs say 402 for this.
+			name: "429 that says credits are depleted is not retryable",
+			err:  genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "Your prepayment credits are depleted."},
+			want: false,
+		},
+		{
+			// The documented spend-based rate limit passes within minutes.
+			name: "429 spend rate limit of a 10-minute window is retryable",
+			err:  genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "Spend rate limit exceeded, retry later"},
+			want: true,
+		},
+		{
 			name: "499 Client Cancelled is not retryable (Gemini server-side cancel)",
 			err:  genai.APIError{Code: 499, Message: "cancelled"},
 			want: false,

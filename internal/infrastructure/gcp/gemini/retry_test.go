@@ -104,6 +104,33 @@ func TestSearch_LogLevelOfAFailedCall(t *testing.T) {
 	}
 }
 
+// A 429 that says the monthly spending cap is reached passes only when an admin
+// acts or the month turns, so Search fails with ResourceExhausted after its one
+// request, not as the transient Unavailable that a rate limit gives. The
+// workflow then logs it at ERROR, which alerts.
+func TestSearch_SpendingCapIsNotTransient(t *testing.T) {
+	t.Parallel()
+
+	// The text the AI Studio cap returned in prod on 2026-09-30.
+	const capBody = `{"error":{"code":429,"message":"Your project has exceeded its monthly spending cap. Please go to AI Studio to manage your project spend cap.","status":"RESOURCE_EXHAUSTED"}}`
+	reporter := &recordingReporter{}
+	s, calls := newTestSearcher(t, gemini.Config{Reporter: reporter}, nil, func(int32, map[string]any) (int, string) {
+		return http.StatusTooManyRequests, capBody
+	})
+
+	got, md, err := s.SearchExt(context.Background(), &entity.Artist{Name: "Test Artist"}, &entity.OfficialSite{URL: "https://example.com"}, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+
+	assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
+	assert.NotErrorIs(t, err, apperr.ErrUnavailable)
+	assert.Empty(t, got)
+	assert.Equal(t, int32(1), calls.Load())
+	require.NotNil(t, md.Grounded)
+	assert.False(t, md.Grounded.Transient)
+	reported := reporter.reported()
+	require.Len(t, reported, 1)
+	assert.Equal(t, "permanent", reported[0].gen.ErrorKind)
+}
+
 func TestSearch_NonRetryableErrorStopsImmediately(t *testing.T) {
 	t.Parallel()
 
