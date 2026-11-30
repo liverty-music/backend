@@ -70,6 +70,12 @@ func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger 
 			cloudsqlconn.WithIAMAuthN(),
 			// Use Private Service Connect (PSC) for non-local environments (dev, stg, prod)
 			cloudsqlconn.WithDefaultDialOptions(cloudsqlconn.WithPSC()),
+			// Nothing reads the connector's own metrics, and they cannot show
+			// what runs out here (Postgres connection slots, which a client
+			// takes after the dial). The exporter also logs an ERROR line on
+			// every run of a Job and, without roles/monitoring.metricWriter,
+			// a PermissionDenied.
+			cloudsqlconn.WithBuiltInMetrics(false),
 		}
 
 		d, err := cloudsqlconn.NewDialer(ctx, opts...)

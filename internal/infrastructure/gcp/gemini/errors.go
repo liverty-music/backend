@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -56,8 +57,9 @@ var apiErrorCodes = map[int]codes.Code{
 	http.StatusUnauthorized: codes.Unauthenticated,
 	// Depleted prepaid credits.
 	http.StatusPaymentRequired: codes.FailedPrecondition,
-	// A denial, not missing credentials (AIP-193), such as a spent project
-	// spend cap ("Spend cap breached", PERMISSION_DENIED).
+	// A denial, not missing credentials (AIP-193): a project that is
+	// restricted or whose access is denied, as opposed to a reached spending
+	// cap, which arrives as a 429 (see [isSpendLimit]).
 	http.StatusForbidden:          codes.PermissionDenied,
 	http.StatusNotFound:           codes.NotFound,
 	http.StatusTooManyRequests:    codes.ResourceExhausted,
@@ -84,7 +86,8 @@ func apiErrorCode(status int) codes.Code {
 //
 //   - 401 (Unauthorized): Transient GKE Workload Identity token refresh.
 //   - 408 (Request Timeout): Server did not receive complete request in time.
-//   - 429 (Too Many Requests): Rate limit exceeded.
+//   - 429 (Too Many Requests): Rate limit exceeded, unless it says a spending
+//     cap is reached or prepaid credits are depleted ([isSpendLimit]).
 //   - 500 (Internal Server Error): Transient server-side failure.
 //   - 502 (Bad Gateway): Upstream proxy failure.
 //   - 503 (Service Unavailable): Server temporarily overloaded.
@@ -92,12 +95,16 @@ func apiErrorCode(status int) codes.Code {
 //     uses an independent context with a fresh budget.
 //
 // NOT retryable:
+//   - 429 that names a reached spending cap or depleted credits.
 //   - 499 (Client Cancelled): Gemini cancelled the operation server-side.
 //   - Context errors (DeadlineExceeded, Canceled). The concert searcher
 //     counts a request whose own budget passed as transient itself.
 func isRetryable(err error) bool {
 	apiErr, ok := errors.AsType[genai.APIError](err)
 	if !ok {
+		return false
+	}
+	if isSpendLimit(apiErr) {
 		return false
 	}
 	switch apiErr.Code {
@@ -112,4 +119,36 @@ func isRetryable(err error) bool {
 	default:
 		return false
 	}
+}
+
+// spendLimitPhrases are the texts, lower case, by which a 429 says that the
+// project cannot spend more until an admin acts or the month turns, instead of
+// a rate limit that passes by itself. The status alone cannot tell them apart:
+// the documented 429 codes are rate_limit_exceeded, quota_exceeded and
+// too_many_requests, none for a cap.
+//
+// "spending cap" is observed: the AI Studio monthly cap answered "Your project
+// has exceeded its monthly spending cap" on 2026-09-30. "spend cap" (the
+// wording of Cloud Billing's own spend cap, the cap in force) and "credits are
+// depleted" (reported for a prepaid balance of zero, which the docs say is a
+// 402) are not observed. A 429 that matches none stays a rate limit; see
+// https://github.com/liverty-music/backend/issues/980.
+var spendLimitPhrases = []string{"spending cap", "spend cap", "credits are depleted"}
+
+// isSpendLimit reports whether apiErr is a 429 whose message says a spending
+// cap is reached or prepaid credits are depleted. Such a call fails again
+// until an admin acts or the month turns, so it is not retried and the concert
+// search logs it at ERROR, which alerts. It keeps the ResourceExhausted code
+// [apiErrorCode] gives every 429, which the ticket-sale specs require.
+func isSpendLimit(apiErr genai.APIError) bool {
+	if apiErr.Code != http.StatusTooManyRequests {
+		return false
+	}
+	msg := strings.ToLower(apiErr.Message)
+	for _, phrase := range spendLimitPhrases {
+		if strings.Contains(msg, phrase) {
+			return true
+		}
+	}
+	return false
 }
