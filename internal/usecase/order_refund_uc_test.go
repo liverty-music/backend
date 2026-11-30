@@ -565,6 +565,7 @@ func TestOrderUseCase_Refund_ConcurrentRefund_IdempotentViaCommitFailedPrecondit
 // returned as if the refund were done.
 func TestOrderUseCase_Refund_CommitRefusedForOrderNotRefunded(t *testing.T) {
 	t.Parallel()
+	// @spec components/usecase/order/refund "Disputed after the check"
 
 	ctx := context.Background()
 	now := time.Now()

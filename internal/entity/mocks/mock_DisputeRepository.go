@@ -49,16 +49,16 @@ func (_m *MockDisputeRepository) EXPECT() *MockDisputeRepository_Expecter {
 }
 
 // Accept provides a mock function for the type MockDisputeRepository
-func (_mock *MockDisputeRepository) Accept(ctx context.Context, id entity.DisputeID, closeTime time.Time) error {
-	ret := _mock.Called(ctx, id, closeTime)
+func (_mock *MockDisputeRepository) Accept(ctx context.Context, id entity.DisputeID) error {
+	ret := _mock.Called(ctx, id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Accept")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, time.Time) error); ok {
-		r0 = returnFunc(ctx, id, closeTime)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID) error); ok {
+		r0 = returnFunc(ctx, id)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -73,12 +73,11 @@ type MockDisputeRepository_Accept_Call struct {
 // Accept is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id entity.DisputeID
-//   - closeTime time.Time
-func (_e *MockDisputeRepository_Expecter) Accept(ctx any, id any, closeTime any) *MockDisputeRepository_Accept_Call {
-	return &MockDisputeRepository_Accept_Call{Call: _e.mock.On("Accept", ctx, id, closeTime)}
+func (_e *MockDisputeRepository_Expecter) Accept(ctx any, id any) *MockDisputeRepository_Accept_Call {
+	return &MockDisputeRepository_Accept_Call{Call: _e.mock.On("Accept", ctx, id)}
 }
 
-func (_c *MockDisputeRepository_Accept_Call) Run(run func(ctx context.Context, id entity.DisputeID, closeTime time.Time)) *MockDisputeRepository_Accept_Call {
+func (_c *MockDisputeRepository_Accept_Call) Run(run func(ctx context.Context, id entity.DisputeID)) *MockDisputeRepository_Accept_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -88,14 +87,9 @@ func (_c *MockDisputeRepository_Accept_Call) Run(run func(ctx context.Context, i
 		if args[1] != nil {
 			arg1 = args[1].(entity.DisputeID)
 		}
-		var arg2 time.Time
-		if args[2] != nil {
-			arg2 = args[2].(time.Time)
-		}
 		run(
 			arg0,
 			arg1,
-			arg2,
 		)
 	})
 	return _c
@@ -106,7 +100,7 @@ func (_c *MockDisputeRepository_Accept_Call) Return(err error) *MockDisputeRepos
 	return _c
 }
 
-func (_c *MockDisputeRepository_Accept_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, closeTime time.Time) error) *MockDisputeRepository_Accept_Call {
+func (_c *MockDisputeRepository_Accept_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID) error) *MockDisputeRepository_Accept_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -317,16 +311,16 @@ func (_c *MockDisputeRepository_MarkSettled_Call) RunAndReturn(run func(ctx cont
 }
 
 // SubmitEvidence provides a mock function for the type MockDisputeRepository
-func (_mock *MockDisputeRepository) SubmitEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence, submitTime time.Time) error {
-	ret := _mock.Called(ctx, id, evidence, submitTime)
+func (_mock *MockDisputeRepository) SubmitEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
+	ret := _mock.Called(ctx, id, evidence)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SubmitEvidence")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence, time.Time) error); ok {
-		r0 = returnFunc(ctx, id, evidence, submitTime)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence) error); ok {
+		r0 = returnFunc(ctx, id, evidence)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -342,12 +336,11 @@ type MockDisputeRepository_SubmitEvidence_Call struct {
 //   - ctx context.Context
 //   - id entity.DisputeID
 //   - evidence *entity.DisputeEvidence
-//   - submitTime time.Time
-func (_e *MockDisputeRepository_Expecter) SubmitEvidence(ctx any, id any, evidence any, submitTime any) *MockDisputeRepository_SubmitEvidence_Call {
-	return &MockDisputeRepository_SubmitEvidence_Call{Call: _e.mock.On("SubmitEvidence", ctx, id, evidence, submitTime)}
+func (_e *MockDisputeRepository_Expecter) SubmitEvidence(ctx any, id any, evidence any) *MockDisputeRepository_SubmitEvidence_Call {
+	return &MockDisputeRepository_SubmitEvidence_Call{Call: _e.mock.On("SubmitEvidence", ctx, id, evidence)}
 }
 
-func (_c *MockDisputeRepository_SubmitEvidence_Call) Run(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence, submitTime time.Time)) *MockDisputeRepository_SubmitEvidence_Call {
+func (_c *MockDisputeRepository_SubmitEvidence_Call) Run(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence)) *MockDisputeRepository_SubmitEvidence_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -361,15 +354,10 @@ func (_c *MockDisputeRepository_SubmitEvidence_Call) Run(run func(ctx context.Co
 		if args[2] != nil {
 			arg2 = args[2].(*entity.DisputeEvidence)
 		}
-		var arg3 time.Time
-		if args[3] != nil {
-			arg3 = args[3].(time.Time)
-		}
 		run(
 			arg0,
 			arg1,
 			arg2,
-			arg3,
 		)
 	})
 	return _c
@@ -380,7 +368,7 @@ func (_c *MockDisputeRepository_SubmitEvidence_Call) Return(err error) *MockDisp
 	return _c
 }
 
-func (_c *MockDisputeRepository_SubmitEvidence_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence, submitTime time.Time) error) *MockDisputeRepository_SubmitEvidence_Call {
+func (_c *MockDisputeRepository_SubmitEvidence_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error) *MockDisputeRepository_SubmitEvidence_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -76,7 +76,7 @@ func NewDisputeRepository(db *Database, provider DisputeProvider) *DisputeReposi
 
 const (
 	disputeColumns = `id, order_id, provider_dispute_id, inquiry, reason, amount, status,
-		evidence_due_time, evidence_submit_time, open_time, close_time, settle_time, provider_payout_reversal_ids`
+		evidence_due_time, open_time, settle_time, provider_payout_reversal_ids`
 
 	disputeGetQuery             = `SELECT ` + disputeColumns + ` FROM disputes WHERE id = $1`
 	disputeGetByProviderIDQuery = `SELECT ` + disputeColumns + ` FROM disputes WHERE provider_dispute_id = $1 FOR UPDATE`
@@ -84,27 +84,27 @@ const (
 
 	disputeInsertQuery = `
 		INSERT INTO disputes (id, order_id, provider_dispute_id, inquiry, reason, amount, status,
-			evidence_due_time, open_time, close_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			evidence_due_time, open_time)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`
 
 	disputeSyncQuery = `
 		UPDATE disputes
 		SET inquiry = $2, reason = $3, amount = $4, status = $5,
-		    evidence_due_time = $6, evidence_submit_time = $7, close_time = $8
+		    evidence_due_time = $6
 		WHERE id = $1
 	`
 
 	disputeAcceptQuery = `
-		UPDATE disputes SET status = 3, close_time = $2
+		UPDATE disputes SET status = 3
 		WHERE id = $1 AND (status = 1 OR (status = 2 AND inquiry))
 	`
 
 	// disputeContestQuery matches the inquiry the evidence was submitted for,
 	// so an escalation recorded meanwhile stays Open for its own answer.
 	disputeContestQuery = `
-		UPDATE disputes SET status = 2, evidence_submit_time = $2
-		WHERE id = $1 AND status = 1 AND inquiry = $3
+		UPDATE disputes SET status = 2
+		WHERE id = $1 AND status = 1 AND inquiry = $2
 	`
 
 	// disputeSettleQuery records the settle time of a Lost or Accepted Dispute
@@ -133,18 +133,17 @@ func (r *DisputeRepository) Sync(ctx context.Context, orderID entity.OrderID, pr
 	if _, err := lockOrder(ctx, tx, orderID); err != nil {
 		return nil, false, err
 	}
-	now := time.Now()
 	var escalated bool
 	d, err := scanDispute(tx.QueryRow(ctx, disputeGetByProviderIDQuery, providerDisputeID))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		d = entity.NewDispute(orderID, providerDisputeID, reported, now)
+		d = entity.NewDispute(orderID, providerDisputeID, reported)
 		if err := d.Validate(); err != nil {
 			return nil, false, err
 		}
 		if _, err := tx.Exec(ctx, disputeInsertQuery,
 			string(d.ID), string(d.OrderID), d.ProviderDisputeID, d.Inquiry, int16(d.Reason), d.Amount, int16(d.Status),
-			d.EvidenceDueTime, d.OpenTime, d.CloseTime,
+			d.EvidenceDueTime, d.OpenTime,
 		); err != nil {
 			return nil, false, toAppErr(err, "failed to insert the dispute", attrs...)
 		}
@@ -154,7 +153,7 @@ func (r *DisputeRepository) Sync(ctx context.Context, orderID entity.OrderID, pr
 		return nil, false, apperr.New(codes.NotFound, "the order has no such dispute", attrs...)
 	default:
 		var changed bool
-		escalated, changed, err = d.SyncWith(reported, now)
+		escalated, changed, err = d.SyncWith(reported)
 		if err != nil {
 			return nil, false, err
 		}
@@ -163,7 +162,7 @@ func (r *DisputeRepository) Sync(ctx context.Context, orderID entity.OrderID, pr
 		}
 		if _, err := tx.Exec(ctx, disputeSyncQuery,
 			string(d.ID), d.Inquiry, int16(d.Reason), d.Amount, int16(d.Status),
-			d.EvidenceDueTime, d.EvidenceSubmitTime, d.CloseTime,
+			d.EvidenceDueTime,
 		); err != nil {
 			return nil, false, toAppErr(err, "failed to update the dispute", attrs...)
 		}
@@ -215,7 +214,7 @@ func listDisputesByOrder(ctx context.Context, q rowsQuerier, orderID entity.Orde
 }
 
 // Accept implements [entity.DisputeRepository].
-func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID, closeTime time.Time) error {
+func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID) error {
 	d, err := r.Get(ctx, id)
 	if err != nil {
 		return err
@@ -234,7 +233,7 @@ func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID, clo
 			return err
 		}
 	}
-	tag, err := r.db.Pool.Exec(ctx, disputeAcceptQuery, string(id), closeTime)
+	tag, err := r.db.Pool.Exec(ctx, disputeAcceptQuery, string(id))
 	if err != nil {
 		return toAppErr(err, "failed to record the dispute accepted", attrs)
 	}
@@ -245,7 +244,7 @@ func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID, clo
 }
 
 // SubmitEvidence implements [entity.DisputeRepository].
-func (r *DisputeRepository) SubmitEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence, submitTime time.Time) error {
+func (r *DisputeRepository) SubmitEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
 	d, err := r.Get(ctx, id)
 	if err != nil {
 		return err
@@ -261,7 +260,7 @@ func (r *DisputeRepository) SubmitEvidence(ctx context.Context, id entity.Disput
 	if err := r.provider.SubmitEvidence(ctx, d.ProviderDisputeID, d.Inquiry, evidence); err != nil {
 		return err
 	}
-	tag, err := r.db.Pool.Exec(ctx, disputeContestQuery, string(id), submitTime, d.Inquiry)
+	tag, err := r.db.Pool.Exec(ctx, disputeContestQuery, string(id), d.Inquiry)
 	if err != nil {
 		return toAppErr(err, "failed to record the dispute contested", attrs)
 	}
@@ -311,14 +310,14 @@ func (r *DisputeRepository) MarkSettled(ctx context.Context, id entity.DisputeID
 // scanDispute maps one row of disputeColumns.
 func scanDispute(row pgx.Row) (*entity.Dispute, error) {
 	var (
-		d                                          entity.Dispute
-		id, orderID                                string
-		reason, status                             int16
-		dueTime, submitTime, closeTime, settleTime sql.NullTime
-		reversalIDs                                []string
+		d                   entity.Dispute
+		id, orderID         string
+		reason, status      int16
+		dueTime, settleTime sql.NullTime
+		reversalIDs         []string
 	)
 	if err := row.Scan(&id, &orderID, &d.ProviderDisputeID, &d.Inquiry, &reason, &d.Amount, &status,
-		&dueTime, &submitTime, &d.OpenTime, &closeTime, &settleTime, &reversalIDs); err != nil {
+		&dueTime, &d.OpenTime, &settleTime, &reversalIDs); err != nil {
 		return nil, err
 	}
 	d.ID = entity.DisputeID(id)
@@ -326,8 +325,6 @@ func scanDispute(row pgx.Row) (*entity.Dispute, error) {
 	d.Reason = entity.DisputeReason(reason)
 	d.Status = entity.DisputeStatus(status)
 	d.EvidenceDueTime = optionalTime(dueTime)
-	d.EvidenceSubmitTime = optionalTime(submitTime)
-	d.CloseTime = optionalTime(closeTime)
 	d.SettleTime = optionalTime(settleTime)
 	if len(reversalIDs) > 0 {
 		d.ProviderPayoutReversalIDs = reversalIDs

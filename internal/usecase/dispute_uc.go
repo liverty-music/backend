@@ -441,7 +441,7 @@ func (uc *disputeUseCase) accept(ctx context.Context, f Flow, orderID entity.Ord
 		}
 	}
 	_, err := disputeStep(ctx, f, fmt.Sprintf("accept %d", round), func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.Disputes.Accept(ctx, d.ID, uc.Clock())
+		return struct{}{}, uc.Disputes.Accept(ctx, d.ID)
 	})
 	if errors.Is(err, apperr.ErrFailedPrecondition) {
 		return uc.answerAgain(ctx, f, orderID, d, round, err)
@@ -569,7 +569,7 @@ func (uc *disputeUseCase) SubmitEvidence(ctx context.Context, f Flow, req Submit
 		if err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, uc.Disputes.SubmitEvidence(ctx, d.ID, evidence, uc.Clock())
+		return struct{}{}, uc.Disputes.SubmitEvidence(ctx, d.ID, evidence)
 	})
 	if !errors.Is(err, apperr.ErrFailedPrecondition) {
 		return struct{}{}, err

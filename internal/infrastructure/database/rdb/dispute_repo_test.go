@@ -74,17 +74,14 @@ func reported(state entity.ProviderDisputeState) *entity.ProviderDispute {
 func seedDispute(t *testing.T, db *rdb.Database, orderID entity.OrderID, status entity.DisputeStatus, openTime time.Time, settled bool) entity.DisputeID {
 	t.Helper()
 	id := entity.NewID()
-	var closeTime, settleTime *time.Time
-	if status != entity.DisputeStatusOpen && status != entity.DisputeStatusContested {
-		closeTime = new(openTime.Add(time.Hour))
-	}
+	var settleTime *time.Time
 	if settled {
 		settleTime = new(openTime.Add(2 * time.Hour))
 	}
 	_, err := db.Pool.Exec(context.Background(), `
-		INSERT INTO disputes (id, order_id, provider_dispute_id, inquiry, reason, amount, status, evidence_due_time, open_time, close_time, settle_time)
-		VALUES ($1, $2, $3, false, 2, 6000, $4, $5, $6, $7, $8)`,
-		id, string(orderID), "du_"+id, int16(status), disputeDueTime, openTime, closeTime, settleTime)
+		INSERT INTO disputes (id, order_id, provider_dispute_id, inquiry, reason, amount, status, evidence_due_time, open_time, settle_time)
+		VALUES ($1, $2, $3, false, 2, 6000, $4, $5, $6, $7)`,
+		id, string(orderID), "du_"+id, int16(status), disputeDueTime, openTime, settleTime)
 	require.NoError(t, err)
 	return entity.DisputeID(id)
 }
@@ -126,7 +123,7 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		p, provider, repo := setup(t, reported(entity.ProviderDisputeStateAwaitingResponse))
 		first, _, err := repo.Sync(ctx, p.orderID, "du_1")
 		require.NoError(t, err)
-		require.NoError(t, repo.SubmitEvidence(ctx, first.ID, &entity.DisputeEvidence{}, disputeNow))
+		require.NoError(t, repo.SubmitEvidence(ctx, first.ID, &entity.DisputeEvidence{}))
 		provider.disputes["du_1"] = reported(entity.ProviderDisputeStateUnderReview)
 
 		got, escalated, err := repo.Sync(ctx, p.orderID, "du_1")
@@ -134,7 +131,6 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, escalated)
 		assert.Equal(t, entity.DisputeStatusContested, got.Status)
-		assert.True(t, disputeNow.Equal(*got.EvidenceSubmitTime))
 	})
 
 	t.Run("escalation seen before the inquiry was stored", func(t *testing.T) {
@@ -156,7 +152,7 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		p, provider, repo := setup(t, inquiry)
 		first, _, err := repo.Sync(ctx, p.orderID, "du_1")
 		require.NoError(t, err)
-		require.NoError(t, repo.SubmitEvidence(ctx, first.ID, &entity.DisputeEvidence{}, disputeNow))
+		require.NoError(t, repo.SubmitEvidence(ctx, first.ID, &entity.DisputeEvidence{}))
 		chargeback := reported(entity.ProviderDisputeStateAwaitingResponse)
 		chargeback.EvidenceDueTime = new(disputeDueTime.AddDate(0, 0, 14))
 		provider.disputes["du_1"] = chargeback
@@ -168,7 +164,6 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		assert.Equal(t, entity.DisputeStatusOpen, got.Status)
 		assert.False(t, got.Inquiry)
 		assert.True(t, chargeback.EvidenceDueTime.Equal(*got.EvidenceDueTime))
-		assert.Nil(t, got.EvidenceSubmitTime)
 
 		// A late read of the inquiry moves nothing back.
 		provider.disputes["du_1"] = inquiry
@@ -189,7 +184,6 @@ func TestDisputeRepository_Sync(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.DisputeStatusWon, got.Status)
-		assert.NotNil(t, got.CloseTime)
 	})
 
 	t.Run("accepted dispute reported closed", func(t *testing.T) {
@@ -197,14 +191,13 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		p, provider, repo := setup(t, reported(entity.ProviderDisputeStateAwaitingResponse))
 		first, _, err := repo.Sync(ctx, p.orderID, "du_1")
 		require.NoError(t, err)
-		require.NoError(t, repo.Accept(ctx, first.ID, disputeNow))
+		require.NoError(t, repo.Accept(ctx, first.ID))
 		provider.disputes["du_1"] = reported(entity.ProviderDisputeStateLost)
 
 		got, _, err := repo.Sync(ctx, p.orderID, "du_1")
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.DisputeStatusAccepted, got.Status)
-		assert.True(t, disputeNow.Equal(*got.CloseTime))
 	})
 
 	t.Run("lost dispute reported won", func(t *testing.T) {
@@ -260,13 +253,12 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		require.NoError(t, repo.Accept(ctx, id, disputeNow))
-		require.NoError(t, repo.Accept(ctx, id, disputeNow.Add(time.Hour)))
+		require.NoError(t, repo.Accept(ctx, id))
+		require.NoError(t, repo.Accept(ctx, id))
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, entity.DisputeStatusAccepted, got.Status)
-		assert.True(t, disputeNow.Equal(*got.CloseTime))
 		assert.Len(t, provider.conceded, 1, "nothing is conceded again once recorded")
 	})
 
@@ -278,7 +270,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
 		require.NoError(t, err)
 
-		require.NoError(t, repo.Accept(ctx, id, disputeNow))
+		require.NoError(t, repo.Accept(ctx, id))
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -291,7 +283,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, newDisputeProvider())
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusContested, disputeOpenTime, false)
 
-		assert.ErrorIs(t, repo.Accept(ctx, id, disputeNow), apperr.ErrFailedPrecondition)
+		assert.ErrorIs(t, repo.Accept(ctx, id), apperr.ErrFailedPrecondition)
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -306,7 +298,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
 		require.NoError(t, err)
 
-		require.NoError(t, repo.Accept(ctx, id, disputeNow))
+		require.NoError(t, repo.Accept(ctx, id))
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -321,7 +313,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		assert.ErrorIs(t, repo.Accept(ctx, id, disputeNow), apperr.ErrUnavailable)
+		assert.ErrorIs(t, repo.Accept(ctx, id), apperr.ErrUnavailable)
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -330,7 +322,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 
 	t.Run("unknown id", func(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, newDisputeProvider())
-		assert.ErrorIs(t, repo.Accept(ctx, entity.DisputeID(entity.NewID()), disputeNow), apperr.ErrNotFound)
+		assert.ErrorIs(t, repo.Accept(ctx, entity.DisputeID(entity.NewID())), apperr.ErrNotFound)
 	})
 }
 
@@ -356,12 +348,11 @@ func TestDisputeRepository_SubmitEvidence(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		require.NoError(t, repo.SubmitEvidence(ctx, id, evidence, disputeNow))
-		require.NoError(t, repo.SubmitEvidence(ctx, id, evidence, disputeNow.Add(time.Hour)))
+		require.NoError(t, repo.SubmitEvidence(ctx, id, evidence))
+		require.NoError(t, repo.SubmitEvidence(ctx, id, evidence))
 
 		got := status(t, repo, id)
 		assert.Equal(t, entity.DisputeStatusContested, got.Status)
-		assert.True(t, disputeNow.Equal(*got.EvidenceSubmitTime))
 		assert.Len(t, provider.submitted, 1)
 	})
 
@@ -382,11 +373,10 @@ func TestDisputeRepository_SubmitEvidence(t *testing.T) {
 			repo := rdb.NewDisputeRepository(db, provider)
 			id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-			assert.ErrorIs(t, repo.SubmitEvidence(ctx, id, evidence, disputeNow), tc.want)
+			assert.ErrorIs(t, repo.SubmitEvidence(ctx, id, evidence), tc.want)
 
 			got := status(t, repo, id)
 			assert.Equal(t, entity.DisputeStatusOpen, got.Status)
-			assert.Nil(t, got.EvidenceSubmitTime)
 		})
 	}
 
@@ -395,7 +385,7 @@ func TestDisputeRepository_SubmitEvidence(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusWon, disputeOpenTime, false)
 
-		assert.ErrorIs(t, repo.SubmitEvidence(ctx, id, evidence, disputeNow), apperr.ErrFailedPrecondition)
+		assert.ErrorIs(t, repo.SubmitEvidence(ctx, id, evidence), apperr.ErrFailedPrecondition)
 		assert.Empty(t, provider.submitted)
 	})
 }
@@ -701,7 +691,7 @@ func TestOrderRecords_ByOrder(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, stored)
 
-		_, err = db.Pool.Exec(ctx, `UPDATE disputes SET status = 4, close_time = $2 WHERE id = $1`, string(dispute), disputeNow)
+		_, err = db.Pool.Exec(ctx, `UPDATE disputes SET status = 4 WHERE id = $1`, string(dispute))
 		require.NoError(t, err)
 		_, err = listings.Create(ctx, listing)
 		require.NoError(t, err)

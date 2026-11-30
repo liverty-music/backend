@@ -66,7 +66,6 @@ func TestWorker_StripeDisputes_Integration(t *testing.T) {
 		e.eventually(t, time.Minute, func(c *assert.CollectT) {
 			d := e.dispute(c, id)
 			assert.Equal(c, entity.DisputeStatusContested, d.status)
-			assert.True(c, d.evidenceSubmitted)
 		})
 		assert.NotContains(t, []stripe.DisputeStatus{stripe.DisputeStatusNeedsResponse}, e.stripeDispute(t, id).Status)
 		assert.Equal(t, entity.OrderStatusPaid, e.orderStatus(t, p))
@@ -497,15 +496,15 @@ func (e *disputeE2E) eventually(t *testing.T, wait time.Duration, check func(c *
 }
 
 type storedDispute struct {
-	status                              entity.DisputeStatus
-	inquiry, evidenceSubmitted, settled bool
+	status           entity.DisputeStatus
+	inquiry, settled bool
 }
 
 func (e *disputeE2E) dispute(t require.TestingT, id string) storedDispute {
 	var d storedDispute
 	require.NoError(t, e.db.QueryRow(context.Background(),
-		`SELECT status, inquiry, evidence_submit_time IS NOT NULL, settle_time IS NOT NULL FROM disputes WHERE provider_dispute_id = $1`, id).
-		Scan(&d.status, &d.inquiry, &d.evidenceSubmitted, &d.settled))
+		`SELECT status, inquiry, settle_time IS NOT NULL FROM disputes WHERE provider_dispute_id = $1`, id).
+		Scan(&d.status, &d.inquiry, &d.settled))
 	return d
 }
 

@@ -26,7 +26,6 @@ func (f *disputeFixture) settleRun(flow usecase.Flow, outcome usecase.DisputeOut
 func (f *disputeFixture) closed(status entity.DisputeStatus, amount int64) *entity.Dispute {
 	d := f.open(entity.DisputeReasonNotReceived, amount)
 	d.Status = status
-	d.CloseTime = new(disputeNow)
 	return d
 }
 
@@ -116,6 +115,24 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
 
 		assertSettles(t, flow)
+	})
+
+	t.Run("record an inquiry closed with no refund of any kind as won", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/dispute/settle "Inquiry closed with no refund"
+		f := newDisputeFixture(t)
+		d := f.open(entity.DisputeReasonNotReceived, 10000)
+		d.Inquiry, d.Status = true, entity.DisputeStatusContested
+		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
+		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).Return(nil, nil).Once()
+		f.syncs(f.closed(entity.DisputeStatusWon, 10000), false)
+		f.readable(0)
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
+
+		assert.Empty(t, flow.started, "the money stays and nothing is settled")
 	})
 
 	t.Run("page an admin when the refund outside the platform is too small", func(t *testing.T) {

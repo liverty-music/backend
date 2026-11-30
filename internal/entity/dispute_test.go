@@ -25,7 +25,7 @@ func TestDispute_Lifecycle(t *testing.T) {
 		// @spec components/entity/dispute "Accepted dispute is closed"
 		d := &entity.Dispute{Status: entity.DisputeStatusAccepted, ProviderDisputeID: "du_1"}
 		assert.False(t, d.IsOpen())
-		escalated, changed, err := d.SyncWith(&entity.ProviderDispute{State: entity.ProviderDisputeStateAwaitingResponse}, settled)
+		escalated, changed, err := d.SyncWith(&entity.ProviderDispute{State: entity.ProviderDisputeStateAwaitingResponse})
 		assert.NoError(t, err)
 		assert.False(t, escalated)
 		assert.False(t, changed)
@@ -156,6 +156,7 @@ func TestDispute_Shares(t *testing.T) {
 
 	t.Run("a dispute that covers the whole claim gives up no share", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/entity/settlement/give-up-disputed-share "Dispute grown to the whole claim"
 		s := settlement(4750)
 		d := &entity.Dispute{Status: entity.DisputeStatusLost, Amount: 5000}
 		err := s.GiveUpDisputedShare(d, s.SharesAfter(order, 0, []*entity.Dispute{settled}))
