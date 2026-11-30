@@ -516,7 +516,6 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 
 	t.Run("have an escalation its sync recorded answered", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/dispute/submit-evidence "Escalated while the evidence was submitted"
 		f := newDisputeFixture(t)
 		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), true)
 		flow := &inlineFlow{}
@@ -531,6 +530,7 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 	for name, recorded := range map[string]bool{"recorded after a refusal": true, "read stored when the sync runs again": false} {
 		t.Run("have an escalation "+name+" answered", func(t *testing.T) {
 			t.Parallel()
+			// @spec components/usecase/dispute/submit-evidence "Escalated while the evidence was submitted"
 			f := newDisputeFixture(t)
 			inquiry := f.open(entity.DisputeReasonNotReceived, 10000)
 			inquiry.Inquiry = true
