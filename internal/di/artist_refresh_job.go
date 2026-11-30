@@ -7,6 +7,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainz"
+	"github.com/liverty-music/backend/internal/infrastructure/wikidata"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -55,11 +56,13 @@ func InitializeArtistRefreshJobApp(ctx context.Context) (*ArtistRefreshJobApp, e
 	// Infrastructure - MusicBrainz
 	extHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
 	musicbrainzClient := musicbrainz.NewClient(extHTTPClient, logger)
+	// Infrastructure - Wikidata (which namesakes are well known)
+	wikidataClient := wikidata.NewClient(extHTTPClient, logger)
 
 	// Use Cases. The job calls only ArtistUseCase.RefreshDue, which needs the
 	// repository, the catalog (for MBID verification and the refresh) and the
 	// clock; the chart lookups and their cache belong to the API server.
-	artistUC := usecase.NewArtistUseCase(artistRepo, nil, nil, musicbrainzClient, musicbrainzClient, musicbrainzClient, nil, time.Now, logger)
+	artistUC := usecase.NewArtistUseCase(artistRepo, nil, nil, musicbrainzClient, musicbrainzClient, wikidataClient, nil, time.Now, logger)
 
 	// Register shutdown phases.
 	shutdown.Init(logger)

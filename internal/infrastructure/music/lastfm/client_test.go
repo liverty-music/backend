@@ -194,7 +194,7 @@ func TestClient_ListSimilar(t *testing.T) {
 		{
 			name: "success - returns similar artists by listening mbid",
 			args: args{
-				artist: &entity.Artist{MBID: "test-mbid-123", ListeningMBID: "test-mbid-123", Name: "Test Artist"},
+				artist: &entity.Artist{MBID: "test-mbid-123", ListeningMBID: new("test-mbid-123"), Name: "Test Artist"},
 			},
 			statusCode: http.StatusOK,
 			responseBody: newSimilarArtistsResponse([]artist{
@@ -211,7 +211,7 @@ func TestClient_ListSimilar(t *testing.T) {
 			// @spec components/entity/artist/list-similar "Corrected artist"
 			name: "success - a corrected artist is looked up by its listening mbid",
 			args: args{
-				artist: &entity.Artist{MBID: "corrected-mbid-b", ListeningMBID: "listening-mbid-a", Name: "sumika"},
+				artist: &entity.Artist{MBID: "corrected-mbid-b", ListeningMBID: new("listening-mbid-a"), Name: "sumika"},
 			},
 			statusCode: http.StatusOK,
 			responseBody: newSimilarArtistsResponse([]artist{
@@ -223,9 +223,10 @@ func TestClient_ListSimilar(t *testing.T) {
 			},
 		},
 		{
-			name: "success - uses artist name as fallback",
+			// @spec components/entity/artist/list-similar "Artist without a listening MBID"
+			name: "success - an artist without a listening mbid is looked up by its name",
 			args: args{
-				artist: &entity.Artist{Name: "Test Band"},
+				artist: &entity.Artist{Name: "LiSA", MBID: "85d76093-9865-4605-97fa-8c910929d366"},
 			},
 			statusCode: http.StatusOK,
 			responseBody: newSimilarArtistsResponse([]artist{
@@ -252,8 +253,8 @@ func TestClient_ListSimilar(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "artist.getsimilar", r.URL.Query().Get("method"))
 				assert.NotEmpty(t, r.Header.Get("User-Agent"))
-				if tt.args.artist.ListeningMBID != "" {
-					assert.Equal(t, tt.args.artist.ListeningMBID, r.URL.Query().Get("mbid"))
+				if tt.args.artist.ListeningMBID != nil {
+					assert.Equal(t, *tt.args.artist.ListeningMBID, r.URL.Query().Get("mbid"))
 				} else {
 					assert.Equal(t, tt.args.artist.Name, r.URL.Query().Get("artist"))
 					assert.Empty(t, r.URL.Query().Get("mbid"))
@@ -516,7 +517,7 @@ func TestClient_ListSimilar_Limit(t *testing.T) {
 			client.SetBaseURL(server.URL + "/")
 
 			got, err := client.ListSimilar(context.Background(),
-				&entity.Artist{Name: "Ado", MBID: "e134b52f-1e3b-4a0e-8bd2-0b2a2c4d3e7f", ListeningMBID: "ca195d97-30d9-4870-8a52-7fd3c2e175c3"}, tt.limit)
+				&entity.Artist{Name: "Ado", MBID: "e134b52f-1e3b-4a0e-8bd2-0b2a2c4d3e7f", ListeningMBID: new("ca195d97-30d9-4870-8a52-7fd3c2e175c3")}, tt.limit)
 
 			require.NoError(t, err)
 			assert.Len(t, got, tt.wantLen)

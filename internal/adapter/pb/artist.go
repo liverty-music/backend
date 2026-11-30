@@ -22,6 +22,7 @@ func FromArtist(a *entity.Artist) *entityv1.Artist {
 		Mbid: &entityv1.Mbid{
 			Value: a.MBID,
 		},
+		MbidStatus: FromMBIDStatus(a.MBIDStatus),
 	}
 
 	if a.Fanart != nil {
@@ -80,6 +81,21 @@ func ToMBIDStatus(s entityv1.ArtistMbidStatus) (entity.MBIDStatus, bool) {
 	}
 }
 
+// FromMBIDStatus maps an MBIDStatus to its ArtistMbidStatus. An empty or
+// unknown status, which no stored artist has, maps to UNSPECIFIED.
+func FromMBIDStatus(s entity.MBIDStatus) entityv1.ArtistMbidStatus {
+	switch s {
+	case entity.MBIDStatusUnverified:
+		return entityv1.ArtistMbidStatus_ARTIST_MBID_STATUS_UNVERIFIED
+	case entity.MBIDStatusVerified:
+		return entityv1.ArtistMbidStatus_ARTIST_MBID_STATUS_VERIFIED
+	case entity.MBIDStatusAmbiguous:
+		return entityv1.ArtistMbidStatus_ARTIST_MBID_STATUS_AMBIGUOUS
+	default:
+		return entityv1.ArtistMbidStatus_ARTIST_MBID_STATUS_UNSPECIFIED
+	}
+}
+
 // FromCatalogArtist maps a CatalogArtist to its entity/v1 message.
 func FromCatalogArtist(c *entity.CatalogArtist) *entityv1.CatalogArtist {
 	if c == nil {
@@ -100,6 +116,12 @@ func FromCatalogArtist(c *entity.CatalogArtist) *entityv1.CatalogArtist {
 	}
 	if c.OfficialSiteURL != nil {
 		msg.OfficialSiteUrl = &entityv1.Url{Value: *c.OfficialSiteURL}
+	}
+	if c.LocalName != nil {
+		msg.LocalName = &entityv1.LocalArtistName{Value: *c.LocalName}
+	}
+	if c.Description != nil {
+		msg.Description = &entityv1.CatalogArtistDescription{Value: *c.Description}
 	}
 	return msg
 }

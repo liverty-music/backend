@@ -19,6 +19,8 @@ type mbidCandidateRecord struct {
 	ActivityEnded   bool            `json:"activity_ended"`
 	Disambiguation  *string         `json:"disambiguation,omitempty"`
 	OfficialSiteURL *string         `json:"official_site_url,omitempty"`
+	LocalName       *string         `json:"local_name,omitempty"`
+	Description     *string         `json:"description,omitempty"`
 }
 
 // activityRecord is the stored form of an entity.ActivityDate.
@@ -43,6 +45,8 @@ func encodeMBIDCandidates(candidates []*entity.CatalogArtist) ([]byte, error) {
 			ActivityEnded:   c.ActivityEnded,
 			Disambiguation:  c.Disambiguation,
 			OfficialSiteURL: c.OfficialSiteURL,
+			LocalName:       c.LocalName,
+			Description:     c.Description,
 		})
 	}
 	b, err := json.Marshal(records)
@@ -73,6 +77,8 @@ func decodeMBIDCandidates(b []byte) ([]*entity.CatalogArtist, error) {
 			ActivityEnded:   r.ActivityEnded,
 			Disambiguation:  r.Disambiguation,
 			OfficialSiteURL: r.OfficialSiteURL,
+			LocalName:       r.LocalName,
+			Description:     r.Description,
 		})
 	}
 	return candidates, nil

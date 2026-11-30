@@ -1,0 +1,43 @@
+{
+  "head" : {
+    "vars" : [ "mbid", "label", "description" ]
+  },
+  "results" : {
+    "bindings" : [ {
+      "mbid" : {
+        "type" : "literal",
+        "value" : "fde67432-278f-4a41-9e2f-0d1b35d8a3dc"
+      }
+    }, {
+      "description" : {
+        "xml:lang" : "ja",
+        "type" : "literal",
+        "value" : "日本の歌手"
+      },
+      "label" : {
+        "xml:lang" : "ja",
+        "type" : "literal",
+        "value" : "LiSA"
+      },
+      "mbid" : {
+        "type" : "literal",
+        "value" : "85d76093-9865-4605-97fa-8c910929d366"
+      }
+    }, {
+      "description" : {
+        "xml:lang" : "ja",
+        "type" : "literal",
+        "value" : "タイ出身の韓国の歌手、ラッパー、ダンサー、ファッションモデル、BLACKPINKのメンバー"
+      },
+      "label" : {
+        "xml:lang" : "ja",
+        "type" : "literal",
+        "value" : "リサ"
+      },
+      "mbid" : {
+        "type" : "literal",
+        "value" : "30aeb57f-bb16-47fa-86ca-79fc57b4d12c"
+      }
+    } ]
+  }
+}

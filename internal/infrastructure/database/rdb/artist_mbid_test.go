@@ -72,7 +72,7 @@ func TestArtistRepository_UpdateMBID(t *testing.T) {
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, mbidB, got.MBID)
-		assert.Equal(t, mbidA, got.ListeningMBID)
+		assert.Equal(t, new(mbidA), got.ListeningMBID)
 		assert.Equal(t, "PENTHOUSE", got.Name)
 		assert.True(t, got.ActivityEnded)
 		assert.Equal(t, entity.MBIDStatusVerified, got.MBIDStatus)
@@ -89,7 +89,7 @@ func TestArtistRepository_UpdateMBID(t *testing.T) {
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, mbidC, got.MBID)
-		assert.Equal(t, mbidA, got.ListeningMBID)
+		assert.Equal(t, new(mbidA), got.ListeningMBID)
 	})
 
 	// @spec components/entity/artist/update-mbid "Back to an earlier MBID"
@@ -103,7 +103,7 @@ func TestArtistRepository_UpdateMBID(t *testing.T) {
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, mbidA, got.MBID)
-		assert.Equal(t, mbidA, got.ListeningMBID)
+		assert.Equal(t, new(mbidA), got.ListeningMBID)
 	})
 
 	// @spec components/entity/artist/update-mbid "Own MBID"
@@ -289,7 +289,7 @@ func candidatesOf() []*entity.CatalogArtist {
 	site := "https://penthouse.example/"
 	return []*entity.CatalogArtist{
 		{MBID: mbidA, Name: "Penthouse", Country: &uk, Begin: &entity.ActivityDate{Year: 1995, Month: 10}, End: &entity.ActivityDate{Year: 2002, Month: 11, Day: 3}, ActivityEnded: true, Disambiguation: &none},
-		{MBID: mbidB, Name: "Penthouse", Country: &jp, Begin: &entity.ActivityDate{Year: 1998}, OfficialSiteURL: &site},
+		{MBID: mbidB, Name: "Penthouse", Country: &jp, Begin: &entity.ActivityDate{Year: 1998}, OfficialSiteURL: &site, LocalName: new("ペントハウス"), Description: new("日本のバンド")},
 		{MBID: mbidC, Name: "Penthouse"},
 	}
 }
@@ -416,6 +416,33 @@ func TestArtistRepository_ListByMBIDs_ListeningMBID(t *testing.T) {
 		assert.Equal(t, id, got[1].ID)
 	})
 
+	// @spec components/entity/artist/list-by-mbids "Ambiguous artist with recorded namesakes"
+	t.Run("Ambiguous artist with recorded namesakes", func(t *testing.T) {
+		cleanTables(t, db)
+		id := seedArtist(t, db, "Penthouse", mbidA)
+		candidates := candidatesOf()[1:]
+		require.NoError(t, repo.MarkMBIDAmbiguous(ctx, id, candidates))
+
+		got, err := repo.ListByMBIDs(ctx, []string{mbidA})
+
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, entity.MBIDStatusAmbiguous, got[0].MBIDStatus)
+		assert.Equal(t, candidates, got[0].MBIDCandidates, "both namesakes, with their Japanese name and description")
+	})
+
+	t.Run("artist without a listening MBID is found by its MBID only", func(t *testing.T) {
+		cleanTables(t, db)
+		created, err := repo.Create(ctx, entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: mbidB, Name: "LiSA"}))
+		require.NoError(t, err)
+
+		byMBID, err := repo.ListByMBIDs(ctx, []string{mbidB})
+		require.NoError(t, err)
+		require.Len(t, byMBID, 1)
+		assert.Equal(t, created[0].ID, byMBID[0].ID)
+		assert.Nil(t, byMBID[0].ListeningMBID)
+	})
+
 	// @spec components/entity/artist "Corrected artist keeps its identity"
 	t.Run("Corrected artist keeps its identity", func(t *testing.T) {
 		cleanTables(t, db)
@@ -504,10 +531,53 @@ func TestArtistRepository_Create_ListeningMBID(t *testing.T) {
 		require.Len(t, got, 1)
 		stored, err := repo.Get(ctx, got[0].ID)
 		require.NoError(t, err)
-		assert.Equal(t, mbidA, stored.ListeningMBID)
+		assert.Equal(t, new(mbidA), stored.ListeningMBID)
 		assert.Equal(t, mbidB, stored.MBID)
 		assert.Equal(t, entity.MBIDStatusVerified, stored.MBIDStatus)
 		assert.True(t, stored.ActivityEnded)
+	})
+
+	// @spec components/entity/artist/create "No listening MBID"
+	// @spec components/entity/artist "Artist chosen among namesakes"
+	t.Run("No listening MBID", func(t *testing.T) {
+		cleanTables(t, db)
+		before := countAnnouncements(t, db)
+
+		got, err := repo.Create(ctx, entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: mbidB, Name: "LiSA"}))
+
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		stored, err := repo.Get(ctx, got[0].ID)
+		require.NoError(t, err)
+		assert.Equal(t, mbidB, stored.MBID)
+		assert.Nil(t, stored.ListeningMBID)
+		assert.Equal(t, entity.MBIDStatusVerified, stored.MBIDStatus)
+		assert.Equal(t, before+1, countAnnouncements(t, db), "the new artist is announced")
+	})
+
+	t.Run("namesake chosen twice is registered once", func(t *testing.T) {
+		cleanTables(t, db)
+		first, err := repo.Create(ctx, entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: mbidB, Name: "LiSA"}))
+		require.NoError(t, err)
+
+		second, err := repo.Create(ctx, entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: mbidB, Name: "LiSA"}))
+
+		require.NoError(t, err)
+		require.Len(t, second, 1)
+		assert.Equal(t, first[0].ID, second[0].ID)
+		assert.Equal(t, 1, countHolders(t, db, mbidB))
+	})
+
+	t.Run("two artists without a listening MBID", func(t *testing.T) {
+		cleanTables(t, db)
+
+		got, err := repo.Create(ctx,
+			entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: mbidB, Name: "LiSA"}),
+			entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: mbidC, Name: "Lisa"}))
+
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.NotEqual(t, got[0].ID, got[1].ID)
 	})
 
 	invalid := []struct {
@@ -525,7 +595,7 @@ func TestArtistRepository_Create_ListeningMBID(t *testing.T) {
 		// @spec components/entity/artist/create "Malformed listening MBID"
 		{name: "Malformed listening MBID", artist: func() *entity.Artist {
 			a := entity.NewArtist("Short", mbidC)
-			a.ListeningMBID = "too-short"
+			a.ListeningMBID = new("too-short")
 			return a
 		}},
 	}

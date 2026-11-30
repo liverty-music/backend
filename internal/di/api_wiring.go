@@ -21,6 +21,7 @@ import (
 	adminorganizerconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/admin/organizer/v1/organizerv1connect"
 	adminuserconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/admin/user/v1/userv1connect"
 	artistconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/artist/v1/artistv1connect"
+	catalogartistconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/catalog_artist/v1/catalog_artistv1connect"
 	checkoutconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/checkout/v1/checkoutv1connect"
 	concertconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/concert/v1/concertv1connect"
 	followconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/follow/v1/followv1connect"
@@ -69,6 +70,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/server/ratelimit"
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
 	infrawebpush "github.com/liverty-music/backend/internal/infrastructure/webpush"
+	"github.com/liverty-music/backend/internal/infrastructure/wikidata"
 	"github.com/liverty-music/backend/internal/infrastructure/zitadel/route"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/cache"
@@ -239,6 +241,7 @@ func (w *apiWiring) buildCatalogue() error {
 	musicHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
 	lastfmClient := lastfm.NewClient(cfg.LastFMAPIKey, musicHTTPClient, logger)
 	musicbrainzClient := musicbrainz.NewClient(musicHTTPClient, logger)
+	wikidataClient := wikidata.NewClient(musicHTTPClient, logger)
 
 	// Cache - Artist discovery results (search, similar, top) for usecase.ArtistCacheTTL (6 h)
 	w.artistCache = cache.NewMemoryCache(usecase.ArtistCacheTTL)
@@ -267,7 +270,7 @@ func (w *apiWiring) buildCatalogue() error {
 		return err
 	}
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog)
-	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, lastfmClient, musicbrainzClient, musicbrainzClient, musicbrainzClient, w.artistCache, time.Now, logger)
+	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, lastfmClient, musicbrainzClient, musicbrainzClient, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
 	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, musicbrainzClient, w.businessMetrics, logger)
 	w.externals = append(w.externals, lastfmClient, musicbrainzClient)
@@ -664,6 +667,11 @@ func (w *apiWiring) fanHandlers() []server.RPCHandlerFunc {
 		},
 		func(s *connect.Server) {
 			artistconnect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(w.artistUC, logger))
+		},
+		// Fan CatalogArtistService: ListByArtist, the recorded namesakes of an
+		// Ambiguous Artist a fan chooses among (no sign-in).
+		func(s *connect.Server) {
+			catalogartistconnect.RegisterCatalogArtistServiceHandler(s, rpc.NewCatalogArtistHandler(w.catalogArtistUC))
 		},
 		func(s *connect.Server) {
 			followconnect.RegisterFollowServiceHandler(s, rpc.NewFollowHandler(w.followUC, w.userUC, logger))

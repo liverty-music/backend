@@ -79,3 +79,17 @@ func (h *ArtistHandler) ListTop(ctx context.Context, req *rpc.ListTopRequest) (*
 		Artists: pb.FromArtists(artists),
 	}, nil
 }
+
+// ChooseNamesake returns the Artist a fan chose among an Ambiguous Artist's
+// recorded namesakes. It needs no sign-in, as the rest of discovery; the
+// request is validated by the server's protovalidate interceptor before this
+// runs, so a missing or malformed id or MBID never reaches the usecase.
+// Usecase errors (NotFound, FailedPrecondition, InvalidArgument) are returned
+// unchanged.
+func (h *ArtistHandler) ChooseNamesake(ctx context.Context, req *rpc.ChooseNamesakeRequest) (*rpc.ChooseNamesakeResponse, error) {
+	artist, err := h.artistUseCase.ChooseNamesake(ctx, req.GetArtistId().GetValue(), req.GetMbid().GetValue())
+	if err != nil {
+		return nil, err
+	}
+	return &rpc.ChooseNamesakeResponse{Artist: pb.FromArtist(artist)}, nil
+}

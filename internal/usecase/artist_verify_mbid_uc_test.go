@@ -24,22 +24,27 @@ const (
 // unverifiedPenthouse is Penthouse registered with the UK band's MBID, not
 // checked yet.
 func unverifiedPenthouse() *entity.Artist {
-	return &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: ukBand, ListeningMBID: ukBand, MBIDStatus: entity.MBIDStatusUnverified}
+	return &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: ukBand, ListeningMBID: new(ukBand), MBIDStatus: entity.MBIDStatusUnverified}
 }
 
 // expectNamesakes makes the catalog list the MBIDs as the artists named
-// "Penthouse", each with an official homepage when sites says so.
-func (d *artistTestDeps) expectNamesakes(sites map[string]bool, mbids ...string) {
+// "Penthouse", in that order.
+func (d *artistTestDeps) expectNamesakes(mbids ...string) {
 	namesakes := make([]*entity.CatalogArtist, len(mbids))
 	for i, mbid := range mbids {
 		namesakes[i] = &entity.CatalogArtist{MBID: mbid, Name: "Penthouse"}
-		url := ""
-		if sites[mbid] {
-			url = "https://" + mbid[:8] + ".example/"
-		}
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, mbid).Return(homepageRelations("Penthouse", url), nil).Once()
 	}
 	d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return(namesakes, nil).Once()
+}
+
+// expectWellKnown makes the knowledge base, asked about asked in that order,
+// have an entry for each of known, with no Japanese text.
+func (d *artistTestDeps) expectWellKnown(asked []string, known ...string) {
+	described := make([]*entity.NamesakeDescription, len(known))
+	for i, mbid := range known {
+		described[i] = &entity.NamesakeDescription{MBID: mbid}
+	}
+	d.describer.EXPECT().DescribeNamesakes(anyCtx, asked).Return(described, nil).Once()
 }
 
 func TestArtistUseCase_VerifyMBID(t *testing.T) {
@@ -50,35 +55,37 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 	t.Run("No namesake", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
-		artist := &entity.Artist{ID: "artist-1", Name: "ado", MBID: jpBand, ListeningMBID: jpBand, MBIDStatus: entity.MBIDStatusUnverified}
+		artist := &entity.Artist{ID: "artist-1", Name: "ado", MBID: jpBand, ListeningMBID: new(jpBand), MBIDStatus: entity.MBIDStatusUnverified}
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(artist, nil).Once()
 		d.namesakes.EXPECT().ListNamesakes(anyCtx, "ado").Return([]*entity.CatalogArtist{{MBID: jpBand, Name: "Ado"}}, nil).Once()
+		d.expectWellKnown([]string{jpBand}, jpBand)
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(&entity.Artist{Name: "Ado", MBID: jpBand, ActivityEnded: true}, nil).Once()
 		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "Ado", true, []string(nil)).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 	})
 
-	// @spec components/usecase/artist/verify-mbid "Its own MBID is the only one with an official site"
-	t.Run("Its own MBID is the only one with an official site", func(t *testing.T) {
+	// @spec components/usecase/artist/verify-mbid "Its own MBID is the only well-known one"
+	t.Run("Its own MBID is the only well-known one", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		d.expectNamesakes(map[string]bool{ukBand: true}, ukBand, jpBand)
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
+		d.expectNamesakes(ukBand, jpBand)
+		d.expectWellKnown([]string{ukBand, jpBand}, ukBand)
 		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", ukBand, "Penthouse", false, []string(nil)).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 	})
 
-	// @spec components/usecase/artist/verify-mbid "A namesake is the only one with an official site"
-	// @spec components/usecase/artist/verify-mbid "Namesake chosen"
-	t.Run("A namesake is the only one with an official site", func(t *testing.T) {
+	// @spec components/usecase/artist/verify-mbid "A namesake is the only well-known one"
+	t.Run("A namesake is the only well-known one", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(map[string]bool{jpBand: true}, ukBand, jpBand)
+		d.expectNamesakes(ukBand, jpBand)
+		d.expectWellKnown([]string{ukBand, jpBand}, jpBand)
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(&entity.Artist{
 			Name: "PENTHOUSE", MBID: jpBand, ActivityEnded: false, KnownNames: []string{"penthouse", "ペントハウス"},
 		}, nil).Once()
@@ -89,120 +96,112 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 	})
 
-	// @spec components/usecase/artist/verify-mbid "No namesake has an official site"
-	t.Run("No namesake has an official site", func(t *testing.T) {
+	// @spec components/usecase/artist/verify-mbid "A well-known namesake found by its alias"
+	t.Run("A well-known namesake found by its alias", func(t *testing.T) {
+		t.Parallel()
+		const frenchDJ, sid = "941f8669-c238-4111-adc8-36c2ffd66480", "ec93e078-ef9c-4f0b-aab0-6eec009443dc"
+		d := newArtistTestDeps(t)
+		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Sid", MBID: frenchDJ, ListeningMBID: new(frenchDJ), MBIDStatus: entity.MBIDStatusUnverified}, nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, frenchDJ).Return(&entity.Artist{Name: "Sid", MBID: frenchDJ}, nil).Once()
+		// ListNamesakes lists the French DJ by name, then シド by its alias.
+		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Sid").Return([]*entity.CatalogArtist{{MBID: frenchDJ, Name: "Sid"}, {MBID: sid, Name: "シド"}}, nil).Once()
+		d.expectWellKnown([]string{frenchDJ, sid}, sid)
+		d.idManager.EXPECT().GetArtist(anyCtx, sid).Return(&entity.Artist{Name: "シド", MBID: sid}, nil).Once()
+		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", sid, "シド", false, []string(nil)).Return(nil).Once()
+
+		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+	})
+
+	// @spec components/usecase/artist/verify-mbid "No well-known candidate"
+	t.Run("No well-known candidate", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(nil, ukBand, jpBand, plBand)
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).Return(nil).Once()
+		d.expectNamesakes(ukBand, jpBand, plBand)
+		d.expectWellKnown([]string{ukBand, jpBand, plBand})
+		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", ukBand, "Penthouse", false, []string(nil)).Return(nil).Once()
+
+		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+	})
+
+	// @spec components/usecase/artist/verify-mbid "Several well-known candidates"
+	t.Run("Several well-known candidates", func(t *testing.T) {
+		t.Parallel()
+		const italian, lisaJP, lisaBP = "fde67432-278f-4a41-9e2f-0d1b35d8a3dc", "85d76093-9865-4605-97fa-8c910929d366", "30aeb57f-bb16-47fa-86ca-79fc57b4d12c"
+		d := newArtistTestDeps(t)
+		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Lisa", MBID: italian, ListeningMBID: new(italian), MBIDStatus: entity.MBIDStatusUnverified}, nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, italian).Return(&entity.Artist{Name: "Lisa", MBID: italian}, nil).Once()
+		jp, kr := "JP", "KR"
+		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Lisa").Return([]*entity.CatalogArtist{
+			{MBID: lisaJP, Name: "LiSA", Country: &jp},
+			{MBID: lisaBP, Name: "LISA", Country: &kr},
+			{MBID: italian, Name: "Lisa"},
+		}, nil).Once()
+		d.describer.EXPECT().DescribeNamesakes(anyCtx, []string{italian, lisaJP, lisaBP}).Return([]*entity.NamesakeDescription{
+			{MBID: lisaBP, LocalName: new("リサ"), Description: new("BLACKPINKのメンバー")},
+			{MBID: lisaJP, LocalName: new("LiSA"), Description: new("日本の歌手")},
+		}, nil).Once()
+		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", []*entity.CatalogArtist{
+			{MBID: lisaJP, Name: "LiSA", Country: &jp, LocalName: new("LiSA"), Description: new("日本の歌手")},
+			{MBID: lisaBP, Name: "LISA", Country: &kr, LocalName: new("リサ"), Description: new("BLACKPINKのメンバー")},
+		}).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 
-		logs := d.logs.String()
-		assert.Contains(t, logs, `"level":"ERROR"`)
-		assert.Contains(t, logs, "artist MBID is ambiguous")
-		assert.Contains(t, logs, `"artist_id":"artist-1"`)
-		for _, mbid := range []string{ukBand, jpBand, plBand} {
-			assert.Contains(t, logs, mbid)
-		}
+		assert.NotContains(t, d.logs.String(), `"level":"ERROR"`, "a fan chooses among the namesakes")
 	})
 
-	// @spec components/usecase/artist/verify-mbid "Its own MBID unknown to the catalog"
-	t.Run("Its own MBID unknown to the catalog", func(t *testing.T) {
+	// @spec components/usecase/artist/verify-mbid "Own MBID among several well-known candidates"
+	t.Run("Own MBID among several well-known candidates", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
-		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{{MBID: jpBand, Name: "Penthouse"}}, nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, ukBand).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, jpBand).Return(homepageRelations("Penthouse", "https://penthouse.example/"), nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(&entity.Artist{Name: "Penthouse", MBID: jpBand}, nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand, ActivityEnded: true}, nil).Once()
+		gb := "GB"
+		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{
+			{MBID: jpBand, Name: "Penthouse"},
+			{MBID: ukBand, Name: "Penthouse", Country: &gb, Begin: &entity.ActivityDate{Year: 1995, Month: 10}},
+		}, nil).Once()
+		d.expectWellKnown([]string{ukBand, jpBand}, jpBand, ukBand)
+		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", []*entity.CatalogArtist{
+			// The artist's own first, with the details the name search
+			// returned for it and the catalog's activity status.
+			{MBID: ukBand, Name: "Penthouse", Country: &gb, Begin: &entity.ActivityDate{Year: 1995, Month: 10}, ActivityEnded: true},
+			{MBID: jpBand, Name: "Penthouse"},
+		}).Return(nil).Once()
+
+		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+	})
+
+	// @spec components/usecase/artist/verify-mbid "Merged MBID"
+	t.Run("Merged MBID", func(t *testing.T) {
+		t.Parallel()
+		const merged = "11111111-0000-4000-8000-000000000000"
+		d := newArtistTestDeps(t)
+		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: merged, ListeningMBID: new(merged), MBIDStatus: entity.MBIDStatusUnverified}, nil).Once()
+		// The catalog answers the merged MBID with the surviving artist.
+		d.idManager.EXPECT().GetArtist(anyCtx, merged).Return(&entity.Artist{Name: "Penthouse", MBID: jpBand}, nil).Once()
+		d.expectNamesakes(jpBand)
+		d.expectWellKnown([]string{jpBand})
 		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "Penthouse", false, []string(nil)).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 	})
 
-	// @spec components/usecase/artist/verify-mbid "Candidates recorded"
-	t.Run("Candidates recorded", func(t *testing.T) {
+	// @spec components/usecase/artist/verify-mbid "Merged MBID with a namesake"
+	t.Run("Merged MBID with a namesake", func(t *testing.T) {
 		t.Parallel()
+		const merged = "11111111-0000-4000-8000-000000000000"
 		d := newArtistTestDeps(t)
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand, ActivityEnded: true}, nil).Once()
-		gb, jp := "GB", "JP"
-		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{
-			{MBID: jpBand, Name: "Penthouse", Country: &jp},
-			{MBID: plBand, Name: "Penthouse"},
-			{MBID: ukBand, Name: "Penthouse", Country: &gb, Begin: &entity.ActivityDate{Year: 1995, Month: 10}},
-		}, nil).Once()
-		// Read in the order of the candidates: the artist's own MBID, then the
-		// other namesakes in the catalog's order. Two have a homepage.
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, ukBand).Return(homepageRelations("Penthouse", ""), nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, jpBand).Return(homepageRelations("Penthouse", "https://jp.example/"), nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, plBand).Return(homepageRelations("Penthouse", "https://pl.example/"), nil).Once()
-		var recorded []*entity.CatalogArtist
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).
-			Run(func(_ context.Context, _ string, candidates []*entity.CatalogArtist) { recorded = candidates }).
-			Return(nil).Once()
+		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: merged, ListeningMBID: new(merged), MBIDStatus: entity.MBIDStatusUnverified}, nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, merged).Return(&entity.Artist{Name: "Penthouse", MBID: jpBand}, nil).Once()
+		d.expectNamesakes(jpBand, ukBand)
+		// The merged MBID and the survivor count as one candidate.
+		d.expectWellKnown([]string{jpBand, ukBand}, jpBand)
+		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "Penthouse", false, []string(nil)).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-
-		require.Len(t, recorded, 3)
-		own, first, second := recorded[0], recorded[1], recorded[2]
-		assert.Equal(t, ukBand, own.MBID, "the artist's own MBID comes first")
-		assert.Equal(t, &gb, own.Country, "with the details the name search returned")
-		assert.Equal(t, &entity.ActivityDate{Year: 1995, Month: 10}, own.Begin)
-		assert.True(t, own.ActivityEnded, "and the catalog's activity status")
-		assert.Nil(t, own.OfficialSiteURL)
-		assert.Equal(t, jpBand, first.MBID, "the others follow in the catalog's order")
-		assert.Equal(t, "https://jp.example/", *first.OfficialSiteURL)
-		assert.Equal(t, plBand, second.MBID)
-		assert.Equal(t, "https://pl.example/", *second.OfficialSiteURL)
-	})
-
-	// @spec components/usecase/artist/verify-mbid "Merged MBID recorded"
-	t.Run("Merged MBID recorded", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		// The catalog answers the artist's mbid (ukBand) with the surviving
-		// artist plBand, and its name search lists plBand and a namesake.
-		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: plBand}, nil).Once()
-		gb := "GB"
-		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{
-			{MBID: plBand, Name: "Penthouse", Country: &gb},
-			{MBID: jpBand, Name: "Penthouse"},
-		}, nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, plBand).Return(homepageRelations("Penthouse", ""), nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, jpBand).Return(homepageRelations("Penthouse", ""), nil).Once()
-		var recorded []*entity.CatalogArtist
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).
-			Run(func(_ context.Context, _ string, candidates []*entity.CatalogArtist) { recorded = candidates }).
-			Return(nil).Once()
-
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-
-		require.Len(t, recorded, 2)
-		assert.Equal(t, ukBand, recorded[0].MBID, "the stored mbid comes first, so the screen can label it Current")
-		assert.Equal(t, &gb, recorded[0].Country, "with the details the search returned for the surviving artist")
-		assert.Equal(t, jpBand, recorded[1].MBID)
-	})
-
-	// @spec components/usecase/artist/verify-mbid "Several have an official site"
-	// @spec components/usecase/artist/verify-mbid "Ambiguous"
-	t.Run("Several have an official site", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(map[string]bool{ukBand: true, jpBand: true}, ukBand, jpBand)
-		// MarkMBIDAmbiguous is the only write: no known name changes.
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).Return(nil).Once()
-
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-
-		assert.Contains(t, d.logs.String(), "artist MBID is ambiguous")
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Already verified"
@@ -215,7 +214,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 				artist := unverifiedPenthouse()
 				artist.MBIDStatus = status
 				d.repo.EXPECT().Get(anyCtx, "artist-1").Return(artist, nil).Once()
-				// No other port is expected: the mocks fail the test when one is called.
+				// No catalog read and no write: the mocks fail the test on one.
 
 				require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 			})
@@ -229,7 +228,21 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
 		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return(nil, apperr.New(codes.Unavailable, "catalog down")).Once()
-		// No write is expected: the artist stays Unverified.
+
+		err := d.uc.VerifyMBID(ctx, "artist-1")
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	// @spec components/usecase/artist/verify-mbid "Knowledge base unavailable"
+	t.Run("Knowledge base unavailable", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
+		d.expectNamesakes(ukBand, jpBand)
+		d.describer.EXPECT().DescribeNamesakes(anyCtx, []string{ukBand, jpBand}).Return(nil, apperr.New(codes.Unavailable, "wikidata down")).Once()
+		// Nothing is stored: the mocks fail the test on a write.
 
 		err := d.uc.VerifyMBID(ctx, "artist-1")
 
@@ -240,20 +253,19 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 	t.Run("MBID the catalog has never known", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
-		const unknownMBID = "e2e00000-0000-4000-8000-000000000001"
-		artist := &entity.Artist{ID: "artist-1", Name: "Nobody Knows", MBID: unknownMBID, ListeningMBID: unknownMBID, MBIDStatus: entity.MBIDStatusUnverified}
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(artist, nil).Once()
-		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Nobody Knows").Return([]*entity.CatalogArtist{}, nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, unknownMBID).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).Return(nil).Once()
+		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
+		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
+		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{}, nil).Once()
+		d.expectWellKnown([]string{ukBand})
+		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", []*entity.CatalogArtist(nil)).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
 
 		logs := d.logs.String()
-		assert.Contains(t, logs, `"level":"ERROR"`)
-		assert.Contains(t, logs, "artist MBID is ambiguous")
+		assert.Contains(t, logs, `"level":"ERROR"`, "no fan can choose, so an admin is alerted")
 		assert.Contains(t, logs, `"artist_id":"artist-1"`)
-		assert.Contains(t, logs, unknownMBID)
+		assert.Contains(t, logs, `"artist_name":"Penthouse"`)
+		assert.Contains(t, logs, `"mbid":"`+ukBand+`"`)
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Catalog unavailable when reading the name"
@@ -262,9 +274,9 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(map[string]bool{jpBand: true}, ukBand, jpBand)
+		d.expectNamesakes(ukBand, jpBand)
+		d.expectWellKnown([]string{ukBand, jpBand}, jpBand)
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(nil, apperr.New(codes.Unavailable, "catalog down")).Once()
-		// No write is expected: nothing is stored before every read succeeded.
 
 		err := d.uc.VerifyMBID(ctx, "artist-1")
 
@@ -275,9 +287,9 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 	t.Run("Unknown artist", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(nil, apperr.New(codes.NotFound, "artist not found")).Once()
+		d.repo.EXPECT().Get(anyCtx, "missing").Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
 
-		err := d.uc.VerifyMBID(ctx, "artist-1")
+		err := d.uc.VerifyMBID(ctx, "missing")
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
@@ -288,69 +300,31 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(map[string]bool{jpBand: true}, ukBand, jpBand)
+		d.expectNamesakes(ukBand, jpBand)
+		d.describer.EXPECT().DescribeNamesakes(anyCtx, []string{ukBand, jpBand}).Return([]*entity.NamesakeDescription{{MBID: jpBand, LocalName: new("ペントハウス")}}, nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(&entity.Artist{Name: "Penthouse", MBID: jpBand}, nil).Once()
-		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "Penthouse", false, []string(nil)).Return(apperr.New(codes.AlreadyExists, "another artist has the mbid")).Once()
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).Return(nil).Once()
+		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "Penthouse", false, []string(nil)).Return(apperr.New(codes.AlreadyExists, "held")).Once()
+		// The one candidate is recorded, so following the artist leads to the
+		// registered artist that holds its MBID.
+		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", []*entity.CatalogArtist{
+			{MBID: jpBand, Name: "Penthouse", LocalName: new("ペントハウス")},
+		}).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-
-		logs := d.logs.String()
-		assert.Contains(t, logs, "artist MBID is ambiguous")
-		assert.Contains(t, logs, `"artist_id":"artist-1"`)
-		assert.Contains(t, logs, "another artist holds MBID "+jpBand)
+		assert.NotContains(t, d.logs.String(), `"level":"ERROR"`)
 	})
 
-	// @spec components/usecase/artist/verify-mbid "Merged MBID"
-	t.Run("Merged MBID", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		// The listening service files the artist under ukBand, which the
-		// catalog merged into jpBand: the lookup answers with jpBand, and the
-		// name search lists only jpBand.
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "PENTHOUSE", MBID: jpBand, ActivityEnded: true}, nil).Once()
-		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{{MBID: jpBand, Name: "PENTHOUSE"}}, nil).Once()
-		// No official-site lookup is expected: the survivor is the artist itself.
-		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "PENTHOUSE", true, []string(nil)).Return(nil).Once()
-
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-	})
-
-	// @spec components/usecase/artist/verify-mbid "Merged MBID with a namesake"
-	t.Run("Merged MBID with a namesake", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		const otherBand = "7ca3c12a-637c-4868-a986-a97e2212917c"
-		// ukBand was merged into jpBand; the name search lists jpBand and
-		// another band, and only jpBand has an official homepage. ukBand and
-		// jpBand are one candidate, so ukBand's homepage (jpBand's) is not
-		// read a second time and one candidate has a homepage.
-		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
-		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "PENTHOUSE", MBID: jpBand}, nil).Once()
-		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return([]*entity.CatalogArtist{
-			{MBID: jpBand, Name: "PENTHOUSE"},
-			{MBID: otherBand, Name: "Penthouse"},
-		}, nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, jpBand).Return(homepageRelations("PENTHOUSE", "https://penthouse.example/"), nil).Once()
-		d.officialSites.EXPECT().ListOfficialSiteRelations(anyCtx, otherBand).Return(homepageRelations("Penthouse", ""), nil).Once()
-		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", jpBand, "PENTHOUSE", false, []string(nil)).Return(nil).Once()
-
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-	})
-
-	t.Run("a namesake the catalog does not know makes the MBID ambiguous", func(t *testing.T) {
+	t.Run("a well-known namesake the catalog does not know makes the MBID ambiguous", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(unverifiedPenthouse(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(map[string]bool{jpBand: true}, ukBand, jpBand)
+		d.expectNamesakes(ukBand, jpBand)
+		d.expectWellKnown([]string{ukBand, jpBand}, jpBand)
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
-		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", mock.Anything).Return(nil).Once()
+		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", []*entity.CatalogArtist{{MBID: jpBand, Name: "Penthouse"}}).Return(nil).Once()
 
 		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
-
-		assert.Contains(t, d.logs.String(), "the catalog does not know MBID "+jpBand)
 	})
 }
 
@@ -363,7 +337,7 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		artists := make([]*entity.Artist, n)
 		for i := range artists {
 			mbid := fmt.Sprintf("%08d-0000-4000-8000-000000000000", i)
-			artists[i] = &entity.Artist{ID: fmt.Sprintf("artist-%d", i), Name: fmt.Sprintf("Band %d", i), MBID: mbid, ListeningMBID: mbid, MBIDStatus: entity.MBIDStatusUnverified}
+			artists[i] = &entity.Artist{ID: fmt.Sprintf("artist-%d", i), Name: fmt.Sprintf("Band %d", i), MBID: mbid, ListeningMBID: new(mbid), MBIDStatus: entity.MBIDStatusUnverified}
 		}
 		return artists
 	}
@@ -421,7 +395,8 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{penthouse}, nil).Once()
 		d.repo.EXPECT().Get(anyCtx, penthouse.ID).Return(penthouse, nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
-		d.expectNamesakes(nil, ukBand, jpBand)
+		d.expectNamesakes(ukBand, jpBand)
+		d.expectWellKnown([]string{ukBand, jpBand}, ukBand, jpBand)
 		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, penthouse.ID, mock.Anything).Return(nil).Once()
 		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return([]*entity.Artist{}, nil).Once()
 
@@ -490,8 +465,8 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		slot := []*entity.Artist{
-			{ID: "slot-u", Name: "Penthouse", MBID: ukBand, ListeningMBID: ukBand, MBIDStatus: entity.MBIDStatusUnverified},
-			{ID: "slot-a", Name: "Yama", MBID: jpBand, ListeningMBID: jpBand, MBIDStatus: entity.MBIDStatusAmbiguous},
+			{ID: "slot-u", Name: "Penthouse", MBID: ukBand, ListeningMBID: new(ukBand), MBIDStatus: entity.MBIDStatusUnverified},
+			{ID: "slot-a", Name: "Yama", MBID: jpBand, ListeningMBID: new(jpBand), MBIDStatus: entity.MBIDStatusAmbiguous},
 		}
 		d.repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return(slot, nil).Once()
 		d.repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Once()

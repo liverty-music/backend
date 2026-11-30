@@ -89,7 +89,7 @@ func TestAdminArtistHandler_CorrectMbid(t *testing.T) {
 		// @spec components/adapter/admin/api/rpc/artist "Admin chooses a namesake"
 		artistUC := mocks.NewMockArtistUseCase(t)
 		artistUC.EXPECT().CorrectMBID(mock.Anything, mbidTestArtistID, jpBandMBID).Return(&entity.Artist{
-			ID: mbidTestArtistID, Name: "PENTHOUSE", MBID: jpBandMBID, ListeningMBID: ukBandMBID, MBIDStatus: entity.MBIDStatusVerified,
+			ID: mbidTestArtistID, Name: "PENTHOUSE", MBID: jpBandMBID, ListeningMBID: new(ukBandMBID), MBIDStatus: entity.MBIDStatusVerified,
 		}, nil).Once()
 		h := newAdminArtistHandler(t, artistUC)
 

@@ -98,7 +98,7 @@ func TestNewArtist(t *testing.T) {
 		assert.NotEmpty(t, got.ID)
 		assert.Equal(t, "羊文学", got.Name)
 		assert.Equal(t, "a1b2c3d4-0000-0000-0000-000000000001", got.MBID)
-		assert.Equal(t, "a1b2c3d4-0000-0000-0000-000000000001", got.ListeningMBID)
+		assert.Equal(t, new("a1b2c3d4-0000-0000-0000-000000000001"), got.ListeningMBID)
 		assert.Equal(t, entity.MBIDStatusUnverified, got.MBIDStatus)
 		assert.Nil(t, got.Fanart)
 		assert.Nil(t, got.FanartSyncTime)
@@ -116,6 +116,38 @@ func TestNewArtist(t *testing.T) {
 		assert.NotEqual(t, a.ID, b.ID)
 		assert.Nil(t, a.OfficialSiteCheckTime)
 		assert.Nil(t, b.OfficialSiteCheckTime)
+	})
+}
+
+func TestNewArtistFromNamesake(t *testing.T) {
+	t.Parallel()
+
+	// @spec components/entity/artist "New artist chosen among namesakes"
+	t.Run("New artist chosen among namesakes", func(t *testing.T) {
+		t.Parallel()
+		namesake := &entity.CatalogArtist{
+			MBID: "bbbbbbbb-0000-0000-0000-000000000002", Name: "LiSA",
+			LocalName: new("LiSA"), Description: new("日本の歌手"), ActivityEnded: false,
+		}
+
+		got := entity.NewArtistFromNamesake(namesake)
+
+		assert.NotEmpty(t, got.ID)
+		assert.Equal(t, "LiSA", got.Name)
+		assert.Equal(t, "bbbbbbbb-0000-0000-0000-000000000002", got.MBID)
+		assert.Nil(t, got.ListeningMBID)
+		assert.Equal(t, entity.MBIDStatusVerified, got.MBIDStatus)
+		assert.False(t, got.ActivityEnded)
+		assert.Nil(t, got.Fanart)
+		assert.Nil(t, got.FanartSyncTime)
+	})
+
+	t.Run("ended namesake", func(t *testing.T) {
+		t.Parallel()
+
+		got := entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: "bbbbbbbb-0000-0000-0000-000000000003", Name: "Old Band", ActivityEnded: true})
+
+		assert.True(t, got.ActivityEnded, "the recorded activity status")
 	})
 }
 
@@ -219,12 +251,12 @@ func TestMergeArtistsByMBID(t *testing.T) {
 		mbid2 = "22222222-0000-0000-0000-000000000002"
 		mbid3 = "33333333-0000-0000-0000-000000000003"
 	)
-	first := &entity.Artist{ID: "a-1", Name: "First", MBID: mbid1, ListeningMBID: mbid1}
-	second := &entity.Artist{ID: "a-2", Name: "Second", MBID: mbid1, ListeningMBID: mbid1}
-	other := &entity.Artist{ID: "a-3", Name: "Other", MBID: mbid2, ListeningMBID: mbid2}
+	first := &entity.Artist{ID: "a-1", Name: "First", MBID: mbid1, ListeningMBID: new(mbid1)}
+	second := &entity.Artist{ID: "a-2", Name: "Second", MBID: mbid1, ListeningMBID: new(mbid1)}
+	other := &entity.Artist{ID: "a-3", Name: "Other", MBID: mbid2, ListeningMBID: new(mbid2)}
 	// corrected is found by the listening service under mbid3 and was
 	// corrected to mbid1, which first already has.
-	corrected := &entity.Artist{ID: "a-4", Name: "Corrected", MBID: mbid1, ListeningMBID: mbid3}
+	corrected := &entity.Artist{ID: "a-4", Name: "Corrected", MBID: mbid1, ListeningMBID: new(mbid3)}
 
 	got, err := entity.MergeArtistsByMBID([]*entity.Artist{first, nil, second, other, corrected})
 	require.NoError(t, err)
@@ -233,38 +265,53 @@ func TestMergeArtistsByMBID(t *testing.T) {
 	_, err = entity.MergeArtistsByMBID([]*entity.Artist{first, {Name: "No MBID"}})
 	assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 
-	_, err = entity.MergeArtistsByMBID([]*entity.Artist{{Name: "No listening MBID", MBID: mbid2}})
+	chosen := &entity.Artist{Name: "No listening MBID", MBID: mbid2}
+	got, err = entity.MergeArtistsByMBID([]*entity.Artist{chosen, other})
+	require.NoError(t, err, "an artist a fan chose among namesakes has no listening MBID")
+	assert.Equal(t, []*entity.Artist{chosen}, got, "other shares mbid2 with it")
+
+	_, err = entity.MergeArtistsByMBID([]*entity.Artist{{Name: "Short listening MBID", MBID: mbid2, ListeningMBID: new("too-short")}})
 	assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 }
 
 func TestArtist_IsOffered(t *testing.T) {
 	t.Parallel()
 
+	namesakes := []*entity.CatalogArtist{
+		{MBID: "11111111-0000-0000-0000-000000000001", Name: "LiSA"},
+		{MBID: "22222222-0000-0000-0000-000000000002", Name: "Lisa"},
+	}
 	tests := []struct {
-		name   string
-		status entity.MBIDStatus
-		ended  bool
-		want   bool
+		name       string
+		status     entity.MBIDStatus
+		ended      bool
+		candidates []*entity.CatalogArtist
+		// offered is whether it is offered in charts and similar artists,
+		// inSearch whether it is offered in name search.
+		offered, inSearch bool
 	}{
 		// @spec components/entity/artist "Verified and active"
-		{name: "verified and active", status: entity.MBIDStatusVerified, want: true},
+		{name: "verified and active", status: entity.MBIDStatusVerified, offered: true, inSearch: true},
 		// @spec components/entity/artist "Not verified"
-		{name: "unverified", status: entity.MBIDStatusUnverified, want: false},
+		{name: "unverified", status: entity.MBIDStatusUnverified},
 		// @spec components/entity/artist "Not verified"
-		{name: "unverified and ended", status: entity.MBIDStatusUnverified, ended: true, want: false},
-		// @spec components/entity/artist "Not verified"
-		{name: "ambiguous", status: entity.MBIDStatusAmbiguous, want: false},
-		// @spec components/entity/artist "Not verified"
-		{name: "ambiguous and ended", status: entity.MBIDStatusAmbiguous, ended: true, want: false},
+		{name: "unverified and ended", status: entity.MBIDStatusUnverified, ended: true},
+		// @spec components/entity/artist "Ambiguous with recorded namesakes"
+		{name: "ambiguous with namesakes", status: entity.MBIDStatusAmbiguous, candidates: namesakes, inSearch: true},
+		// @spec components/entity/artist "Ambiguous with recorded namesakes"
+		{name: "ambiguous with namesakes and ended", status: entity.MBIDStatusAmbiguous, ended: true, candidates: namesakes, inSearch: true},
+		// @spec components/entity/artist "Ambiguous without recorded namesakes"
+		{name: "ambiguous without namesakes", status: entity.MBIDStatusAmbiguous},
 		// @spec components/entity/artist "Activity ended"
-		{name: "verified and ended", status: entity.MBIDStatusVerified, ended: true, want: false},
+		{name: "verified and ended", status: entity.MBIDStatusVerified, ended: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			a := &entity.Artist{MBIDStatus: tt.status, ActivityEnded: tt.ended}
+			a := &entity.Artist{MBIDStatus: tt.status, ActivityEnded: tt.ended, MBIDCandidates: tt.candidates}
 
-			assert.Equal(t, tt.want, a.IsOffered())
+			assert.Equal(t, tt.offered, a.IsOffered(), "charts and similar artists")
+			assert.Equal(t, tt.inSearch, a.IsOfferedInSearch(), "name search")
 		})
 	}
 }

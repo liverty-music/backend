@@ -6,16 +6,16 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// CatalogArtistUseCase serves the music catalog's artists to the admin
-// console. It reads nothing from the catalog: an admin waits for the answer,
-// and one official-homepage read per namesake at the catalog's 1 request per
-// second outlasts the console's 10-second request deadline.
+// CatalogArtistUseCase serves the music catalog's artists recorded for an
+// artist to the fan app and the admin console. It reads nothing from the
+// catalog, so it answers at once.
 type CatalogArtistUseCase interface {
-	// ListByArtist returns the catalog artists that ArtistUseCase.VerifyMBID
-	// recorded for the artist when it marked the artist Ambiguous: the
-	// artist's own MBID first, then its namesakes in the catalog's order, each
-	// with the official homepage read for it then, so an admin can choose the
-	// artist's MBID. It returns none for an artist that is not Ambiguous.
+	// ListByArtist returns the well-known namesakes ArtistUseCase.VerifyMBID
+	// recorded for the artist when it marked the artist Ambiguous, in the
+	// recorded order (the artist's own MBID first when it is well known), each
+	// with the knowledge base's Japanese name and description, so a fan can
+	// choose whom to follow and an admin can choose the artist's MBID. It
+	// returns none for an artist that is not Ambiguous.
 	//
 	// # Possible errors:
 	//

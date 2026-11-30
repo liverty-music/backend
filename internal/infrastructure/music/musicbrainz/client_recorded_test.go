@@ -77,8 +77,12 @@ func TestClient_GetArtist_RecordedResponses(t *testing.T) {
 
 // TestClient_ListNamesakes_RecordedResponses reads namesakes from artist
 // searches MusicBrainz answered. The files in testdata are the responses of
-// `curl 'https://musicbrainz.org/ws/2/artist/?query=artist%3A%22<name>%22&limit=100&fmt=json'`,
-// recorded on 2026-11-28 and indented.
+// `curl 'https://musicbrainz.org/ws/2/artist/?query=artist%3A%22<name>%22&limit=100&fmt=json'`
+// (search-artist-*.json, recorded on 2026-11-28; search-artist-sid.json on
+// 2026-11-30) and of the alias search
+// `curl 'https://musicbrainz.org/ws/2/artist/?query=alias%3A%22<name>%22&limit=100&fmt=json'`
+// (search-alias-*.json, recorded on 2026-11-30), indented. A case without an
+// alias file is answered with no alias match.
 func TestClient_ListNamesakes_RecordedResponses(t *testing.T) {
 	t.Parallel()
 
@@ -86,6 +90,7 @@ func TestClient_ListNamesakes_RecordedResponses(t *testing.T) {
 		name      string
 		query     string
 		file      string
+		aliasFile string
 		wantMBIDs []string
 		check     func(t *testing.T, got []*entity.CatalogArtist)
 	}{
@@ -148,19 +153,52 @@ func TestClient_ListNamesakes_RecordedResponses(t *testing.T) {
 				assert.Len(t, got, 6, "the recording has six artists named Ado or ADO among 40 results")
 			},
 		},
+		{
+			// @spec components/entity/artist/list-namesakes "Name recorded as an alias"
+			name:      "Sid",
+			query:     "Sid",
+			file:      "search-artist-sid.json",
+			aliasFile: "search-alias-sid.json",
+			check: func(t *testing.T, got []*entity.CatalogArtist) {
+				const jpBand, frenchDJ = "ec93e078-ef9c-4f0b-aab0-6eec009443dc", "941f8669-c238-4111-adc8-36c2ffd66480"
+				index := make(map[string]int, len(got))
+				for i, a := range got {
+					index[a.MBID] = i
+				}
+				require.Contains(t, index, frenchDJ, "the French artist named Sid")
+				require.Contains(t, index, jpBand, "シド, whose alias is SID")
+				assert.Less(t, index[frenchDJ], index[jpBand], "those found by name come first")
+				assert.Equal(t, "シド", got[index[jpBand]].Name)
+				assert.Len(t, got, 24, "19 named Sid or SID, then 5 more with the alias")
+				for _, a := range got[:19] {
+					assert.True(t, strings.EqualFold(a.Name, "Sid"), "%q is found by name", a.Name)
+				}
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			body, err := os.ReadFile(filepath.Join("testdata", tt.file))
 			require.NoError(t, err)
+			aliasBody := []byte(`{"count":0,"offset":0,"artists":[]}`)
+			if tt.aliasFile != "" {
+				aliasBody, err = os.ReadFile(filepath.Join("testdata", tt.aliasFile))
+				require.NoError(t, err)
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Query().Get("query") != `artist:"`+tt.query+`"` {
+				var answer []byte
+				switch r.URL.Query().Get("query") {
+				case `artist:"` + tt.query + `"`:
+					answer = body
+				case `alias:"` + tt.query + `"`:
+					answer = aliasBody
+				default:
 					http.NotFound(w, r)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write(body)
+				_, _ = w.Write(answer)
 			}))
 			t.Cleanup(server.Close)
 			client := musicbrainz.NewClient(server.Client(), testLogger(t))
