@@ -43,10 +43,11 @@ const (
 	// update. It is held to the end of the transaction.
 	artistMBIDLockQuery = `SELECT pg_advisory_xact_lock(hashtextextended('artists.mbid', 0))`
 	// Fetch back the artists of the given MBIDs, an MBID matching the artist's
-	// mbid or its listening_mbid, once per artist in the order of the first
-	// given MBID that finds it (WITH ORDINALITY).
+	// mbid or its listening_mbid (NULL matches nothing), once per artist in
+	// the order of the first given MBID that finds it (WITH ORDINALITY), with
+	// their mbid_candidates.
 	selectArtistsByMBIDsQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
 		FROM artists a
 		JOIN LATERAL (
 			SELECT min(t.ord) AS ord
@@ -199,10 +200,14 @@ func scanArtist(scan func(dest ...any) error, extra ...any) (*entity.Artist, err
 	var fanartJSON []byte
 	var syncedAt *time.Time
 	var officialSiteCheckedAt sql.NullTime
+	var listeningMBID sql.NullString
 
-	dest := append([]any{&a.ID, &a.Name, &a.MBID, &fanartJSON, &syncedAt, &officialSiteCheckedAt, &a.ActivityEnded, &a.ListeningMBID, &a.MBIDStatus, &a.KnownNames, &a.OrganizerID}, extra...)
+	dest := append([]any{&a.ID, &a.Name, &a.MBID, &fanartJSON, &syncedAt, &officialSiteCheckedAt, &a.ActivityEnded, &listeningMBID, &a.MBIDStatus, &a.KnownNames, &a.OrganizerID}, extra...)
 	if err := scan(dest...); err != nil {
 		return nil, err
+	}
+	if listeningMBID.Valid {
+		a.ListeningMBID = &listeningMBID.String
 	}
 	if officialSiteCheckedAt.Valid {
 		a.OfficialSiteCheckTime = &officialSiteCheckedAt.Time
@@ -293,7 +298,7 @@ func fetchRegistered(ctx context.Context, tx pgx.Tx, mbids []string, inserted ma
 		return nil, nil, toAppErr(err, "failed to select artists by mbids")
 	}
 	registered, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*entity.Artist, error) {
-		return scanArtist(row.Scan)
+		return scanArtistWithCandidates(row.Scan)
 	})
 	if err != nil {
 		return nil, nil, toAppErr(err, "failed to scan artists by mbids")
@@ -302,8 +307,9 @@ func fetchRegistered(ctx context.Context, tx pgx.Tx, mbids []string, inserted ma
 	byMBID := make(map[string]*entity.Artist, len(registered))
 	var created []*entity.Artist
 	for _, a := range registered {
-		byMBID[a.MBID] = a
-		byMBID[a.ListeningMBID] = a
+		for _, mbid := range a.MBIDs() {
+			byMBID[mbid] = a
+		}
 		if inserted[a.ID] {
 			created = append(created, a)
 		}
@@ -313,8 +319,10 @@ func fetchRegistered(ctx context.Context, tx pgx.Tx, mbids []string, inserted ma
 
 // artistColumns are the parallel columns of the bulk insert.
 type artistColumns struct {
-	ids, names, mbids, listeningMBIDs, statuses []string
-	activityEnded                               []bool
+	ids, names, mbids, statuses []string
+	// listeningMBIDs holds nil for an artist without a listening MBID.
+	listeningMBIDs []*string
+	activityEnded  []bool
 	// knownNames holds each artist's known names as a JSON array: unnest
 	// cannot take one array per row.
 	knownNames []string
@@ -361,7 +369,7 @@ func givenMBIDs(artists []*entity.Artist) []string {
 	mbids := make([]string, 0, 2*len(artists))
 	for _, a := range artists {
 		if a != nil {
-			mbids = append(mbids, a.ListeningMBID, a.MBID)
+			mbids = append(mbids, a.MBIDs()...)
 		}
 	}
 	return mbids
@@ -376,10 +384,11 @@ func registeredInInputOrder(artists []*entity.Artist, byMBID map[string]*entity.
 		if a == nil {
 			continue
 		}
-		if reg, ok := byMBID[a.ListeningMBID]; ok {
-			result = append(result, reg)
-		} else if reg, ok := byMBID[a.MBID]; ok {
-			result = append(result, reg)
+		for _, mbid := range a.MBIDs() {
+			if reg, ok := byMBID[mbid]; ok {
+				result = append(result, reg)
+				break
+			}
 		}
 	}
 	return result
@@ -422,7 +431,7 @@ func (r *ArtistRepository) ListByMBIDs(ctx context.Context, mbids []string) ([]*
 
 	var artists []*entity.Artist
 	for rows.Next() {
-		a, err := scanArtist(rows.Scan)
+		a, err := scanArtistWithCandidates(rows.Scan)
 		if err != nil {
 			return nil, toAppErr(err, "failed to scan artist")
 		}
@@ -482,14 +491,23 @@ func (r *ArtistRepository) List(ctx context.Context) ([]*entity.Artist, error) {
 
 // Get retrieves an artist by ID.
 func (r *ArtistRepository) Get(ctx context.Context, id string) (*entity.Artist, error) {
-	row := r.db.Pool.QueryRow(ctx, getArtistWithCandidatesQuery, id)
-	var candidatesJSON []byte
-	a, err := scanArtist(row.Scan, &candidatesJSON)
+	a, err := scanArtistWithCandidates(r.db.Pool.QueryRow(ctx, getArtistWithCandidatesQuery, id).Scan)
 	if err != nil {
 		return nil, toAppErr(err, "failed to get artist", slog.String("id", id))
 	}
+	return a, nil
+}
+
+// scanArtistWithCandidates scans a row of scanArtist's columns followed by
+// mbid_candidates.
+func scanArtistWithCandidates(scan func(dest ...any) error) (*entity.Artist, error) {
+	var candidatesJSON []byte
+	a, err := scanArtist(scan, &candidatesJSON)
+	if err != nil {
+		return nil, err
+	}
 	if a.MBIDCandidates, err = decodeMBIDCandidates(candidatesJSON); err != nil {
-		return nil, toAppErr(err, "failed to read the mbid candidates of the artist", slog.String("id", id))
+		return nil, err
 	}
 	return a, nil
 }

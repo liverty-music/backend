@@ -56,8 +56,9 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 			want: []*entity.FollowedArtist{
 				{
 					Artist: &entity.Artist{
-						Name: "Fanart Artist",
-						MBID: "f1000000-0000-0000-0000-00000000fa01",
+						Name:       "Fanart Artist",
+						MBID:       "f1000000-0000-0000-0000-00000000fa01",
+						MBIDStatus: entity.MBIDStatusUnverified,
 						Fanart: &entity.Fanart{
 							ArtistThumb: []entity.FanartImage{
 								{ID: "100", URL: "https://assets.fanart.tv/thumb.jpg", Likes: 5, Lang: "en"},
@@ -112,8 +113,9 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 			want: []*entity.FollowedArtist{
 				{
 					Artist: &entity.Artist{
-						Name: "With Fanart",
-						MBID: "f3000000-0000-0000-0000-00000000fa03",
+						Name:       "With Fanart",
+						MBID:       "f3000000-0000-0000-0000-00000000fa03",
+						MBIDStatus: entity.MBIDStatusUnverified,
 						Fanart: &entity.Fanart{
 							ArtistThumb: []entity.FanartImage{
 								{ID: "300", URL: "https://assets.fanart.tv/mixed-thumb.jpg", Likes: 3, Lang: "en"},
@@ -125,8 +127,9 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 				},
 				{
 					Artist: &entity.Artist{
-						Name: "Without Fanart",
-						MBID: "f4000000-0000-0000-0000-00000000fa04",
+						Name:       "Without Fanart",
+						MBID:       "f4000000-0000-0000-0000-00000000fa04",
+						MBIDStatus: entity.MBIDStatusUnverified,
 					},
 					Hype:      entity.DefaultHype,
 					HypeSetBy: entity.HypeSetByDefault,
@@ -151,8 +154,9 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 			want: []*entity.FollowedArtist{
 				{
 					Artist: &entity.Artist{
-						Name: "Plain Artist",
-						MBID: "f2000000-0000-0000-0000-00000000fa02",
+						Name:       "Plain Artist",
+						MBID:       "f2000000-0000-0000-0000-00000000fa02",
+						MBIDStatus: entity.MBIDStatusUnverified,
 					},
 					Hype:      entity.DefaultHype,
 					HypeSetBy: entity.HypeSetByDefault,

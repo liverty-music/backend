@@ -97,13 +97,17 @@ type lifeSpan struct {
 
 // artistSearchResponse is MusicBrainz's answer to an artist search.
 type artistSearchResponse struct {
-	Artists []struct {
-		ID             string   `json:"id"`
-		Name           string   `json:"name"`
-		Country        string   `json:"country"`
-		Disambiguation string   `json:"disambiguation"`
-		LifeSpan       lifeSpan `json:"life-span"`
-	} `json:"artists"`
+	Artists []artistSearchResult `json:"artists"`
+}
+
+// artistSearchResult is one artist of an artist search response.
+type artistSearchResult struct {
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	Country        string        `json:"country"`
+	Disambiguation string        `json:"disambiguation"`
+	LifeSpan       lifeSpan      `json:"life-span"`
+	Aliases        []artistAlias `json:"aliases"`
 }
 
 type urlRelation struct {
@@ -289,14 +293,76 @@ func (c *client) ListOfficialSiteRelations(ctx context.Context, mbid string) (*e
 }
 
 // ListNamesakes returns the artists MusicBrainz records under exactly the given
-// name, ignoring letter case, in MusicBrainz's order of relevance, each once.
-// It asks the artist search for an exact phrase match on the name and drops
-// the results whose name only resembles it.
+// name or alias, ignoring letter case: first those its artist-name search
+// finds, then those only its alias search finds, each in MusicBrainz's order of
+// relevance and each once. Name and alias are two searches because one search
+// for either misses matches past its first page (a common name has hundreds of
+// partial hits). Each asks for an exact phrase match, and the results whose
+// name, or whose aliases, only resemble the name are dropped.
 func (c *client) ListNamesakes(ctx context.Context, name string) ([]*entity.CatalogArtist, error) {
 	c.logger.Info(ctx, "listing namesakes", slog.String("artistName", name))
 
+	byName, err := c.searchArtists(ctx, "artist", name)
+	if err != nil {
+		return nil, err
+	}
+	byAlias, err := c.searchArtists(ctx, "alias", name)
+	if err != nil {
+		return nil, err
+	}
+
+	seen := make(map[string]bool, len(byName)+len(byAlias))
+	namesakes := make([]*entity.CatalogArtist, 0, len(byName))
+	add := func(r artistSearchResult) error {
+		seen[r.ID] = true
+		namesake := &entity.CatalogArtist{
+			MBID:           r.ID,
+			Name:           r.Name,
+			Country:        nonEmpty(r.Country),
+			Begin:          parseActivityDate(r.LifeSpan.Begin),
+			End:            parseActivityDate(r.LifeSpan.End),
+			ActivityEnded:  r.LifeSpan.Ended != nil && *r.LifeSpan.Ended,
+			Disambiguation: nonEmpty(r.Disambiguation),
+		}
+		if err := namesake.Validate(); err != nil {
+			return apperr.Wrap(err, codes.Internal, "musicbrainz returned a malformed artist", slog.String("mbid", r.ID))
+		}
+		namesakes = append(namesakes, namesake)
+		return nil
+	}
+	for _, r := range byName {
+		if strings.EqualFold(r.Name, name) && !seen[r.ID] {
+			if err := add(r); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, r := range byAlias {
+		if !seen[r.ID] && (strings.EqualFold(r.Name, name) || hasAlias(r.Aliases, name)) {
+			if err := add(r); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return namesakes, nil
+}
+
+// hasAlias reports whether one of aliases equals name, ignoring letter case.
+func hasAlias(aliases []artistAlias, name string) bool {
+	for _, a := range aliases {
+		if strings.EqualFold(a.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// searchArtists asks the artist search for an exact phrase match of name in
+// field ("artist" for the name, "alias" for an alias), at most
+// namesakeSearchLimit artists, in MusicBrainz's order of relevance.
+func (c *client) searchArtists(ctx context.Context, field, name string) ([]artistSearchResult, error) {
 	params := url.Values{}
-	params.Set("query", fmt.Sprintf(`artist:"%s"`, escapeLucenePhrase(name)))
+	params.Set("query", fmt.Sprintf(`%s:"%s"`, field, escapeLucenePhrase(name)))
 	params.Set("limit", strconv.Itoa(namesakeSearchLimit))
 	params.Set("fmt", "json")
 	endpoint := fmt.Sprintf("%s?%s", c.baseURL, params.Encode())
@@ -314,7 +380,7 @@ func (c *client) ListNamesakes(ctx context.Context, name string) ([]*entity.Cata
 	defer func() { _ = resp.Body.Close() }()
 
 	if err := api.FromHTTP(nil, resp, "musicbrainz artist search failed"); err != nil {
-		c.logger.Error(ctx, "musicbrainz artist search failed", err, slog.String("artistName", name))
+		c.logger.Error(ctx, "musicbrainz artist search failed", err, slog.String("artistName", name), slog.String("field", field))
 		return nil, err
 	}
 
@@ -322,29 +388,7 @@ func (c *client) ListNamesakes(ctx context.Context, name string) ([]*entity.Cata
 	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
 		return nil, apperr.Wrap(err, codes.Internal, "failed to decode musicbrainz artist search response")
 	}
-
-	seen := make(map[string]bool, len(data.Artists))
-	namesakes := make([]*entity.CatalogArtist, 0, len(data.Artists))
-	for _, a := range data.Artists {
-		if !strings.EqualFold(a.Name, name) || seen[a.ID] {
-			continue
-		}
-		seen[a.ID] = true
-		namesake := &entity.CatalogArtist{
-			MBID:           a.ID,
-			Name:           a.Name,
-			Country:        nonEmpty(a.Country),
-			Begin:          parseActivityDate(a.LifeSpan.Begin),
-			End:            parseActivityDate(a.LifeSpan.End),
-			ActivityEnded:  a.LifeSpan.Ended != nil && *a.LifeSpan.Ended,
-			Disambiguation: nonEmpty(a.Disambiguation),
-		}
-		if err := namesake.Validate(); err != nil {
-			return nil, apperr.Wrap(err, codes.Internal, "musicbrainz returned a malformed artist", slog.String("mbid", a.ID))
-		}
-		namesakes = append(namesakes, namesake)
-	}
-	return namesakes, nil
+	return data.Artists, nil
 }
 
 // namesakeSearchLimit is the most artists ListNamesakes asks MusicBrainz for,

@@ -8,8 +8,8 @@ import (
 )
 
 // CatalogArtist is an artist as the music catalog (MusicBrainz) records it,
-// not a registered [Artist]: an admin compares the CatalogArtists that share a
-// registered Artist's name to decide which one that Artist is. Its life span
+// not a registered [Artist]: a fan or an admin compares the CatalogArtists that
+// share a registered Artist's name to decide which one that Artist is. Its life span
 // is Begin, End and ActivityEnded together.
 //
 // See [CatalogArtistProto] for the wire representation.
@@ -38,8 +38,17 @@ type CatalogArtist struct {
 	Disambiguation *string
 	// OfficialSiteURL is the artist's official homepage, chosen with
 	// [SelectOfficialSite]; nil when the catalog has no active official
-	// homepage link.
+	// homepage link, and for every namesake recorded since the MBID check
+	// stopped reading homepages.
 	OfficialSiteURL *string
+	// LocalName is the artist's name as the knowledge base writes it in
+	// Japanese; nil when the knowledge base has no entry for the artist or no
+	// Japanese name.
+	LocalName *string
+	// Description is the knowledge base's short description of the artist in
+	// Japanese; nil when the knowledge base has no entry for the artist or no
+	// Japanese description.
+	Description *string
 }
 
 // ActivityDate is a day an artist's activity began or ended, as precise as the

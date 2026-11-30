@@ -1,8 +1,11 @@
 package rdb_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -87,6 +90,22 @@ func (m *storyMusicBrainz) ListNamesakes(_ context.Context, name string) ([]*ent
 	return namesakes, nil
 }
 
+// storyKnowledgeBase has an entry for each MBID in known, with no Japanese
+// text: those namesakes are well known.
+type storyKnowledgeBase struct {
+	known map[string]bool
+}
+
+func (k *storyKnowledgeBase) DescribeNamesakes(_ context.Context, mbids []string) ([]*entity.NamesakeDescription, error) {
+	var described []*entity.NamesakeDescription
+	for _, mbid := range mbids {
+		if k.known[mbid] {
+			described = append(described, &entity.NamesakeDescription{MBID: mbid, Description: new("well known")})
+		}
+	}
+	return described, nil
+}
+
 // storyNoOfficialSite finds no official site for any artist.
 type storyNoOfficialSite struct{}
 
@@ -109,18 +128,24 @@ type discoverStory struct {
 	follows    usecase.FollowUseCase
 	imageSync  usecase.ArtistImageSyncUseCase
 	logger     *logging.Logger
-	found      *storyArtistCatalog
-	catalog    *storyImageCatalog
-	mb         *storyMusicBrainz
+	// logs holds what the use cases logged, as JSON lines.
+	logs    *bytes.Buffer
+	found   *storyArtistCatalog
+	catalog *storyImageCatalog
+	mb      *storyMusicBrainz
+	kb      *storyKnowledgeBase
 }
 
 func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 	t.Helper()
 	cleanTables(t, db)
-	logger, err := logging.New()
+	logs := &bytes.Buffer{}
+	logger, err := logging.New(logging.WithFormat(logging.FormatJSON), logging.WithLevel(slog.LevelInfo), logging.WithWriter(logs))
 	require.NoError(t, err)
 
 	s := &discoverStory{
+		logs:       logs,
+		kb:         &storyKnowledgeBase{known: map[string]bool{}},
 		db:         db,
 		t:          t,
 		ctx:        context.Background(),
@@ -132,7 +157,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 	}
 	discoveries := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { _ = discoveries.Close() })
-	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.mb, storyNoOfficialSite{}, s.mb, discoveries, time.Now, logger)
+	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.mb, s.mb, s.kb, discoveries, time.Now, logger)
 	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
 	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), s.artistRepo, storyNoOfficialSite{},
 		storyFollowMetrics{}, logger)
@@ -193,7 +218,7 @@ func (s *discoverStory) follow(artistID string) {
 func (s *discoverStory) runRefreshDays(start time.Time, days int) {
 	s.t.Helper()
 	day := start
-	refresher := usecase.NewArtistUseCase(s.artistRepo, nil, nil, s.mb, storyNoOfficialSite{}, s.mb, nil, func() time.Time { return day }, s.logger)
+	refresher := usecase.NewArtistUseCase(s.artistRepo, nil, nil, s.mb, s.mb, s.kb, nil, func() time.Time { return day }, s.logger)
 	for range days {
 		summary, err := refresher.RefreshDue(s.ctx)
 		require.NoError(s.t, err)
@@ -500,13 +525,17 @@ func TestStory_DiscoverArtists_AmbiguousMBID(t *testing.T) {
 	db := newTestDB(t)
 
 	// ambiguousSearch makes a search for "Penthouse" find a new result whose
-	// name two catalog artists without an official homepage share, and runs
-	// it. It returns the result and the other namesake's MBID.
+	// name two well-known catalog artists share, and runs it: the first
+	// search does not return it, its announcement is handled, and the next
+	// search returns it Ambiguous. It returns the artist and the other
+	// namesake's MBID.
 	ambiguousSearch := func(s *discoverStory) (*entity.Artist, string) {
 		s.t.Helper()
 		listening, other := uuid.NewV4().String(), uuid.NewV4().String()
 		s.mb.names[listening] = "Penthouse"
 		s.mb.names[other] = "Penthouse"
+		s.kb.known[listening] = true
+		s.kb.known[other] = true
 		s.found.results = found("Penthouse", listening)
 		mark := outboxMark(s.t, db)
 
@@ -519,26 +548,36 @@ func TestStory_DiscoverArtists_AmbiguousMBID(t *testing.T) {
 		s.handleCreated(announced[0])
 		again, err := s.artists.Search(s.ctx, "Penthouse")
 		require.NoError(s.t, err)
-		assert.Empty(s.t, again, "nor an ambiguous one")
-		ambiguous, err := s.artists.ListByMBIDStatus(s.ctx, entity.MBIDStatusAmbiguous)
-		require.NoError(s.t, err)
-		require.Len(s.t, ambiguous, 1)
-		return ambiguous[0], other
+		require.Len(s.t, again, 1, "the next search returns it")
+		require.Equal(s.t, entity.MBIDStatusAmbiguous, again[0].MBIDStatus)
+		return again[0], other
 	}
 
-	t.Run("an ambiguous artist is not offered and the screen lists both namesakes", func(t *testing.T) {
+	t.Run("an ambiguous artist is offered and the fan follows the namesake they choose", func(t *testing.T) {
 		// @spec stories/discover-artists "Artist whose MBID is ambiguous"
 		s := newDiscoverStory(t, db)
 
 		artist, other := ambiguousSearch(s)
 
+		assert.NotContains(t, s.logs.String(), `"level":"ERROR"`, "no error is logged")
 		namesakes, err := s.catalogs.ListByArtist(s.ctx, artist.ID)
 		require.NoError(t, err)
 		mbids := make([]string, len(namesakes))
 		for i, n := range namesakes {
 			mbids[i] = n.MBID
 		}
-		assert.ElementsMatch(t, []string{artist.MBID, other}, mbids)
+		assert.Equal(t, []string{artist.MBID, other}, mbids, "both namesakes, its own first")
+
+		chosen, err := s.artists.ChooseNamesake(s.ctx, artist.ID, other)
+		require.NoError(t, err)
+		assert.NotEqual(t, artist.ID, chosen.ID)
+		assert.Equal(t, other, chosen.MBID)
+		assert.Equal(t, entity.MBIDStatusVerified, chosen.MBIDStatus)
+		assert.Nil(t, chosen.ListeningMBID)
+		s.follow(chosen.ID)
+		var followers int
+		require.NoError(t, db.Pool.QueryRow(s.ctx, `SELECT count(*) FROM followed_artists WHERE artist_id = $1`, chosen.ID).Scan(&followers))
+		assert.Equal(t, 1, followers, "the chosen namesake is followed")
 	})
 
 	t.Run("an admin's choice verifies the artist and the next search returns it", func(t *testing.T) {
@@ -554,5 +593,24 @@ func TestStory_DiscoverArtists_AmbiguousMBID(t *testing.T) {
 		got, err := s.artists.Search(s.ctx, "Penthouse")
 		require.NoError(t, err)
 		assert.Equal(t, []string{artist.ID}, artistIDs(got))
+	})
+
+	// @spec components/usecase/artist/choose-namesake "Two fans choose the same namesake at once"
+	t.Run("two fans choose the same namesake at once", func(t *testing.T) {
+		s := newDiscoverStory(t, db)
+		artist, other := ambiguousSearch(s)
+
+		var wg sync.WaitGroup
+		chosen := make([]*entity.Artist, 2)
+		errs := make([]error, 2)
+		for i := range chosen {
+			wg.Go(func() { chosen[i], errs[i] = s.artists.ChooseNamesake(s.ctx, artist.ID, other) })
+		}
+		wg.Wait()
+
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		assert.Equal(t, chosen[0].ID, chosen[1].ID, "both calls return the one registered artist")
+		assert.Equal(t, 1, countHolders(t, db, other))
 	})
 }

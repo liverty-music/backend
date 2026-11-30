@@ -58,10 +58,12 @@ type ArtistUseCase interface {
 	GetOfficialSite(ctx context.Context, artistID string) (*entity.OfficialSite, error)
 
 	// Search finds the listening service's matches for the query and returns
-	// them as registered artists, only the ones offered to fans (Verified,
-	// activity not ended). A match not registered yet is registered
-	// Unverified and not returned; its announcement runs VerifyMBID, and a
-	// later search returns it once it is Verified.
+	// them as registered artists, only the ones offered in name search
+	// (Verified with an activity that has not ended, or Ambiguous with
+	// recorded namesakes, among which the fan chooses with ChooseNamesake). A
+	// match not registered yet is registered Unverified and not returned; its
+	// announcement runs VerifyMBID, and a later search returns it once it is
+	// decided.
 	//
 	// # Possible errors:
 	//
@@ -73,7 +75,8 @@ type ArtistUseCase interface {
 	Search(ctx context.Context, query string) ([]*entity.Artist, error)
 
 	// ListSimilar returns the artists the listening service lists as similar
-	// to the target artist (looked up by its listening MBID), only the ones
+	// to the target artist (looked up by its listening MBID, or by its name
+	// when it has none), only the ones
 	// offered to fans. A result without an MBID stands for the registered
 	// artist, other than the target, that alone is known by its name; it
 	// registers nothing. When limit is greater than zero, the result is capped
@@ -139,19 +142,43 @@ type ArtistUseCase interface {
 	CorrectMBID(ctx context.Context, artistID, mbid string) (*entity.Artist, error)
 
 	// VerifyMBID checks an Unverified artist's MBID against the music
-	// catalog's artists of the same name (components/usecase/artist/
-	// verify-mbid): it marks the artist Verified with the catalog's name and
-	// activity status, corrects it to the one namesake with an official
-	// homepage, or marks it Ambiguous and logs an error so the owner is
-	// alerted. An artist that is not Unverified is left unchanged. A failed
-	// catalog read leaves the artist Unverified and unchanged.
+	// catalog's artists of the same name or alias and the knowledge base's
+	// entries for them (components/usecase/artist/verify-mbid): with no
+	// well-known namesake it marks the artist Verified with the catalog's name
+	// and activity status, with one it corrects the artist to that one, and
+	// with several it marks it Ambiguous with the well-known ones recorded,
+	// among which a fan chooses. Only an Ambiguous artist with no namesake to
+	// choose is logged as an error, which alerts an admin. An artist that is
+	// not Unverified is left unchanged. A failed read leaves the artist
+	// Unverified and unchanged.
 	//
 	// # Possible errors:
 	//
 	//   - NotFound: the artist does not exist.
-	//   - Unavailable: the catalog is down or rate-limited.
+	//   - Unavailable: the catalog or the knowledge base is down or
+	//     rate-limited.
+	//   - DeadlineExceeded: the knowledge base did not answer in time.
 	//   - Internal: unexpected failure.
 	VerifyMBID(ctx context.Context, artistID string) error
+
+	// ChooseNamesake returns the artist a fan means among the recorded
+	// namesakes of the Ambiguous artist with the given id
+	// (components/usecase/artist/choose-namesake): the registered artist whose
+	// MBID or listening MBID is mbid, unchanged (the Ambiguous artist itself
+	// for its own MBID, or one a concurrent call registered first), otherwise
+	// the namesake newly registered from its recorded name and activity
+	// status, Verified and without a listening MBID. It reads no music
+	// catalog. A newly registered artist is announced, so its images are
+	// looked up as for any new artist.
+	//
+	// # Possible errors:
+	//
+	//   - NotFound: no artist has the id.
+	//   - FailedPrecondition: the artist's MBID is not Ambiguous.
+	//   - InvalidArgument: mbid is not one of the artist's recorded namesakes.
+	//   - Unavailable: the registration's announcement could not be recorded.
+	//   - Internal: unexpected failure.
+	ChooseNamesake(ctx context.Context, artistID, mbid string) (*entity.Artist, error)
 
 	// ListByMBIDStatus returns the artists whose MBID is in the status, the
 	// one registered first listed first.
@@ -228,7 +255,7 @@ type artistUseCase struct {
 	organizerRepo  entity.OrganizerRepository
 	artistSearcher entity.ArtistSearcher
 	idManager      entity.ArtistIdentityManager
-	officialSites  entity.OfficialSiteCatalog
+	describer      entity.NamesakeDescriber
 	namesakes      entity.NamesakeCatalog
 	cache          entity.Cache
 	clock          Clock
@@ -239,15 +266,16 @@ type artistUseCase struct {
 var _ ArtistUseCase = (*artistUseCase)(nil)
 
 // NewArtistUseCase creates a new instance of the artist business logic handler.
-// officialSites and namesakes are the music catalog's reads VerifyMBID and
-// Search decide MBIDs with; clock gives the day RefreshDue refreshes.
+// namesakes (the music catalog's artists of a name) and describer (the
+// knowledge base's entries for them) are what VerifyMBID decides MBIDs with;
+// clock gives the day RefreshDue refreshes.
 func NewArtistUseCase(
 	artistRepo entity.ArtistRepository,
 	organizerRepo entity.OrganizerRepository,
 	artistSearcher entity.ArtistSearcher,
 	idManager entity.ArtistIdentityManager,
-	officialSites entity.OfficialSiteCatalog,
 	namesakes entity.NamesakeCatalog,
+	describer entity.NamesakeDescriber,
 	cache entity.Cache,
 	clock Clock,
 	logger *logging.Logger,
@@ -257,8 +285,8 @@ func NewArtistUseCase(
 		organizerRepo:  organizerRepo,
 		artistSearcher: artistSearcher,
 		idManager:      idManager,
-		officialSites:  officialSites,
 		namesakes:      namesakes,
+		describer:      describer,
 		cache:          cache,
 		clock:          clock,
 		logger:         logger,
@@ -291,7 +319,7 @@ func (uc *artistUseCase) Create(ctx context.Context, artist *entity.Artist) (*en
 
 	// The caller (an admin, the only one offered Create) names the MBID, so
 	// it is not checked against namesakes; its announcement verifies nothing.
-	artist.ListeningMBID = artist.MBID
+	artist.ListeningMBID = &artist.MBID
 	artist.MBIDStatus = entity.MBIDStatusVerified
 
 	created, err := uc.artistRepo.Create(ctx, artist)
@@ -335,7 +363,7 @@ func (uc *artistUseCase) Search(ctx context.Context, query string) ([]*entity.Ar
 	cacheKey := fmt.Sprintf("search:%s", hashString(query))
 	if cached := uc.cache.Get(cacheKey); cached != nil {
 		if artists, ok := cached.([]*entity.Artist); ok {
-			return uc.offeredNow(ctx, artists)
+			return uc.offeredNow(ctx, artists, (*entity.Artist).IsOfferedInSearch)
 		}
 	}
 
@@ -367,7 +395,7 @@ func (uc *artistUseCase) Search(ctx context.Context, query string) ([]*entity.Ar
 	// their status again.
 	uc.cache.Set(cacheKey, persisted)
 
-	return offered(persisted), nil
+	return offered(persisted, (*entity.Artist).IsOfferedInSearch), nil
 }
 
 // ListSimilar retrieves artists similar to a specified artist.
@@ -381,7 +409,7 @@ func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit
 	cacheKey := fmt.Sprintf("similar:%s", artistID)
 	if cached := uc.cache.Get(cacheKey); cached != nil {
 		if artists, ok := cached.([]*entity.Artist); ok {
-			active, err := uc.offeredNow(ctx, artists)
+			active, err := uc.offeredNow(ctx, artists, (*entity.Artist).IsOffered)
 			if err != nil {
 				return nil, err
 			}
@@ -422,7 +450,7 @@ func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit
 	// their status again.
 	uc.cache.Set(cacheKey, similar)
 
-	return firstN(offered(similar), limit), nil
+	return firstN(offered(similar, (*entity.Artist).IsOffered), limit), nil
 }
 
 // matchByName returns, for each result without an MBID that stands for a
@@ -501,7 +529,7 @@ func (uc *artistUseCase) ListTop(ctx context.Context, country string, tag string
 	cacheKey := fmt.Sprintf("top:%s:%s:%d", country, tag, limit)
 	if cached := uc.cache.Get(cacheKey); cached != nil {
 		if artists, ok := cached.([]*entity.Artist); ok {
-			return uc.offeredNow(ctx, artists)
+			return uc.offeredNow(ctx, artists, (*entity.Artist).IsOffered)
 		}
 	}
 
@@ -524,31 +552,33 @@ func (uc *artistUseCase) ListTop(ctx context.Context, country string, tag string
 	// later call reads their status again.
 	uc.cache.Set(cacheKey, persisted)
 
-	return offered(persisted), nil
+	return offered(persisted, (*entity.Artist).IsOffered), nil
 }
 
-// offered returns the artists offered to fans (Verified, activity not ended),
-// in order.
-func offered(artists []*entity.Artist) []*entity.Artist {
+// offered returns the artists isOffered accepts, in order:
+// [entity.Artist.IsOffered] for charts and similar artists,
+// [entity.Artist.IsOfferedInSearch] for name search.
+func offered(artists []*entity.Artist, isOffered func(*entity.Artist) bool) []*entity.Artist {
 	result := make([]*entity.Artist, 0, len(artists))
 	for _, a := range artists {
-		if a.IsOffered() {
+		if isOffered(a) {
 			result = append(result, a)
 		}
 	}
 	return result
 }
 
-// offeredNow returns the artists of an earlier result that are offered to
-// fans by now, in order, as they are now: it reads them again with one
-// ListByMBIDs call by their listening MBIDs, which never change.
-func (uc *artistUseCase) offeredNow(ctx context.Context, artists []*entity.Artist) ([]*entity.Artist, error) {
+// offeredNow returns the artists of an earlier result that isOffered accepts
+// by now, in order, as they are now: it reads them again with one ListByMBIDs
+// call by their lookup MBIDs (the listening MBID, which never changes, or the
+// MBID of an artist without one).
+func (uc *artistUseCase) offeredNow(ctx context.Context, artists []*entity.Artist, isOffered func(*entity.Artist) bool) ([]*entity.Artist, error) {
 	if len(artists) == 0 {
 		return []*entity.Artist{}, nil
 	}
 	mbids := make([]string, len(artists))
 	for i, a := range artists {
-		mbids[i] = a.ListeningMBID
+		mbids[i] = a.LookupMBID()
 	}
 	current, err := uc.artistRepo.ListByMBIDs(ctx, mbids)
 	if err != nil {
@@ -560,7 +590,7 @@ func (uc *artistUseCase) offeredNow(ctx context.Context, artists []*entity.Artis
 	}
 	result := make([]*entity.Artist, 0, len(artists))
 	for _, a := range artists {
-		if now, ok := byID[a.ID]; ok && now.IsOffered() {
+		if now, ok := byID[a.ID]; ok && isOffered(now) {
 			result = append(result, now)
 		}
 	}
@@ -599,7 +629,7 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 	// service returned, which deciding its MBID does not change.
 	mbids := make([]string, len(artists))
 	for i, a := range artists {
-		mbids[i] = a.ListeningMBID
+		mbids[i] = a.LookupMBID()
 	}
 
 	// Step 2: Read existing.
@@ -614,7 +644,7 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 	// Step 3: Determine missing.
 	var missing []*entity.Artist
 	for _, a := range artists {
-		if _, ok := existingSet[a.ListeningMBID]; !ok {
+		if _, ok := existingSet[a.LookupMBID()]; !ok {
 			missing = append(missing, a)
 		}
 	}
@@ -638,7 +668,7 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 // nil. A match whose MBID was corrected to one another artist already holds is
 // that artist: Create returned it, indexed under its own MBIDs.
 func registeredAs(index map[string]*entity.Artist, match *entity.Artist) *entity.Artist {
-	if a, ok := index[match.ListeningMBID]; ok {
+	if a, ok := index[match.LookupMBID()]; ok {
 		return a
 	}
 	return index[match.MBID]
@@ -664,8 +694,9 @@ func listedOnce(results []*entity.Artist, resolve func(*entity.Artist) *entity.A
 // MBID, so a match under either finds it.
 func indexByMBIDs(index map[string]*entity.Artist, artists []*entity.Artist) {
 	for _, a := range artists {
-		index[a.MBID] = a
-		index[a.ListeningMBID] = a
+		for _, mbid := range a.MBIDs() {
+			index[mbid] = a
+		}
 	}
 }
 

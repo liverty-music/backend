@@ -25,12 +25,12 @@ var anyCtx = mock.MatchedBy(func(context.Context) bool { return true })
 
 // artistTestDeps holds all dependencies for ArtistUseCase tests.
 type artistTestDeps struct {
-	repo          *mocks.MockArtistRepository
-	searcher      *mocks.MockArtistSearcher
-	idManager     *mocks.MockArtistIdentityManager
-	officialSites *mocks.MockOfficialSiteCatalog
-	namesakes     *mocks.MockNamesakeCatalog
-	uc            usecase.ArtistUseCase
+	repo      *mocks.MockArtistRepository
+	searcher  *mocks.MockArtistSearcher
+	idManager *mocks.MockArtistIdentityManager
+	namesakes *mocks.MockNamesakeCatalog
+	describer *mocks.MockNamesakeDescriber
+	uc        usecase.ArtistUseCase
 	// logs holds what the use case logged, as JSON lines.
 	logs *bytes.Buffer
 }
@@ -39,32 +39,32 @@ func newArtistTestDeps(t *testing.T) *artistTestDeps {
 	t.Helper()
 	logger, logs := newCaptureLogger(t)
 	d := &artistTestDeps{
-		repo:          mocks.NewMockArtistRepository(t),
-		searcher:      mocks.NewMockArtistSearcher(t),
-		idManager:     mocks.NewMockArtistIdentityManager(t),
-		officialSites: mocks.NewMockOfficialSiteCatalog(t),
-		namesakes:     mocks.NewMockNamesakeCatalog(t),
-		logs:          logs,
+		repo:      mocks.NewMockArtistRepository(t),
+		searcher:  mocks.NewMockArtistSearcher(t),
+		idManager: mocks.NewMockArtistIdentityManager(t),
+		namesakes: mocks.NewMockNamesakeCatalog(t),
+		describer: mocks.NewMockNamesakeDescriber(t),
+		logs:      logs,
 	}
 	// The cache uses the production TTL so the expiry scenarios exercise the
 	// real value; tests that cross it run inside a synctest bubble.
 	c := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { assert.NoError(t, c.Close()) })
 	d.uc = usecase.NewArtistUseCase(d.repo, mocks.NewMockOrganizerRepository(t), d.searcher, d.idManager,
-		d.officialSites, d.namesakes, c, time.Now, logger)
+		d.namesakes, d.describer, c, time.Now, logger)
 	return d
 }
 
 // verifiedArtist returns a registered artist found under mbid whose MBID is
 // Verified and whose activity has not ended: an artist offered to fans.
 func verifiedArtist(id, name, mbid string) *entity.Artist {
-	return &entity.Artist{ID: id, Name: name, MBID: mbid, ListeningMBID: mbid, MBIDStatus: entity.MBIDStatusVerified}
+	return &entity.Artist{ID: id, Name: name, MBID: mbid, ListeningMBID: new(mbid), MBIDStatus: entity.MBIDStatusVerified}
 }
 
 // unverifiedArtist returns a registered artist found under mbid whose MBID is
 // still Unverified.
 func unverifiedArtist(id, name, mbid string) *entity.Artist {
-	return &entity.Artist{ID: id, Name: name, MBID: mbid, ListeningMBID: mbid, MBIDStatus: entity.MBIDStatusUnverified}
+	return &entity.Artist{ID: id, Name: name, MBID: mbid, ListeningMBID: new(mbid), MBIDStatus: entity.MBIDStatusUnverified}
 }
 
 // registeredArtists returns n catalog results with an MBID and the same
@@ -82,20 +82,12 @@ func registeredArtists(t *testing.T, n int) (fetched, registered []*entity.Artis
 	return fetched, registered, mbids
 }
 
-// homepageRelations returns the catalog's official homepage links of an artist:
-// one top-page link at url, or none when url is empty.
-func homepageRelations(name, url string) *entity.OfficialSiteRelations {
-	rels := &entity.OfficialSiteRelations{ArtistName: name}
-	if url != "" {
-		rels.Relations = []entity.OfficialSiteRelation{{URL: url}}
-	}
-	return rels
-}
-
 // expectNoNamesake makes the catalog know the name only under mbid, under the
-// catalog name catalogName, so the MBID is verified as it is.
+// catalog name catalogName, and the knowledge base have no entry for it, so
+// the MBID is verified as it is.
 func (d *artistTestDeps) expectNoNamesake(name, mbid, catalogName string) {
 	d.namesakes.EXPECT().ListNamesakes(anyCtx, name).Return([]*entity.CatalogArtist{{MBID: mbid, Name: name}}, nil).Once()
+	d.describer.EXPECT().DescribeNamesakes(anyCtx, []string{mbid}).Return(nil, nil).Once()
 	d.idManager.EXPECT().GetArtist(anyCtx, mbid).Return(&entity.Artist{Name: catalogName, MBID: mbid}, nil).Once()
 }
 
@@ -103,7 +95,7 @@ func (d *artistTestDeps) expectNoNamesake(name, mbid, catalogName string) {
 // MBID and the MBID status.
 func withStatus(listening, mbid string, status entity.MBIDStatus) any {
 	return mock.MatchedBy(func(a *entity.Artist) bool {
-		return a.ListeningMBID == listening && a.MBID == mbid && a.MBIDStatus == status
+		return a.ListeningMBID != nil && *a.ListeningMBID == listening && a.MBID == mbid && a.MBIDStatus == status
 	})
 }
 
@@ -122,7 +114,7 @@ func TestArtistUseCase_CreateArtist(t *testing.T) {
 		names := []string{"the band", "ザ・バンド"}
 		d.idManager.EXPECT().GetArtist(anyCtx, mbid).Return(&entity.Artist{Name: "The Band", MBID: mbid, KnownNames: names}, nil).Once()
 		d.repo.EXPECT().Create(anyCtx, mock.MatchedBy(func(a *entity.Artist) bool {
-			return a.Name == "The Band" && a.MBID == mbid && a.ListeningMBID == mbid && a.MBIDStatus == entity.MBIDStatusVerified &&
+			return a.Name == "The Band" && a.MBID == mbid && a.ListeningMBID != nil && *a.ListeningMBID == mbid && a.MBIDStatus == entity.MBIDStatusVerified &&
 				slices.Equal(a.KnownNames, names)
 		})).RunAndReturn(func(_ context.Context, a ...*entity.Artist) ([]*entity.Artist, error) {
 			return a, nil
@@ -143,7 +135,7 @@ func TestArtistUseCase_CreateArtist(t *testing.T) {
 		d.idManager.EXPECT().GetArtist(anyCtx, mbid).Return(nil, apperr.New(codes.Unavailable, "catalog down")).Once()
 		d.repo.EXPECT().Create(anyCtx, mock.MatchedBy(func(a *entity.Artist) bool {
 			// No known name is given, so Artist.Create stores the name as the only one.
-			return a.Name == "the band" && a.ListeningMBID == mbid && a.MBIDStatus == entity.MBIDStatusVerified && !a.ActivityEnded &&
+			return a.Name == "the band" && a.ListeningMBID != nil && *a.ListeningMBID == mbid && a.MBIDStatus == entity.MBIDStatusVerified && !a.ActivityEnded &&
 				a.KnownNames == nil
 		})).RunAndReturn(func(_ context.Context, a ...*entity.Artist) ([]*entity.Artist, error) {
 			return a, nil
@@ -181,7 +173,7 @@ func TestArtistUseCase_CreateArtist(t *testing.T) {
 		const testMBID = "e2e00000-0000-4000-8000-000000000001"
 		d.idManager.EXPECT().GetArtist(anyCtx, testMBID).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
 		d.repo.EXPECT().Create(anyCtx, mock.MatchedBy(func(a *entity.Artist) bool {
-			return a.Name == "E2E Test Artist" && a.MBID == testMBID && a.ListeningMBID == testMBID &&
+			return a.Name == "E2E Test Artist" && a.MBID == testMBID && a.ListeningMBID != nil && *a.ListeningMBID == testMBID &&
 				a.MBIDStatus == entity.MBIDStatusVerified && !a.ActivityEnded
 		})).RunAndReturn(func(_ context.Context, a ...*entity.Artist) ([]*entity.Artist, error) {
 			return a, nil
@@ -855,13 +847,34 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 		seed := correctedArtist()
 		d.repo.EXPECT().Get(ctx, seed.ID).Return(seed, nil).Once()
 		d.searcher.EXPECT().ListSimilar(ctx, mock.MatchedBy(func(a *entity.Artist) bool {
-			return a.ListeningMBID == oldMBID && a.MBID == newMBID
+			return a.ListeningMBID != nil && *a.ListeningMBID == oldMBID && a.MBID == newMBID
 		}), int32(50)).Return([]*entity.Artist{}, nil).Once()
 
 		result, err := d.uc.ListSimilar(ctx, seed.ID, 0)
 
 		require.NoError(t, err)
 		assert.Empty(t, result)
+	})
+
+	// @spec components/usecase/artist/list-similar "Seed chosen among namesakes"
+	t.Run("asks for the similar artists of a seed without a listening MBID by its name", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+
+		seed := entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: lisaJP, Name: "LiSA"})
+		d.repo.EXPECT().Get(ctx, seed.ID).Return(seed, nil).Once()
+		// Artist.ListSimilar asks the listening service by the name of a seed
+		// without a listening MBID; the use case hands it the seed as it is.
+		d.searcher.EXPECT().ListSimilar(ctx, mock.MatchedBy(func(a *entity.Artist) bool {
+			return a.ListeningMBID == nil && a.Name == "LiSA"
+		}), int32(50)).Return([]*entity.Artist{entity.NewArtist("Aimer", "mbid-aimer")}, nil).Once()
+		aimer := verifiedArtist("aimer", "Aimer", "mbid-aimer")
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"mbid-aimer"}).Return([]*entity.Artist{aimer}, nil).Once()
+
+		result, err := d.uc.ListSimilar(ctx, seed.ID, 0)
+
+		require.NoError(t, err)
+		assert.Equal(t, []*entity.Artist{aimer}, result, "returned as for any seed")
 	})
 
 	// @spec components/usecase/artist/list-similar "Ended artist within the limit"
@@ -1249,7 +1262,7 @@ func TestArtistUseCase_Search(t *testing.T) {
 		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"mbid-existing", "mbid-new"}).Return([]*entity.Artist{existing}, nil).Once()
 		// No catalog read: the namesake and identity mocks fail the test on one.
 		d.repo.EXPECT().Create(mock.Anything, mock.MatchedBy(func(a *entity.Artist) bool {
-			return a.ListeningMBID == "mbid-new" && a.MBID == "mbid-new" && a.MBIDStatus == entity.MBIDStatusUnverified && a.KnownNames == nil
+			return a.ListeningMBID != nil && *a.ListeningMBID == "mbid-new" && a.MBID == "mbid-new" && a.MBIDStatus == entity.MBIDStatusUnverified && a.KnownNames == nil
 		})).Return([]*entity.Artist{created}, nil).Once()
 
 		result, err := d.uc.Search(ctx, "mixed")
@@ -1318,6 +1331,44 @@ func TestArtistUseCase_Search(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Empty(t, got)
+	})
+
+	// @spec components/usecase/artist/search "Ambiguous artist"
+	t.Run("returns an ambiguous artist with recorded namesakes", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		lisa := ambiguousLisa()
+		withoutNamesakes := &entity.Artist{ID: "unknown", Name: "Lisa", MBID: "mbid-2", ListeningMBID: new("mbid-2"), MBIDStatus: entity.MBIDStatusAmbiguous}
+		d.searcher.EXPECT().Search(ctx, "Lisa").Return([]*entity.Artist{entity.NewArtist("Lisa", lisaItalian), entity.NewArtist("Lisa", "mbid-2")}, nil).Once()
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{lisaItalian, "mbid-2"}).Return([]*entity.Artist{lisa, withoutNamesakes}, nil).Once()
+
+		got, err := d.uc.Search(ctx, "Lisa")
+
+		require.NoError(t, err)
+		assert.Equal(t, []*entity.Artist{lisa}, got, "one without recorded namesakes is not offered")
+	})
+
+	t.Run("a reused result returns an artist decided Ambiguous since", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newArtistTestDeps(t)
+			created := unverifiedArtist("lisa", "Lisa", lisaItalian)
+			d.searcher.EXPECT().Search(ctx, "lisa").Return([]*entity.Artist{entity.NewArtist("Lisa", lisaItalian)}, nil).Once()
+			d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{lisaItalian}).Return([]*entity.Artist{}, nil).Once()
+			d.repo.EXPECT().Create(mock.Anything, mock.AnythingOfType("*entity.Artist")).Return([]*entity.Artist{created}, nil).Once()
+
+			first, err := d.uc.Search(ctx, "lisa")
+			require.NoError(t, err)
+			assert.Empty(t, first)
+
+			time.Sleep(time.Hour)
+			// Its announcement found several well-known namesakes meanwhile.
+			lisa := ambiguousLisa()
+			d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{lisaItalian}).Return([]*entity.Artist{lisa}, nil).Once()
+			second, err := d.uc.Search(ctx, "lisa")
+			require.NoError(t, err)
+			assert.Equal(t, []*entity.Artist{lisa}, second)
+		})
 	})
 
 	// @spec components/usecase/artist/search "Ended artist"

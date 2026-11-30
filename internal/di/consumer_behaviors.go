@@ -19,6 +19,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
 	infrawebpush "github.com/liverty-music/backend/internal/infrastructure/webpush"
+	"github.com/liverty-music/backend/internal/infrastructure/wikidata"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-logging/logging"
@@ -76,11 +77,10 @@ func newConsumerBuilder(ctx context.Context, cfg *config.ConsumerConfig, db *rdb
 	}, nil
 }
 
-// musicCatalog is what the consumer reads from the music catalog: an artist,
-// its official homepages and its namesakes (the MusicBrainz client).
+// musicCatalog is what the consumer reads from the music catalog: an artist
+// and its namesakes (the MusicBrainz client).
 type musicCatalog interface {
 	entity.ArtistIdentityManager
-	entity.OfficialSiteCatalog
 	entity.NamesakeCatalog
 }
 
@@ -106,7 +106,10 @@ func (b *consumerBuilder) behaviors() ([]behaviorEntry, []io.Closer, error) {
 	// Infrastructure - fanart.tv (for artist image resolution)
 	fanarttvClient := fanarttv.NewClient(b.cfg.FanartTVAPIKey, extHTTPClient, b.logger)
 
-	uc, err := b.useCases(musicbrainzClient, fanarttvClient)
+	// Infrastructure - Wikidata (which namesakes are well known)
+	wikidataClient := wikidata.NewClient(extHTTPClient, b.logger)
+
+	uc, err := b.useCases(musicbrainzClient, wikidataClient, fanarttvClient)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,14 +117,14 @@ func (b *consumerBuilder) behaviors() ([]behaviorEntry, []io.Closer, error) {
 }
 
 // useCases builds the usecases of the consumer.
-func (b *consumerBuilder) useCases(catalog musicCatalog, fanart entity.ArtistImageResolver) (consumerUseCases, error) {
+func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.NamesakeDescriber, fanart entity.ArtistImageResolver) (consumerUseCases, error) {
 	logger := b.logger
 	ticketJourneyUC := usecase.NewTicketJourneyUseCase(b.ticketJourneyRepo, b.userRepo, b.concertRepo, b.followRepo, b.lotteryEntryRepo, b.orderRepo, b.ticketStockRepo, logger)
 
 	// The consumer calls only ArtistUseCase.VerifyMBID, which needs the
-	// repository and the catalog; the chart lookups and their cache belong to
-	// the API server.
-	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, catalog, catalog, catalog, nil, time.Now, logger)
+	// repository, the catalog and the knowledge base; the chart lookups and
+	// their cache belong to the API server.
+	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, catalog, catalog, describer, nil, time.Now, logger)
 	artistImageSyncUC := usecase.NewArtistImageSyncUseCase(b.artistRepo, fanart, time.Now, logger)
 
 	concertUC := b.concertUseCase()

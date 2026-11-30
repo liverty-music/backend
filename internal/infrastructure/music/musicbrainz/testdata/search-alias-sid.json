@@ -1,0 +1,2847 @@
+{
+    "created": "2026-11-30T12:23:25.505Z",
+    "count": 43,
+    "offset": 0,
+    "artists": [
+        {
+            "id": "ec93e078-ef9c-4f0b-aab0-6eec009443dc",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 100,
+            "name": "シド",
+            "sort-name": "SID",
+            "country": "JP",
+            "area": {
+                "id": "2db42837-c832-3c27-b4a3-08198f75693c",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Japan",
+                "sort-name": "Japan",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "visual-kei rock band",
+            "life-span": {
+                "begin": "2003",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Shido",
+                    "name": "Shido",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "시도",
+                    "name": "시도",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "SID",
+                    "name": "SID",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "SID",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "SID",
+                    "locale": "en",
+                    "type": "Artist name",
+                    "primary": true,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "rock"
+                },
+                {
+                    "count": 1,
+                    "name": "pop"
+                },
+                {
+                    "count": 1,
+                    "name": "alternative rock"
+                },
+                {
+                    "count": 2,
+                    "name": "visual kei"
+                },
+                {
+                    "count": 2,
+                    "name": "j-pop"
+                },
+                {
+                    "count": 1,
+                    "name": "pop rock"
+                },
+                {
+                    "count": 1,
+                    "name": "pop punk"
+                },
+                {
+                    "count": 1,
+                    "name": "major"
+                },
+                {
+                    "count": 1,
+                    "name": "showa kayou kei"
+                },
+                {
+                    "count": 1,
+                    "name": "soft visual"
+                }
+            ]
+        },
+        {
+            "id": "15ab8bb8-7348-4377-ab73-b7acdad1459c",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 86,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Illinois Jacquet",
+            "sort-name": "Jacquet, Illinois",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "804c7567-42f4-42ea-8dcd-b0f1fe0f758e",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Broussard",
+                "sort-name": "Broussard",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "end-area": {
+                "id": "431a085b-9f4c-4fbb-82de-2ca7ce735da8",
+                "type": "District",
+                "type-id": "84039871-5e47-38ca-a66a-45e512c8290f",
+                "name": "Queens",
+                "sort-name": "Queens",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00040165911"
+            ],
+            "isnis": [
+                "0000000059487571"
+            ],
+            "life-span": {
+                "begin": "1922-10-31",
+                "end": "2004-07-22",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "McKinney, Sid",
+                    "name": "Sid McKinney",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Jacquet Illinois",
+                    "name": "Jacquet Illinois",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Illinois Jaquet",
+                    "name": "Illinois Jaquet",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Jacquet, Jean-Baptiste Illinois",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Jean-Baptiste Illinois Jacquet",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Illimous Jacquet",
+                    "name": "Illimous Jacquet",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "jazz"
+                },
+                {
+                    "count": 1,
+                    "name": "swing"
+                },
+                {
+                    "count": 1,
+                    "name": "bebop"
+                },
+                {
+                    "count": 1,
+                    "name": "jump blues"
+                }
+            ]
+        },
+        {
+            "id": "1a7ee113-8ee3-45ee-8852-6b412da77cef",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 84,
+            "name": "Sid Phillips and His Band",
+            "sort-name": "Sid Phillips and His Band",
+            "country": "GB",
+            "area": {
+                "id": "8a754a16-0027-3a29-b6d7-2b40ea0481ed",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United Kingdom",
+                "sort-name": "United Kingdom",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "The Sid Philips Band",
+                    "name": "The Sid Philips Band",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "e2e98f64-4b5b-497f-8534-7da6622361be",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 82,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sopico",
+            "sort-name": "Sopico",
+            "gender": "male",
+            "country": "FR",
+            "area": {
+                "id": "08310658-51eb-3801-80de-5a0739207115",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "France",
+                "sort-name": "France",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "d2ae8978-bd25-4e60-a0d3-de3385d3afa1",
+                "type": "District",
+                "type-id": "84039871-5e47-38ca-a66a-45e512c8290f",
+                "name": "17e arrondissement de Paris",
+                "sort-name": "17e arrondissement de Paris",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "French rapper",
+            "ipis": [
+                "00366193540",
+                "00882709795"
+            ],
+            "isnis": [
+                "0000000463139907"
+            ],
+            "life-span": {
+                "begin": "1991-02-04",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid-Ali, Sofiane",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sofiane Sid-Ali",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "hip hop"
+                }
+            ]
+        },
+        {
+            "id": "31b6bc00-b228-46b7-9303-27e21af9daed",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 81,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "SidiSid",
+            "sort-name": "SidiSid",
+            "gender": "male",
+            "country": "FR",
+            "area": {
+                "id": "08310658-51eb-3801-80de-5a0739207115",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "France",
+                "sort-name": "France",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sidi Sid",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sidi Sid",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Yung Sid",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Yung Sid",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "6ee699df-9107-4836-a3ca-64e66fc43df5",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 81,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Glyn Bendon",
+            "sort-name": "Bendon, Glyn",
+            "gender": "male",
+            "country": "GB",
+            "area": {
+                "id": "8a754a16-0027-3a29-b6d7-2b40ea0481ed",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United Kingdom",
+                "sort-name": "United Kingdom",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "Sid Lovely",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Lovely, Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Lovely",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "d80f32d2-c64f-47ea-9b8c-0c991d238213",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 81,
+            "name": "S.I.D-Sound",
+            "sort-name": "S.I.D-Sound",
+            "country": "KR",
+            "area": {
+                "id": "b9f7d640-46e8-313e-b158-ded6d18593b3",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "South Korea",
+                "sort-name": "South Korea",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "b9f7d640-46e8-313e-b158-ded6d18593b3",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "South Korea",
+                "sort-name": "South Korea",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "end-area": {
+                "id": "b9f7d640-46e8-313e-b158-ded6d18593b3",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "South Korea",
+                "sort-name": "South Korea",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "isnis": [
+                "0000000470135269"
+            ],
+            "life-span": {
+                "begin": "2005-07-24",
+                "end": "2018-05-04",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "시드 사운드",
+                    "name": "시드 사운드",
+                    "locale": "ko",
+                    "type": null,
+                    "primary": true,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "SID-Sound",
+                    "name": "SID-Sound",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "2618177c-3a79-432b-9384-c08ab09eeef4",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 79,
+            "name": "Sid Roams",
+            "sort-name": "Sid Roams",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "hip-hop producer duo",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid Romes",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Romes",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "hip hop"
+                }
+            ]
+        },
+        {
+            "id": "41a9b72d-de90-4290-96a8-55d643f48d2f",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 78,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sid LeRock",
+            "sort-name": "LeRock, Sid",
+            "gender": "male",
+            "area": {
+                "id": "c9ac1239-e832-41bc-9930-e252a1fd1105",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Berlin",
+                "sort-name": "Berlin",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "2747553f-b44d-44c4-a7c3-b67412b6f10b",
+                "type": "Subdivision",
+                "type-id": "fd3d44c5-80a1-3842-9745-2c4972d35afa",
+                "name": "Ontario",
+                "sort-name": "Ontario",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "Canadian DJ/producer Sheldon Thompson based in Berlin",
+            "isnis": [
+                "0000000080093374"
+            ],
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid Le Rock",
+                    "name": "Sid Le Rock",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "electronic"
+                },
+                {
+                    "count": 1,
+                    "name": "pop"
+                },
+                {
+                    "count": 1,
+                    "name": "dance"
+                },
+                {
+                    "count": 1,
+                    "name": "house"
+                },
+                {
+                    "count": 1,
+                    "name": "electro"
+                },
+                {
+                    "count": 1,
+                    "name": "deep house"
+                },
+                {
+                    "count": 2,
+                    "name": "techno"
+                },
+                {
+                    "count": 2,
+                    "name": "electronica"
+                },
+                {
+                    "count": 1,
+                    "name": "minimal techno"
+                },
+                {
+                    "count": 2,
+                    "name": "tech house"
+                },
+                {
+                    "count": 1,
+                    "name": "indie dance"
+                },
+                {
+                    "count": 1,
+                    "name": "club"
+                },
+                {
+                    "count": 1,
+                    "name": "international"
+                },
+                {
+                    "count": 1,
+                    "name": "tech-house"
+                },
+                {
+                    "count": 1,
+                    "name": "electronic rock"
+                },
+                {
+                    "count": 1,
+                    "name": "melodic techno"
+                }
+            ]
+        },
+        {
+            "id": "32fe50ca-d06c-416d-88b9-2601211e5dd4",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 78,
+            "name": "Sid and Bart",
+            "sort-name": "Sid and Bart",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid & Bart",
+                    "name": "Sid & Bart",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Bart & Sid",
+                    "name": "Bart & Sid",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "4118048c-d47e-48e0-a410-119a12f85b7e",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 77,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Harvey Sid Fisher",
+            "sort-name": "Fisher, Harvey Sid",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "eb4a386e-1178-4e3a-a371-30418dd6fd2e",
+                "type": "District",
+                "type-id": "84039871-5e47-38ca-a66a-45e512c8290f",
+                "name": "The Bronx",
+                "sort-name": "The Bronx",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "isnis": [
+                "0000000373031679"
+            ],
+            "life-span": {
+                "begin": "1940-12-14",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Harvey Sid Fischer",
+                    "name": "Harvey Sid Fischer",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "1f808556-4ce3-41e7-ba9b-3a31d04bdc7d",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sidney Lippman",
+            "sort-name": "Lippman, Sidney",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "3e80aaa7-9b71-450f-8147-0ecf101d8f1a",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Minneapolis",
+                "sort-name": "Minneapolis",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "end-area": {
+                "id": "1b737c6e-0a5b-4781-9418-caea330e0211",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "North Bergen",
+                "sort-name": "North Bergen",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "American songwriter",
+            "ipis": [
+                "00018208897"
+            ],
+            "life-span": {
+                "begin": "1914-03-01",
+                "end": "2003-03-11",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Lippman, Sid",
+                    "name": "Sid Lippman",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "d6b5f9c8-485f-4ca7-a717-06ad19c242f0",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Frank Weimer",
+            "sort-name": "Weimer, Frank",
+            "gender": "male",
+            "country": "DE",
+            "area": {
+                "id": "85752fda-13c4-31a3-bee5-0e5cb1f51dad",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Germany",
+                "sort-name": "Germany",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "Antichrisis member",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Moonshadow",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Moonshadow",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": "1995",
+                    "end-date": "1997"
+                },
+                {
+                    "sort-name": "Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": "1997",
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "f6fb869b-8642-465c-8100-ea07d3f2097a",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Wout Van Dessel",
+            "sort-name": "Van Dessel, Wout",
+            "gender": "male",
+            "country": "BE",
+            "area": {
+                "id": "5b8a5ee5-0bb3-34cf-9a75-c27c44e341fc",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Belgium",
+                "sort-name": "Belgium",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "d0bad526-2978-4ee7-b2d7-cdf54a13ed63",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Lier",
+                "sort-name": "Lier",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "Belgian DJ & electronic music producer",
+            "ipis": [
+                "00272885626"
+            ],
+            "isnis": [
+                "0000000057504745"
+            ],
+            "life-span": {
+                "begin": "1974-10-19",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid Vixus",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Vixus",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "38d20bbf-be15-4ec0-8ec6-7ca6c0e51535",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "name": "Øystein Ringsby",
+            "sort-name": "Ringsby, Øystein",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid Ringsby",
+                    "name": "Sid Ringsby",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "2a29c804-e884-4ddf-a29a-5e933f20f3c9",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sidney Miller",
+            "sort-name": "Miller, Sidney",
+            "gender": "male",
+            "disambiguation": "songwriter, director and actor",
+            "ipis": [
+                "00020857300"
+            ],
+            "life-span": {
+                "begin": "1916-10-22",
+                "end": "2004-01-10",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Miller, Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Miller",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "43ba589b-2555-4366-ad1d-929e221ba957",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Spartaco Calliò",
+            "sort-name": "Spartaco Calliò",
+            "gender": "male",
+            "disambiguation": "Italian Singer",
+            "life-span": {
+                "begin": "1982-10-07",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "CN Sid",
+                    "name": "CN Sid",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "168be33b-0fff-4760-a1a7-2e5ef05e3b30",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 76,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Syd Cordell",
+            "sort-name": "Cordell, Syd",
+            "gender": "male",
+            "country": "GB",
+            "area": {
+                "id": "8a754a16-0027-3a29-b6d7-2b40ea0481ed",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United Kingdom",
+                "sort-name": "United Kingdom",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "British songwriter",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Cordell, Sid",
+                    "name": "Sid Cordell",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "98a9cfc2-3f5d-497c-be2c-aabbced6d69d",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 75,
+            "name": "Sid n Suzie",
+            "sort-name": "Sid n Suzie",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid & Suzie",
+                    "name": "Sid & Suzie",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid and Suzie",
+                    "name": "Sid and Suzie",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid n Susie",
+                    "name": "Sid n Susie",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid & Susie",
+                    "name": "Sid & Susie",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid and Susie",
+                    "name": "Sid and Susie",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid n Suzie",
+                    "name": "Sid n Suzie",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid n Suzy",
+                    "name": "Sid n Suzy",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid & Suzy",
+                    "name": "Sid & Suzy",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid and Suzy",
+                    "name": "Sid and Suzy",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Matthew Sweet and Susanna Hoffs",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Matthew Sweet and Susanna Hoffs",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "19fa64e2-b141-4357-8953-b21dccdc505d",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 75,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sidney Barnes",
+            "sort-name": "Barnes, Sidney",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "26aa03a1-6ae2-4567-938e-b911e33a33ca",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Welch",
+                "sort-name": "Welch",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00002121955",
+                "00002122070"
+            ],
+            "isnis": [
+                "0000000372772192"
+            ],
+            "life-span": {
+                "begin": "1941-02-06",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sydney Barnes",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sydney Barnes",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Barnes, Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Barnes",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "e66d8353-f4d7-4b25-8986-63d1183c6078",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 74,
+            "gender-id": "93452b5a-a947-30c8-934f-6a4056b151c2",
+            "name": "sid tipton",
+            "sort-name": "tipton, sid",
+            "gender": "female",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00690148732",
+                "00690148830"
+            ],
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sidnie Tipson",
+                    "name": "Sidnie Tipson",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "tipton, sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "sid tipton",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Tipton Sims, Sidnie",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sidnie Tipton Sims",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Tipton, Sidnie",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sidnie Tipton",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "7f35e102-b02b-4e51-a1cf-9586b7f5e904",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 74,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sid Catlett",
+            "sort-name": "Catlett, Sid",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "a634371f-b335-40b4-ad36-ac9f424b1585",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Evansville",
+                "sort-name": "Evansville",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "end-area": {
+                "id": "29a709d8-0320-493e-8d0c-f2c386662b7f",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Chicago",
+                "sort-name": "Chicago",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "isnis": [
+                "0000000055149081"
+            ],
+            "life-span": {
+                "begin": "1910-01-17",
+                "end": "1951-03-25",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sidney Catlett",
+                    "name": "Sidney Catlett",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Big Sid Catlett",
+                    "name": "Big Sid Catlett",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sidney Cattlet",
+                    "name": "Sidney Cattlet",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Catlett, Sidney “Big Sid”",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sidney “Big Sid” Catlett",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": -1,
+                    "name": "death by heart attack"
+                },
+                {
+                    "count": 1,
+                    "name": "bebop"
+                },
+                {
+                    "count": 1,
+                    "name": "swing"
+                },
+                {
+                    "count": 1,
+                    "name": "jazz"
+                }
+            ]
+        },
+        {
+            "id": "7731eaa7-e3b7-4f02-9ef5-2726ee904b2e",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 74,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sid Garis",
+            "sort-name": "Garis, Sid",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "74e50e58-5deb-4b99-93a2-decbb365c07f",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "New York",
+                "sort-name": "New York",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "end-area": {
+                "id": "25b3e1fd-e929-45a5-ba70-8f270a5fad42",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Palm Springs",
+                "sort-name": "Palm Springs",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00011441931"
+            ],
+            "life-span": {
+                "begin": "1921-12-31",
+                "end": "2006-08-30",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid Garris",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sid Garris",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid Carris",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sid Carris",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Garris, Sidney Reginald",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sidney Reginald Garris",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "4525ee60-8032-4c53-b0f8-fd44ad0750f7",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 74,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sid Campbell",
+            "sort-name": "Campbell, Sid",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "songwriter, \"This Morning at Nine\"; also guitarist and singer",
+            "life-span": {
+                "end": "1987",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Campbell, Sidney",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sidney Campbell",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid Campbell",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sid Campbell",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "fdf927df-7322-43a0-9ab1-13cea214fb7a",
+            "type": "Character",
+            "type-id": "5c1375b0-f18d-3db7-a164-a49d7a63773f",
+            "score": 73,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sid",
+            "sort-name": "Sid",
+            "gender": "male",
+            "disambiguation": "Ice Age character",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid Das Faultier",
+                    "name": "Sid Das Faultier",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "5d4f7d01-6dc1-4673-9923-d3ea2221abb2",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 73,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sidney DeWayne",
+            "sort-name": "DeWayne, Sidney",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "r&b songwriter and producer",
+            "ipis": [
+                "00043890962",
+                "00043891077",
+                "00498409208"
+            ],
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Johnson, Sid DeWayne",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sid DeWayne Johnson",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "40a8754f-e98b-4831-a7d1-f5e48b5f59e4",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 73,
+            "name": "Sid King & The Five Strings",
+            "sort-name": "Sid King & The Five Strings",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid King and the Five Strings",
+                    "name": "Sid King and the Five Strings",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "c50af640-bd82-4cef-bcb1-12db4ef3fe24",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 71,
+            "name": "Sid et les Vicieux",
+            "sort-name": "Sid et Vicieux, Les",
+            "country": "FR",
+            "area": {
+                "id": "08310658-51eb-3801-80de-5a0739207115",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "France",
+                "sort-name": "France",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "begin": "1993",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid et les Vicieux",
+                    "name": "Sid et les Vicieux",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "punk"
+                },
+                {
+                    "count": 1,
+                    "name": "france"
+                }
+            ]
+        },
+        {
+            "id": "41f04d6e-ff0f-4dde-8ce0-652bd1f8a678",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 70,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Iam Nothe",
+            "sort-name": "Nothe, Iam",
+            "gender": "male",
+            "area": {
+                "id": "1876749b-4a07-495b-8b57-9dde0ac39c24",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Athens",
+                "sort-name": "Athens",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Aim, Nodi",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Άϊμ Νόδη",
+                    "locale": "el",
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Aim, Nodi",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Άημ Νόδη",
+                    "locale": "el",
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid, Spyreas",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Spyreas Sid",
+                    "locale": "en",
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Iam Nothe",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Iam Nothe",
+                    "locale": "en",
+                    "type": "Artist name",
+                    "primary": true,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "rock"
+                },
+                {
+                    "count": 1,
+                    "name": "greek"
+                }
+            ]
+        },
+        {
+            "id": "26feb898-4eb4-4e60-b2ce-b6044e5bda00",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 70,
+            "name": "Sid Harkreader and Grady Moore",
+            "sort-name": "Harkreader, Sid and Moore, Grady",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Harkreader, Sid & Moore, Gradey",
+                    "name": "Sid Harkreader & Gradey Moore",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "a6ddcf75-2ffc-44e8-9f16-3ec47a1d3887",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 70,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Demon One",
+            "sort-name": "Demon One",
+            "gender": "male",
+            "country": "FR",
+            "area": {
+                "id": "08310658-51eb-3801-80de-5a0739207115",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "France",
+                "sort-name": "France",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "ace6f43f-9573-4edc-8162-83ec875d68df",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Choisy-le-Roi",
+                "sort-name": "Choisy-le-Roi",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00403381984"
+            ],
+            "life-span": {
+                "begin": "1975-07-02",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Demon One (Intouchable)",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Demon One (Intouchable)",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Démon",
+                    "name": "Démon",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid, Hakim",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Hakim Sid",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Demon 1",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Demon 1",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Demon1",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Demon1",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Demon",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Demon",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "DemonOne",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "DemonOne",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "23caa482-37f8-4f19-9d54-89d5ae4fb2ad",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 70,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Siddhartha Khosla",
+            "sort-name": "Khosla, Siddhartha",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "American singer and score composer",
+            "ipis": [
+                "00353897224"
+            ],
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Dinesh Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Dinesh Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhartha Dinesh",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhartha Dinesh",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Khosla, Siddhartha Dinesh",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Siddhartha Dinesh Khosla",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Khosla, Siddhartha",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Siddhartha Khosla",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhartha Kholsa",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhartha Kholsa",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhartha Khousla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhartha Khousla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhartha Khoslah",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhartha Khoslah",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhartha Kohsla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhartha Kohsla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhartha Kosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhartha Kosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sid Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sidd Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sidd Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddharthah Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddharthah Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddharta Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddharta Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddhatrha Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddhatrha Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddheartha Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddheartha Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Siddartha Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Siddartha Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Syddhartha Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Syddhartha Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sidhartha Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sidhartha Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Khosla",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Khosla",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "1dd15e96-b533-4971-8a41-1f120ef4d62d",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 69,
+            "name": "The Thunderwords",
+            "sort-name": "Thunderwords, The",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "1960s swamp pop",
+            "life-span": {
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Rockin' Sid and the Thunderwords",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Rockin' Sid and the Thunderwords",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "2db0f2b7-bf70-46e7-a116-ce2e38e12c6e",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 69,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Johan Wallin",
+            "sort-name": "Wallin, Johan",
+            "gender": "male",
+            "country": "SE",
+            "area": {
+                "id": "23d10872-f5ae-3f0c-bf55-332788a16ecb",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Sweden",
+                "sort-name": "Sweden",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sid E. Burns",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sid E. Burns",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Wallin, Johan",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Johan Wallin",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "e759d6f4-b3cd-4202-9a66-37fe9b344dcb",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 68,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Dr Sid",
+            "sort-name": "Sid, Dr",
+            "gender": "male",
+            "country": "NG",
+            "area": {
+                "id": "1e23d84b-202e-3fc8-8c49-debc71e9eb16",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Nigeria",
+                "sort-name": "Nigeria",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "05a3d38f-99c7-4200-b064-ffacdfce483c",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Ikeja",
+                "sort-name": "Ikeja",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00641566151"
+            ],
+            "life-span": {
+                "begin": "1980-05-01",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Sidney Esiri",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sidney Esiri",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sidney Onoriode Esiri",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sidney Onoriode Esiri",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid, Dr",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Dr Sid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "world"
+                },
+                {
+                    "count": 1,
+                    "name": "afrobeat"
+                },
+                {
+                    "count": 1,
+                    "name": "nigerian"
+                },
+                {
+                    "count": 1,
+                    "name": "afrobeats"
+                },
+                {
+                    "count": 1,
+                    "name": "dr sid"
+                },
+                {
+                    "count": 1,
+                    "name": "sidney esiri"
+                },
+                {
+                    "count": 1,
+                    "name": "mavin"
+                },
+                {
+                    "count": 1,
+                    "name": "naija music"
+                }
+            ]
+        },
+        {
+            "id": "153eee0a-fa6f-40b7-b744-396514ae1cc7",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 67,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Hugo Gyldmark",
+            "sort-name": "Gyldmark, Hugo",
+            "gender": "male",
+            "country": "DK",
+            "area": {
+                "id": "4757b525-2a60-324a-b060-578765d2c993",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Denmark",
+                "sort-name": "Denmark",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "e0e3c82a-aea8-48d3-beda-9e587db0b969",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Copenhagen",
+                "sort-name": "Copenhagen",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "end-area": {
+                "id": "e0e3c82a-aea8-48d3-beda-9e587db0b969",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Copenhagen",
+                "sort-name": "Copenhagen",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00013085323"
+            ],
+            "life-span": {
+                "begin": "1899-06-28",
+                "end": "1971-09-07",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Gyldmark, Hugo Godtfred Skovgaard",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Hugo Godtfred Skovgaard Gyldmark",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Merriman, Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Merriman",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "efac0028-bd64-4922-bb55-9b4231453731",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 65,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sid",
+            "sort-name": "Sid",
+            "gender": "male",
+            "country": "FR",
+            "area": {
+                "id": "08310658-51eb-3801-80de-5a0739207115",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "France",
+                "sort-name": "France",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "disambiguation": "Strasbourg hip hop DJ ex-Widsid / w/ Dah Connectah",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Tim Widsid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Tim Widsid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Widsid",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Widsid",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid turntablism",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sid turntablism",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Widsid, DJ",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "DJ Widsid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": "2015",
+                    "end-date": "2023"
+                }
+            ],
+            "tags": [
+                {
+                    "count": 1,
+                    "name": "hip hop"
+                },
+                {
+                    "count": 1,
+                    "name": "turntablism"
+                },
+                {
+                    "count": 1,
+                    "name": "underground hip hop"
+                }
+            ]
+        },
+        {
+            "id": "c8715629-a141-4943-891c-ab0be381b3c2",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 65,
+            "name": "Maestro A-Sid",
+            "sort-name": "A-Sid, Maestro",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Эйсид",
+                    "name": "Эйсид",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "A-Sid",
+                    "name": "A-Sid",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Маэстро Эй-Сид",
+                    "name": "Маэстро Эй-Сид",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Эй-Сид",
+                    "name": "Эй-Сид",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "99337052-942b-4d1f-b214-0812360d54b8",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 64,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Ahn Byeong Woong",
+            "sort-name": "Woong, Ahn Byeong",
+            "gender": "male",
+            "country": "KR",
+            "area": {
+                "id": "b9f7d640-46e8-313e-b158-ded6d18593b3",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "South Korea",
+                "sort-name": "South Korea",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "da7988eb-7408-4856-9dd5-33bd62a2385b",
+                "type": "Subdivision",
+                "type-id": "fd3d44c5-80a1-3842-9745-2c4972d35afa",
+                "name": "Gyeonggido",
+                "sort-name": "Gyeonggido",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "begin": "1999-08-23",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "시드",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "시드",
+                    "locale": "ko_KR",
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "sid",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Ahn Byung woong",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Ahn Byung woong",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Ahn Byungwoong",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Ahn Byungwoong",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "안병웅",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "안병웅",
+                    "locale": "ko",
+                    "type": "Artist name",
+                    "primary": true,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Ahn Byeong-woong",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Ahn Byeong-woong",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "94697e63-5448-423e-953d-5a1149253f22",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 63,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "S.I.D. Reynolds",
+            "sort-name": "Reynolds, S.I.D.",
+            "gender": "male",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "0dd9f772-7cd1-402f-8627-5121eed4f8ad",
+                "type": "Island",
+                "type-id": "3f8e7b66-058b-369b-9834-ffa5fcba5641",
+                "name": "Long Island",
+                "sort-name": "Long Island",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "ipis": [
+                "00129644068"
+            ],
+            "isnis": [
+                "0000000465982877"
+            ],
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "“Sid” (Sidney Reynolds)",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "“Sid” (Sidney Reynolds)",
+                    "locale": "en",
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sydney Reynolds",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sydney Reynolds",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sidney (S.I.D.) Reynolds",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sidney (S.I.D.) Reynolds",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sidney “S.I.D.” Reynolds",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sidney “S.I.D.” Reynolds",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Reynolds, Sidney F.",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Sidney F. Reynolds",
+                    "locale": "en_US",
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Reynolds, Sid “S.I.D.”",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid “S.I.D.” Reynolds",
+                    "locale": "en_US",
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Reynolds, Sid (S.I.D.)",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid (S.I.D.) Reynolds",
+                    "locale": "en_US",
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Reynolds, Sidney",
+                    "name": "Sidney Reynolds",
+                    "locale": "en_US",
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "4044aa5e-d57b-46a7-9a5b-be8da012a249",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 63,
+            "gender-id": "93452b5a-a947-30c8-934f-6a4056b151c2",
+            "name": "Cyd Charisse",
+            "sort-name": "Charisse, Cyd",
+            "gender": "female",
+            "country": "US",
+            "area": {
+                "id": "489ce91b-6658-3307-9877-795b68554c98",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "United States",
+                "sort-name": "United States",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "begin": "1922-03-08",
+                "end": "2008-06-17",
+                "ended": true
+            },
+            "aliases": [
+                {
+                    "sort-name": "Cyd Charissi",
+                    "name": "Cyd Charissi",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sid Charisse",
+                    "name": "Sid Charisse",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Finklea, Tula Ellice",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Tula Ellice Finklea",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": "1939"
+                },
+                {
+                    "sort-name": "Charisse, Tula Ellice",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Tula Ellice Charisse",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "8681903d-098a-47c3-b7c1-94301ff57736",
+            "type": "Group",
+            "type-id": "e431f5f6-b5d2-343d-8b36-72607fffb74b",
+            "score": 63,
+            "name": "The Petticoats Chorus and Orchestra",
+            "sort-name": "Petticoats Chorus, The and Orchestra",
+            "life-span": {
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "The Petticoats Chorus and Orchestra under direction of Sid Feller",
+                    "name": "The Petticoats Chorus and Orchestra under direction of Sid Feller",
+                    "locale": null,
+                    "type": null,
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        },
+        {
+            "id": "51191d32-4faf-48ae-9fb0-729b04e26194",
+            "type": "Person",
+            "type-id": "b6e035f4-3ce9-331c-97df-83397230b0df",
+            "score": 61,
+            "gender-id": "36d3d30a-839d-3eda-8cb3-29be4384e4a9",
+            "name": "Sika Kukkonen",
+            "sort-name": "Kukkonen, Sika",
+            "gender": "male",
+            "country": "FI",
+            "area": {
+                "id": "6a264f94-6ff1-30b1-9a81-41f7bfabd616",
+                "type": "Country",
+                "type-id": "06dd0ae4-8c74-30bb-b43d-95dcedf961de",
+                "name": "Finland",
+                "sort-name": "Finland",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "begin-area": {
+                "id": "e1815640-9420-4141-8355-baeee3d878e8",
+                "type": "City",
+                "type-id": "6fd8f29a-3d0a-32fc-980d-ea697b69da78",
+                "name": "Kuusamo",
+                "sort-name": "Kuusamo",
+                "life-span": {
+                    "ended": null
+                }
+            },
+            "life-span": {
+                "begin": "1960",
+                "ended": null
+            },
+            "aliases": [
+                {
+                    "sort-name": "Kukkonen, Sid",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sid Kukkonen",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sika",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sika",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Kukkonen, Sidi",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Sidi Kukkonen",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Sakari Kukkonen",
+                    "type-id": "1937e404-b981-3cb7-8151-4c86ebfc8d8e",
+                    "name": "Sakari Kukkonen",
+                    "locale": null,
+                    "type": "Search hint",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Kukkonen, Veli-Sakari",
+                    "type-id": "d4dcd0c0-b341-3612-a332-c0ce797b25cf",
+                    "name": "Veli-Sakari Kukkonen",
+                    "locale": null,
+                    "type": "Legal name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                },
+                {
+                    "sort-name": "Paine, Alan",
+                    "type-id": "894afba6-2816-3c24-8072-eadb66bd04bc",
+                    "name": "Alan Paine",
+                    "locale": null,
+                    "type": "Artist name",
+                    "primary": null,
+                    "begin-date": null,
+                    "end-date": null
+                }
+            ]
+        }
+    ]
+}

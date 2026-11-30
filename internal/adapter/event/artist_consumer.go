@@ -30,8 +30,8 @@ func NewArtistRefreshConsumer(
 
 // Handle processes an artist.created event by parsing the payload and
 // verifying the announced artist's MBID. An Ambiguous result is a success
-// (VerifyMBID logs it as an error); a failure is returned so the delivery is
-// retried.
+// (a fan chooses among its recorded namesakes); a failure is returned so the
+// delivery is retried.
 func (h *ArtistRefreshConsumer) Handle(msg *message.Message) error {
 	ctx := msg.Context()
 

@@ -52,6 +52,21 @@ func TestCatalogArtistUseCase_ListByArtist(t *testing.T) {
 		assert.Equal(t, jpSite, *got[1].OfficialSiteURL)
 	})
 
+	// @spec components/usecase/catalog-artist/list-by-artist "Japanese name and description recorded"
+	t.Run("Japanese name and description recorded", func(t *testing.T) {
+		t.Parallel()
+		repo, uc := newCatalogArtistTestUseCase(t)
+		repo.EXPECT().Get(anyCtx, "lisa").Return(ambiguousLisa(), nil).Once()
+
+		got, err := uc.ListByArtist(ctx, "lisa")
+
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, lisaJP, got[0].MBID)
+		assert.Equal(t, new("LiSA"), got[0].LocalName)
+		assert.Equal(t, new("日本の歌手"), got[0].Description)
+	})
+
 	// @spec components/usecase/catalog-artist/list-by-artist "Thirty-one candidates recorded"
 	t.Run("Thirty-one candidates recorded", func(t *testing.T) {
 		t.Parallel()

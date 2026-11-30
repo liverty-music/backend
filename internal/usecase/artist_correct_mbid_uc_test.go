@@ -20,7 +20,7 @@ const (
 // correctedArtist is Penthouse after a correction from oldMBID (its listening
 // MBID) to newMBID.
 func correctedArtist() *entity.Artist {
-	return &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: newMBID, ListeningMBID: oldMBID, MBIDStatus: entity.MBIDStatusVerified}
+	return &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: newMBID, ListeningMBID: new(oldMBID), MBIDStatus: entity.MBIDStatusVerified}
 }
 
 func TestArtistUseCase_CorrectMBID(t *testing.T) {
@@ -28,7 +28,7 @@ func TestArtistUseCase_CorrectMBID(t *testing.T) {
 	ctx := context.Background()
 	// ambiguous is Penthouse registered with the namesake's MBID oldMBID.
 	ambiguous := func() *entity.Artist {
-		return &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: oldMBID, ListeningMBID: oldMBID, MBIDStatus: entity.MBIDStatusAmbiguous}
+		return &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: oldMBID, ListeningMBID: new(oldMBID), MBIDStatus: entity.MBIDStatusAmbiguous}
 	}
 
 	// @spec components/usecase/artist/correct-mbid "Namesake corrected"
@@ -38,7 +38,7 @@ func TestArtistUseCase_CorrectMBID(t *testing.T) {
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(ambiguous(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, newMBID).Return(&entity.Artist{Name: "PENTHOUSE", MBID: newMBID, ActivityEnded: false}, nil).Once()
 		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", newMBID, "PENTHOUSE", false, []string(nil)).Return(nil).Once()
-		after := &entity.Artist{ID: "artist-1", Name: "PENTHOUSE", MBID: newMBID, ListeningMBID: oldMBID, MBIDStatus: entity.MBIDStatusVerified}
+		after := &entity.Artist{ID: "artist-1", Name: "PENTHOUSE", MBID: newMBID, ListeningMBID: new(oldMBID), MBIDStatus: entity.MBIDStatusVerified}
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(after, nil).Once()
 
 		got, err := d.uc.CorrectMBID(ctx, "artist-1", newMBID)
@@ -84,7 +84,7 @@ func TestArtistUseCase_CorrectMBID(t *testing.T) {
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(ambiguous(), nil).Once()
 		d.idManager.EXPECT().GetArtist(anyCtx, newMBID).Return(&entity.Artist{Name: "Penthouse", MBID: canonical}, nil).Once()
 		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", canonical, "Penthouse", false, []string(nil)).Return(nil).Once()
-		after := &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: canonical, ListeningMBID: oldMBID, MBIDStatus: entity.MBIDStatusVerified}
+		after := &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: canonical, ListeningMBID: new(oldMBID), MBIDStatus: entity.MBIDStatusVerified}
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(after, nil).Once()
 
 		got, err := d.uc.CorrectMBID(ctx, "artist-1", newMBID)
@@ -116,7 +116,7 @@ func TestArtistUseCase_CorrectMBID(t *testing.T) {
 		// The same MBID goes to UpdateMBID, which keeps the images and the
 		// official site of an unchanged MBID and marks it Verified.
 		d.repo.EXPECT().UpdateMBID(anyCtx, "artist-1", oldMBID, "PENTHOUSE", true, []string(nil)).Return(nil).Once()
-		after := &entity.Artist{ID: "artist-1", Name: "PENTHOUSE", MBID: oldMBID, ListeningMBID: oldMBID, MBIDStatus: entity.MBIDStatusVerified, ActivityEnded: true}
+		after := &entity.Artist{ID: "artist-1", Name: "PENTHOUSE", MBID: oldMBID, ListeningMBID: new(oldMBID), MBIDStatus: entity.MBIDStatusVerified, ActivityEnded: true}
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(after, nil).Once()
 
 		got, err := d.uc.CorrectMBID(ctx, "artist-1", oldMBID)

@@ -32,6 +32,7 @@ packages:
       LotteryEntryRepository: {}
       LotteryLossEmailSender: {}
       NamesakeCatalog: {}
+      NamesakeDescriber: {}
       NotificationRepository: {}
       OfficialSiteCatalog: {}
       OrderMailer: {}

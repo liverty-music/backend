@@ -149,16 +149,18 @@ func (c *client) ListSimilar(ctx context.Context, artist *entity.Artist, limit i
 	c.logger.Info(ctx, "listing similar artists",
 		slog.String("method", "artist.getsimilar"),
 		slog.String("artistName", artist.Name),
-		slog.String("listening_mbid", artist.ListeningMBID),
+		slog.Any("listening_mbid", artist.ListeningMBID),
 	)
 
 	// Last.fm files the artist under its listening MBID, which differs from
 	// its MBID when that was corrected to the right person's: Last.fm may not
-	// know the corrected one.
+	// know the corrected one. An artist a fan chose among namesakes has none,
+	// and Last.fm answers an MBID it does not file with an error, so it is
+	// asked by name.
 	params := url.Values{}
 	params.Set("method", "artist.getsimilar")
-	if artist.ListeningMBID != "" {
-		params.Set("mbid", artist.ListeningMBID)
+	if artist.ListeningMBID != nil {
+		params.Set("mbid", *artist.ListeningMBID)
 	} else {
 		params.Set("artist", artist.Name)
 	}

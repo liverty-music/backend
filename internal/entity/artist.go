@@ -34,16 +34,20 @@ type Artist struct {
 	// ListeningMBID is the MBID the listening service (Last.fm) files the
 	// artist under: its name search, charts and similar artists return it,
 	// and its similar artists are looked up by it. It equals MBID until the
-	// MBID is corrected, and never changes.
-	ListeningMBID string
+	// MBID is corrected, and never changes. Nil for an artist registered from
+	// a fan's choice among an Ambiguous artist's namesakes
+	// ([NewArtistFromNamesake]), whose similar artists are looked up by name.
+	ListeningMBID *string
 	// MBIDStatus records whether MBID was checked against the music
 	// catalog's artists of the same name.
 	MBIDStatus MBIDStatus
-	// MBIDCandidates are the catalog artists the MBID check compared when it
-	// marked the artist Ambiguous, in the order an admin is shown them: the
-	// artist's own MBID first, then its namesakes, each with the official site
-	// read for it at that time. Nil unless MBIDStatus is Ambiguous. Only
-	// [ArtistRepository.Get] fills it.
+	// MBIDCandidates are the well-known namesakes the MBID check recorded
+	// when it marked the artist Ambiguous, in the order a fan and an admin are
+	// shown them (the artist's own MBID first when it is well known), each
+	// with the knowledge base's Japanese name and description. A fan who
+	// follows the artist chooses among them. Nil unless MBIDStatus is
+	// Ambiguous. [ArtistRepository.Get] and [ArtistRepository.ListByMBIDs]
+	// fill it.
 	MBIDCandidates []*CatalogArtist
 	// Fanart holds cached community-curated images from fanart.tv.
 	// nil when image data has not been fetched yet.
@@ -110,16 +114,24 @@ const (
 	MBIDStatusUnverified MBIDStatus = "unverified"
 	// MBIDStatusVerified is an MBID checked, automatically or by an admin.
 	MBIDStatusVerified MBIDStatus = "verified"
-	// MBIDStatusAmbiguous is an MBID whose check found namesakes it could not
-	// tell apart; an admin chooses the MBID.
+	// MBIDStatusAmbiguous is an MBID whose check found several well-known
+	// namesakes it could not tell apart: a fan who follows the artist chooses
+	// among them, and an admin can set the MBID.
 	MBIDStatusAmbiguous MBIDStatus = "ambiguous"
 )
 
-// IsOffered reports whether the artist may be offered to fans in name search,
-// charts and similar artists: its MBID is verified and its activity has not
-// ended.
+// IsOffered reports whether the artist may be offered to fans in charts and
+// similar artists: its MBID is verified and its activity has not ended.
 func (a *Artist) IsOffered() bool {
 	return a.MBIDStatus == MBIDStatusVerified && a.IsActive()
+}
+
+// IsOfferedInSearch reports whether the artist may be offered to fans in name
+// search: when it is offered in charts ([Artist.IsOffered]), and also when its
+// MBID is Ambiguous with at least one recorded namesake, whatever its activity
+// status, since the fan then chooses which namesake they mean.
+func (a *Artist) IsOfferedInSearch() bool {
+	return a.IsOffered() || (a.MBIDStatus == MBIDStatusAmbiguous && len(a.MBIDCandidates) > 0)
 }
 
 // IsActive reports whether the artist is still active, so that it is suggested,
@@ -190,18 +202,42 @@ func NewArtist(name, mbid string) *Artist {
 		ID:            NewID(),
 		Name:          name,
 		MBID:          mbid,
-		ListeningMBID: mbid,
+		ListeningMBID: &mbid,
 		MBIDStatus:    MBIDStatusUnverified,
 	}
 }
 
-// MBIDs returns the artist's listening MBID and, when it differs, its MBID:
-// every MBID the artist is found under.
+// NewArtistFromNamesake creates the Artist a fan chose among an Ambiguous
+// artist's recorded namesakes, with an auto-generated UUIDv7 ID: the
+// namesake's name, its MBID, no listening MBID (the listening service files
+// the namesake under another artist's name page), its MBID Verified (the fan
+// named it among well-known namesakes) and the recorded activity status.
+func NewArtistFromNamesake(namesake *CatalogArtist) *Artist {
+	return &Artist{
+		ID:            NewID(),
+		Name:          namesake.Name,
+		MBID:          namesake.MBID,
+		MBIDStatus:    MBIDStatusVerified,
+		ActivityEnded: namesake.ActivityEnded,
+	}
+}
+
+// LookupMBID returns the MBID the artist is matched by among the listening
+// service's results: its listening MBID, or its MBID when it has none.
+func (a *Artist) LookupMBID() string {
+	if a.ListeningMBID == nil {
+		return a.MBID
+	}
+	return *a.ListeningMBID
+}
+
+// MBIDs returns the artist's listening MBID, when it has one, and its MBID
+// when it differs: every MBID the artist is found under.
 func (a *Artist) MBIDs() []string {
-	if a.ListeningMBID == "" || a.ListeningMBID == a.MBID {
+	if a.ListeningMBID == nil || *a.ListeningMBID == a.MBID {
 		return []string{a.MBID}
 	}
-	return []string{a.ListeningMBID, a.MBID}
+	return []string{*a.ListeningMBID, a.MBID}
 }
 
 // OfficialSite represents the verified official website or media link for an artist.
@@ -252,8 +288,9 @@ func ValidateOfficialSiteURL(raw string) error {
 //
 // # Possible errors
 //
-//   - InvalidArgument: an artist has no MBID or no listening MBID, or one
-//     that is not 36 characters long.
+//   - InvalidArgument: an artist has no MBID, or an MBID or a listening MBID
+//     that is not 36 characters long. An artist without a listening MBID is
+//     accepted.
 func MergeArtistsByMBID(artists []*Artist) ([]*Artist, error) {
 	seen := make(map[string]bool, len(artists))
 	merged := make([]*Artist, 0, len(artists))
@@ -261,15 +298,21 @@ func MergeArtistsByMBID(artists []*Artist) ([]*Artist, error) {
 		if a == nil {
 			continue
 		}
-		if len(a.MBID) != mbidLength || len(a.ListeningMBID) != mbidLength {
-			return nil, apperr.New(codes.InvalidArgument, "every artist needs an MBID and a listening MBID of 36 characters",
-				slog.String("mbid", a.MBID), slog.String("listening_mbid", a.ListeningMBID))
+		if len(a.MBID) != mbidLength || (a.ListeningMBID != nil && len(*a.ListeningMBID) != mbidLength) {
+			var listening string
+			if a.ListeningMBID != nil {
+				listening = *a.ListeningMBID
+			}
+			return nil, apperr.New(codes.InvalidArgument, "every artist needs an MBID, and a listening MBID when it has one, of 36 characters",
+				slog.String("mbid", a.MBID), slog.String("listening_mbid", listening))
 		}
-		if seen[a.MBID] || seen[a.ListeningMBID] {
+		mbids := a.MBIDs()
+		if slices.ContainsFunc(mbids, func(m string) bool { return seen[m] }) {
 			continue
 		}
-		seen[a.MBID] = true
-		seen[a.ListeningMBID] = true
+		for _, m := range mbids {
+			seen[m] = true
+		}
 		merged = append(merged, a)
 	}
 	return merged, nil
@@ -317,8 +360,8 @@ func NewOfficialSite(artistID, url string) *OfficialSite {
 
 // ArtistRepository defines the persistence layer operations for artist entities.
 type ArtistRepository interface {
-	// Create registers every given artist none of whose two MBIDs (MBID and
-	// ListeningMBID) is the MBID or listening MBID of a registered artist, and
+	// Create registers every given artist none of whose MBIDs (MBID and, when
+	// it has one, ListeningMBID) is the MBID or listening MBID of a registered artist, and
 	// returns, for each given artist in input order, the registered artist
 	// found under either of its MBIDs. An artist found under an MBID is
 	// returned as registered, unchanged, and is not registered a second time.
@@ -330,8 +373,10 @@ type ArtistRepository interface {
 	//
 	// # Possible errors:
 	//
-	//   - InvalidArgument: an artist has no MBID or no listening MBID, or one
-	//     that is not 36 characters long. Nothing is registered.
+	//   - InvalidArgument: an artist has no MBID, or an MBID or a listening
+	//     MBID that is not 36 characters long. Nothing is registered. An
+	//     artist without a listening MBID (one a fan chose among namesakes) is
+	//     accepted.
 	//   - Unavailable: an announcement could not be recorded; nothing is
 	//     registered.
 	//   - Internal: database connection or execution failure.
@@ -367,10 +412,11 @@ type ArtistRepository interface {
 	GetByMBID(ctx context.Context, mbid string) (*Artist, error)
 
 	// ListByMBIDs retrieves artists matching the provided MusicBrainz IDs, an
-	// MBID matching an artist's MBID or its ListeningMBID. Returns only artists
-	// that exist in the database, each once, in the order of the first given
-	// MBID that finds it, with their MBIDStatus and ActivityEnded. Unknown
-	// MBIDs are silently skipped.
+	// MBID matching an artist's MBID or its ListeningMBID (an artist without a
+	// ListeningMBID is found by its MBID only). Returns only artists that
+	// exist in the database, each once, in the order of the first given MBID
+	// that finds it, with their MBIDStatus, ActivityEnded and MBIDCandidates.
+	// Unknown MBIDs are silently skipped.
 	//
 	// # Possible errors:
 	//
@@ -617,10 +663,12 @@ type ArtistIdentityManager interface {
 
 // NamesakeCatalog finds the music catalog's artists of one name.
 type NamesakeCatalog interface {
-	// ListNamesakes returns the catalog's artists whose name equals name,
-	// ignoring letter case, in the catalog's order, each once and without
-	// OfficialSiteURL. An artist whose name only resembles name is left out.
-	// It is empty when the catalog has no such artist.
+	// ListNamesakes returns the catalog's artists whose name, or one of whose
+	// aliases, equals name, ignoring letter case: first those found by name,
+	// in the catalog's order, then those found only by an alias, in the
+	// catalog's order, each once and without OfficialSiteURL. An artist whose
+	// name and aliases only resemble name is left out. It is empty when the
+	// catalog has no such artist.
 	//
 	// # Possible errors:
 	//
@@ -644,4 +692,36 @@ type OfficialSiteCatalog interface {
 	//   - Unavailable: the external catalog service is down or rate-limited.
 	//   - Internal: unexpected failure while reading the catalog.
 	ListOfficialSiteRelations(ctx context.Context, mbid string) (*OfficialSiteRelations, error)
+}
+
+// NamesakeDescription is what the knowledge base says about one MBID it has
+// an entry for: the entry marks the namesake as well known, and its Japanese
+// name and description tell a fan which namesake it is.
+type NamesakeDescription struct {
+	// MBID is the music catalog's identifier the entry is linked to.
+	MBID string
+	// LocalName is the entry's name in Japanese; nil when it has none.
+	LocalName *string
+	// Description is the entry's short description in Japanese; nil when it
+	// has none.
+	Description *string
+}
+
+// NamesakeDescriber asks the knowledge base, an encyclopedia whose entries
+// link to the music catalog's MBIDs, which namesakes it has an entry for
+// (components/entity/artist/describe-namesakes).
+type NamesakeDescriber interface {
+	// DescribeNamesakes returns a description of each given MBID that an
+	// entry of the knowledge base is linked to, in no particular order, and
+	// leaves out the MBIDs no entry is linked to. It describes every given
+	// MBID however many are given, and returns an empty list without asking
+	// when none is given.
+	//
+	// # Possible errors:
+	//
+	//   - Unavailable: the knowledge base cannot be reached or answers with a
+	//     server error.
+	//   - DeadlineExceeded: the knowledge base does not answer in time.
+	//   - Internal: unexpected knowledge-base response.
+	DescribeNamesakes(ctx context.Context, mbids []string) ([]*NamesakeDescription, error)
 }

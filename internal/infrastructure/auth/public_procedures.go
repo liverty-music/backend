@@ -2,6 +2,7 @@ package auth
 
 import (
 	artistconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/artist/v1/artistv1connect"
+	catalogartistconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/catalog_artist/v1/catalog_artistv1connect"
 	concertconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/concert/v1/concertv1connect"
 	organizerconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/v1/organizerv1connect"
 	scannerconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/scanner/v1/scannerv1connect"
@@ -16,21 +17,26 @@ import (
 // which serves people who cannot sign in and is limited per client
 // ([FanClientLimitedProcedures]), and UserService.VerifyEmail, which serves
 // whoever holds a verification link and has its own per-client limit
-// ([FanEmailVerificationProcedures]). Other write endpoints remain fully
-// authenticated. The admin server never uses this allowlist.
+// ([FanEmailVerificationProcedures]). ArtistService.ChooseNamesake, which a
+// guest calls when following an Ambiguous artist, writes only by registering
+// one of that artist's recorded namesakes, once per MBID. Other write
+// endpoints remain fully authenticated. The admin server never uses this
+// allowlist.
 func FanPublicProcedures() map[string]bool {
 	return map[string]bool{
-		"/" + artistconnect.ArtistServiceName + "/ListTop":          true,
-		"/" + artistconnect.ArtistServiceName + "/ListSimilar":      true,
-		"/" + artistconnect.ArtistServiceName + "/Search":           true,
-		"/" + concertconnect.ConcertServiceName + "/ListByArtist":   true,
-		"/" + concertconnect.ConcertServiceName + "/ListByArtists":  true,
-		"/" + concertconnect.ConcertServiceName + "/ListByLocation": true,
-		"/" + concertconnect.ConcertServiceName + "/Get":            true,
-		"/" + concertconnect.ConcertServiceName + "/ListBySeries":   true,
-		ticketsaleconnect.TicketSaleServiceListByEventProcedure:     true,
-		userconnect.UserServiceRequestPasskeyRecoveryProcedure:      true,
-		userconnect.UserServiceVerifyEmailProcedure:                 true,
+		"/" + artistconnect.ArtistServiceName + "/ListTop":             true,
+		"/" + artistconnect.ArtistServiceName + "/ListSimilar":         true,
+		"/" + artistconnect.ArtistServiceName + "/Search":              true,
+		artistconnect.ArtistServiceChooseNamesakeProcedure:             true,
+		catalogartistconnect.CatalogArtistServiceListByArtistProcedure: true,
+		"/" + concertconnect.ConcertServiceName + "/ListByArtist":      true,
+		"/" + concertconnect.ConcertServiceName + "/ListByArtists":     true,
+		"/" + concertconnect.ConcertServiceName + "/ListByLocation":    true,
+		"/" + concertconnect.ConcertServiceName + "/Get":               true,
+		"/" + concertconnect.ConcertServiceName + "/ListBySeries":      true,
+		ticketsaleconnect.TicketSaleServiceListByEventProcedure:        true,
+		userconnect.UserServiceRequestPasskeyRecoveryProcedure:         true,
+		userconnect.UserServiceVerifyEmailProcedure:                    true,
 	}
 }
 
