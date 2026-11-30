@@ -176,6 +176,7 @@ configMapGenerator:
   - migrations/20261128151800_merge_same_discovered_concerts.sql
   - migrations/20261128154100_add_disputes_and_release_claim.sql
   - migrations/20261128230823_comment_concert_candidates_discovery.sql
+  - migrations/20261130013759_record_mbid_candidates.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

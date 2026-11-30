@@ -133,7 +133,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 	discoveries := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { _ = discoveries.Close() })
 	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.mb, storyNoOfficialSite{}, s.mb, discoveries, time.Now, logger)
-	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo, s.mb, storyNoOfficialSite{}, s.mb)
+	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
 	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), s.artistRepo, storyNoOfficialSite{},
 		storyFollowMetrics{}, logger)
 	s.imageSync = usecase.NewArtistImageSyncUseCase(s.artistRepo, s.catalog, time.Now, logger)

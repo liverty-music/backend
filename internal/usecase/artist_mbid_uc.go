@@ -26,13 +26,17 @@ type mbidDecision struct {
 	// candidates are the MBIDs that were compared: the artist's own and its
 	// namesakes'. Logged with an Ambiguous decision.
 	candidates []string
+	// compared are the catalog artists behind candidates, the artist's own
+	// first, each with the official homepage read for it. An Ambiguous
+	// artist keeps them for the admin console.
+	compared []*entity.CatalogArtist
 	// reason says why the MBID is Ambiguous.
 	reason string
 }
 
 // ambiguous returns the Ambiguous decision for the given candidates.
-func ambiguous(candidates []string, reason string) mbidDecision {
-	return mbidDecision{status: entity.MBIDStatusAmbiguous, candidates: candidates, reason: reason}
+func ambiguous(candidates []string, compared []*entity.CatalogArtist, reason string) mbidDecision {
+	return mbidDecision{status: entity.MBIDStatusAmbiguous, candidates: candidates, compared: compared, reason: reason}
 }
 
 // decideMBID decides the MBID of an artist with the given name and MBID from
@@ -63,15 +67,20 @@ func (uc *artistUseCase) decideMBID(ctx context.Context, name, mbid string) (mbi
 		}
 	}
 
+	var sites map[string]string
+	if len(candidates) > 1 {
+		if sites, err = uc.readOfficialSites(ctx, candidates); err != nil {
+			return mbidDecision{}, err
+		}
+	}
+	compared := comparedArtists(name, mbid, canonical, own, namesakes, sites)
+
 	chosen := canonical
 	catalog := own
 	if len(candidates) > 1 {
-		withSite, err := uc.withOfficialSite(ctx, candidates)
-		if err != nil {
-			return mbidDecision{}, err
-		}
+		withSite := candidatesWithSite(candidates, sites)
 		if len(withSite) != 1 {
-			return ambiguous(candidates, fmt.Sprintf("%d of the %d artists of the name have an official homepage", len(withSite), len(candidates))), nil
+			return ambiguous(candidates, compared, fmt.Sprintf("%d of the %d artists of the name have an official homepage", len(withSite), len(candidates))), nil
 		}
 		chosen = withSite[0]
 		if chosen != canonical {
@@ -83,9 +92,9 @@ func (uc *artistUseCase) decideMBID(ctx context.Context, name, mbid string) (mbi
 	if catalog == nil {
 		// An MBID the catalog does not know needs a person: an Unverified
 		// artist always comes from the listening service.
-		return ambiguous(candidates, "the catalog does not know MBID "+chosen), nil
+		return ambiguous(candidates, compared, "the catalog does not know MBID "+chosen), nil
 	}
-	return verified(catalog, chosen, name, candidates), nil
+	return verified(catalog, chosen, name, candidates, compared), nil
 }
 
 // canonicalMBID reads the artist's own MBID from the catalog. The catalog
@@ -117,26 +126,85 @@ func (uc *artistUseCase) catalogArtist(ctx context.Context, mbid string) (*entit
 	return artist, nil
 }
 
-// withOfficialSite returns the candidates the catalog records an official
-// homepage for, in order.
-func (uc *artistUseCase) withOfficialSite(ctx context.Context, candidates []string) ([]string, error) {
-	var withSite []string
+// readOfficialSites reads the official homepage the catalog records for each
+// candidate and returns them by MBID ("" for a candidate with none).
+func (uc *artistUseCase) readOfficialSites(ctx context.Context, candidates []string) (map[string]string, error) {
+	sites := make(map[string]string, len(candidates))
 	for _, candidate := range candidates {
 		site, err := officialSiteOf(ctx, uc.officialSites, candidate)
 		if err != nil {
 			return nil, err
 		}
-		if site != "" {
+		sites[candidate] = site
+	}
+	return sites, nil
+}
+
+// candidatesWithSite returns the candidates that have an official homepage in
+// sites, in order.
+func candidatesWithSite(candidates []string, sites map[string]string) []string {
+	var withSite []string
+	for _, candidate := range candidates {
+		if sites[candidate] != "" {
 			withSite = append(withSite, candidate)
 		}
 	}
-	return withSite, nil
+	return withSite
+}
+
+// comparedArtists returns the catalog artists a decision compared, for an
+// Ambiguous artist to keep: the artist's own MBID first, as stored (so the
+// admin console can label it Current also when the catalog merged it into
+// another MBID), then its other namesakes in the catalog's order, each with its official homepage from
+// sites (none where it was not read). The own entry takes the namesake search's
+// details when the search found it, and the catalog's name and activity status
+// when the catalog knows it, else the registered name.
+func comparedArtists(name, mbid, canonical string, own *entity.Artist, namesakes []*entity.CatalogArtist, sites map[string]string) []*entity.CatalogArtist {
+	var ownEntry *entity.CatalogArtist
+	others := make([]*entity.CatalogArtist, 0, len(namesakes))
+	for _, n := range namesakes {
+		switch {
+		case n.MBID != canonical && n.MBID != mbid:
+			others = append(others, n)
+		case ownEntry == nil:
+			found := *n
+			ownEntry = &found
+		}
+	}
+	if ownEntry == nil {
+		ownEntry = &entity.CatalogArtist{Name: name}
+		if own != nil && own.Name != "" {
+			ownEntry.Name = own.Name
+		}
+	}
+	ownEntry.MBID = mbid
+	if own != nil {
+		ownEntry.ActivityEnded = own.ActivityEnded
+	}
+	ownEntry.OfficialSiteURL = nonEmptyURL(sites[canonical])
+
+	compared := make([]*entity.CatalogArtist, 0, len(others)+1)
+	compared = append(compared, ownEntry)
+	for _, n := range others {
+		other := *n
+		other.OfficialSiteURL = nonEmptyURL(sites[n.MBID])
+		compared = append(compared, &other)
+	}
+	return compared
+}
+
+// nonEmptyURL returns a pointer to url, or nil when it is empty.
+func nonEmptyURL(url string) *string {
+	if url == "" {
+		return nil
+	}
+	return &url
 }
 
 // verified is the Verified decision for the catalog's record of the chosen
 // MBID, falling back to the chosen MBID and the registered name where the
 // record has none.
-func verified(catalog *entity.Artist, chosen, name string, candidates []string) mbidDecision {
+func verified(catalog *entity.Artist, chosen, name string, candidates []string, compared []*entity.CatalogArtist) mbidDecision {
 	decided := mbidDecision{
 		status:        entity.MBIDStatusVerified,
 		mbid:          catalog.MBID,
@@ -144,6 +212,7 @@ func verified(catalog *entity.Artist, chosen, name string, candidates []string) 
 		activityEnded: catalog.ActivityEnded,
 		knownNames:    catalog.KnownNames,
 		candidates:    candidates,
+		compared:      compared,
 	}
 	if decided.mbid == "" {
 		decided.mbid = chosen
@@ -204,7 +273,7 @@ func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entit
 		err := uc.artistRepo.UpdateMBID(ctx, artistID, decision.mbid, decision.name, decision.activityEnded, decision.knownNames)
 		switch {
 		case errors.Is(err, apperr.ErrAlreadyExists):
-			decision = ambiguous(decision.candidates, "another artist holds MBID "+decision.mbid)
+			decision = ambiguous(decision.candidates, decision.compared, "another artist holds MBID "+decision.mbid)
 		case err != nil:
 			return "", err
 		default:
@@ -217,7 +286,7 @@ func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entit
 		}
 	}
 
-	if err := uc.artistRepo.MarkMBIDAmbiguous(ctx, artistID); err != nil {
+	if err := uc.artistRepo.MarkMBIDAmbiguous(ctx, artistID, decision.compared); err != nil {
 		return "", err
 	}
 	uc.logAmbiguous(ctx, artistID, artist.Name, decision)

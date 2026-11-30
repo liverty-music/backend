@@ -1,4 +1,4 @@
-h1:s5c7iCsukBBr2dJQFkVFPe5v5FtgCkcyYXjn0iuZlFo=
+h1:+XNObglcKbmiV798vCeO3nzV+J9lbrZ41xmLMEWkhi8=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -161,3 +161,4 @@ h1:s5c7iCsukBBr2dJQFkVFPe5v5FtgCkcyYXjn0iuZlFo=
 20261128151800_merge_same_discovered_concerts.sql h1:NkymnkJMa8qxLw35FJs4loxvVMAV7Vl+9KRfj2lxECg=
 20261128154100_add_disputes_and_release_claim.sql h1:dMyHs4w7WIdl2d6eEcQNMtz+E3bAMuMgs/j7f7VEeTY=
 20261128230823_comment_concert_candidates_discovery.sql h1:N0nSjKi8A6/RDv0QK3pgSFIVpfmiZZ3mkpcQ96xIMig=
+20261130013759_record_mbid_candidates.sql h1:QKvDMBIujU7MGNMxv8eJ/ly2/AX7ixi3I2WC1238qQE=
