@@ -165,14 +165,8 @@ type Dispute struct {
 	// EvidenceDueTime is the last moment the payment provider accepts
 	// evidence; nil when it accepts none.
 	EvidenceDueTime *time.Time
-	// EvidenceSubmitTime is when the platform's evidence was submitted; nil
-	// until Contested.
-	EvidenceSubmitTime *time.Time
 	// OpenTime is when the card issuer opened the dispute.
 	OpenTime time.Time
-	// CloseTime is when the dispute was accepted or its outcome recorded; nil
-	// while Open or Contested.
-	CloseTime *time.Time
 	// SettleTime is when the money outcome of a Lost or Accepted Dispute was
 	// applied; nil until then, and always for a Won one.
 	SettleTime *time.Time
@@ -408,7 +402,7 @@ type DisputeRepository interface {
 	//   - Internal: database failure.
 	ListByOrder(ctx context.Context, orderID OrderID) ([]*Dispute, error)
 	// Accept concedes the Open Dispute, or a Contested inquiry, and records it
-	// Accepted with the close time. A chargeback is first conceded to the
+	// Accepted. A chargeback is first conceded to the
 	// payment provider; an inquiry is conceded by the refund already made. A
 	// Dispute already Accepted, or already conceded at the provider, is
 	// recorded Accepted without conceding again.
@@ -421,9 +415,9 @@ type DisputeRepository interface {
 	//   - NotFound: no Dispute has the id.
 	//   - Unavailable: the payment provider cannot be reached; nothing is
 	//     recorded.
-	Accept(ctx context.Context, id DisputeID, closeTime time.Time) error
+	Accept(ctx context.Context, id DisputeID) error
 	// SubmitEvidence submits the evidence of the Open Dispute to the payment
-	// provider as final and records it Contested with the submit time. A
+	// provider as final and records it Contested. A
 	// Dispute already Contested, or whose evidence the provider already took,
 	// is recorded Contested without submitting again.
 	//
@@ -434,7 +428,7 @@ type DisputeRepository interface {
 	//   - NotFound: no Dispute has the id.
 	//   - Unavailable: the payment provider cannot be reached; nothing is
 	//     recorded.
-	SubmitEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence, submitTime time.Time) error
+	SubmitEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence) error
 	// MarkSettled records that the money outcome of a Lost or Accepted Dispute
 	// was applied, with the claw-backs made for it alone. A Dispute that has a
 	// settle time stays as it is.
@@ -504,7 +498,7 @@ type ProviderDispute struct {
 // never comes back, and a closed Dispute stays closed. It fails with
 // FailedPrecondition, which callers return as it is, when the provider reports
 // the other outcome than the one recorded.
-func (d *Dispute) SyncWith(p *ProviderDispute, now time.Time) (escalated, changed bool, err error) {
+func (d *Dispute) SyncWith(p *ProviderDispute) (escalated, changed bool, err error) {
 	reported := p.State.Status()
 	if !d.IsOpen() {
 		return false, false, d.checkClosedAs(reported)
@@ -517,12 +511,8 @@ func (d *Dispute) SyncWith(p *ProviderDispute, now time.Time) (escalated, change
 	escalated = d.Inquiry && !p.Inquiry
 	d.Inquiry, d.Reason, d.Amount, d.EvidenceDueTime = p.Inquiry, p.Reason, p.Amount, p.EvidenceDueTime
 	switch {
-	case isOutcome(reported):
+	case isOutcome(reported), escalated:
 		d.Status = reported
-		d.CloseTime = &now
-	case escalated:
-		d.Status = reported
-		d.EvidenceSubmitTime = nil
 	case d.Status == DisputeStatusOpen:
 		d.Status = reported
 	}
@@ -550,7 +540,7 @@ func isOutcome(s DisputeStatus) bool {
 
 // NewDispute returns the Dispute of the Order that records the provider
 // dispute, in the provider's state, with a generated UUIDv7 id.
-func NewDispute(orderID OrderID, providerDisputeID string, p *ProviderDispute, now time.Time) *Dispute {
+func NewDispute(orderID OrderID, providerDisputeID string, p *ProviderDispute) *Dispute {
 	d := &Dispute{
 		ID:                DisputeID(NewID()),
 		OrderID:           orderID,
@@ -561,9 +551,6 @@ func NewDispute(orderID OrderID, providerDisputeID string, p *ProviderDispute, n
 		Status:            p.State.Status(),
 		EvidenceDueTime:   p.EvidenceDueTime,
 		OpenTime:          p.OpenTime,
-	}
-	if !d.IsOpen() {
-		d.CloseTime = &now
 	}
 	return d
 }

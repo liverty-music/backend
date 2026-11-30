@@ -143,7 +143,7 @@ func startOf(t *testing.T, flow *inlineFlow, workflow string) startCall {
 
 // accepted expects the Dispute to be accepted once.
 func (f *disputeFixture) accepted() {
-	f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1"), disputeNow).Return(nil).Once()
+	f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
 }
 
 // assertSettles asserts the settlement with the outcome Accepted was started.
@@ -393,7 +393,7 @@ func TestDisputeUseCase_Respond_Merits(t *testing.T) {
 		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), false)
 		f.readable(0)
 		f.noOwnRefund()
-		f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1"), disputeNow).
+		f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).
 			Return(apperr.New(codes.Unavailable, "down")).Once()
 		f.accepted()
 		flow := &retryingFlow{}
@@ -434,8 +434,8 @@ func (f *disputeFixture) contestable(admitted bool, listings []*entity.ResaleLis
 // submitted records the evidence the Dispute is given.
 func (f *disputeFixture) submitted() **entity.DisputeEvidence {
 	var got *entity.DisputeEvidence
-	f.disputes.EXPECT().SubmitEvidence(mock.Anything, entity.DisputeID("dispute-1"), mock.Anything, disputeNow).
-		RunAndReturn(func(_ context.Context, _ entity.DisputeID, e *entity.DisputeEvidence, _ time.Time) error {
+	f.disputes.EXPECT().SubmitEvidence(mock.Anything, entity.DisputeID("dispute-1"), mock.Anything).
+		RunAndReturn(func(_ context.Context, _ entity.DisputeID, e *entity.DisputeEvidence) error {
 			got = e
 			return nil
 		}).Once()
@@ -516,6 +516,7 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 
 	t.Run("have an escalation its sync recorded answered", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/dispute/submit-evidence "Escalated while the evidence was submitted"
 		f := newDisputeFixture(t)
 		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), true)
 		flow := &inlineFlow{}
@@ -539,7 +540,7 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 			f.noOwnRefund()
 			f.contestable(false, nil)
 			f.account()
-			f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything).
 				Return(apperr.New(codes.FailedPrecondition, "escalated")).Once()
 			flow := &inlineFlow{}
 
@@ -621,7 +622,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		f.noOwnRefund()
 		f.contestable(false, nil)
 		f.account()
-		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.FailedPrecondition, "cannot be contested")).Once()
 		f.accepted()
 		flow := &inlineFlow{}
@@ -640,7 +641,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		f.noOwnRefund()
 		f.contestable(false, nil)
 		f.account()
-		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.Unavailable, "down")).Once()
 		flow := &inlineFlow{}
 

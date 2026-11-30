@@ -1146,9 +1146,7 @@ CREATE TABLE IF NOT EXISTS disputes (
     amount                       BIGINT      NOT NULL,
     status                       SMALLINT    NOT NULL,
     evidence_due_time            TIMESTAMPTZ,
-    evidence_submit_time         TIMESTAMPTZ,
     open_time                    TIMESTAMPTZ NOT NULL,
-    close_time                   TIMESTAMPTZ,
     settle_time                  TIMESTAMPTZ,
     provider_payout_reversal_ids TEXT[]      NOT NULL DEFAULT '{}',
     CONSTRAINT chk_disputes_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
@@ -1168,9 +1166,7 @@ COMMENT ON COLUMN disputes.reason IS 'What the cardholder claims: 1=Fraud, 2=Not
 COMMENT ON COLUMN disputes.amount IS 'The disputed amount in whole yen; may differ from the Order''s amount';
 COMMENT ON COLUMN disputes.status IS 'Lifecycle: 1=Open, 2=Contested, 3=Accepted, 4=Won, 5=Lost';
 COMMENT ON COLUMN disputes.evidence_due_time IS 'The last moment the payment provider accepts evidence; NULL when it accepts none; replaced when an inquiry escalates';
-COMMENT ON COLUMN disputes.evidence_submit_time IS 'When the platform''s evidence was submitted; NULL until Contested';
 COMMENT ON COLUMN disputes.open_time IS 'When the card issuer opened the dispute';
-COMMENT ON COLUMN disputes.close_time IS 'When the dispute was accepted or its outcome recorded; NULL while Open or Contested';
 COMMENT ON COLUMN disputes.settle_time IS 'When the money outcome of a Lost or Accepted dispute was applied; NULL until then, and always for a Won one';
 COMMENT ON COLUMN disputes.provider_payout_reversal_ids IS 'The payment provider''s IDs for the claw-backs of the Organizer''s share made for this dispute alone (a partial dispute after the payout)';
 

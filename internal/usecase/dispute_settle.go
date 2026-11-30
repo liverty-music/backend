@@ -124,7 +124,7 @@ func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req
 					slog.String("order_id", string(req.OrderID)), slog.String("provider_dispute_id", d.ProviderDisputeID),
 					slog.String("provider_refund_id", refund.ProviderRefundID))
 			}
-			return true, uc.Disputes.Accept(ctx, d.ID, uc.Clock())
+			return true, uc.Disputes.Accept(ctx, d.ID)
 		}
 		return false, nil
 	})
