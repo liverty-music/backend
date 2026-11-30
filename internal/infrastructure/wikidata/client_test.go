@@ -192,6 +192,28 @@ func TestClient_DescribeNamesakes_Failures(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
+	t.Run("throttled", func(t *testing.T) {
+		t.Parallel()
+		client := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+
+		_, err := client.DescribeNamesakes(context.Background(), []string{lisaJP})
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "asking again later answers")
+	})
+
+	t.Run("query refused", func(t *testing.T) {
+		t.Parallel()
+		client := newClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+		})
+
+		_, err := client.DescribeNamesakes(context.Background(), []string{lisaJP})
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
+
 	t.Run("no answer in time", func(t *testing.T) {
 		t.Parallel()
 		client := newClient(t, func(w http.ResponseWriter, r *http.Request) {

@@ -13,7 +13,8 @@
 //     (https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy).
 //
 //  3. Limits. The query service allows each client 60 seconds of query time
-//     per minute and 5 parallel queries, and answers more with HTTP 429
+//     per minute and 5 parallel queries, and answers more with HTTP 429, which
+//     the client reports as Unavailable
 //     (https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual#Query_limits).
 //     A query of 50 MBIDs answered in 1.6 s on 2026-11-30, and the MBID check
 //     sends one at a time.
@@ -209,17 +210,21 @@ func (c *Client) query(ctx context.Context, sparql string) (*sparqlResponse, err
 	return &data, nil
 }
 
-// statusError returns the error of a response that is not a success: a
-// gateway timeout is DeadlineExceeded and every other server error is
-// Unavailable, as the spec reports a knowledge base that does not answer;
-// other statuses are mapped as api.FromHTTP maps them.
+// statusError returns the error of a response that is not a success, within
+// the codes [entity.NamesakeDescriber] documents: a gateway timeout is
+// DeadlineExceeded; every other server error and a throttled query (429, over
+// the query service's limits) are Unavailable, since asking again later
+// answers; any other status is a query the client should not have sent, which
+// is Internal.
 func statusError(resp *http.Response) error {
 	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
 	case resp.StatusCode == http.StatusGatewayTimeout:
 		return apperr.New(codes.DeadlineExceeded, "wikidata query timed out", slog.Int("statusCode", resp.StatusCode))
-	case resp.StatusCode >= 500:
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests:
 		return apperr.New(codes.Unavailable, "wikidata query service is unavailable", slog.Int("statusCode", resp.StatusCode))
 	default:
-		return api.FromHTTP(nil, resp, "wikidata query failed")
+		return apperr.New(codes.Internal, "wikidata query was refused", slog.Int("statusCode", resp.StatusCode))
 	}
 }
