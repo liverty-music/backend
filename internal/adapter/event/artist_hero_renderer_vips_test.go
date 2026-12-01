@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"log"
 	"os"
 	"testing"
 
@@ -100,6 +101,19 @@ func TestVipsHeroRenderer_Render(t *testing.T) {
 			pixelWidths = append(pixelWidths, s[0])
 		}
 		assert.Equal(t, []int{640, 960, 1000, 1000}, pixelWidths)
+	})
+
+	t.Run("prints no libvips message to the standard logger", func(t *testing.T) {
+		// govips' default handler prints informational messages through the
+		// standard logger to stderr, which GKE reads as severity ERROR.
+		var out bytes.Buffer
+		log.SetOutput(&out)
+		t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+		_, err := renderer.Render(ctx, gradientJPEG(t, 1920, 1080))
+
+		require.NoError(t, err)
+		assert.Empty(t, out.String())
 	})
 
 	t.Run("renders a real photograph of 4000x3000", func(t *testing.T) {

@@ -24,7 +24,7 @@ var _ entity.SeriesImageProcessor = (*vipsProcessor)(nil)
 
 // NewSeriesImageProcessor returns the production vips-backed processor.
 func NewSeriesImageProcessor(logger *logging.Logger) entity.SeriesImageProcessor {
-	vips.Startup(nil)
+	startVips(logger)
 	return &vipsProcessor{logger: logger}
 }
 
