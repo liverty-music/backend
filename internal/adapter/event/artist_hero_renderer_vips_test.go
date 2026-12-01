@@ -127,6 +127,9 @@ func TestVipsHeroRenderer_Render(t *testing.T) {
 	})
 
 	t.Run("leaves no EXIF in any image", func(t *testing.T) {
+		// @spec components/usecase/artist/mirror-hero "Valid original"
+		// The use case's own test checks that a hero is made from the original;
+		// this checks the other half, that the images carry no embedded metadata.
 		original := withEXIF(t, gradientJPEG(t, 1920, 1080))
 		require.Contains(t, string(original), "Exif", "the input carries an EXIF segment")
 

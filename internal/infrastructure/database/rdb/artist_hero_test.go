@@ -209,3 +209,49 @@ func TestArtistRepository_UpdateHero(t *testing.T) {
 		assert.Equal(t, new("A"), heroOf(t, id))
 	})
 }
+
+func TestConcertRepository_PerformersCarryTheHeroID(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testOutbox)
+	ctx := context.Background()
+
+	withHero := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e201", nil, "10361")
+	without := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e202", nil, "")
+	venueID := seedVenue(t, db, "Hero Hall")
+	seedEvent(t, db, venueID, withHero, "Hero Show", "2099-01-01")
+	seedEvent(t, db, venueID, without, "Plain Show", "2099-01-02")
+
+	for artistID, want := range map[string]*string{withHero: new("10361"), without: nil} {
+		concerts, err := concertRepo.ListByArtist(ctx, artistID)
+		require.NoError(t, err)
+		require.Len(t, concerts, 1)
+		require.Len(t, concerts[0].Artists, 1)
+		assert.Equal(t, want, concerts[0].Artists[0].HeroFanartImageID, artistID)
+	}
+}
+
+func TestFollowRepository_ListByUserCarriesTheHeroID(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testOutbox)
+	ctx := context.Background()
+
+	withHero := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e301", nil, "10361")
+	without := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e302", nil, "")
+	userID := seedUser(t, db, "Hero Fan", "hero-fan@example.com", "ext-hero-fan")
+	require.NoError(t, followRepo.Follow(ctx, userID, withHero))
+	require.NoError(t, followRepo.Follow(ctx, userID, without))
+
+	followed, err := followRepo.ListByUser(ctx, userID)
+
+	require.NoError(t, err)
+	require.Len(t, followed, 2)
+	got := map[string]*string{}
+	for _, f := range followed {
+		got[f.Artist.ID] = f.Artist.HeroFanartImageID
+	}
+	assert.Equal(t, map[string]*string{withHero: new("10361"), without: nil}, got)
+}

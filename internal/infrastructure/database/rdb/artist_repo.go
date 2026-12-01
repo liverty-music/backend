@@ -84,8 +84,11 @@ const (
 	// The containment test is true for an array holding any object, and false
 	// for a missing key, an empty array and the JSON null that an artist
 	// whose fanart has no backgrounds stores (a nil slice marshals to null).
+	// The artist-hero-mirror job's database role may read only artists, so the
+	// Organizer column other queries select (it reads organizer_artists) is a
+	// NULL here; the candidates carry no OrganizerID.
 	listHeroCandidatesQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, NULL::uuid
 		FROM artists a
 		WHERE a.hero_fanart_image_id IS NOT NULL
 		   OR a.fanart->'artistbackground' @> '[{}]'::jsonb
@@ -803,7 +806,8 @@ func (r *ArtistRepository) UpdateFanart(ctx context.Context, id, mbid string, fa
 }
 
 // ListHeroCandidates returns every artist that has an artist_background image
-// or a hero_fanart_image_id, ordered by id.
+// or a hero_fanart_image_id, ordered by id, without its OrganizerID: the
+// query reads only the artists table.
 func (r *ArtistRepository) ListHeroCandidates(ctx context.Context) ([]*entity.Artist, error) {
 	rows, err := r.db.Pool.Query(ctx, listHeroCandidatesQuery)
 	if err != nil {

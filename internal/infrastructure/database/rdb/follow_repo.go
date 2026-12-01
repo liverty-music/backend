@@ -240,9 +240,13 @@ func (r *FollowRepository) ListByUser(ctx context.Context, userID string) ([]*en
 	for rows.Next() {
 		var a entity.Artist
 		var fanartJSON []byte
+		var heroID sql.NullString
 		var hype, setBy string
-		if err := rows.Scan(&a.ID, &a.Name, &a.MBID, &fanartJSON, &a.HeroFanartImageID, &a.MBIDStatus, &hype, &setBy); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.MBID, &fanartJSON, &heroID, &a.MBIDStatus, &hype, &setBy); err != nil {
 			return nil, toAppErr(err, "failed to scan followed artist")
+		}
+		if heroID.Valid {
+			a.HeroFanartImageID = &heroID.String
 		}
 		if len(fanartJSON) > 0 {
 			var f entity.Fanart

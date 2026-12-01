@@ -580,7 +580,9 @@ type ArtistRepository interface {
 	// artist_background image or a HeroFanartImageID, each once, with its
 	// Fanart and HeroFanartImageID, so the hero of each can be made, replaced
 	// or removed. No order is promised; the result is empty, without error,
-	// when no artist qualifies.
+	// when no artist qualifies. The artists carry no OrganizerID: the query
+	// reads only the artists table, the one table the job's database role may
+	// read.
 	//
 	// # Possible errors:
 	//

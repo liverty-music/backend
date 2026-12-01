@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -224,6 +225,43 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		}
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, role), "sequence privilege")
 		assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsProbeTable, "SELECT"), "default privileges reach a table created later")
+	})
+
+	// The job's own queries run under its role: a column or table the role
+	// cannot read fails here, not in production (the other repository tests
+	// run as a superuser).
+	t.Run("artist-hero-mirror runs the job's repository calls under its role", func(t *testing.T) {
+		const artistID = "0192f6a0-0000-7000-8000-0000000000aa"
+		_, err := conn.Exec(ctx, `INSERT INTO app.artists (id, name, mbid, fanart)
+			VALUES ($1, 'Hero Role', '5b11f448-2d57-455b-8292-629df8357062', '{"artistbackground":[{"id":"10361","url":"https://assets.fanart.tv/a.jpg","likes":"1","lang":""}]}')`, artistID)
+		require.NoError(t, err)
+
+		cfg, err := pgxpool.ParseConfig(conn.Config().ConnString())
+		require.NoError(t, err)
+		cfg.MaxConns = 1
+		cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+			_, err := c.Exec(ctx, "SET ROLE "+pgx.Identifier{grantsArtistHeroMirrorRole}.Sanitize())
+			return err
+		}
+		pool, err := pgxpool.NewWithConfig(ctx, cfg)
+		require.NoError(t, err)
+		t.Cleanup(pool.Close)
+		repo := rdb.NewArtistRepository(&rdb.Database{Pool: rdb.NewTracedPool(pool, "app", "localhost")}, nil)
+
+		candidates, err := repo.ListHeroCandidates(ctx)
+		require.NoError(t, err)
+		require.Len(t, candidates, 1)
+		assert.Equal(t, artistID, candidates[0].ID)
+		assert.Nil(t, candidates[0].OrganizerID)
+
+		require.NoError(t, repo.UpdateHero(ctx, artistID, new("10361")))
+		var hero string
+		require.NoError(t, conn.QueryRow(ctx, `SELECT hero_fanart_image_id FROM app.artists WHERE id = $1`, artistID).Scan(&hero))
+		assert.Equal(t, "10361", hero)
+
+		// Nothing else of the artist is writable by the role.
+		_, err = pool.Exec(ctx, `UPDATE app.artists SET name = 'x' WHERE id = $1`, artistID)
+		assert.Error(t, err)
 	})
 
 	t.Run("zitadel holds no app privileges", func(t *testing.T) {
