@@ -182,6 +182,7 @@ configMapGenerator:
   - migrations/20261130121331_nullable_artist_listening_mbid.sql
   - migrations/20261130130033_reset_ambiguous_for_namesake_choice.sql
   - migrations/20261201120000_collapse_repeated_prefecture_venue_names.sql
+  - migrations/20261201130000_repair_ambiguous_follows.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir
