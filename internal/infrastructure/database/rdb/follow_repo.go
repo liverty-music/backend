@@ -62,7 +62,7 @@ const (
 		SELECT EXISTS (SELECT 1 FROM followed_artists WHERE user_id = $1 AND artist_id = $2)
 	`
 	followListByUserQuery = `
-		SELECT a.id, a.name, COALESCE(a.mbid, ''), a.fanart, a.mbid_status, fa.hype, fa.hype_set_by
+		SELECT a.id, a.name, COALESCE(a.mbid, ''), a.fanart, a.hero_fanart_image_id, a.mbid_status, fa.hype, fa.hype_set_by
 		FROM artists a
 		JOIN followed_artists fa ON a.id = fa.artist_id
 		WHERE fa.user_id = $1
@@ -240,9 +240,13 @@ func (r *FollowRepository) ListByUser(ctx context.Context, userID string) ([]*en
 	for rows.Next() {
 		var a entity.Artist
 		var fanartJSON []byte
+		var heroID sql.NullString
 		var hype, setBy string
-		if err := rows.Scan(&a.ID, &a.Name, &a.MBID, &fanartJSON, &a.MBIDStatus, &hype, &setBy); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.MBID, &fanartJSON, &heroID, &a.MBIDStatus, &hype, &setBy); err != nil {
 			return nil, toAppErr(err, "failed to scan followed artist")
+		}
+		if heroID.Valid {
+			a.HeroFanartImageID = &heroID.String
 		}
 		if len(fanartJSON) > 0 {
 			var f entity.Fanart

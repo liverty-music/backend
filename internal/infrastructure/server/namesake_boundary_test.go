@@ -46,7 +46,7 @@ func newTestFanNamesakeServer(t *testing.T, artistUC *usecasemocks.MockArtistUse
 	t.Cleanup(func() { _ = rateLimiter.Close() })
 	handlers := []server.RPCHandlerFunc{
 		func(s *connect.Server) {
-			artistv1connect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(artistUC, logger))
+			artistv1connect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(artistUC, nil, logger))
 		},
 		func(s *connect.Server) {
 			catalogartistv1connect.RegisterCatalogArtistServiceHandler(s, rpc.NewCatalogArtistHandler(catalogUC))

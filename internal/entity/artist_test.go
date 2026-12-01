@@ -102,6 +102,7 @@ func TestNewArtist(t *testing.T) {
 		assert.Equal(t, entity.MBIDStatusUnverified, got.MBIDStatus)
 		assert.Nil(t, got.Fanart)
 		assert.Nil(t, got.FanartSyncTime)
+		assert.Nil(t, got.HeroFanartImageID)
 		assert.Nil(t, got.OfficialSiteCheckTime)
 		assert.False(t, got.ActivityEnded)
 	})

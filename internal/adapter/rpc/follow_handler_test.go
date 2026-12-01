@@ -80,7 +80,7 @@ func TestFollowHandler_Follow(t *testing.T) {
 			uc := ucmocks.NewMockFollowUseCase(t)
 			repo := ucmocks.NewMockUserUseCase(t)
 			tt.setup(uc, repo)
-			h := handler.NewFollowHandler(uc, repo, logger)
+			h := handler.NewFollowHandler(uc, repo, nil, logger)
 
 			resp, err := h.Follow(tt.ctx, tt.req)
 
@@ -144,7 +144,7 @@ func TestFollowHandler_Unfollow(t *testing.T) {
 			uc := ucmocks.NewMockFollowUseCase(t)
 			repo := ucmocks.NewMockUserUseCase(t)
 			tt.setup(uc, repo)
-			h := handler.NewFollowHandler(uc, repo, logger)
+			h := handler.NewFollowHandler(uc, repo, nil, logger)
 
 			resp, err := h.Unfollow(tt.ctx, tt.req)
 
@@ -201,7 +201,7 @@ func TestFollowHandler_List(t *testing.T) {
 			uc := ucmocks.NewMockFollowUseCase(t)
 			repo := ucmocks.NewMockUserUseCase(t)
 			tt.setup(uc, repo)
-			h := handler.NewFollowHandler(uc, repo, logger)
+			h := handler.NewFollowHandler(uc, repo, nil, logger)
 
 			resp, err := h.List(tt.ctx, &followv1.ListRequest{})
 
@@ -279,7 +279,7 @@ func TestFollowHandler_SetHype(t *testing.T) {
 			uc := ucmocks.NewMockFollowUseCase(t)
 			repo := ucmocks.NewMockUserUseCase(t)
 			tt.setup(uc, repo)
-			h := handler.NewFollowHandler(uc, repo, logger)
+			h := handler.NewFollowHandler(uc, repo, nil, logger)
 
 			resp, err := h.SetHype(tt.ctx, tt.req)
 
@@ -305,7 +305,7 @@ func TestFollowHandler_Boundary(t *testing.T) {
 		logger, err := logging.New()
 		require.NoError(t, err)
 		// The mocks fail the test if the usecase runs.
-		h := handler.NewFollowHandler(ucmocks.NewMockFollowUseCase(t), ucmocks.NewMockUserUseCase(t), logger)
+		h := handler.NewFollowHandler(ucmocks.NewMockFollowUseCase(t), ucmocks.NewMockUserUseCase(t), nil, logger)
 		srv := newFanBoundaryServer(t, func(s *connect.Server) {
 			followv1connect.RegisterFollowServiceHandler(s, h)
 		})

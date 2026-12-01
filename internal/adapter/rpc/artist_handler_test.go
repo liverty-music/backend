@@ -25,7 +25,7 @@ func TestArtistHandler_Boundary(t *testing.T) {
 		t.Helper()
 		logger, err := logging.New()
 		require.NoError(t, err)
-		h := handler.NewArtistHandler(artistUC, logger)
+		h := handler.NewArtistHandler(artistUC, nil, logger)
 		srv := newFanBoundaryServer(t, func(s *connect.Server) {
 			artistv1connect.RegisterArtistServiceHandler(s, h)
 		})

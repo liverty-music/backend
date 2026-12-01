@@ -60,7 +60,7 @@ func newTestAdminServer(t *testing.T, validator auth.TokenValidator, artistUC *u
 
 	handlers := []server.RPCHandlerFunc{
 		func(s *connect.Server) {
-			artistv1connect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(artistUC, logger))
+			artistv1connect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(artistUC, nil, logger))
 		},
 		func(s *connect.Server) {
 			adminartistv1connect.RegisterArtistServiceHandler(s, rpc.NewAdminArtistHandler(artistUC, logger))

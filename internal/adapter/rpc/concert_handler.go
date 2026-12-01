@@ -16,21 +16,25 @@ type ConcertHandler struct {
 	concertUseCase  usecase.ConcertUseCase
 	userUC          usecase.UserUseCase
 	seriesImageURLs pb.SeriesImageURLs
+	artistHeroURLs  pb.ArtistHeroURLs
 	logger          *logging.Logger
 }
 
-// NewConcertHandler creates a new concert handler. imageURLBuilder composes
-// the cover image URLs of the first-party Series every response returns.
+// NewConcertHandler creates a new concert handler. seriesImageURLs composes
+// the cover image URLs of the first-party Series every response returns, and
+// artistHeroURLs the hero addresses of the Artists it returns.
 func NewConcertHandler(
 	concertUseCase usecase.ConcertUseCase,
 	userUC usecase.UserUseCase,
 	seriesImageURLs pb.SeriesImageURLs,
+	artistHeroURLs pb.ArtistHeroURLs,
 	logger *logging.Logger,
 ) *ConcertHandler {
 	return &ConcertHandler{
 		concertUseCase:  concertUseCase,
 		userUC:          userUC,
 		seriesImageURLs: seriesImageURLs,
+		artistHeroURLs:  artistHeroURLs,
 		logger:          logger,
 	}
 }
@@ -46,7 +50,7 @@ func (h *ConcertHandler) Get(ctx context.Context, req *concertv1.GetRequest) (*c
 	return &concertv1.GetResponse{
 		Concert: pb.FromConcert(concert),
 		Series:  pb.ReferencedSeries(h.seriesImageURLs, []*entity.Concert{concert}),
-		Artists: pb.ReferencedArtists([]*entity.Concert{concert}),
+		Artists: pb.ReferencedArtistsWithHero(h.artistHeroURLs, []*entity.Concert{concert}),
 	}, nil
 }
 
@@ -61,7 +65,7 @@ func (h *ConcertHandler) ListBySeries(ctx context.Context, req *concertv1.ListBy
 	return &concertv1.ListBySeriesResponse{
 		Concerts: pb.FromConcerts(concerts),
 		Series:   pb.ReferencedSeries(h.seriesImageURLs, concerts),
-		Artists:  pb.ReferencedArtists(concerts),
+		Artists:  pb.ReferencedArtistsWithHero(h.artistHeroURLs, concerts),
 	}, nil
 }
 
@@ -76,7 +80,7 @@ func (h *ConcertHandler) ListByArtist(ctx context.Context, req *concertv1.ListBy
 	return &concertv1.ListByArtistResponse{
 		Concerts: pb.FromConcerts(concerts),
 		Series:   pb.ReferencedSeries(h.seriesImageURLs, concerts),
-		Artists:  pb.ReferencedArtists(concerts),
+		Artists:  pb.ReferencedArtistsWithHero(h.artistHeroURLs, concerts),
 	}, nil
 }
 
@@ -108,7 +112,7 @@ func (h *ConcertHandler) ListFollowed(ctx context.Context, req *concertv1.ListFo
 	return &concertv1.ListFollowedResponse{
 		Groups:  pb.FromProximityGroups(groups),
 		Series:  pb.ReferencedSeries(h.seriesImageURLs, concerts),
-		Artists: pb.ReferencedArtists(concerts),
+		Artists: pb.ReferencedArtistsWithHero(h.artistHeroURLs, concerts),
 	}, nil
 }
 
@@ -133,7 +137,7 @@ func (h *ConcertHandler) ListByArtists(ctx context.Context, req *concertv1.ListB
 	return &concertv1.ListByArtistsResponse{
 		Groups:  pb.FromProximityGroups(groups),
 		Series:  pb.ReferencedSeries(h.seriesImageURLs, concerts),
-		Artists: pb.ReferencedArtists(concerts),
+		Artists: pb.ReferencedArtistsWithHero(h.artistHeroURLs, concerts),
 	}, nil
 }
 
@@ -154,6 +158,6 @@ func (h *ConcertHandler) ListByLocation(ctx context.Context, req *concertv1.List
 	return &concertv1.ListByLocationResponse{
 		Groups:  pb.FromProximityGroups(groups),
 		Series:  pb.ReferencedSeries(h.seriesImageURLs, concerts),
-		Artists: pb.ReferencedArtists(concerts),
+		Artists: pb.ReferencedArtistsWithHero(h.artistHeroURLs, concerts),
 	}, nil
 }

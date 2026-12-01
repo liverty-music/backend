@@ -38,7 +38,7 @@ func newConcertBoundaryClient(t *testing.T, concertUC *mocks.MockConcertUseCase)
 
 	logger, err := logging.New()
 	require.NoError(t, err)
-	h := rpc.NewConcertHandler(concertUC, mocks.NewMockUserUseCase(t), cdnURLs(t), logger)
+	h := rpc.NewConcertHandler(concertUC, mocks.NewMockUserUseCase(t), cdnURLs(t), nil, logger)
 
 	server := connect.NewServer(validate.NewServerInterceptor())
 	concertv1connect.RegisterConcertServiceHandler(server, h)
@@ -253,7 +253,7 @@ func TestConcertHandler_PublicLists_Boundary(t *testing.T) {
 			Return(nil, apperr.New(codes.InvalidArgument, "no first-level Area")).Once()
 		logger, err := logging.New()
 		require.NoError(t, err)
-		h := rpc.NewConcertHandler(uc, mocks.NewMockUserUseCase(t), cdnURLs(t), logger)
+		h := rpc.NewConcertHandler(uc, mocks.NewMockUserUseCase(t), cdnURLs(t), nil, logger)
 		from, to := week()
 
 		// The handler returns the usecase's error as it is; the server's error

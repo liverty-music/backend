@@ -860,6 +860,28 @@ func (c *SeriesImageConsumerConfig) Validate() error {
 	)
 }
 
+// ArtistHeroMirrorConfig is the configuration for the artist-hero-mirror job.
+// It embeds BaseConfig and adds the served bucket the hero images are written to.
+type ArtistHeroMirrorConfig struct {
+	BaseConfig
+
+	// StorageBucket is the CDN-served GCS bucket the job writes
+	// cdn/artists/{artist_id}/{fanart_image_id}/{width}.webp objects to.
+	StorageBucket string `envconfig:"STORAGE_BUCKET"`
+}
+
+// Validate validates ArtistHeroMirrorConfig including base checks. Outside
+// local the served bucket is required.
+func (c *ArtistHeroMirrorConfig) Validate() error {
+	if err := c.BaseConfig.Validate(); err != nil {
+		return err
+	}
+	if c.IsLocal() {
+		return nil
+	}
+	return requireSet(envVar{"STORAGE_BUCKET", c.StorageBucket})
+}
+
 // IdentityConfig is the configuration for the identity service, the only
 // workload that holds identity-provider credentials. It has no database and
 // no messaging: it serves one listener per calling workload and a gRPC health
@@ -1018,7 +1040,7 @@ func requireSet(vars ...envVar) error {
 // LoggingConfig is loadable on its own so a process can build its logger
 // before, and independently of, its workload config.
 type Loadable interface {
-	ServerConfig | JobConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | WorkerConfig | LoggingConfig
+	ServerConfig | JobConfig | ArtistHeroMirrorConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | WorkerConfig | LoggingConfig
 }
 
 // Load loads configuration from environment variables into the specified workload config type.

@@ -13,21 +13,25 @@ import (
 
 // FollowHandler implements the FollowService Connect interface.
 type FollowHandler struct {
-	followUseCase usecase.FollowUseCase
-	userUC        usecase.UserUseCase
-	logger        *logging.Logger
+	followUseCase  usecase.FollowUseCase
+	userUC         usecase.UserUseCase
+	artistHeroURLs pb.ArtistHeroURLs
+	logger         *logging.Logger
 }
 
 // NewFollowHandler creates a new instance of the follow RPC service handler.
+// artistHeroURLs composes the hero addresses of the Artists it returns.
 func NewFollowHandler(
 	followUseCase usecase.FollowUseCase,
 	userUC usecase.UserUseCase,
+	artistHeroURLs pb.ArtistHeroURLs,
 	logger *logging.Logger,
 ) *FollowHandler {
 	return &FollowHandler{
-		followUseCase: followUseCase,
-		userUC:        userUC,
-		logger:        logger,
+		followUseCase:  followUseCase,
+		userUC:         userUC,
+		artistHeroURLs: artistHeroURLs,
+		logger:         logger,
 	}
 }
 
@@ -89,7 +93,7 @@ func (h *FollowHandler) List(ctx context.Context, _ *rpc.ListRequest) (*rpc.List
 	}
 
 	return &rpc.ListResponse{
-		Artists: pb.FromFollowedArtists(followed),
+		Artists: pb.FromFollowedArtistsWithHero(h.artistHeroURLs, followed),
 	}, nil
 }
 

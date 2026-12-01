@@ -31,7 +31,7 @@ func TestConcertHandler_ListByArtist(t *testing.T) {
 		require.NoError(t, err)
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		artistID := "artist-123"
 		supportID := "artist-456"
@@ -80,7 +80,7 @@ func TestConcertHandler_ListByArtist(t *testing.T) {
 		require.NoError(t, err)
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		concertUC.EXPECT().ListByArtist(mock.Anything, "artist-999").Return([]*entity.Concert{}, nil).Once()
 
@@ -101,7 +101,7 @@ func TestConcertHandler_ListByArtist(t *testing.T) {
 		require.NoError(t, err)
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		concertUC.EXPECT().ListByArtist(mock.Anything, "artist-123").Return(nil, assert.AnError).Once()
 
@@ -130,7 +130,7 @@ func TestConcertHandler_ListFollowed(t *testing.T) {
 
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		// No auth context → GetExternalUserID returns CodeUnauthenticated.
 		req := &concertv1.ListFollowedRequest{}
@@ -151,7 +151,7 @@ func TestConcertHandler_ListFollowed(t *testing.T) {
 
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		ctx := authctx.WithClaims(context.Background(), &authctx.Claims{Sub: "ext-user-1"})
 		user := &entity.User{ID: internalUserID, Home: &entity.Home{CountryCode: "JP", Level1: "JP-13"}}
@@ -177,7 +177,7 @@ func TestConcertHandler_ListFollowed(t *testing.T) {
 
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		ctx := authctx.WithClaims(t.Context(), &authctx.Claims{Sub: "ext-user-1"})
 		user := &entity.User{ID: internalUserID}
@@ -200,7 +200,7 @@ func TestConcertHandler_ListFollowed(t *testing.T) {
 
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		ctx := authctx.WithClaims(context.Background(), &authctx.Claims{Sub: "ext-user-1"})
 		user := &entity.User{ID: internalUserID}
@@ -235,7 +235,7 @@ func TestConcertHandler_ListFollowed(t *testing.T) {
 
 		concertUC := mocks.NewMockConcertUseCase(t)
 		userUC := mocks.NewMockUserUseCase(t)
-		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), logger)
+		h := rpc.NewConcertHandler(concertUC, userUC, pbmocks.NewMockSeriesImageURLs(t), nil, logger)
 
 		ctx := authctx.WithClaims(context.Background(), &authctx.Claims{Sub: "ext-user-1"})
 		userUC.EXPECT().ResolveCaller(mock.Anything, "ext-user-1").Return(nil, apperr.ErrNotFound).Once()

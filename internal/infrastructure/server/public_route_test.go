@@ -61,7 +61,7 @@ func TestConnectServer_LinkPreviewRouteIsNotRateLimited(t *testing.T) {
 	healthHandler := func(*connect.Server) {}
 	handlers := []server.RPCHandlerFunc{
 		func(s *connect.Server) {
-			artistv1connect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(artistUC, logger))
+			artistv1connect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(artistUC, nil, logger))
 		},
 	}
 	cfg := config.ServerSettings{

@@ -656,6 +656,68 @@ func (_c *MockArtistRepository_ListByMBIDs_Call) RunAndReturn(run func(ctx conte
 	return _c
 }
 
+// ListHeroCandidates provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) ListHeroCandidates(ctx context.Context) ([]*entity.Artist, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListHeroCandidates")
+	}
+
+	var r0 []*entity.Artist
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*entity.Artist, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []*entity.Artist); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Artist)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockArtistRepository_ListHeroCandidates_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListHeroCandidates'
+type MockArtistRepository_ListHeroCandidates_Call struct {
+	*mock.Call
+}
+
+// ListHeroCandidates is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockArtistRepository_Expecter) ListHeroCandidates(ctx any) *MockArtistRepository_ListHeroCandidates_Call {
+	return &MockArtistRepository_ListHeroCandidates_Call{Call: _e.mock.On("ListHeroCandidates", ctx)}
+}
+
+func (_c *MockArtistRepository_ListHeroCandidates_Call) Run(run func(ctx context.Context)) *MockArtistRepository_ListHeroCandidates_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_ListHeroCandidates_Call) Return(artists []*entity.Artist, err error) *MockArtistRepository_ListHeroCandidates_Call {
+	_c.Call.Return(artists, err)
+	return _c
+}
+
+func (_c *MockArtistRepository_ListHeroCandidates_Call) RunAndReturn(run func(ctx context.Context) ([]*entity.Artist, error)) *MockArtistRepository_ListHeroCandidates_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListRefreshDue provides a mock function for the type MockArtistRepository
 func (_mock *MockArtistRepository) ListRefreshDue(ctx context.Context, slots int, slot int) ([]*entity.Artist, error) {
 	ret := _mock.Called(ctx, slots, slot)
@@ -1156,6 +1218,69 @@ func (_c *MockArtistRepository_UpdateFanart_Call) Return(err error) *MockArtistR
 }
 
 func (_c *MockArtistRepository_UpdateFanart_Call) RunAndReturn(run func(ctx context.Context, id string, mbid string, fanart *entity.Fanart, syncTime time.Time) error) *MockArtistRepository_UpdateFanart_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateHero provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) UpdateHero(ctx context.Context, id string, fanartImageID *string) error {
+	ret := _mock.Called(ctx, id, fanartImageID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateHero")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *string) error); ok {
+		r0 = returnFunc(ctx, id, fanartImageID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockArtistRepository_UpdateHero_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateHero'
+type MockArtistRepository_UpdateHero_Call struct {
+	*mock.Call
+}
+
+// UpdateHero is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - fanartImageID *string
+func (_e *MockArtistRepository_Expecter) UpdateHero(ctx any, id any, fanartImageID any) *MockArtistRepository_UpdateHero_Call {
+	return &MockArtistRepository_UpdateHero_Call{Call: _e.mock.On("UpdateHero", ctx, id, fanartImageID)}
+}
+
+func (_c *MockArtistRepository_UpdateHero_Call) Run(run func(ctx context.Context, id string, fanartImageID *string)) *MockArtistRepository_UpdateHero_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 *string
+		if args[2] != nil {
+			arg2 = args[2].(*string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_UpdateHero_Call) Return(err error) *MockArtistRepository_UpdateHero_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockArtistRepository_UpdateHero_Call) RunAndReturn(run func(ctx context.Context, id string, fanartImageID *string) error) *MockArtistRepository_UpdateHero_Call {
 	_c.Call.Return(run)
 	return _c
 }

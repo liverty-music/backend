@@ -51,12 +51,14 @@ CREATE TABLE IF NOT EXISTS artists (
     mbid_candidates JSONB,
     fanart JSONB,
     fanart_sync_time TIMESTAMPTZ,
+    hero_fanart_image_id TEXT,
     official_site_check_time TIMESTAMPTZ,
     activity_ended BOOLEAN NOT NULL DEFAULT false,
     known_names TEXT[] NOT NULL DEFAULT '{}',
     CONSTRAINT chk_artists_mbid_format CHECK (char_length(mbid) = 36),
     CONSTRAINT chk_artists_listening_mbid_format CHECK (char_length(listening_mbid) = 36),
     CONSTRAINT chk_artists_mbid_status CHECK (mbid_status IN ('unverified', 'verified', 'ambiguous')),
+    CONSTRAINT chk_artists_hero_fanart_image_id_format CHECK (hero_fanart_image_id ~ '^[A-Za-z0-9_-]{1,64}$'),
     CONSTRAINT chk_artists_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7')
 );
 
@@ -73,6 +75,7 @@ COMMENT ON COLUMN artists.mbid_status IS 'Whether mbid was checked against the m
 COMMENT ON COLUMN artists.mbid_candidates IS 'The well-known namesakes the MBID check recorded when it marked the artist ambiguous, as a JSON array in the order a fan and the admin console are shown them (the artist''s own MBID first when it is well known), each with its name, country, life span, disambiguation, official site, and the knowledge base''s Japanese name (local_name) and description, as read at that time. NULL unless mbid_status is ambiguous; written with the status and cleared when the MBID is verified.';
 COMMENT ON COLUMN artists.fanart IS 'Cached fanart.tv API response containing community-curated artist images (thumb, background, logo, banner)';
 COMMENT ON COLUMN artists.fanart_sync_time IS 'Timestamp of the last successful fanart.tv API sync for this artist';
+COMMENT ON COLUMN artists.hero_fanart_image_id IS 'The fanart.tv id of the artist_background image the artist''s hero (the app''s own copies in the served bucket, under cdn/artists/{id}/{hero_fanart_image_id}/) was made from. NULL when the artist has no hero. Written only by the artist-hero-mirror job, after the copies are stored; it is part of an object key, hence the CHECK. The artist''s fanart may no longer list this id.';
 COMMENT ON COLUMN artists.official_site_check_time IS 'Timestamp of the last official-site check in MusicBrainz for this artist, whatever the check found. NULL when never checked.';
 COMMENT ON COLUMN artists.activity_ended IS 'True when MusicBrainz marks the artist''s activity as ended (a group dissolved, a solo artist died); false when it does not or before the artist was first read from MusicBrainz. Name search, charts and similar-artist lists leave out ended artists, and concert and ticket-sale searches skip them.';
 COMMENT ON COLUMN artists.known_names IS 'Names the artist is found by: its name and every alias MusicBrainz gives for it, each once and normalized (Unicode NFKC, lowercased, surrounding white space removed, inner runs made one space). A similar artist the listening service lists without an MBID is matched against them.';

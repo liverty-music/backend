@@ -3,6 +3,9 @@ package storage_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,18 +22,34 @@ import (
 	"google.golang.org/api/option"
 )
 
+// storedObject is what an upload to the fake left: the metadata the storer
+// set and the bytes.
+type storedObject struct {
+	contentType  string
+	cacheControl string
+	data         []byte
+}
+
 // fakeGCS serves the subset of the GCS JSON API that the storer uses: reading
-// one object's metadata, listing a bucket by prefix and deleting one object. Objects are kept in
-// memory per bucket. A bucket named in failBuckets answers every request with
-// 403, which the client does not retry.
+// one object's metadata, listing a bucket by prefix, uploading one object and
+// deleting one object. Objects are kept in memory per bucket. A bucket named
+// in failBuckets answers every request with 403, which the client does not
+// retry; one named in unavailableBuckets answers 503.
 type fakeGCS struct {
-	mu          sync.Mutex
-	objects     map[string]map[string]bool
-	failBuckets map[string]bool
+	mu                 sync.Mutex
+	objects            map[string]map[string]bool
+	uploaded           map[string]map[string]storedObject
+	failBuckets        map[string]bool
+	unavailableBuckets map[string]bool
 }
 
 func newFakeGCS(objects map[string][]string) *fakeGCS {
-	f := &fakeGCS{objects: map[string]map[string]bool{}, failBuckets: map[string]bool{}}
+	f := &fakeGCS{
+		objects:            map[string]map[string]bool{},
+		uploaded:           map[string]map[string]storedObject{},
+		failBuckets:        map[string]bool{},
+		unavailableBuckets: map[string]bool{},
+	}
 	for bucket, names := range objects {
 		f.objects[bucket] = map[string]bool{}
 		for _, name := range names {
@@ -38,6 +57,14 @@ func newFakeGCS(objects map[string][]string) *fakeGCS {
 		}
 	}
 	return f
+}
+
+// object returns what an upload left under name, and whether it exists.
+func (f *fakeGCS) object(bucket, name string) (storedObject, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.uploaded[bucket][name]
+	return o, ok && f.objects[bucket][name]
 }
 
 func (f *fakeGCS) exists(bucket, name string) bool {
@@ -50,8 +77,14 @@ func (f *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	// Paths look like /storage/v1/b/{bucket}/o[/{object}].
+	// Paths look like /storage/v1/b/{bucket}/o[/{object}], and
+	// /upload/storage/v1/b/{bucket}/o for an upload.
+	upload := false
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/storage/v1/b/")
+	if !ok {
+		rest, ok = strings.CutPrefix(r.URL.EscapedPath(), "/upload/storage/v1/b/")
+		upload = ok
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -61,7 +94,15 @@ func (f *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"code":403,"message":"forbidden"}}`, http.StatusForbidden)
 		return
 	}
+	if f.unavailableBuckets[bucket] {
+		http.Error(w, `{"error":{"code":503,"message":"backend error"}}`, http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
+	if upload {
+		f.serveUpload(w, r, bucket)
+		return
+	}
 
 	switch {
 	case r.Method == http.MethodGet && objectPart == "":
@@ -99,6 +140,50 @@ func (f *fakeGCS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "unsupported", http.StatusNotImplemented)
 	}
+}
+
+// serveUpload handles a multipart upload: a JSON part with the object's name
+// and metadata, then the bytes.
+func (f *fakeGCS) serveUpload(w http.ResponseWriter, r *http.Request, bucket string) {
+	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	mr := multipart.NewReader(r.Body, params["boundary"])
+	metaPart, err := mr.NextPart()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	var meta struct {
+		Name         string `json:"name"`
+		ContentType  string `json:"contentType"`
+		CacheControl string `json:"cacheControl"`
+	}
+	if err := json.NewDecoder(metaPart).Decode(&meta); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	dataPart, err := mr.NextPart()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	data, err := io.ReadAll(dataPart)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if f.objects[bucket] == nil {
+		f.objects[bucket] = map[string]bool{}
+	}
+	if f.uploaded[bucket] == nil {
+		f.uploaded[bucket] = map[string]storedObject{}
+	}
+	f.objects[bucket][meta.Name] = true
+	f.uploaded[bucket][meta.Name] = storedObject{contentType: meta.ContentType, cacheControl: meta.CacheControl, data: data}
+	_ = json.NewEncoder(w).Encode(map[string]string{"kind": "storage#object", "bucket": bucket, "name": meta.Name})
 }
 
 func writeNoSuchObject(w http.ResponseWriter) {

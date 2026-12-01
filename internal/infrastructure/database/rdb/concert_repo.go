@@ -362,7 +362,7 @@ const (
 	// which produces a consistent — if not semantically "billed" — ordering;
 	// promoting a billing/role column when needed is tracked separately.
 	listPerformersByEventIDsQuery = `
-		SELECT ep.event_id, a.id, a.name, a.mbid
+		SELECT ep.event_id, a.id, a.name, a.mbid, a.hero_fanart_image_id
 		FROM concert_artists ep
 		JOIN artists a ON a.id = ep.artist_id
 		WHERE ep.event_id = ANY($1)
@@ -549,9 +549,13 @@ func (r *ConcertRepository) hydratePerformers(ctx context.Context, concerts []*e
 		var (
 			eventID string
 			artist  entity.Artist
+			heroID  sql.NullString
 		)
-		if err := rows.Scan(&eventID, &artist.ID, &artist.Name, &artist.MBID); err != nil {
+		if err := rows.Scan(&eventID, &artist.ID, &artist.Name, &artist.MBID, &heroID); err != nil {
 			return toAppErr(err, "failed to scan performer")
+		}
+		if heroID.Valid {
+			artist.HeroFanartImageID = &heroID.String
 		}
 		c, ok := byID[eventID]
 		if !ok {

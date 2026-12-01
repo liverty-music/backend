@@ -181,6 +181,8 @@ configMapGenerator:
   - migrations/20261130043150_drop_unread_dispute_times.sql
   - migrations/20261130121331_nullable_artist_listening_mbid.sql
   - migrations/20261130130033_reset_ambiguous_for_namesake_choice.sql
+  - migrations/20261201145842_add_artist_hero_fanart_image_id.sql
+  - migrations/20261201150000_grant_artist_hero_mirror_app_schema.sql
   - migrations/20261201120000_collapse_repeated_prefecture_venue_names.sql
   - migrations/20261201130000_repair_ambiguous_follows.sql
 # The reference data directory (see reference-data-migration.yaml). The keys

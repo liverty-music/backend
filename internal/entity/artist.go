@@ -55,6 +55,11 @@ type Artist struct {
 	// FanartSyncTime is the timestamp of the last successful fanart.tv sync.
 	// nil when no sync has occurred.
 	FanartSyncTime *time.Time
+	// HeroFanartImageID is the catalog id of the artist_background image the
+	// artist's hero (the app's own copies, see [ArtistHero]) was made from.
+	// nil when the artist has no hero. The artist's Fanart may no longer list
+	// it. Only the artist-hero-mirror job changes it.
+	HeroFanartImageID *string
 	// OfficialSiteCheckTime is when the artist's official site was last
 	// checked in MusicBrainz, whatever the check found.
 	// nil when the official site has never been checked.
@@ -561,13 +566,38 @@ type ArtistRepository interface {
 	// removing any earlier images, and the check time is still set. When the
 	// artist's MBID is no longer mbid (it was corrected after the images were
 	// resolved), nothing changes and it succeeds, so another person's images
-	// are never stored.
+	// are never stored. It never changes HeroFanartImageID.
 	//
 	// # Possible errors:
 	//
 	//   - NotFound: no artist exists with the provided ID.
 	//   - Internal: database execution failure.
 	UpdateFanart(ctx context.Context, id, mbid string, fanart *Fanart, syncTime time.Time) error
+
+	// Hero operations
+
+	// ListHeroCandidates returns every artist that has at least one
+	// artist_background image or a HeroFanartImageID, each once, with its
+	// Fanart and HeroFanartImageID, so the hero of each can be made, replaced
+	// or removed. No order is promised; the result is empty, without error,
+	// when no artist qualifies. The artists carry no OrganizerID: the query
+	// reads only the artists table, the one table the job's database role may
+	// read.
+	//
+	// # Possible errors:
+	//
+	//   - Internal: database query failure.
+	ListHeroCandidates(ctx context.Context) ([]*Artist, error)
+
+	// UpdateHero records fanartImageID as the catalog image id the artist's
+	// hero was made from, or removes it when fanartImageID is nil. It changes
+	// no other attribute, Fanart and FanartSyncTime included.
+	//
+	// # Possible errors:
+	//
+	//   - NotFound: no artist exists with the provided ID.
+	//   - Internal: database execution failure.
+	UpdateHero(ctx context.Context, id string, fanartImageID *string) error
 
 	// ListStaleOrMissingFanart returns the artists whose images are due for a
 	// check at now: artists never checked, whoever registered them, and

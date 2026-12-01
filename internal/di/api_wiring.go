@@ -216,6 +216,7 @@ type apiWiring struct {
 	imageStorer                usecase.ImageStorer
 	mapCatalog                 *googlemaps.Client
 	seriesImageURLBuilder      *gcsstorage.SeriesImageURLBuilder
+	artistHeroURLBuilder       *gcsstorage.ArtistHeroURLBuilder
 	signIn                     route.Route
 	jwtValidator               *auth.JWTValidator
 	authFunc                   authn.AuthFunc
@@ -351,6 +352,9 @@ func (w *apiWiring) buildOrganizer() error {
 	// images for the handlers (pb.SeriesImageURLs). The CDN base is sourced
 	// from config (CDN_BASE_URL).
 	w.seriesImageURLBuilder = gcsstorage.NewSeriesImageURLBuilder(cfg.CDNBaseURL)
+	// The hero addresses of the artists the fan-facing handlers return come
+	// from the same CDN base; the admin, organizer and event paths carry none.
+	w.artistHeroURLBuilder = gcsstorage.NewArtistHeroURLBuilder(cfg.CDNBaseURL)
 	return nil
 }
 
@@ -666,7 +670,7 @@ func (w *apiWiring) fanHandlers() []server.RPCHandlerFunc {
 			userconnect.RegisterUserServiceHandler(s, rpc.NewUserHandler(w.userUC, w.jwtValidator.NewFreshSignInVerifier(cfg.FanClientID, time.Now), logger))
 		},
 		func(s *connect.Server) {
-			artistconnect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(w.artistUC, logger))
+			artistconnect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(w.artistUC, w.artistHeroURLBuilder, logger))
 		},
 		// Fan CatalogArtistService: ListByArtist, the recorded namesakes of an
 		// Ambiguous Artist a fan chooses among (no sign-in).
@@ -674,7 +678,7 @@ func (w *apiWiring) fanHandlers() []server.RPCHandlerFunc {
 			catalogartistconnect.RegisterCatalogArtistServiceHandler(s, rpc.NewCatalogArtistHandler(w.catalogArtistUC))
 		},
 		func(s *connect.Server) {
-			followconnect.RegisterFollowServiceHandler(s, rpc.NewFollowHandler(w.followUC, w.userUC, logger))
+			followconnect.RegisterFollowServiceHandler(s, rpc.NewFollowHandler(w.followUC, w.userUC, w.artistHeroURLBuilder, logger))
 		},
 		func(s *connect.Server) {
 			pushsubscriptionconnect.RegisterPushSubscriptionServiceHandler(s, rpc.NewPushSubscriptionHandler(w.pushSubscriptionUC, w.userUC, logger))
@@ -729,7 +733,7 @@ func (w *apiWiring) fanTicketingHandlers() []server.RPCHandlerFunc {
 			resaleentryconnect.RegisterResaleEntryServiceHandler(s, rpc.NewResaleEntryHandler(w.resaleEntryUC, w.userUC, logger))
 		},
 		func(s *connect.Server) {
-			concertconnect.RegisterConcertServiceHandler(s, rpc.NewConcertHandler(w.concertUC, w.userUC, w.seriesImageURLBuilder, logger))
+			concertconnect.RegisterConcertServiceHandler(s, rpc.NewConcertHandler(w.concertUC, w.userUC, w.seriesImageURLBuilder, w.artistHeroURLBuilder, logger))
 		},
 	}
 }
@@ -789,7 +793,7 @@ func (w *apiWiring) adminServer() *server.ConnectServer {
 		// handlers as needed; the server-wide RequireRoleInterceptor(admin)
 		// gates every method here.
 		func(s *connect.Server) {
-			artistconnect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(w.artistUC, logger))
+			artistconnect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(w.artistUC, nil, logger))
 		},
 		// Admin UserService: Delete (admin-delete-test-data). Removes a fan
 		// User and its Zitadel identity; never mounted on the consumer server.

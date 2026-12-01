@@ -67,7 +67,10 @@ jobs:
             # Test, and the scheduled run tests everything with vips.
             series_image:
               - 'internal/adapter/event/series_image*'
+              - 'internal/adapter/event/artist_hero*'
+              - 'internal/adapter/event/image_safety*'
               - 'cmd/consumer/series-image-consumer/**'
+              - 'cmd/job/artist-hero-mirror/**'
               - 'go.mod'
               - 'go.sum'
               - 'Dockerfile'
@@ -327,6 +330,18 @@ jobs:
           # readable by no other pull request, and exporting it took 60 s of
           # every run of this job.
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=series-image-consumer-test' || '' }}
+
+      # The artist-hero-mirror image is a second libvips binary built from the
+      # same vips-builder; building its target here compiles the production
+      # binary (CGO, `-tags vips`) and checks the runtime stage, so a break
+      # shows on the pull request, not at the release build.
+      - name: Build artist-hero-mirror image (vips)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          target: artist-hero-mirror
+          push: false
+          cache-from: type=gha,scope=series-image-consumer-test
 
   benchmark:
     needs: changes
