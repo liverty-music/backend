@@ -232,7 +232,7 @@ jobs:
       # copy of a template database built with the atlas CLI
       # (internal/testutil/database.go), so atlas must be on PATH.
       - name: Setup Atlas
-        uses: ariga/setup-atlas@2f3c785c89a15e1c0d07bcae3900fb5feb969eea # v0
+        uses: ariga/setup-atlas@28f0b75814c08b1a265b75713c120cfad46433ae # v0
 
       - name: Run integration tests
         run: make test-integration GOTEST_FLAGS="-v -coverprofile=coverage.out -covermode=atomic"
@@ -362,7 +362,7 @@ jobs:
         run: go mod download
 
       - name: Setup Atlas
-        uses: ariga/setup-atlas@2f3c785c89a15e1c0d07bcae3900fb5feb969eea # v0
+        uses: ariga/setup-atlas@28f0b75814c08b1a265b75713c120cfad46433ae # v0
 
       # search_path=app as the Atlas Operator applies them in production, so
       # every table lands in app (#769).
@@ -409,7 +409,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Atlas
-        uses: ariga/setup-atlas@2f3c785c89a15e1c0d07bcae3900fb5feb969eea # v0
+        uses: ariga/setup-atlas@28f0b75814c08b1a265b75713c120cfad46433ae # v0
 
       - name: Check Migration Ordering
         run: bash scripts/check-migration-drift.sh --check-ordering
