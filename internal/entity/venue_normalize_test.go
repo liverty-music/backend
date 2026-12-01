@@ -75,6 +75,49 @@ func TestNormalizeVenueName(t *testing.T) {
 		},
 		{name: "blank input returns empty", in: "   ", want: ""},
 		{
+			// @spec components/entity/venue "Repeated prefecture label collapsed"
+			name: "repeated prefecture label, full-width spaces as the source prints it, is collapsed",
+			in:   "宮城　　宮城 セキスイハイムスーパーアリーナ",
+			want: "宮城 セキスイハイムスーパーアリーナ",
+		},
+		{
+			name: "prefecture label repeated by the start of the venue name is collapsed",
+			in:   "大阪 大阪城ホール",
+			want: "大阪城ホール",
+		},
+		{
+			name: "prefecture label with its suffix repeated by the venue name is collapsed",
+			in:   "宮城県 宮城 セキスイハイムスーパーアリーナ",
+			want: "宮城 セキスイハイムスーパーアリーナ",
+		},
+		{
+			name: "a label repeated more than once is kept once",
+			in:   "宮城 宮城県 宮城 セキスイハイムスーパーアリーナ",
+			want: "宮城 セキスイハイムスーパーアリーナ",
+		},
+		{
+			name: "prefecture dot prefix before a repeated label is stripped first",
+			in:   "広島・広島 広島JMSアステールプラザ",
+			want: "広島JMSアステールプラザ",
+		},
+		{
+			// @spec components/entity/venue "Prefecture word followed by another word is kept"
+			name: "prefecture word followed by another word is kept",
+			in:   "福岡 UNITEDLAB",
+			want: "福岡 UNITEDLAB",
+		},
+		{
+			// @spec components/entity/venue "Prefecture word followed by another word is kept"
+			name: "prefecture word at the start of a venue name is kept",
+			in:   "大阪城ホール",
+			want: "大阪城ホール",
+		},
+		{
+			name: "a different prefecture after the label is kept",
+			in:   "宮城 福島 X",
+			want: "宮城 福島 X",
+		},
+		{
 			name: "long token before a middle dot is not treated as a prefix",
 			in:   "サントリーホール・大ホール",
 			want: "サントリーホール・大ホール",
@@ -84,14 +127,14 @@ func TestNormalizeVenueName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, entity.NormalizeVenueName(tt.in))
+			got := entity.NormalizeVenueName(tt.in)
+			assert.Equal(t, tt.want, got)
+			// @spec components/entity/venue "Already normalized name is unchanged"
+			assert.Equal(t, got, entity.NormalizeVenueName(got), "normalizing again changes nothing")
 		})
 	}
 }
 
-// TestNormalizeVenueName_DriftCollapsesButDistinctStays asserts the two
-// observed prod-drift spellings collapse to one identity while genuinely
-// different venues stay distinct.
 func TestNormalizeVenueName_UnannouncedVenue(t *testing.T) {
 	t.Parallel()
 
@@ -122,6 +165,9 @@ func TestNormalizeVenueName_UnannouncedVenue(t *testing.T) {
 	}
 }
 
+// TestNormalizeVenueName_DriftCollapsesButDistinctStays asserts the two
+// observed prod-drift spellings collapse to one identity while genuinely
+// different venues stay distinct.
 func TestNormalizeVenueName_DriftCollapsesButDistinctStays(t *testing.T) {
 	t.Parallel()
 
