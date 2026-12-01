@@ -122,3 +122,19 @@ func TestMigration_RepairAmbiguousFollowsLeavesChangedArtists(t *testing.T) {
 	assert.Equal(t, "verified", redman.status)
 	assert.NotNil(t, redman.candidates, "an artist no longer Ambiguous is not rewritten")
 }
+
+// TestMigration_RepairAmbiguousFollowsKeepsSiteOfCorrectedArtist checks that the official site is dropped only
+// with the MBID the migration replaces: an Ado an admin already moved to the namesake keeps the site found for it.
+func TestMigration_RepairAmbiguousFollowsKeepsSiteOfCorrectedArtist(t *testing.T) {
+	ctx := context.Background()
+	conn, apply := setupScratchDatabase(t, ctx)
+	apply(repairAmbiguousFollowsPrevious)
+	loadRepairArtists(t, ctx, conn)
+	_, err := conn.Exec(ctx, `UPDATE artists SET mbid = $2, mbid_status = 'verified', mbid_candidates = NULL WHERE id = $1`,
+		repairAdoID, repairAdoNamesake)
+	require.NoError(t, err)
+
+	apply(repairAmbiguousFollowsVersion)
+
+	assert.Equal(t, 1, officialSiteCount(t, ctx, conn), "the site of an artist the migration did not change stays")
+}

@@ -11,27 +11,30 @@
 --     an MBID that is already the right one.
 -- Each statement names the id and the MBID the artist had when it was read, so an artist changed since is left
 -- alone; the Ado statement also leaves it when another artist has taken the MBID.
-UPDATE "artists"
-SET "mbid" = 'e134b52f-2e9e-4734-9bc3-bea9648d1fa1',
-    "mbid_status" = 'verified',
-    "mbid_candidates" = NULL,
-    "fanart" = NULL,
-    "fanart_sync_time" = NULL,
-    "official_site_check_time" = NULL
-WHERE "id" = '019e3029-8044-761c-80f7-03302b865e72'
-  AND "mbid" = 'ca195d97-30d9-4870-8a52-7fd3c2e175c3'
-  AND "mbid_status" = 'ambiguous'
-  AND NOT EXISTS (
-    SELECT 1 FROM "artists" other
-    WHERE other."id" <> '019e3029-8044-761c-80f7-03302b865e72'
-      AND 'e134b52f-2e9e-4734-9bc3-bea9648d1fa1' IN (other."mbid", other."listening_mbid")
-  );
-DELETE FROM "artist_official_site"
-WHERE "artist_id" = '019e3029-8044-761c-80f7-03302b865e72'
-  AND EXISTS (
-    SELECT 1 FROM "artists"
-    WHERE "id" = '019e3029-8044-761c-80f7-03302b865e72' AND "mbid" = 'e134b52f-2e9e-4734-9bc3-bea9648d1fa1'
-  );
+-- The name and activity flag are the namesake's as recorded in the candidates ("Ado", activity not ended), which is
+-- what the artist row already holds; known_names stays {ado}, the normalized name (the candidates record no aliases).
+-- The official site is deleted in the same statement as the UPDATE, only for a row the UPDATE changed.
+WITH repaired AS (
+  UPDATE "artists"
+  SET "mbid" = 'e134b52f-2e9e-4734-9bc3-bea9648d1fa1',
+      "name" = 'Ado',
+      "activity_ended" = false,
+      "mbid_status" = 'verified',
+      "mbid_candidates" = NULL,
+      "fanart" = NULL,
+      "fanart_sync_time" = NULL,
+      "official_site_check_time" = NULL
+  WHERE "id" = '019e3029-8044-761c-80f7-03302b865e72'
+    AND "mbid" = 'ca195d97-30d9-4870-8a52-7fd3c2e175c3'
+    AND "mbid_status" = 'ambiguous'
+    AND NOT EXISTS (
+      SELECT 1 FROM "artists" other
+      WHERE other."id" <> '019e3029-8044-761c-80f7-03302b865e72'
+        AND 'e134b52f-2e9e-4734-9bc3-bea9648d1fa1' IN (other."mbid", other."listening_mbid")
+    )
+  RETURNING "id"
+)
+DELETE FROM "artist_official_site" WHERE "artist_id" IN (SELECT "id" FROM repaired);
 UPDATE "artists"
 SET "mbid_status" = 'verified', "mbid_candidates" = NULL
 WHERE "id" = '01a0147a-e70c-76bf-a5ce-0f0f8043aa89'
