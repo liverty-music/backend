@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"time"
 
 	"cloud.google.com/go/storage"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 )
 
@@ -69,21 +71,39 @@ func (s *GCSStorer) Close() error {
 	return s.client.Close()
 }
 
+// unavailableOrInternal returns err as an apperr error: Unavailable when the
+// storage could not be reached or answered that it cannot serve the request
+// now (a network failure, a time limit, 429 or a 5xx status), Internal for any
+// other failure.
+func unavailableOrInternal(err error, msg string) error {
+	var apiErr *googleapi.Error
+	var netErr net.Error
+	switch {
+	case errors.As(err, &apiErr) && (apiErr.Code == 429 || apiErr.Code >= 500),
+		errors.As(err, &netErr),
+		errors.Is(err, context.DeadlineExceeded):
+		return apperr.Wrap(err, codes.Unavailable, msg)
+	default:
+		return apperr.Wrap(err, codes.Internal, msg)
+	}
+}
+
 // Put writes data to the given bucket under key with the supplied content type
-// and an immutable cache-control header. All objects are written under the
-// cdn/ key prefix; the caller composes the served URL from the series image id and
-// CDN_BASE_URL.
-func (s *GCSStorer) Put(ctx context.Context, bucket, key, contentType string, data []byte) error {
+// and cache-control header. A key that never changes content takes
+// [immutableCacheControl]; one that is removed when its source goes takes a
+// short lifetime. Objects are written under the cdn/ key prefix; the caller
+// composes the served URL from the object key and CDN_BASE_URL.
+func (s *GCSStorer) Put(ctx context.Context, bucket, key, contentType, cacheControl string, data []byte) error {
 	wc := s.client.Bucket(bucket).Object(key).NewWriter(ctx)
 	wc.ContentType = contentType
-	wc.CacheControl = immutableCacheControl
+	wc.CacheControl = cacheControl
 
 	if _, err := io.Copy(wc, bytes.NewReader(data)); err != nil {
 		_ = wc.Close()
-		return apperr.New(codes.Internal, fmt.Sprintf("write to gcs: %v", err))
+		return unavailableOrInternal(err, "write to gcs")
 	}
 	if err := wc.Close(); err != nil {
-		return apperr.New(codes.Internal, fmt.Sprintf("close gcs writer: %v", err))
+		return unavailableOrInternal(err, "close gcs writer")
 	}
 	return nil
 }
@@ -196,7 +216,7 @@ func (s *GCSStorer) DeleteOriginal(ctx context.Context, bucket, organizerID, ser
 // organizer/series image pair to the served bucket. It composes the variant object
 // key via VariantObjectKey and delegates to Put.
 func (s *GCSStorer) PutVariant(ctx context.Context, bucket, organizerID, seriesImageID, variant, contentType string, data []byte) error {
-	return s.Put(ctx, bucket, VariantObjectKey(organizerID, seriesImageID, variant), contentType, data)
+	return s.Put(ctx, bucket, VariantObjectKey(organizerID, seriesImageID, variant), contentType, immutableCacheControl, data)
 }
 
 // DeleteVariants removes every variant object (thumb, large, ...) for the given
@@ -220,11 +240,11 @@ func (s *GCSStorer) DeletePrefix(ctx context.Context, bucket, prefix string) err
 			break
 		}
 		if err != nil {
-			return apperr.New(codes.Internal, fmt.Sprintf("list gcs objects with prefix %q: %v", prefix, err))
+			return unavailableOrInternal(err, fmt.Sprintf("list gcs objects with prefix %q", prefix))
 		}
 		if delErr := s.client.Bucket(bucket).Object(attrs.Name).Delete(ctx); delErr != nil {
 			if !errors.Is(delErr, storage.ErrObjectNotExist) {
-				return apperr.New(codes.Internal, fmt.Sprintf("delete gcs object %q: %v", attrs.Name, delErr))
+				return unavailableOrInternal(delErr, fmt.Sprintf("delete gcs object %q", attrs.Name))
 			}
 		}
 	}

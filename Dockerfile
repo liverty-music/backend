@@ -152,12 +152,33 @@ ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-series-image-consumer /out /series-image-consumer
 ENTRYPOINT ["/series-image-consumer"]
 
+# --- Artist Hero Mirror Job target (libvips / CGO) ---
+# The daily job that copies each artist's background image into the served
+# bucket links libvips like the series-image-consumer, so it builds from the
+# same vips-builder and runs on the same Alpine release (the libvips major, and
+# so the soname, must match between the two).
+FROM vips-builder AS build-artist-hero-mirror
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
+    -tags vips \
+    -ldflags='-w -s' \
+    -o /out ./cmd/job/artist-hero-mirror
+
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS artist-hero-mirror
+RUN apk add --no-cache vips ca-certificates \
+    && addgroup -S nonroot && adduser -S -G nonroot nonroot
+USER nonroot:nonroot
+ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
+COPY --from=build-artist-hero-mirror /out /artist-hero-mirror
+ENTRYPOINT ["/artist-hero-mirror"]
+
 # --- Series Image Consumer test target (libvips / CGO) ---
 # CI runs `go vet`/`go test` for the vips-tagged series-image processing code
 # (internal/adapter/event/*_vips*.go) through THIS stage rather than on a
 # bare GitHub-hosted runner, so the tests exercise the exact same libvips
 # build (same builder base image + same `apk add vips-dev ...` line) that
-# ships in the series-image-consumer runtime image above. Building from
+# ships in the series-image-consumer and artist-hero-mirror runtime images
+# (the stage also tests the hero renderer). Building from
 # vips-builder, the stage build-series-image-consumer also starts from, shares
 # the installed vips-dev/gcc/musl-dev/pkgconfig layer without running the
 # production `go build`, which the tests do not use (it took 84 s of a 331 s

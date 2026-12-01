@@ -1,4 +1,4 @@
-h1:45d7Y6bhUiuf/kVAsVFjjrv8sqLDbgpkp1xyXb2y7SM=
+h1:gWRjn6i7ijCASQLVpb1y61xOEeAK2m2jOaZd1wgXHCs=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -168,3 +168,5 @@ h1:45d7Y6bhUiuf/kVAsVFjjrv8sqLDbgpkp1xyXb2y7SM=
 20261130130033_reset_ambiguous_for_namesake_choice.sql h1:4KDS2aPr7ydTEN0mn243WRUBjtzuawpWg58BE8c1KrE=
 20261201120000_collapse_repeated_prefecture_venue_names.sql h1:iQspXj/1UUV4AFvZqT5XS5hhliF3VgiES6/eR9/ThHQ=
 20261201130000_repair_ambiguous_follows.sql h1:szkiXA6fIMd+hPzWly7+WMWQ6Z97o1CBvLwxFCj9tL8=
+20261201145842_add_artist_hero_fanart_image_id.sql h1:oJSA4LJ0s3KRSLCyab8gQE3DlqVQV9ycQmeS5u/+VQs=
+20261201150000_grant_artist_hero_mirror_app_schema.sql h1:HoxDe8tpLl1ZkuCF5NYxsp6su/SdX+KPY+OWheYeyIM=

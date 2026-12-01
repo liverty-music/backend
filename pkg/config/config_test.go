@@ -1124,7 +1124,7 @@ func TestServerConfig_Validate_SignInCheckPerWorkload(t *testing.T) {
 func TestOtherProcessesReadNoIntrospectionKey(t *testing.T) {
 	t.Parallel()
 
-	for _, cfg := range []any{ConsumerConfig{}, WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageConsumerConfig{}} {
+	for _, cfg := range []any{ConsumerConfig{}, WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageConsumerConfig{}, ArtistHeroMirrorConfig{}} {
 		for _, name := range envconfigNames(reflect.TypeOf(cfg)) {
 			assert.NotContains(t, name, "INTROSPECTION_KEY", "%T reads %s", cfg, name)
 		}
@@ -1352,5 +1352,33 @@ func TestSeriesImageConsumerConfig_Validate_RequiresBucketsOutsideLocal(t *testi
 		Environment: "local",
 		Database:    DatabaseConfig{Port: 5432},
 		Logging:     LoggingConfig{Level: "info", Format: "json"}}
+	assert.NoError(t, local.Validate())
+}
+
+func TestArtistHeroMirrorConfig_Validate_RequiresBucketOutsideLocal(t *testing.T) {
+	t.Parallel()
+
+	cfg := &ArtistHeroMirrorConfig{BaseConfig: BaseConfig{
+		Environment: "development",
+		Database: DatabaseConfig{
+			Port:                   5432,
+			InstanceConnectionName: "project:region:instance",
+		},
+		Logging:   LoggingConfig{Level: "info", Format: "json"},
+		Telemetry: TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
+	}}
+
+	err := cfg.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "STORAGE_BUCKET")
+
+	cfg.StorageBucket = "storage"
+	assert.NoError(t, cfg.Validate())
+
+	local := &ArtistHeroMirrorConfig{BaseConfig: BaseConfig{
+		Environment: "local",
+		Database:    DatabaseConfig{Port: 5432},
+		Logging:     LoggingConfig{Level: "info", Format: "json"},
+	}}
 	assert.NoError(t, local.Validate())
 }

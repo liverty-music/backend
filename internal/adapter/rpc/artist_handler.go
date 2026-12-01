@@ -12,18 +12,24 @@ import (
 
 // ArtistHandler implements the ArtistService Connect interface.
 type ArtistHandler struct {
-	artistUseCase usecase.ArtistUseCase
-	logger        *logging.Logger
+	artistUseCase  usecase.ArtistUseCase
+	artistHeroURLs pb.ArtistHeroURLs
+	logger         *logging.Logger
 }
 
 // NewArtistHandler creates a new instance of the artist RPC service handler.
+// artistHeroURLs composes the hero addresses of the artists it returns; nil
+// gives none (the admin server mounts this service for its console, which does
+// not use the hero).
 func NewArtistHandler(
 	artistUseCase usecase.ArtistUseCase,
+	artistHeroURLs pb.ArtistHeroURLs,
 	logger *logging.Logger,
 ) *ArtistHandler {
 	return &ArtistHandler{
-		artistUseCase: artistUseCase,
-		logger:        logger,
+		artistUseCase:  artistUseCase,
+		artistHeroURLs: artistHeroURLs,
+		logger:         logger,
 	}
 }
 
@@ -36,7 +42,7 @@ func (h *ArtistHandler) List(ctx context.Context, _ *rpc.ListRequest) (*rpc.List
 
 	var protoArtists []*entityv1.Artist
 	for _, a := range artists {
-		protoArtists = append(protoArtists, pb.FromArtist(a))
+		protoArtists = append(protoArtists, pb.FromArtistWithHero(h.artistHeroURLs, a))
 	}
 
 	return &rpc.ListResponse{
@@ -52,7 +58,7 @@ func (h *ArtistHandler) Search(ctx context.Context, req *rpc.SearchRequest) (*rp
 	}
 
 	return &rpc.SearchResponse{
-		Artists: pb.FromArtists(artists),
+		Artists: pb.FromArtistsWithHero(h.artistHeroURLs, artists),
 	}, nil
 }
 
@@ -64,7 +70,7 @@ func (h *ArtistHandler) ListSimilar(ctx context.Context, req *rpc.ListSimilarReq
 	}
 
 	return &rpc.ListSimilarResponse{
-		Artists: pb.FromArtists(artists),
+		Artists: pb.FromArtistsWithHero(h.artistHeroURLs, artists),
 	}, nil
 }
 
@@ -76,7 +82,7 @@ func (h *ArtistHandler) ListTop(ctx context.Context, req *rpc.ListTopRequest) (*
 	}
 
 	return &rpc.ListTopResponse{
-		Artists: pb.FromArtists(artists),
+		Artists: pb.FromArtistsWithHero(h.artistHeroURLs, artists),
 	}, nil
 }
 
@@ -91,5 +97,5 @@ func (h *ArtistHandler) ChooseNamesake(ctx context.Context, req *rpc.ChooseNames
 	if err != nil {
 		return nil, err
 	}
-	return &rpc.ChooseNamesakeResponse{Artist: pb.FromArtist(artist)}, nil
+	return &rpc.ChooseNamesakeResponse{Artist: pb.FromArtistWithHero(h.artistHeroURLs, artist)}, nil
 }

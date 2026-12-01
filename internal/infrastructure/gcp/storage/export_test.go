@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"time"
+
 	gcs "cloud.google.com/go/storage"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -10,3 +12,6 @@ import (
 func NewGCSStorerWithClient(client *gcs.Client, logger *logging.Logger) *GCSStorer {
 	return &GCSStorer{client: client, logger: logger}
 }
+
+// SetTimeoutForTest sets the time limit of one Store or Delete call.
+func (s *ArtistHeroStore) SetTimeoutForTest(d time.Duration) { s.timeout = d }

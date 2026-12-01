@@ -47,7 +47,7 @@ const (
 	// the order of the first given MBID that finds it (WITH ORDINALITY), with
 	// their mbid_candidates.
 	selectArtistsByMBIDsQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
 		FROM artists a
 		JOIN LATERAL (
 			SELECT min(t.ord) AS ord
@@ -57,34 +57,48 @@ const (
 		ORDER BY m.ord
 	`
 	listArtistsQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 	`
 	getArtistQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE a.id = $1
 	`
 	// getArtistWithCandidatesQuery is getArtistQuery with mbid_candidates as
 	// one more column; only ArtistRepository.Get reads it.
 	getArtistWithCandidatesQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
 		FROM artists a
 		WHERE a.id = $1
 	`
 	getArtistByMBIDQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE a.mbid = $1
 	`
 	updateFanartQuery = `
 		UPDATE artists SET fanart = $2, fanart_sync_time = $3 WHERE id = $1 AND mbid = $4
 	`
+	// An artist qualifies with a hero or with an artist_background image.
+	// The containment test is true for an array holding any object, and false
+	// for a missing key, an empty array and the JSON null that an artist
+	// whose fanart has no backgrounds stores (a nil slice marshals to null).
+	listHeroCandidatesQuery = `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		FROM artists a
+		WHERE a.hero_fanart_image_id IS NOT NULL
+		   OR a.fanart->'artistbackground' @> '[{}]'::jsonb
+		ORDER BY a.id
+	`
+	updateArtistHeroQuery = `
+		UPDATE artists SET hero_fanart_image_id = $2 WHERE id = $1
+	`
 	artistExistsQuery = `
 		SELECT EXISTS (SELECT 1 FROM artists WHERE id = $1)
 	`
 	listStaleOrMissingFanartQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE a.fanart_sync_time IS NULL
 		   OR (a.fanart_sync_time < $1
@@ -114,20 +128,20 @@ const (
 	`
 	// && (overlap) is served by the GIN index on known_names.
 	listArtistsByKnownNamesQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE a.known_names && $1::text[]
 	`
 	// The slot comes from the UUID's last two bytes, which UUIDv7 fills with
 	// random bits, so artists spread evenly and an artist never changes slot.
 	listArtistsRefreshDueQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE ((get_byte(uuid_send(a.id), 14) << 8) | get_byte(uuid_send(a.id), 15)) % $1 = $2
 		ORDER BY a.id
 	`
 	listStaleOfficialSiteQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE EXISTS (SELECT 1 FROM followed_artists f WHERE f.artist_id = a.id)
 		  AND (a.official_site_check_time IS NULL OR a.official_site_check_time < $1)
@@ -138,7 +152,7 @@ const (
 		UPDATE artist_official_site SET url = $2 WHERE artist_id = $1
 	`
 	listArtistsByMBIDStatusQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
+		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE a.mbid_status = $1
 		ORDER BY a.id
@@ -192,22 +206,26 @@ const artistOrganizerColumn = `(SELECT oa.organizer_id FROM organizer_artists oa
 
 // scanArtist scans a row into an Artist entity including nullable fanart and
 // official site check columns. The row selects id, name, mbid, fanart,
-// fanart_sync_time, official_site_check_time, activity_ended, listening_mbid,
+// fanart_sync_time, hero_fanart_image_id, official_site_check_time, activity_ended, listening_mbid,
 // mbid_status, known_names and artistOrganizerColumn, in that order, then the
 // columns extra scans into (Get adds mbid_candidates).
 func scanArtist(scan func(dest ...any) error, extra ...any) (*entity.Artist, error) {
 	var a entity.Artist
 	var fanartJSON []byte
 	var syncedAt *time.Time
+	var heroFanartImageID sql.NullString
 	var officialSiteCheckedAt sql.NullTime
 	var listeningMBID sql.NullString
 
-	dest := append([]any{&a.ID, &a.Name, &a.MBID, &fanartJSON, &syncedAt, &officialSiteCheckedAt, &a.ActivityEnded, &listeningMBID, &a.MBIDStatus, &a.KnownNames, &a.OrganizerID}, extra...)
+	dest := append([]any{&a.ID, &a.Name, &a.MBID, &fanartJSON, &syncedAt, &heroFanartImageID, &officialSiteCheckedAt, &a.ActivityEnded, &listeningMBID, &a.MBIDStatus, &a.KnownNames, &a.OrganizerID}, extra...)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
 	if listeningMBID.Valid {
 		a.ListeningMBID = &listeningMBID.String
+	}
+	if heroFanartImageID.Valid {
+		a.HeroFanartImageID = &heroFanartImageID.String
 	}
 	if officialSiteCheckedAt.Valid {
 		a.OfficialSiteCheckTime = &officialSiteCheckedAt.Time
@@ -781,6 +799,35 @@ func (r *ArtistRepository) UpdateFanart(ctx context.Context, id, mbid string, fa
 		slog.String("entityType", "artist"),
 		slog.String("id", id),
 	)
+	return nil
+}
+
+// ListHeroCandidates returns every artist that has an artist_background image
+// or a hero_fanart_image_id, ordered by id.
+func (r *ArtistRepository) ListHeroCandidates(ctx context.Context) ([]*entity.Artist, error) {
+	rows, err := r.db.Pool.Query(ctx, listHeroCandidatesQuery)
+	if err != nil {
+		return nil, toAppErr(err, "failed to list artists for hero mirroring")
+	}
+	artists, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*entity.Artist, error) {
+		return scanArtist(row.Scan)
+	})
+	if err != nil {
+		return nil, toAppErr(err, "failed to scan artists for hero mirroring")
+	}
+	return artists, nil
+}
+
+// UpdateHero records the catalog image id the artist's hero was made from, or
+// removes it when fanartImageID is nil. It changes no other column.
+func (r *ArtistRepository) UpdateHero(ctx context.Context, id string, fanartImageID *string) error {
+	tag, err := r.db.Pool.Exec(ctx, updateArtistHeroQuery, id, fanartImageID)
+	if err != nil {
+		return toAppErr(err, "failed to update artist hero", slog.String("id", id))
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.New(codes.NotFound, "artist not found")
+	}
 	return nil
 }
 

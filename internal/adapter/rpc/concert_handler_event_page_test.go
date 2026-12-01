@@ -70,7 +70,7 @@ func newEventPageHandler(t *testing.T) (*rpc.ConcertHandler, *mocks.MockConcertU
 	require.NoError(t, err)
 	concertUC := mocks.NewMockConcertUseCase(t)
 	userUC := mocks.NewMockUserUseCase(t)
-	h := rpc.NewConcertHandler(concertUC, userUC, cdnURLs(t), logger)
+	h := rpc.NewConcertHandler(concertUC, userUC, cdnURLs(t), nil, logger)
 	return h, concertUC, userUC
 }
 

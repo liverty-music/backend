@@ -10,6 +10,9 @@ packages:
     interfaces:
       AdmissionRepository: {}
       AreaRepository: {}
+      ArtistHeroRenderer: {}
+      ArtistHeroSource: {}
+      ArtistHeroStore: {}
       ArtistIdentityManager: {}
       ArtistImageResolver: {}
       ArtistRepository: {}

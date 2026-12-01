@@ -31,15 +31,41 @@ type FanartImage struct {
 	Lang string `json:"lang"`
 }
 
-// BestByLikes returns the URL of the image with the highest community vote
-// count from the given slice. Returns an empty string when the slice is empty.
-func BestByLikes(images []FanartImage) string {
+// BestImage returns the image with the highest community vote count from the
+// given slice, the one listed first when several share the highest count.
+// ok is false when the slice is empty.
+func BestImage(images []FanartImage) (best FanartImage, ok bool) {
 	if len(images) == 0 {
-		return ""
+		return FanartImage{}, false
 	}
 	return slices.MaxFunc(images, func(a, b FanartImage) int {
 		return cmp.Compare(a.Likes, b.Likes)
-	}).URL
+	}), true
+}
+
+// BestByLikes returns the URL of the image with the highest community vote
+// count from the given slice. Returns an empty string when the slice is empty.
+func BestByLikes(images []FanartImage) string {
+	best, _ := BestImage(images)
+	return best.URL
+}
+
+// BestBackground returns the artist's best artist_background image; ok is
+// false when there is none (also on a nil Fanart).
+func (f *Fanart) BestBackground() (FanartImage, bool) {
+	if f == nil {
+		return FanartImage{}, false
+	}
+	return BestImage(f.ArtistBackground)
+}
+
+// ListsBackground reports whether an artist_background image has the given
+// catalog id (false on a nil Fanart).
+func (f *Fanart) ListsBackground(id string) bool {
+	if f == nil {
+		return false
+	}
+	return slices.ContainsFunc(f.ArtistBackground, func(img FanartImage) bool { return img.ID == id })
 }
 
 // ArtistImageResolver fetches artist image data from an external provider.

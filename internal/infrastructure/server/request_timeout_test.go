@@ -59,10 +59,10 @@ func newTimeoutTestServer(t *testing.T) *httptest.Server {
 
 	handlers := []server.RPCHandlerFunc{
 		func(s *connect.Server) {
-			concertv1connect.RegisterConcertServiceHandler(s, rpc.NewConcertHandler(concertUC, userUC, storage.NewSeriesImageURLBuilder(""), logger))
+			concertv1connect.RegisterConcertServiceHandler(s, rpc.NewConcertHandler(concertUC, userUC, storage.NewSeriesImageURLBuilder(""), nil, logger))
 		},
 		func(s *connect.Server) {
-			followv1connect.RegisterFollowServiceHandler(s, rpc.NewFollowHandler(usecasemocks.NewMockFollowUseCase(t), userUC, logger))
+			followv1connect.RegisterFollowServiceHandler(s, rpc.NewFollowHandler(usecasemocks.NewMockFollowUseCase(t), userUC, nil, logger))
 		},
 	}
 	cfg := config.ServerSettings{
