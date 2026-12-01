@@ -101,6 +101,16 @@ func TestNormalizeVenueName(t *testing.T) {
 			want: "広島JMSアステールプラザ",
 		},
 		{
+			name: "a prefecture dot prefix exposed by collapsing a repeated label is stripped",
+			in:   "宮城 宮城・X",
+			want: "X",
+		},
+		{
+			name: "a repeated label exposed by stripping a prefecture dot prefix is collapsed",
+			in:   "大阪府・大阪・大阪 大阪城ホール",
+			want: "大阪城ホール",
+		},
+		{
 			// @spec components/entity/venue "Prefecture word followed by another word is kept"
 			name: "prefecture word followed by another word is kept",
 			in:   "福岡 UNITEDLAB",

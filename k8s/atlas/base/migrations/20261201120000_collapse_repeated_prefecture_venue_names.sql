@@ -9,6 +9,9 @@
 -- copies of the same label, and the same name again; everything before the last copy is removed. Every statement
 -- is guarded by the pattern, so a second run changes nothing. Stored names are already normalized (one ASCII
 -- space), so the pattern needs no other whitespace.
+-- NormalizeVenueName also strips a "〈prefecture〉・" prefix that the collapse exposes ("宮城 宮城・X" gives "X");
+-- this migration does not, because no stored name has that shape: the 8 prod rows the count found are all
+-- "〈prefecture〉 〈prefecture〉〈venue〉" with no middle dot.
 --
 -- venues.listed_venue_name (unique with admin_area) and concert_candidates.listed_venue_name (unique with the
 -- artist and date while resolved_place_id is NULL) skip a row whose corrected name already exists, and of two rows

@@ -53,31 +53,36 @@ var (
 // carry ("宮城県", "東京都", "大阪府").
 const prefectureSuffixes = "都道府県"
 
-// collapseRepeatedPrefecture removes a leading prefecture name, with or
-// without its 都/道/府/県 suffix, that is followed by a space and the same
-// prefecture name again, keeping the second: a source that prints the area
-// label before a venue name starting with the same word, as in
-// "宮城 宮城 セキスイハイムスーパーアリーナ" or "大阪 大阪城ホール". It repeats
-// until the name no longer starts so, which keeps the normalization
+// stripPrefectureLabels removes the prefecture labels a source prints before
+// the venue name, until none is left:
+//   - a leading "〈prefecture〉・" prefix ("大阪・フェスティバルホール"), and
+//   - a leading prefecture name, with or without its 都/道/府/県 suffix,
+//     followed by a space and the same prefecture name again, keeping the
+//     second: an area label before a venue name starting with the same word,
+//     as in "宮城 宮城 セキスイハイムスーパーアリーナ" or "大阪 大阪城ホール".
+//
+// Removing one can expose another ("宮城 宮城・X" becomes "宮城・X"), so it
+// repeats until the name stops changing, which keeps the normalization
 // idempotent. A prefecture word followed by a different word ("福岡 UNITEDLAB")
 // or by no space ("大阪城ホール") is kept. Go's regexp has no back-reference,
-// so this is a loop over [japanesePrefectureBases]; the data migration
-// 20261201120000_collapse_repeated_prefecture_venue_names.sql applies the
-// same rule with a Postgres back-reference.
-func collapseRepeatedPrefecture(s string) string {
+// so the repeated label is found by a loop over [japanesePrefectureBases]; the
+// data migration 20261201120000_collapse_repeated_prefecture_venue_names.sql
+// corrects the stored names with a Postgres back-reference.
+func stripPrefectureLabels(s string) string {
 	for {
-		rest, ok := dropRepeatedPrefecture(s)
-		if !ok {
+		next := strings.TrimSpace(venueAreaPrefixRE.ReplaceAllString(s, ""))
+		next = dropRepeatedPrefecture(next)
+		if next == s {
 			return s
 		}
-		s = rest
+		s = next
 	}
 }
 
 // dropRepeatedPrefecture removes the first prefecture label of s when the
-// label is followed by a space and the same prefecture again, and reports
-// whether it did.
-func dropRepeatedPrefecture(s string) (string, bool) {
+// label is followed by a space and the same prefecture again, and otherwise
+// returns s unchanged.
+func dropRepeatedPrefecture(s string) string {
 	for _, base := range japanesePrefectureBases {
 		label, ok := strings.CutPrefix(s, base)
 		if !ok {
@@ -88,10 +93,10 @@ func dropRepeatedPrefecture(s string) (string, bool) {
 		}
 		rest, ok := strings.CutPrefix(label, " ")
 		if ok && strings.HasPrefix(rest, base) {
-			return rest, true
+			return rest
 		}
 	}
-	return s, false
+	return s
 }
 
 // unannouncedVenueMarkers are the names that only say the venue is not yet
@@ -166,8 +171,7 @@ func NormalizeVenueName(name string) string {
 	// Strip a leading "〈city〉公演 ＠" prefix before the "〈area〉・" prefix, since the
 	// former can itself contain a middle dot the latter would otherwise mis-strip.
 	s = venuePerformancePrefixRE.ReplaceAllString(s, "")
-	s = strings.TrimSpace(venueAreaPrefixRE.ReplaceAllString(s, ""))
-	s = collapseRepeatedPrefecture(s)
+	s = stripPrefectureLabels(s)
 	if isUnannouncedVenue(s) {
 		return ""
 	}

@@ -1,4 +1,4 @@
-h1:PRTkH1k3O0S8C65K2+Ew6tsWZUvSSK8I7+lFxKzt9A8=
+h1:zuWhB9uVDr79oj2WbKORpFkdKuk1pozD3rMGKahIBx0=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -166,4 +166,4 @@ h1:PRTkH1k3O0S8C65K2+Ew6tsWZUvSSK8I7+lFxKzt9A8=
 20261130043150_drop_unread_dispute_times.sql h1:q8WyrxqOKj+AP2IFx8QWaqOO9ZUZW83OWxm5iqWV63A=
 20261130121331_nullable_artist_listening_mbid.sql h1:eXY8pMYNpGKT1Yu16cI0M5M98a+7hHsbhxms+nYszno=
 20261130130033_reset_ambiguous_for_namesake_choice.sql h1:4KDS2aPr7ydTEN0mn243WRUBjtzuawpWg58BE8c1KrE=
-20261201120000_collapse_repeated_prefecture_venue_names.sql h1:nkcsByQo/nVYMisbMSji6uxoPWrD5k77Hpp23wbnMgc=
+20261201120000_collapse_repeated_prefecture_venue_names.sql h1:iQspXj/1UUV4AFvZqT5XS5hhliF3VgiES6/eR9/ThHQ=
