@@ -49,6 +49,56 @@ var (
 	venueAreaPrefixRE = regexp.MustCompile(`^(?:` + strings.Join(japanesePrefectureBases, "|") + `)[都道府県]?・`)
 )
 
+// prefectureSuffixes are the administrative suffixes a prefecture base may
+// carry ("宮城県", "東京都", "大阪府").
+const prefectureSuffixes = "都道府県"
+
+// stripPrefectureLabels removes the prefecture labels a source prints before
+// the venue name, until none is left:
+//   - a leading "〈prefecture〉・" prefix ("大阪・フェスティバルホール"), and
+//   - a leading prefecture name, with or without its 都/道/府/県 suffix,
+//     followed by a space and the same prefecture name again, keeping the
+//     second: an area label before a venue name starting with the same word,
+//     as in "宮城 宮城 セキスイハイムスーパーアリーナ" or "大阪 大阪城ホール".
+//
+// Removing one can expose another ("宮城 宮城・X" becomes "宮城・X"), so it
+// repeats until the name stops changing, which keeps the normalization
+// idempotent. A prefecture word followed by a different word ("福岡 UNITEDLAB")
+// or by no space ("大阪城ホール") is kept. Go's regexp has no back-reference,
+// so the repeated label is found by a loop over [japanesePrefectureBases]; the
+// data migration 20261201120000_collapse_repeated_prefecture_venue_names.sql
+// corrects the stored names with a Postgres back-reference.
+func stripPrefectureLabels(s string) string {
+	for {
+		next := strings.TrimSpace(venueAreaPrefixRE.ReplaceAllString(s, ""))
+		next = dropRepeatedPrefecture(next)
+		if next == s {
+			return s
+		}
+		s = next
+	}
+}
+
+// dropRepeatedPrefecture removes the first prefecture label of s when the
+// label is followed by a space and the same prefecture again, and otherwise
+// returns s unchanged.
+func dropRepeatedPrefecture(s string) string {
+	for _, base := range japanesePrefectureBases {
+		label, ok := strings.CutPrefix(s, base)
+		if !ok {
+			continue
+		}
+		if r := []rune(label); len(r) > 0 && strings.ContainsRune(prefectureSuffixes, r[0]) {
+			label = string(r[1:])
+		}
+		rest, ok := strings.CutPrefix(label, " ")
+		if ok && strings.HasPrefix(rest, base) {
+			return rest
+		}
+	}
+	return s
+}
+
 // unannouncedVenueMarkers are the names that only say the venue is not yet
 // announced, in the form [unannouncedVenueKey] gives them.
 var unannouncedVenueMarkers = map[string]struct{}{
@@ -102,10 +152,12 @@ func isUnannouncedVenue(normalized string) bool {
 // comparison of venue names (an Event's listed venue name, a
 // ConcertCandidate's, and the events Concert.Search returns) starts from it,
 // so that formatting drift across discovery runs collapses to one identity.
-// Full/half-width forms are NFKC-folded, whitespace is collapsed, and a leading
-// location prefix ("大阪・…" or "大阪公演 ＠…") is stripped. It is a best-effort
-// heuristic — the event natural key `(venue_id, local_event_date, local_start_time)`
-// remains the DB-level safety net for anything it fails to collapse.
+// Full/half-width forms are NFKC-folded, whitespace is collapsed, a leading
+// location prefix ("大阪・…" or "大阪公演 ＠…") is stripped, and a prefecture
+// label that the venue name repeats ("宮城 宮城 …") is kept once. It is a
+// best-effort heuristic — the event natural key
+// `(venue_id, local_event_date, local_start_time)` remains the DB-level safety
+// net for anything it fails to collapse.
 //
 // It returns "" for a name that is missing: a blank or whitespace-only name,
 // and a name that only says the venue is not yet announced ("TBA",
@@ -119,7 +171,7 @@ func NormalizeVenueName(name string) string {
 	// Strip a leading "〈city〉公演 ＠" prefix before the "〈area〉・" prefix, since the
 	// former can itself contain a middle dot the latter would otherwise mis-strip.
 	s = venuePerformancePrefixRE.ReplaceAllString(s, "")
-	s = strings.TrimSpace(venueAreaPrefixRE.ReplaceAllString(s, ""))
+	s = stripPrefectureLabels(s)
 	if isUnannouncedVenue(s) {
 		return ""
 	}
