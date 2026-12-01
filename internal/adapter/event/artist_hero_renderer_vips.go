@@ -28,7 +28,7 @@ var _ entity.ArtistHeroRenderer = (*vipsHeroRenderer)(nil)
 
 // NewArtistHeroRenderer returns the production vips-backed renderer.
 func NewArtistHeroRenderer(logger *logging.Logger) entity.ArtistHeroRenderer {
-	vips.Startup(nil)
+	startVips(logger)
 	return &vipsHeroRenderer{logger: logger}
 }
 
