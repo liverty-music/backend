@@ -1351,14 +1351,15 @@ func TestSeriesImageConsumerConfig_Validate_RequiresBucketsOutsideLocal(t *testi
 	local := &SeriesImageConsumerConfig{
 		Environment: "local",
 		Database:    DatabaseConfig{Port: 5432},
-		Logging:     LoggingConfig{Level: "info", Format: "json"}}
+		Logging:     LoggingConfig{Level: "info", Format: "json"},
+	}
 	assert.NoError(t, local.Validate())
 }
 
 func TestArtistHeroMirrorConfig_Validate_RequiresBucketOutsideLocal(t *testing.T) {
 	t.Parallel()
 
-	cfg := &ArtistHeroMirrorConfig{BaseConfig: BaseConfig{
+	cfg := &ArtistHeroMirrorConfig{
 		Environment: "development",
 		Database: DatabaseConfig{
 			Port:                   5432,
@@ -1366,7 +1367,7 @@ func TestArtistHeroMirrorConfig_Validate_RequiresBucketOutsideLocal(t *testing.T
 		},
 		Logging:   LoggingConfig{Level: "info", Format: "json"},
 		Telemetry: TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
-	}}
+	}
 
 	err := cfg.Validate()
 	require.Error(t, err)
@@ -1375,10 +1376,10 @@ func TestArtistHeroMirrorConfig_Validate_RequiresBucketOutsideLocal(t *testing.T
 	cfg.StorageBucket = "storage"
 	assert.NoError(t, cfg.Validate())
 
-	local := &ArtistHeroMirrorConfig{BaseConfig: BaseConfig{
+	local := &ArtistHeroMirrorConfig{
 		Environment: "local",
 		Database:    DatabaseConfig{Port: 5432},
 		Logging:     LoggingConfig{Level: "info", Format: "json"},
-	}}
+	}
 	assert.NoError(t, local.Validate())
 }
