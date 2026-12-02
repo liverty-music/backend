@@ -48,6 +48,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -355,14 +356,12 @@ func escapeLuceneQuery(s string) string {
 		}
 		b.WriteRune(r)
 	}
-	words := strings.Split(b.String(), " ")
-	for i, w := range words {
-		if w == "AND" || w == "OR" || w == "NOT" {
-			words[i] = strings.ToLower(w)
-		}
-	}
-	return strings.Join(words, " ")
+	return luceneOperatorWord.ReplaceAllStringFunc(b.String(), strings.ToLower)
 }
+
+// luceneOperatorWord matches AND, OR and NOT as words, whatever separates
+// them: a space, a tab or the full-width space of Japanese input.
+var luceneOperatorWord = regexp.MustCompile(`\b(AND|OR|NOT)\b`)
 
 // ListNamesakes returns the artists MusicBrainz records under exactly the given
 // name or alias, ignoring letter case: first those its artist-name search

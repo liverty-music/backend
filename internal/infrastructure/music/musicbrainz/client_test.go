@@ -760,6 +760,8 @@ func TestClient_Search_EscapesQuery(t *testing.T) {
 		{query: "NOT WONK", want: "not WONK"},
 		{query: "OR", want: "or"},
 		{query: "Perfume AND", want: "Perfume and"},
+		{query: "NOT　WONK", want: "not　WONK"},
+		{query: "OR\tWONK", want: "or\tWONK"},
 		{query: "ORANGE RANGE", want: "ORANGE RANGE"},
 		{query: "Andor", want: "Andor"},
 	}
