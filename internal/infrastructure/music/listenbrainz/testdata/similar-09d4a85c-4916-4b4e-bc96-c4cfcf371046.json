@@ -1,0 +1,902 @@
+[
+  {
+    "artist_mbid": "9388cee2-7d57-4598-905f-106019b267d3",
+    "name": "Aimer",
+    "comment": "Japanese pop singer",
+    "type": "Person",
+    "gender": "Female",
+    "score": 303,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "8627f0c6-7ff3-4dee-b42d-48163e8187db",
+    "name": "Daoko",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 266,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "df6c619f-4334-43e2-8b6a-4a32af1e4f85",
+    "name": "YOASOBI",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 240,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "114b26ff-a1fe-41f3-9df8-5c093afe9c56",
+    "name": "Vaundy",
+    "comment": "Japanese singer‐songwriter, producer",
+    "type": "Person",
+    "gender": "Male",
+    "score": 216,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "85d76093-9865-4605-97fa-8c910929d366",
+    "name": "LiSA",
+    "comment": "Japanese pop/rock singer",
+    "type": "Person",
+    "gender": "Female",
+    "score": 201,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "dfc6a151-3792-4695-8fda-f64723eaa788",
+    "name": "ヨルシカ",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 199,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "6f500293-7396-4903-b4fd-118127d06f9e",
+    "name": "RADWIMPS",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 182,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "130d679a-9a92-4373-8348-0800b6b93a30",
+    "name": "初音ミク",
+    "comment": "Vocaloid",
+    "type": "Character",
+    "gender": "Female",
+    "score": 179,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "e134b52f-2e9e-4734-9bc3-bea9648d1fa1",
+    "name": "Ado",
+    "comment": "Japanese vocalist",
+    "type": "Person",
+    "gender": "Female",
+    "score": 173,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "338f5d97-3133-4bf8-a58e-068ff9b5405d",
+    "name": "King Gnu",
+    "comment": "fka Srv.Vinci",
+    "type": "Group",
+    "gender": null,
+    "score": 156,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "6ef00829-fa94-4fee-a5a6-b28e1208e96a",
+    "name": "ONE OK ROCK",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 145,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "33ff8a92-2f3b-4cac-8ea0-5eebfa995626",
+    "name": "KANA-BOON",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 142,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "14d2a235-30e2-489f-b490-f9dc7d2c0861",
+    "name": "ずっと真夜中でいいのに。",
+    "comment": "Japanese pop band",
+    "type": "Group",
+    "gender": null,
+    "score": 137,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "6dddd7a2-5583-49d0-a8b2-9ee46d04f27e",
+    "name": "Official髭男dism",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 135,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "908d9ac2-5187-4b9e-b281-601c6afb0791",
+    "name": "あいみょん",
+    "comment": "Japanese singer-songwriter",
+    "type": "Person",
+    "gender": "Female",
+    "score": 132,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "f3688ad9-cd14-4cee-8fa0-0f4434e762bb",
+    "name": "ClariS",
+    "comment": "J-pop",
+    "type": "Group",
+    "gender": null,
+    "score": 125,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "486067ad-56d6-48b5-957b-d6cfe3e1af73",
+    "name": "Perfume",
+    "comment": "Japanese pop girl group",
+    "type": "Group",
+    "gender": null,
+    "score": 120,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "b539e453-c4fe-47e3-8a07-8517eac74429",
+    "name": "宇多田ヒカル",
+    "comment": "Japanese-American singer-songwriter",
+    "type": "Person",
+    "gender": "Non-binary",
+    "score": 119,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "0f718079-e5ea-4cfb-b512-b2d04da66901",
+    "name": "BUMP OF CHICKEN",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 119,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "a3becc83-9dab-48c6-9513-e269e1e4c49a",
+    "name": "yama",
+    "comment": "Japanese singer",
+    "type": "Person",
+    "gender": null,
+    "score": 110,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "aea6ccea-deb0-44bb-886e-d91aa4c358bf",
+    "name": "Reol",
+    "comment": "singer/songwriter and member of REOL",
+    "type": "Person",
+    "gender": "Female",
+    "score": 108,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9ce674b7-5180-41f7-9ac2-95dc0d8a0ed2",
+    "name": "Mrs. GREEN APPLE",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 106,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "7974fd3f-b3e7-4607-a1ad-9d85c07ac3b9",
+    "name": "THE ORAL CIGARETTES",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 103,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "8da127cc-c432-418f-b356-ef36210d82ac",
+    "name": "TWICE",
+    "comment": "South Korean girl group",
+    "type": "Group",
+    "gender": null,
+    "score": 101,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "0d79fe8e-ba27-4859-bb8c-2f255f346853",
+    "name": "BTS",
+    "comment": "South Korean boy group",
+    "type": "Group",
+    "gender": null,
+    "score": 100,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9e414497-23b7-4ab7-9ec6-8ea9864c9e87",
+    "name": "椎名林檎",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 97,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "1dc670f7-1a43-4a71-973a-2ad181f4edd4",
+    "name": "HoneyWorks",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 96,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "66bdd1c9-d1c5-40b7-a487-5061fffbd87d",
+    "name": "Eve",
+    "comment": "Japanese singer-songwriter, utaite, and Vocaloid producer",
+    "type": "Person",
+    "gender": "Male",
+    "score": 95,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "03bef19b-535e-4b8a-a882-01fcb7324386",
+    "name": "[Alexandros]",
+    "comment": "Japanese alternative rock band, ex-[Champagne]",
+    "type": "Group",
+    "gender": null,
+    "score": 95,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "f35bfbe2-d30e-402c-9ac1-fa5f90b72ec2",
+    "name": "back number",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 95,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "be5ae183-78b6-4564-93e1-553d752d3b84",
+    "name": "美波",
+    "comment": "J-pop/rock singer-songwriter",
+    "type": "Person",
+    "gender": "Female",
+    "score": 95,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "fb483f0a-d1ec-4a98-8237-0b1d7542aca7",
+    "name": "EGOIST",
+    "comment": "Japanese group",
+    "type": "Group",
+    "gender": null,
+    "score": 94,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "efc787f0-046f-4a60-beff-77b398c8cdf4",
+    "name": "さユり",
+    "comment": "J-pop singer-songwriter",
+    "type": "Person",
+    "gender": "Female",
+    "score": 92,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "01830cc1-8a04-4dfb-9e4a-d557dfda6a93",
+    "name": "サカナクション",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 91,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "2c6c53ea-09d4-4d98-b174-c9aa83d4fecf",
+    "name": "星野源",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 90,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "d9dbfe6a-8346-4337-8614-fe96aab63927",
+    "name": "SEKAI NO OWARI",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 88,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "264955bb-3412-4ab5-9ba5-4423a28b3641",
+    "name": "菅田将暉",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 87,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "14e410f5-97f2-48ba-b1f7-a3a44cbea05c",
+    "name": "ASIAN KUNG-FU GENERATION",
+    "comment": "Japanese rock band",
+    "type": "Group",
+    "gender": null,
+    "score": 85,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9bdb5e93-32e4-4dbb-9fac-b8771e1c1551",
+    "name": "GARNiDELiA",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 85,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "906c39c0-e839-43db-a644-ea1a0101e8f8",
+    "name": "milet",
+    "comment": "Japanese singer",
+    "type": "Person",
+    "gender": "Female",
+    "score": 84,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9b15ff5e-5bd1-43c2-821d-e31240aad334",
+    "name": "supercell",
+    "comment": "J-pop",
+    "type": "Group",
+    "gender": null,
+    "score": 83,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "20244d07-534f-4eff-b4d4-930878889970",
+    "name": "Taylor Swift",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 81,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "8b55db74-4717-44e1-b799-35f6e1b8fa10",
+    "name": "Superfly",
+    "comment": "Japanese rock group",
+    "type": "Group",
+    "gender": null,
+    "score": 81,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "eeacda09-891d-4367-b9cc-c6371c96d4d9",
+    "name": "やなぎなぎ",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 81,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "80d1d7e0-fdab-4009-8375-54bd63d74c0e",
+    "name": "YUI",
+    "comment": "Japanese pop/rock singer‐songwriter",
+    "type": "Person",
+    "gender": "Female",
+    "score": 79,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "5b7f97ee-1e50-4764-9704-7450eda4fd16",
+    "name": "ZAQ",
+    "comment": "Japanese singer/songwriter",
+    "type": "Person",
+    "gender": "Female",
+    "score": 78,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "bd247ab3-c22d-4b5d-a6fd-437771cacbbe",
+    "name": "DECO*27",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 77,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "b8a7c51f-362c-4dcb-a259-bc6e0095f0a6",
+    "name": "Ed Sheeran",
+    "comment": "UK singer‐songwriter",
+    "type": "Person",
+    "gender": "Male",
+    "score": 77,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "4da158cc-4d03-48d6-aefc-6726e4f9a149",
+    "name": "ReoNa",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 76,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "33bec8b4-2d10-4a0d-ac58-25503ec4fdad",
+    "name": "池田エライザ",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 75,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "18191eea-369f-42e8-96ab-c1c24e4d0011",
+    "name": "いきものがかり",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 73,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "7b684693-2b64-4f38-b747-359d111dafbb",
+    "name": "Kalafina",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 72,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "cb191900-8ad8-46b9-b021-a093ee2b2f9b",
+    "name": "SawanoHiroyuki[nZk]",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 72,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "265a2fb6-dde5-48d3-9e6e-47708aa5e10a",
+    "name": "UNISON SQUARE GARDEN",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 72,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "c1b0fe0a-779d-43ed-b193-4370f0d0f88f",
+    "name": "結束バンド",
+    "comment": "ぼっち・ざ・ろっく！",
+    "type": "Group",
+    "gender": null,
+    "score": 71,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "6114677c-fa8f-4d87-960a-3f1169aaef89",
+    "name": "TK",
+    "comment": "frontman of Ling tosite sigure",
+    "type": "Person",
+    "gender": "Male",
+    "score": 71,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9c492c6c-ef67-48e7-b347-a410993b3274",
+    "name": "GRe4N BOYZ",
+    "comment": "formerly GReeeeN",
+    "type": "Group",
+    "gender": null,
+    "score": 71,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "3ca85e1b-be9b-4b67-91eb-d0f54ff31177",
+    "name": "MYTH & ROID",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 69,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "668d4190-f273-4470-9d1a-15d4d2d589c6",
+    "name": "SPYAIR",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 68,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "a0387b9b-236d-475f-8846-b2dea4af1112",
+    "name": "FLOW",
+    "comment": "Japanese rock band",
+    "type": "Group",
+    "gender": null,
+    "score": 68,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "48646387-1664-4c9a-9139-9bfd091b823c",
+    "name": "BLACKPINK",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 67,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "10e2d18c-7a8c-4d26-bb4a-450bb6851cb2",
+    "name": "きゃりーぱみゅぱみゅ",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 65,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "b42dbf00-65cd-4751-8014-b7dd9df45377",
+    "name": "フレデリック",
+    "comment": "Japanese rock band",
+    "type": "Group",
+    "gender": null,
+    "score": 65,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "0879ca44-f3eb-4553-a689-4ec10354bed2",
+    "name": "fhána",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 65,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9e190e5d-3612-43c6-9381-d4972efca5c3",
+    "name": "藍井エイル",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 65,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "466e197e-1d82-441e-82c4-380b97fd1839",
+    "name": "Little Glee Monster",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 63,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "b95ce3ff-3d05-4e87-9e01-c97b66af13d4",
+    "name": "Eminem",
+    "comment": "US rapper",
+    "type": "Person",
+    "gender": "Male",
+    "score": 63,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "4337f1a5-9e02-4b46-98c3-e3c28683a9b5",
+    "name": "優里",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 62,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "9c9f1380-2516-4fc9-a3e6-f9f61941d090",
+    "name": "Muse",
+    "comment": "UK rock band",
+    "type": "Group",
+    "gender": null,
+    "score": 62,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "f59c5520-5f46-4d2c-b2c4-822eabf53419",
+    "name": "Linkin Park",
+    "comment": "American rock band",
+    "type": "Group",
+    "gender": null,
+    "score": 62,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "de1d37ff-942a-4c85-a375-ff4f5bf2eaa9",
+    "name": "fripSide",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 60,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "8d17b65b-8ccf-495c-8b79-1f53d6226448",
+    "name": "indigo la End",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 60,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "8e893bac-144c-4a04-a9d7-9068759a7eed",
+    "name": "ハチ",
+    "comment": "Vocaloid producer",
+    "type": "Person",
+    "gender": "Male",
+    "score": 60,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "a107bff6-58da-4302-83ad-317e86a1811c",
+    "name": "UVERworld",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 60,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "f8d6e5df-069e-4b8d-9a13-cc7e0a558dd1",
+    "name": "中島美嘉",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 60,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "c45f4716-448b-42ef-8e56-1d711672077b",
+    "name": "YUKI",
+    "comment": "Japanese singer of JUDY AND MARY",
+    "type": "Person",
+    "gender": "Female",
+    "score": 59,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "e4ef2a7e-0657-43d4-833f-02936cd22bfb",
+    "name": "鈴木このみ",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 58,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "0550993e-ddec-468e-b05f-da81bf6f7694",
+    "name": "スピッツ",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 57,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "d2a92ee2-27ce-4e71-bfc5-12e34fe8ef56",
+    "name": "Mili",
+    "comment": "Japanese band",
+    "type": "Group",
+    "gender": null,
+    "score": 57,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "b6c18308-82c7-4ec1-a42d-e8488bce6618",
+    "name": "坂本真綾",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 57,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "e53069c1-2b09-4c1b-98f0-e87b36f628a5",
+    "name": "TeddyLoid",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 57,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "d1c5a553-1fd0-43ca-a66a-da94c9f15570",
+    "name": "MAN WITH A MISSION",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 56,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "c1439dbc-2424-4142-b96b-cadcaf0cc2e0",
+    "name": "iri",
+    "comment": "female vocalist/rapper",
+    "type": "Person",
+    "gender": "Female",
+    "score": 56,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "b3d0f168-cb34-47c6-8529-fc05d1fce3ee",
+    "name": "東京事変",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 56,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "95818529-5490-4335-8965-93b679f2f2b3",
+    "name": "ChouCho",
+    "comment": "",
+    "type": "Person",
+    "gender": "Female",
+    "score": 56,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "95de09ab-3142-4798-9c70-c2e8e1d7374d",
+    "name": "ポルノグラフィティ",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 55,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "bc731e96-0c06-4adf-b94b-ca636f48998a",
+    "name": "sumika",
+    "comment": "Japanese band",
+    "type": "Group",
+    "gender": null,
+    "score": 55,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "5754236e-3ea7-4253-bdb0-d9985a7a95a3",
+    "name": "BURNOUT SYNDROMES",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 55,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "d38d4afb-3c51-4cd5-b6e9-5d4ec71d2440",
+    "name": "Cö shu Nie",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 54,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "f27ec8db-af05-4f36-916e-3d57f91ecf5e",
+    "name": "Michael Jackson",
+    "comment": "“King of Pop”",
+    "type": "Person",
+    "gender": "Male",
+    "score": 54,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "c8b03190-306c-4120-bb0b-6f2ebfc06ea9",
+    "name": "The Weeknd",
+    "comment": "Canadian R&B singer",
+    "type": "Person",
+    "gender": "Male",
+    "score": 54,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "d7e28bb6-366a-46d8-92a9-ae574375c75d",
+    "name": "スキマスイッチ",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 53,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "516cef4d-0718-4007-9939-f9b38af3f784",
+    "name": "Fall Out Boy",
+    "comment": "pop punk band",
+    "type": "Group",
+    "gender": null,
+    "score": 53,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "2563398a-e68a-4ddc-af02-235473c16a9b",
+    "name": "BRADIO",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 52,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "ff5404bc-147f-47ee-bf7e-1fc21eb082e0",
+    "name": "TRUE",
+    "comment": "Japanese singer Miho Karasawa",
+    "type": "Person",
+    "gender": "Female",
+    "score": 51,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "cc197bad-dc9c-440d-a5b5-d52ba2e14234",
+    "name": "Coldplay",
+    "comment": "",
+    "type": "Group",
+    "gender": null,
+    "score": 51,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "8852b087-c17d-4df5-9699-96d52cb31fc5",
+    "name": "REOL",
+    "comment": "Electronic trio",
+    "type": "Group",
+    "gender": null,
+    "score": 51,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "89d184a4-ebcf-479e-b21f-5bfc02b3e9d0",
+    "name": "神山羊",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 51,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "4f0cb3b7-6c06-4317-ae35-ddf3106a17ee",
+    "name": "Red Velvet",
+    "comment": "South Korean girl group",
+    "type": "Group",
+    "gender": null,
+    "score": 50,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  },
+  {
+    "artist_mbid": "efa09363-f8d3-4e79-b5b7-349dc2c7acf8",
+    "name": "SIRUP",
+    "comment": "",
+    "type": "Person",
+    "gender": "Male",
+    "score": 50,
+    "reference_mbid": "09d4a85c-4916-4b4e-bc96-c4cfcf371046"
+  }
+]

@@ -1,0 +1,4 @@
+-- Set comment to column: "mbid" on table: "artists"
+COMMENT ON COLUMN "artists"."mbid" IS 'The artist''s own MusicBrainz Identifier (MBID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx), by which its similar artists are looked up; differs from listening_mbid when the artist was first found under a namesake''s MBID and the MBID was corrected';
+-- Set comment to column: "listening_mbid" on table: "artists"
+COMMENT ON COLUMN "artists"."listening_mbid" IS 'The MBID the artist was first found under (until 2026-12 the former listening service''s, which could name a namesake): a later search or similar-artist result under it still resolves to the artist. Equal to mbid until the mbid is corrected; it never changes. NULL for an artist registered from a fan''s choice among an ambiguous artist''s namesakes. An MBID is the mbid or listening_mbid of at most one artist (checked by the application under an advisory lock); the unique index ignores NULLs.';

@@ -204,9 +204,6 @@ type ServerConfig struct {
 	// check a sign-in token with.
 	SignInCheck SignInCheckConfig `envconfig:""`
 
-	// LastFM API Key
-	LastFMAPIKey string `envconfig:"LASTFM_API_KEY"`
-
 	// StorageInternalBucket is the GCS bucket that holds raw originals
 	// uploaded by organizers (write-only for the API, consumed by the
 	// series-image-consumer). Signed PUT URLs point here.
@@ -1259,7 +1256,6 @@ func (c *ServerConfig) validateWorkloadSettings() error {
 	required := []envVar{
 		{"ADMIN_CORS_ALLOWED_ORIGINS", strings.Join(c.Server.AdminAllowedOrigins, ",")},
 		{"CDN_BASE_URL", c.CDNBaseURL},
-		{"LASTFM_API_KEY", c.LastFMAPIKey},
 		{"POCKET_SIGN_BASE_URL", c.PocketSign.BaseURL},
 		{"POCKET_SIGN_CALLBACK_URL", c.PocketSign.CallbackURL},
 		{"POCKET_SIGN_TENANT_ID", c.PocketSign.TenantID},

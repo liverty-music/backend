@@ -19,7 +19,7 @@ import (
 // against the given mocks and clock.
 func newRefreshUseCase(t *testing.T, repo *mocks.MockArtistRepository, idManager *mocks.MockArtistIdentityManager, clock usecase.Clock) usecase.ArtistUseCase {
 	t.Helper()
-	return usecase.NewArtistUseCase(repo, nil, nil, idManager, nil, nil, nil, clock, newTestLogger(t))
+	return usecase.NewArtistUseCase(repo, nil, nil, nil, idManager, nil, nil, nil, clock, newTestLogger(t))
 }
 
 func TestArtistUseCase_Refresh(t *testing.T) {

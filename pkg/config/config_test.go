@@ -911,7 +911,6 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 		},
 		GCP:                   GCPConfig{GeminiSearchAPIKey: "gemini-key"},
 		VAPID:                 VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
-		LastFMAPIKey:          "lastfm-key",
 		StorageInternalBucket: "storage-internal",
 		StorageBucket:         "storage",
 		CDNBaseURL:            "https://cdn.dev.liverty-music.app",

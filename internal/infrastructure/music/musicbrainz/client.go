@@ -35,8 +35,8 @@
 // 6. Use of MBIDs
 // The MusicBrainz Identifier (MBID) is the core of the ecosystem. It is
 // highly recommended to store and use MBIDs as the primary key for all
-// music entities to ensure interoperability with other services like Last.fm
-// and AcousticID.
+// music entities to ensure interoperability with other services like
+// ListenBrainz and AcousticID.
 //
 // For more details, refer to: https://musicbrainz.org/doc/MusicBrainz_API/Ethics
 package musicbrainz
@@ -144,8 +144,9 @@ type placeSearchResponse struct {
 	} `json:"places"`
 }
 
-// client implements entity.ArtistIdentityManager, entity.OfficialSiteCatalog
-// and entity.NamesakeCatalog for specific MusicBrainz lookups.
+// client implements entity.ArtistSearcher, entity.ArtistIdentityManager,
+// entity.OfficialSiteCatalog and entity.NamesakeCatalog for specific
+// MusicBrainz lookups.
 type client struct {
 	httpClient   *http.Client
 	baseURL      string
@@ -290,6 +291,64 @@ func (c *client) ListOfficialSiteRelations(ctx context.Context, mbid string) (*e
 		})
 	}
 	return rels, nil
+}
+
+// Search returns the artists MusicBrainz's artist search matches to query,
+// across names and aliases (no field prefix, so an alias such as 「よるしか」
+// finds its artist), at most searchLimit of them, in MusicBrainz's order of
+// relevance, each with its name and its id as MBID. The query is escaped so
+// its characters are searched for, never read as Lucene syntax.
+func (c *client) Search(ctx context.Context, query string) ([]*entity.Artist, error) {
+	c.logger.Info(ctx, "searching artists", slog.String("query", query))
+
+	params := url.Values{}
+	params.Set("query", escapeLuceneQuery(query))
+	params.Set("limit", strconv.Itoa(searchLimit))
+	params.Set("fmt", "json")
+	endpoint := fmt.Sprintf("%s?%s", c.baseURL, params.Encode())
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, apperr.Wrap(err, codes.Internal, "failed to create musicbrainz artist search request")
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := c.doWithRetry(ctx, req)
+	if err != nil {
+		return nil, api.FromHTTP(err, nil, "musicbrainz artist search failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if err := api.FromHTTP(nil, resp, "musicbrainz artist search failed"); err != nil {
+		c.logger.Error(ctx, "musicbrainz artist search failed", err, slog.String("query", query))
+		return nil, err
+	}
+
+	var data artistSearchResponse
+	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		return nil, apperr.Wrap(err, codes.Internal, "failed to decode musicbrainz artist search response")
+	}
+	artists := make([]*entity.Artist, 0, len(data.Artists))
+	for _, r := range data.Artists {
+		artists = append(artists, entity.NewArtist(r.Name, r.ID))
+	}
+	return artists, nil
+}
+
+// searchLimit is the most artists Search asks MusicBrainz for.
+const searchLimit = 25
+
+// escapeLuceneQuery escapes every character Lucene's query syntax gives a
+// meaning to, so a fan's query is searched for as typed.
+func escapeLuceneQuery(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`+-&|!(){}[]^"~*?:\/`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // ListNamesakes returns the artists MusicBrainz records under exactly the given
@@ -500,6 +559,7 @@ const placeSearchLimit = 5
 
 // Compile-time interface compliance checks.
 var (
+	_ entity.ArtistSearcher        = (*client)(nil)
 	_ entity.ArtistIdentityManager = (*client)(nil)
 	_ entity.OfficialSiteCatalog   = (*client)(nil)
 	_ entity.NamesakeCatalog       = (*client)(nil)

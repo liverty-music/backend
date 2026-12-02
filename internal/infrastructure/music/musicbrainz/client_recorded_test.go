@@ -218,3 +218,76 @@ func TestClient_ListNamesakes_RecordedResponses(t *testing.T) {
 		})
 	}
 }
+
+// TestClient_Search_RecordedResponses reads matches from artist searches
+// MusicBrainz answered. The files in testdata are the responses of
+// `curl 'https://musicbrainz.org/ws/2/artist/?query=<query>&limit=25&fmt=json'`,
+// recorded on 2026-12-01 and indented.
+func TestClient_Search_RecordedResponses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		query string
+		file  string
+		// wantFirst are the first matches, name and MBID, in the catalog's order.
+		wantFirst []*entity.Artist
+		wantLen   int
+	}{
+		{
+			// @spec components/entity/artist/search "Matches found"
+			name:  "name",
+			query: "米津玄師",
+			file:  "search-yonezu.json",
+			wantFirst: []*entity.Artist{
+				{Name: "米津玄師", MBID: "09d4a85c-4916-4b4e-bc96-c4cfcf371046"},
+				{Name: "ハチ", MBID: "8e893bac-144c-4a04-a9d7-9068759a7eed"},
+			},
+			wantLen: 25,
+		},
+		{
+			// An alias finds its artist: the query names no field.
+			name:      "alias",
+			query:     "よるしか",
+			file:      "search-yorushika.json",
+			wantFirst: []*entity.Artist{{Name: "ヨルシカ", MBID: "dfc6a151-3792-4695-8fda-f64723eaa788"}},
+			wantLen:   2,
+		},
+		{
+			// @spec components/entity/artist/search "No match"
+			name:    "no match",
+			query:   "zxqvwkjhgfdsazxq",
+			file:    "search-nomatch.json",
+			wantLen: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := os.ReadFile(filepath.Join("testdata", tt.file))
+			require.NoError(t, err)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Get("query") != tt.query || q.Get("limit") != "25" || q.Get("fmt") != "json" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			}))
+			t.Cleanup(server.Close)
+			client := musicbrainz.NewClient(server.Client(), testLogger(t))
+			client.SetBaseURL(server.URL + "/")
+
+			got, err := client.Search(context.Background(), tt.query)
+
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			require.Len(t, got, tt.wantLen)
+			for i, want := range tt.wantFirst {
+				assert.Equal(t, want.Name, got[i].Name)
+				assert.Equal(t, want.MBID, got[i].MBID)
+			}
+		})
+	}
+}

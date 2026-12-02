@@ -61,7 +61,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	gcsstorage "github.com/liverty-music/backend/internal/infrastructure/gcp/storage"
 	googlemaps "github.com/liverty-music/backend/internal/infrastructure/maps/google"
-	"github.com/liverty-music/backend/internal/infrastructure/music/lastfm"
+	"github.com/liverty-music/backend/internal/infrastructure/music/listenbrainz"
 	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainz"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	infrapocketsign "github.com/liverty-music/backend/internal/infrastructure/pocketsign"
@@ -240,11 +240,11 @@ func (w *apiWiring) buildCatalogue() error {
 	var err error
 	// Infrastructure - Music
 	musicHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	lastfmClient := lastfm.NewClient(cfg.LastFMAPIKey, musicHTTPClient, logger)
 	musicbrainzClient := musicbrainz.NewClient(musicHTTPClient, logger)
+	listenbrainzClient := listenbrainz.NewClient(musicHTTPClient, logger)
 	wikidataClient := wikidata.NewClient(musicHTTPClient, logger)
 
-	// Cache - Artist discovery results (search, similar, top) for usecase.ArtistCacheTTL (6 h)
+	// Cache - Artist discovery results (search, similar) for usecase.ArtistCacheTTL (6 h)
 	w.artistCache = cache.NewMemoryCache(usecase.ArtistCacheTTL)
 
 	// Infrastructure - email verification (fan workload) through the identity
@@ -271,10 +271,10 @@ func (w *apiWiring) buildCatalogue() error {
 		return err
 	}
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog)
-	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, lastfmClient, musicbrainzClient, musicbrainzClient, wikidataClient, w.artistCache, time.Now, logger)
+	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, musicbrainzClient, listenbrainzClient, musicbrainzClient, musicbrainzClient, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
 	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, musicbrainzClient, w.businessMetrics, logger)
-	w.externals = append(w.externals, lastfmClient, musicbrainzClient)
+	w.externals = append(w.externals, listenbrainzClient, musicbrainzClient)
 	return nil
 }
 

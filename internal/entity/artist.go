@@ -28,15 +28,16 @@ type Artist struct {
 	// Name is the display name of the artist or band.
 	Name string
 	// MBID is the artist's own identifier in the music catalog
-	// (MusicBrainz). It differs from ListeningMBID when the listening service
-	// files the artist under a namesake's MBID and the MBID was corrected.
+	// (MusicBrainz), by which its similar artists are looked up. It differs
+	// from ListeningMBID when the artist was first found under a namesake's
+	// MBID and the MBID was corrected.
 	MBID string
-	// ListeningMBID is the MBID the listening service (Last.fm) files the
-	// artist under: its name search, charts and similar artists return it,
-	// and its similar artists are looked up by it. It equals MBID until the
-	// MBID is corrected, and never changes. Nil for an artist registered from
-	// a fan's choice among an Ambiguous artist's namesakes
-	// ([NewArtistFromNamesake]), whose similar artists are looked up by name.
+	// ListeningMBID is the MBID the artist was first found under (until
+	// 2026-12 the former listening service's, which could name a namesake):
+	// a later search or similar-artist result under it still resolves to the
+	// artist. It equals MBID until the MBID is corrected, and never changes.
+	// Nil for an artist registered from a fan's choice among an Ambiguous
+	// artist's namesakes ([NewArtistFromNamesake]).
 	ListeningMBID *string
 	// MBIDStatus records whether MBID was checked against the music
 	// catalog's artists of the same name.
@@ -439,6 +440,25 @@ type ArtistRepository interface {
 	//   - Internal: database query failure.
 	ListByKnownNames(ctx context.Context, names []string) ([]*Artist, error)
 
+	// ListTop returns the registered artists offered to fans (MBIDStatus
+	// Verified, ActivityEnded false) that perform in at least one upcoming
+	// concert: a concert visible to fans whose date at its venue is today or
+	// later. First come the artists with an upcoming concert at a venue in
+	// country, by their number of upcoming concerts there, most first; then
+	// the other artists, by their number of upcoming concerts anywhere. Ties
+	// keep a stable order, and each artist is listed once. country is the
+	// English country name the fan app derives from the device's time zone
+	// ("Japan", "United States", "South Korea"); when it is empty or not a
+	// name ListTop recognizes, every artist is ordered by its upcoming
+	// concerts anywhere. At most limit artists are returned, counted after
+	// the artists not offered to fans are left out; a limit of 0 means 50.
+	//
+	// # Possible errors:
+	//
+	//   - Unavailable: the store cannot be reached.
+	//   - Internal: database query failure.
+	ListTop(ctx context.Context, country string, limit int32) ([]*Artist, error)
+
 	// UpdateName sets the display name of the artist with the given id to
 	// name, which was read for mbid, and reports whether it stored the name.
 	// When the artist's MBID is no longer mbid (UpdateMBID replaced it after
@@ -644,38 +664,39 @@ type ArtistRepository interface {
 	MarkOfficialSiteChecked(ctx context.Context, artistID string, checkTime time.Time) error
 }
 
-// ArtistSearcher defines discovery operations for finding artists in external catalogs.
+// ArtistSearcher finds artists by name in the music catalog (MusicBrainz).
 type ArtistSearcher interface {
-	// Search finds artists matching the provided name or keyword.
+	// Search returns the artists the music catalog matches to the query, by
+	// name or alias, in the catalog's order of relevance, each with a name
+	// and, when the catalog knows it, an MBID. The results are not registered
+	// artists. It is empty when the catalog matches nothing.
 	//
 	// # Possible errors:
 	//
-	//   - NotFound: the external catalog has no matching artist record.
-	//   - Unavailable: external search service is down or rate-limited.
-	//   - Internal: unexpected error during search processing.
+	//   - Unavailable: the catalog cannot be reached or is rate-limiting
+	//     after retries.
+	//   - DeadlineExceeded: the catalog did not answer in time.
+	//   - Internal: unexpected catalog response.
 	Search(ctx context.Context, query string) ([]*Artist, error)
+}
 
-	// ListSimilar retrieves artists with musical styles similar to the input
-	// artist, identified by its ListeningMBID (by its name when it has none).
-	// When limit is greater than zero, the result is capped to that many entries;
-	// otherwise the external service's default is used.
+// SimilarArtistLister lists the artists a listening service (ListenBrainz)
+// finds similar to an artist.
+type SimilarArtistLister interface {
+	// ListSimilar returns the artists the listening service lists as similar
+	// to the artist, looked up by its MBID (also when its ListeningMBID
+	// differs), in the service's order, each with a name and, when the
+	// service knows it, an MBID. When limit is greater than zero, at most
+	// that many are returned; otherwise the service's default number. It is
+	// empty when the service lists none or does not know the MBID.
 	//
 	// # Possible errors:
 	//
-	//   - NotFound: the artist record is not recognized by the external searcher.
-	//   - Unavailable: external service failure.
+	//   - Unavailable: the service cannot be reached, does not answer in
+	//     time, is rate-limiting after retries, or answers with anything
+	//     other than its similar-artist data.
+	//   - Canceled, DeadlineExceeded: the caller's context ended first.
 	ListSimilar(ctx context.Context, artist *Artist, limit int32) ([]*Artist, error)
-
-	// ListTop retrieves the most popular artists based on charts, geographic region, or genre tag.
-	// When limit is greater than zero, the result is capped to that many entries;
-	// otherwise the external service's default is used.
-	//
-	// # Possible errors:
-	//
-	//   - InvalidArgument: the provided country code is invalid.
-	//   - NotFound: the external catalog returns no results for the given parameters.
-	//   - Unavailable: external service failure.
-	ListTop(ctx context.Context, country string, tag string, limit int32) ([]*Artist, error)
 }
 
 // ArtistIdentityManager handles canonical identity resolution for artists.

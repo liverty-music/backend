@@ -185,6 +185,7 @@ configMapGenerator:
   - migrations/20261201150000_grant_artist_hero_mirror_app_schema.sql
   - migrations/20261201120000_collapse_repeated_prefecture_venue_names.sql
   - migrations/20261201130000_repair_ambiguous_follows.sql
+  - migrations/20261201234727_describe_artist_mbids_by_first_find.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

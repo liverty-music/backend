@@ -685,3 +685,83 @@ func TestClient_ListNamesakes_CatalogUnreachable(t *testing.T) {
 	assert.ErrorIs(t, err, apperr.New(codes.Unavailable, "musicbrainz artist search failed"))
 	assert.Nil(t, got)
 }
+
+// @spec components/entity/artist/search "Match without MBID"
+func TestClient_Search_MatchWithoutMBID(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"count":1,"offset":0,"artists":[{"name":"Unknown Band"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	client := musicbrainz.NewClient(server.Client(), testLogger(t))
+	client.SetBaseURL(server.URL + "/")
+
+	got, err := client.Search(context.Background(), "Unknown Band")
+
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "Unknown Band", got[0].Name)
+	assert.Empty(t, got[0].MBID)
+}
+
+// @spec components/entity/artist/search "Catalog unreachable"
+func TestClient_Search_CatalogUnreachable(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	baseURL := server.URL + "/"
+	server.Close()
+
+	client := musicbrainz.NewClient(server.Client(), testLogger(t))
+	client.SetBaseURL(baseURL)
+
+	got, err := client.Search(context.Background(), "Vaundy")
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	assert.Nil(t, got)
+}
+
+// TestClient_Search_BusyAfterRetries covers MusicBrainz's 503 "The
+// MusicBrainz web server is currently busy": it is retried, and still busy
+// after the retries it is Unavailable.
+func TestClient_Search_BusyAfterRetries(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	client := musicbrainz.NewClient(server.Client(), testLogger(t))
+	client.SetBaseURL(server.URL + "/")
+
+	got, err := client.Search(context.Background(), "Vaundy")
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	assert.Nil(t, got)
+	assert.Greater(t, calls.Load(), int32(1), "a busy answer is retried")
+}
+
+// TestClient_Search_EscapesQuery checks that Lucene's syntax characters in a
+// fan's query are searched for, not read as operators.
+func TestClient_Search_EscapesQuery(t *testing.T) {
+	t.Parallel()
+
+	var got string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query().Get("query")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"artists":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	client := musicbrainz.NewClient(server.Client(), testLogger(t))
+	client.SetBaseURL(server.URL + "/")
+
+	_, err := client.Search(context.Background(), `AC/DC: "Live" (1+1)!`)
+
+	require.NoError(t, err)
+	assert.Equal(t, `AC\/DC\: \"Live\" \(1\+1\)\!`, got)
+}

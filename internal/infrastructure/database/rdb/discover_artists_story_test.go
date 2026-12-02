@@ -51,7 +51,8 @@ func (c *storyImageCatalog) ResolveImages(_ context.Context, mbid string) (*enti
 	}}, nil
 }
 
-// storyArtistCatalog returns the artists a search or a chart lists.
+// storyArtistCatalog returns the artists a name search or a similar-artist
+// lookup lists.
 type storyArtistCatalog struct {
 	results []*entity.Artist
 }
@@ -61,10 +62,6 @@ func (c *storyArtistCatalog) Search(context.Context, string) ([]*entity.Artist, 
 }
 
 func (c *storyArtistCatalog) ListSimilar(context.Context, *entity.Artist, int32) ([]*entity.Artist, error) {
-	return c.results, nil
-}
-
-func (c *storyArtistCatalog) ListTop(context.Context, string, string, int32) ([]*entity.Artist, error) {
 	return c.results, nil
 }
 
@@ -155,14 +152,32 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 		catalog:    &storyImageCatalog{lookups: map[string]int{}},
 		mb:         &storyMusicBrainz{names: map[string]string{}, ended: map[string]bool{}},
 	}
-	discoveries := cache.NewMemoryCache(usecase.ArtistCacheTTL)
-	t.Cleanup(func() { _ = discoveries.Close() })
-	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.mb, s.mb, s.kb, discoveries, time.Now, logger)
+	s.newArtistUseCase()
 	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
 	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), s.artistRepo, storyNoOfficialSite{},
 		storyFollowMetrics{}, logger)
 	s.imageSync = usecase.NewArtistImageSyncUseCase(s.artistRepo, s.catalog, time.Now, logger)
 	return s
+}
+
+// newArtistUseCase gives the story an ArtistUseCase with an empty result
+// cache, which is what a call made more than 6 hours after the last one meets.
+func (s *discoverStory) newArtistUseCase() {
+	s.t.Helper()
+	discoveries := cache.NewMemoryCache(usecase.ArtistCacheTTL)
+	s.t.Cleanup(func() { _ = discoveries.Close() })
+	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.found, s.mb, s.mb, s.kb, discoveries, time.Now, s.logger)
+}
+
+// upcomingInJapan gives each artist an upcoming discovered concert at a venue
+// in Tokyo.
+func (s *discoverStory) upcomingInJapan(artistIDs ...string) {
+	s.t.Helper()
+	f := &visibilityFixture{db: s.db, t: s.t, ctx: s.ctx, today: todayInTokyo()}
+	series, venue := f.discoveredSeries(), f.venue("JP-13", nil, nil)
+	for i, id := range artistIDs {
+		f.event(series, venue, i+1, "", id)
+	}
 }
 
 // createdSince returns the ARTIST.created announcements of the MBID recorded
@@ -218,7 +233,7 @@ func (s *discoverStory) follow(artistID string) {
 func (s *discoverStory) runRefreshDays(start time.Time, days int) {
 	s.t.Helper()
 	day := start
-	refresher := usecase.NewArtistUseCase(s.artistRepo, nil, nil, s.mb, s.mb, s.kb, nil, func() time.Time { return day }, s.logger)
+	refresher := usecase.NewArtistUseCase(s.artistRepo, nil, nil, nil, s.mb, s.mb, s.kb, nil, func() time.Time { return day }, s.logger)
 	for range days {
 		summary, err := refresher.RefreshDue(s.ctx)
 		require.NoError(s.t, err)
@@ -316,33 +331,34 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		assert.Equal(t, []string{registered.ID}, artistIDs(again), "the next search returns it")
 	})
 
-	t.Run("a chart listing a registered artist returns it and announces nothing", func(t *testing.T) {
+	t.Run("similar artists listing a registered artist return it and announce nothing", func(t *testing.T) {
 		// @spec stories/discover-artists "Already registered artist"
 		s := newDiscoverStory(t, db)
+		seed := s.register("Seed Band")
 		artist := s.register("Known Band")
 		s.found.results = found("Known Band", artist.MBID)
 		mark := outboxMark(t, db)
 
-		got, err := s.artists.ListTop(s.ctx, "JP", "", 10)
+		got, err := s.artists.ListSimilar(s.ctx, seed.ID, 10)
 
 		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Equal(t, artist.ID, got[0].ID)
+		assert.Equal(t, []string{artist.ID}, artistIDs(got))
 		assert.Empty(t, s.createdSince(mark, artist.MBID))
 	})
 
-	t.Run("an artist first found in a chart is returned once verified", func(t *testing.T) {
-		// @spec stories/discover-artists "Artist first found in a chart"
+	t.Run("an artist first found among similar artists is returned once verified", func(t *testing.T) {
+		// @spec stories/discover-artists "Artist first found among similar artists"
 		s := newDiscoverStory(t, db)
+		seed := s.register("Seed Band")
 		mbid := uuid.NewV4().String()
-		s.mb.names[mbid] = "Chart Band"
-		s.found.results = found("Chart Band", mbid)
+		s.mb.names[mbid] = "Similar Band"
+		s.found.results = found("Similar Band", mbid)
 		mark := outboxMark(t, db)
 
-		first, err := s.artists.ListTop(s.ctx, "JP", "", 10)
+		first, err := s.artists.ListSimilar(s.ctx, seed.ID, 10)
 
 		require.NoError(t, err)
-		assert.Empty(t, first, "a new chart artist is Unverified")
+		assert.Empty(t, first, "a newly found similar artist is Unverified")
 		announced := s.createdSince(mark, mbid)
 		require.Len(t, announced, 1)
 		registered, err := s.artistRepo.Get(s.ctx, announced[0].GetId().GetValue())
@@ -350,10 +366,24 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		assert.Equal(t, entity.MBIDStatusUnverified, registered.MBIDStatus)
 
 		s.handleCreated(announced[0])
+		s.newArtistUseCase() // more than 6 hours later
 
-		second, err := s.artists.ListTop(s.ctx, "JP", "", 10)
+		second, err := s.artists.ListSimilar(s.ctx, seed.ID, 10)
 		require.NoError(t, err)
 		assert.Equal(t, []string{registered.ID}, artistIDs(second))
+	})
+
+	t.Run("the top artists register nothing", func(t *testing.T) {
+		s := newDiscoverStory(t, db)
+		artist := s.register("Touring Band")
+		s.upcomingInJapan(artist.ID)
+		mark := outboxMark(t, db)
+
+		got, err := s.artists.ListTop(s.ctx, "Japan", "", 10)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{artist.ID}, artistIDs(got))
+		assert.Empty(t, s.createdSince(mark, artist.MBID))
 	})
 }
 
@@ -443,15 +473,15 @@ func TestStory_DiscoverArtists_EndedArtistsNotSuggested(t *testing.T) {
 		s.requireActivityEnded(artist.ID, true)
 	}
 
-	t.Run("the chart leaves out a dissolved group", func(t *testing.T) {
-		// @spec stories/discover-artists "Dissolved group in the chart"
+	t.Run("the top artists leave out a dissolved group with upcoming concerts", func(t *testing.T) {
+		// @spec stories/discover-artists "Dissolved group with upcoming concerts"
 		s := newDiscoverStory(t, db)
 		active := s.register("Active Band")
 		dissolved := s.register("SMAP")
 		dissolve(s, dissolved)
-		s.found.results = found("SMAP", dissolved.MBID, "Active Band", active.MBID)
+		s.upcomingInJapan(dissolved.ID, active.ID)
 
-		got, err := s.artists.ListTop(s.ctx, "JP", "", 50)
+		got, err := s.artists.ListTop(s.ctx, "Japan", "", 50)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{active.ID}, artistIDs(got))
@@ -483,7 +513,8 @@ func TestStory_DiscoverArtists_EndedArtistsNotSuggested(t *testing.T) {
 
 		s.requireActivityEnded(group.ID, true)
 		s.found.results = found("BiSH", group.MBID, "Active Band", active.MBID)
-		top, err := s.artists.ListTop(s.ctx, "JP", "", 50)
+		s.upcomingInJapan(group.ID, active.ID)
+		top, err := s.artists.ListTop(s.ctx, "Japan", "", 50)
 		require.NoError(t, err)
 		assert.Equal(t, []string{active.ID}, artistIDs(top))
 		similar, err := s.artists.ListSimilar(s.ctx, seed.ID, 0)
