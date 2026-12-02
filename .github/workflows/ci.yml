@@ -239,8 +239,6 @@ jobs:
 
       - name: Run integration tests
         run: make test-integration GOTEST_FLAGS="-v -coverprofile=coverage.out -covermode=atomic"
-        env:
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
 
       - name: Save the Go caches
         if: github.event_name != 'pull_request'

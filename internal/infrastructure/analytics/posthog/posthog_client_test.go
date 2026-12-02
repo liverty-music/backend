@@ -20,7 +20,7 @@ import (
 )
 
 // testLogger returns a no-op logger suitable for unit tests; mirrors the
-// helper used in the musicbrainz/lastfm/fanarttv adapter tests.
+// helper used in the musicbrainz/listenbrainz/fanarttv adapter tests.
 func testLogger(t *testing.T) *logging.Logger {
 	t.Helper()
 	l, _ := logging.New()

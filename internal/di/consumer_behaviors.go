@@ -124,7 +124,7 @@ func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 	// The consumer calls only ArtistUseCase.VerifyMBID, which needs the
 	// repository, the catalog and the knowledge base; the chart lookups and
 	// their cache belong to the API server.
-	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, catalog, catalog, describer, nil, time.Now, logger)
+	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, nil, catalog, catalog, describer, nil, time.Now, logger)
 	artistImageSyncUC := usecase.NewArtistImageSyncUseCase(b.artistRepo, fanart, time.Now, logger)
 
 	concertUC := b.concertUseCase()

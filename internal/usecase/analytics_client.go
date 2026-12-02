@@ -36,7 +36,7 @@ type AnalyticsProperties map[string]any
 // Implementations expose an io.Closer-compatible Close method on the
 // concrete type so the DI layer can register them with the shutdown
 // manager via shutdown.AddExternalPhase, matching the pattern used by
-// other outbound clients (lastfm, musicbrainz, fanarttv, db).
+// other outbound clients (listenbrainz, musicbrainz, fanarttv, db).
 type AnalyticsClient interface {
 	// Capture hands one event off for asynchronous delivery to the
 	// analytics destination. The caller sets every value of the event (see

@@ -55,7 +55,6 @@ func TestCallersRequireIdentityServiceURLOutsideLocal(t *testing.T) {
 			"ORGANIZER_CORS_ALLOWED_ORIGINS":                       "https://organizer.liverty-music.app",
 			"RECEPTION_CORS_ALLOWED_ORIGINS":                       "https://reception.liverty-music.app",
 			"CDN_BASE_URL":                                         "https://cdn.liverty-music.app",
-			"LASTFM_API_KEY":                                       "lastfm-key",
 			"POCKET_SIGN_BASE_URL":                                 "https://verify.mock.p8n.app",
 			"POCKET_SIGN_CALLBACK_URL":                             "https://api.liverty-music.app/pocket-sign/callback",
 			"POCKET_SIGN_TENANT_ID":                                "tenant",

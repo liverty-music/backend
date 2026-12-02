@@ -90,7 +90,7 @@ var _ usecase.AnalyticsClient = (*AnalyticsClient)(nil)
 // Capture call to be silently discarded in production.
 //
 // If apiHost is empty, DefaultAPIHost (PostHog Cloud EU) is used. logger
-// is required; tests in the gemini/musicbrainz/lastfm adapters
+// is required; tests in the gemini/musicbrainz/listenbrainz adapters
 // demonstrate the project convention of constructing a no-op logger
 // instead of passing nil.
 //
@@ -248,7 +248,7 @@ func buildSDKProperties(ctx context.Context, properties usecase.AnalyticsPropert
 //
 // Close signature is intentionally io.Closer-compatible (no context.Context)
 // so the DI layer can register the instance via shutdown.AddExternalPhase
-// alongside the other outbound clients (lastfm, musicbrainz, etc.). If
+// alongside the other outbound clients (listenbrainz, musicbrainz, etc.). If
 // callers need shutdown deadlines, they wrap this call in a
 // context.WithTimeout goroutine; the underlying SDK Close blocks until
 // in-flight events drain.

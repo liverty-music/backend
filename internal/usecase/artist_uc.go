@@ -75,8 +75,7 @@ type ArtistUseCase interface {
 	Search(ctx context.Context, query string) ([]*entity.Artist, error)
 
 	// ListSimilar returns the artists the listening service lists as similar
-	// to the target artist (looked up by its listening MBID, or by its name
-	// when it has none), only the ones
+	// to the target artist (looked up by its MBID), only the ones
 	// offered to fans. A result without an MBID stands for the registered
 	// artist, other than the target, that alone is known by its name; it
 	// registers nothing. When limit is greater than zero, the result is capped
@@ -85,19 +84,21 @@ type ArtistUseCase interface {
 	//
 	// # Possible errors:
 	//
-	//   - NotFound: target artist not found in local or external catalogs.
+	//   - NotFound: no artist has the target artist id.
+	//   - Unavailable: the listening service or the store cannot be reached.
 	//   - Internal: service failure.
 	ListSimilar(ctx context.Context, artistID string, limit int32) ([]*entity.Artist, error)
 
-	// ListTop returns the chart's artists, optionally filtered by country or
-	// genre tag, only the ones offered to fans. When limit is greater than
-	// zero, the chart lookup is capped to that many entries; otherwise the
-	// external service's default is used. Artists it registers are
-	// Unverified.
+	// ListTop returns the artists offered to fans that have an upcoming
+	// concert, those with one in country first, as Artist.ListTop lists them
+	// ([entity.ArtistRepository.ListTop]). It ignores tag, registers no
+	// artist, calls no external service and keeps no cache. A limit of 0
+	// means 50.
 	//
 	// # Possible errors:
 	//
-	//   - Unavailable: external chart service failure.
+	//   - Unavailable: the store cannot be reached.
+	//   - Internal: database query failure.
 	ListTop(ctx context.Context, country string, tag string, limit int32) ([]*entity.Artist, error)
 
 	// ListByOrganizer returns the Artists the Organizer currently represents,
@@ -240,8 +241,8 @@ type ArtistRefreshSummary struct {
 }
 
 // ArtistCacheTTL is how long ArtistUseCase reuses a catalog result (Search,
-// ListSimilar, ListTop) before consulting the catalog again. Charts and
-// catalog matches do not change materially within hours.
+// ListSimilar) before consulting the catalog again. Catalog matches and
+// similar artists do not change materially within hours.
 const ArtistCacheTTL = 6 * time.Hour
 
 // similarLookupLimit is the number of similar artists ListSimilar asks the
@@ -254,6 +255,7 @@ type artistUseCase struct {
 	artistRepo     entity.ArtistRepository
 	organizerRepo  entity.OrganizerRepository
 	artistSearcher entity.ArtistSearcher
+	similarLister  entity.SimilarArtistLister
 	idManager      entity.ArtistIdentityManager
 	describer      entity.NamesakeDescriber
 	namesakes      entity.NamesakeCatalog
@@ -266,6 +268,8 @@ type artistUseCase struct {
 var _ ArtistUseCase = (*artistUseCase)(nil)
 
 // NewArtistUseCase creates a new instance of the artist business logic handler.
+// artistSearcher (the music catalog's name search) serves Search and
+// similarLister (the listening service) ListSimilar; ListTop reads artistRepo.
 // namesakes (the music catalog's artists of a name) and describer (the
 // knowledge base's entries for them) are what VerifyMBID decides MBIDs with;
 // clock gives the day RefreshDue refreshes.
@@ -273,6 +277,7 @@ func NewArtistUseCase(
 	artistRepo entity.ArtistRepository,
 	organizerRepo entity.OrganizerRepository,
 	artistSearcher entity.ArtistSearcher,
+	similarLister entity.SimilarArtistLister,
 	idManager entity.ArtistIdentityManager,
 	namesakes entity.NamesakeCatalog,
 	describer entity.NamesakeDescriber,
@@ -284,6 +289,7 @@ func NewArtistUseCase(
 		artistRepo:     artistRepo,
 		organizerRepo:  organizerRepo,
 		artistSearcher: artistSearcher,
+		similarLister:  similarLister,
 		idManager:      idManager,
 		namesakes:      namesakes,
 		describer:      describer,
@@ -368,7 +374,7 @@ func (uc *artistUseCase) Search(ctx context.Context, query string) ([]*entity.Ar
 	}
 
 	// Cache miss - fetch from external API. Propagate the port's error as-is
-	// (mirroring ListSimilar/ListTop) so its code (NotFound, Unavailable,
+	// (mirroring ListSimilar) so its code (NotFound, Unavailable,
 	// ResourceExhausted, DeadlineExceeded, ...) survives to the caller instead
 	// of being collapsed into Internal.
 	artists, err := uc.artistSearcher.Search(ctx, query)
@@ -423,7 +429,7 @@ func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit
 		return nil, err
 	}
 
-	artists, err := uc.artistSearcher.ListSimilar(ctx, artist, similarLookupLimit)
+	artists, err := uc.similarLister.ListSimilar(ctx, artist, similarLookupLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -521,42 +527,14 @@ func firstN(artists []*entity.Artist, n int32) []*entity.Artist {
 	return artists[:n:n]
 }
 
-// ListTop retrieves popular artists, leaving out those not offered to fans.
-// Results are cached to reduce external API calls.
-// Fetched artists are auto-persisted to ensure valid database IDs.
-func (uc *artistUseCase) ListTop(ctx context.Context, country string, tag string, limit int32) ([]*entity.Artist, error) {
-	// Check cache first
-	cacheKey := fmt.Sprintf("top:%s:%s:%d", country, tag, limit)
-	if cached := uc.cache.Get(cacheKey); cached != nil {
-		if artists, ok := cached.([]*entity.Artist); ok {
-			return uc.offeredNow(ctx, artists, (*entity.Artist).IsOffered)
-		}
-	}
-
-	// Cache miss - fetch from external API
-	artists, err := uc.artistSearcher.ListTop(ctx, country, tag, limit)
-	if err != nil {
-		return nil, err
-	}
-
-	// Filter out entries with empty MBID.
-	filtered := entity.FilterArtistsByMBID(artists)
-
-	// Persist via read-then-write helper.
-	persisted, err := uc.persistArtists(ctx, filtered)
-	if err != nil {
-		return nil, err
-	}
-
-	// Store in cache. The cache keeps the artists not offered to fans: a
-	// later call reads their status again.
-	uc.cache.Set(cacheKey, persisted)
-
-	return offered(persisted, (*entity.Artist).IsOffered), nil
+// ListTop returns the artists Artist.ListTop lists for the country, which are
+// those offered to fans at the time of the call. tag is ignored.
+func (uc *artistUseCase) ListTop(ctx context.Context, country string, _ string, limit int32) ([]*entity.Artist, error) {
+	return uc.artistRepo.ListTop(ctx, country, limit)
 }
 
 // offered returns the artists isOffered accepts, in order:
-// [entity.Artist.IsOffered] for charts and similar artists,
+// [entity.Artist.IsOffered] for similar artists,
 // [entity.Artist.IsOfferedInSearch] for name search.
 func offered(artists []*entity.Artist, isOffered func(*entity.Artist) bool) []*entity.Artist {
 	result := make([]*entity.Artist, 0, len(artists))

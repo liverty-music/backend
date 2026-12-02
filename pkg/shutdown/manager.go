@@ -27,7 +27,7 @@
 //	shutdown.Init(logger)
 //	shutdown.AddDrainPhase(cache)
 //	shutdown.AddFlushPhase(publisher)
-//	shutdown.AddExternalPhase(lastfmClient, musicbrainzClient)
+//	shutdown.AddExternalPhase(listenbrainzClient, musicbrainzClient)
 //	shutdown.AddObservePhase(telemetryCloser)
 //	shutdown.AddDatastorePhase(db)
 //
@@ -112,7 +112,7 @@ func AddFlushPhase(c ...io.Closer) {
 
 // AddExternalPhase registers closers for outbound API clients.
 // Typical closers: HTTP clients with persistent connections, gRPC client
-// connections, or third-party SDK clients (e.g. LastFM, MusicBrainz).
+// connections, or third-party SDK clients (e.g. ListenBrainz, MusicBrainz).
 func AddExternalPhase(c ...io.Closer) {
 	mu.Lock()
 	defer mu.Unlock()
