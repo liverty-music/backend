@@ -359,8 +359,10 @@ func derefString(s *string) string {
 
 // fingerprintOf is the SHA-256 over everything the copy stores for an artist:
 // its row, its sorted aliases, its links and its market countries. It includes
-// the derived search names, so a change of entity.SearchName rewrites the rows
-// it affects instead of leaving them stale. Every field is length-prefixed so
+// the derived search names, so when a new dump is applied after a change of
+// entity.SearchName the rows it affects are rewritten instead of left stale.
+// The importer skips a dump the copy already holds, so such a change reaches
+// the copy with the next dump, not before. Every field is length-prefixed so
 // no two inputs share a byte stream.
 func fingerprintOf(a *entity.MarketedCatalogArtist, searchName string, begin, end *string, aliases []entity.CatalogAlias, marketCountries []string) [sha256.Size]byte {
 	var buf bytes.Buffer
