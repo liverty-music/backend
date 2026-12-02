@@ -278,6 +278,23 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsZitadelRole), "sequence privilege")
 	})
 
+	t.Run("every IAM role reads the musicbrainz copy and only backend-app writes it", func(t *testing.T) {
+		table := "musicbrainz.artists"
+		hasPrivilege := func(role, privilege string) bool {
+			var ok bool
+			require.NoError(t, conn.QueryRow(ctx, `SELECT has_table_privilege($1, $2, $3)`, role, table, privilege).Scan(&ok))
+			return ok
+		}
+		for _, role := range []string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsArtistHeroMirrorRole, grantsAdminRole, grantsBackendRole, grantsFanRole} {
+			assert.True(t, hasPrivilege(role, "SELECT"), "SELECT for %s", role)
+		}
+		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE"} {
+			assert.True(t, hasPrivilege(grantsBackendRole, privilege), "%s for backend-app", privilege)
+			assert.False(t, hasPrivilege(grantsFanRole, privilege), "%s for fan-api", privilege)
+		}
+		assert.False(t, hasPrivilege(grantsRetiredMediaConsumerRole, "SELECT"), "SELECT for the retired media-consumer")
+	})
+
 	t.Run("retired media-consumer holds nothing that blocks dropping it", func(t *testing.T) {
 		role := grantsRetiredMediaConsumerRole
 		assert.False(t, hasSchemaUsage(t, ctx, conn, role), "USAGE on schema app")

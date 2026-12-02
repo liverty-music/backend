@@ -58,7 +58,7 @@ docker run -d --rm --name "$name" \
 # TCP succeeds only once the final server is up.
 ready=false
 for _ in $(seq 120); do
-  if docker exec "$name" psql -h 127.0.0.1 -U postgres -d dev -qc 'CREATE SCHEMA app;' >/dev/null 2>&1; then
+  if docker exec "$name" psql -h 127.0.0.1 -U postgres -d dev -qc 'CREATE SCHEMA app; CREATE EXTENSION pg_trgm SCHEMA app;' >/dev/null 2>&1; then
     ready=true
     break
   fi

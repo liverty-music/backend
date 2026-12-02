@@ -32,9 +32,9 @@ COPY . .
 # See https://protobuf.dev/reference/go/faq#namespace-conflict
 
 # --- Static binaries (every target except series-image-consumer) ---
-# One `go build` for all nine CGO-free binaries: the packages they share
+# One `go build` for all the CGO-free binaries: the packages they share
 # (internal/..., the generated SDKs, every dependency) compile once instead of
-# once per image, and Bake builds this stage once for all nine targets. With
+# once per image, and Bake builds this stage once for all their targets. With
 # several main packages and a directory `-o`, go build writes each binary as
 # /out/<last path element>. No main package carries a default.pgo, so
 # `-pgo=auto` changes nothing today; it stays so a profile can be dropped in.
@@ -54,7 +54,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     ./cmd/job/artist-refresh \
     ./cmd/job/sales-phase-discovery \
     ./cmd/job/sales-reminders \
-    ./cmd/job/venue-coordinates-refresh
+    ./cmd/job/venue-coordinates-refresh \
+    ./cmd/job/musicbrainz-import
 
 # --- Server target ---
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS server
@@ -98,6 +99,14 @@ FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb3
 ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-static /out/sales-phase-discovery /sales-phase-discovery
 ENTRYPOINT ["/sales-phase-discovery"]
+
+# --- MusicBrainz Import Job target ---
+# Streams the MusicBrainz core dump (about 8 GB) into the catalog copy: no
+# file is written to disk.
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS musicbrainz-import
+ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
+COPY --from=build-static /out/musicbrainz-import /musicbrainz-import
+ENTRYPOINT ["/musicbrainz-import"]
 
 # --- Sales Reminders Job target ---
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS sales-reminders

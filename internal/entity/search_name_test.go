@@ -1,0 +1,38 @@
+package entity_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/liverty-music/backend/internal/entity"
+)
+
+func TestSearchName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "katakana and hiragana are the same name", in: "ヨルシカ", want: "よるしか"},
+		{name: "hiragana stays", in: "よるしか", want: "よるしか"},
+		{name: "full-width letters", in: "ＬｉＳＡ", want: "lisa"},
+		{name: "inner white space", in: "  Mona   Lisa\tTwins ", want: "mona lisa twins"},
+		{name: "half-width katakana", in: "ﾖﾙｼｶ", want: "よるしか"},
+		{name: "prolonged sound mark stays", in: "ラルク・アン・シエル ー", want: "らるく・あん・しえる ー"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, entity.SearchName(tt.in))
+		})
+	}
+
+	// @spec components/entity/artist/search "Alias written in the other kana"
+	t.Run("alias written in the other kana", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, entity.SearchName("ヨルシカ"), entity.SearchName("よるしか"))
+	})
+}

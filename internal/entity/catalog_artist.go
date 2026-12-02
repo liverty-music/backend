@@ -1,7 +1,11 @@
 package entity
 
 import (
+	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -49,6 +53,163 @@ type CatalogArtist struct {
 	// Japanese; nil when the knowledge base has no entry for the artist or no
 	// Japanese description.
 	Description *string
+
+	// Aliases are the other names the catalog records for the artist. They
+	// are read from the catalog's dump into Liverty Music's copy; a
+	// CatalogArtist built from a knowledge-base lookup has none.
+	Aliases []CatalogAlias
+	// ReleaseCountries are the ISO 3166-1 alpha-2 codes of the countries the
+	// artist's releases came out in, each once. A release published for the
+	// whole world counts for no country. They only decide the artist's
+	// markets (see [CatalogArtist.IsRelevantTo]) and are not stored.
+	ReleaseCountries []string
+	// HasKnowledgeBaseEntry reports whether the catalog links the artist to a
+	// knowledge-base (Wikidata) entry, the signal that the artist is well
+	// known.
+	HasKnowledgeBaseEntry bool
+	// OfficialSiteLinks are the artist's official-homepage links in the
+	// catalog, in the catalog's order. [SelectOfficialSite] picks the
+	// official site among them.
+	OfficialSiteLinks []OfficialSiteRelation
+}
+
+// CatalogAliasType is the kind of an alias in the music catalog.
+type CatalogAliasType string
+
+// The alias types the catalog distinguishes; an alias of no type has the
+// empty value.
+const (
+	// CatalogAliasTypeArtistName is another name the artist is credited by.
+	CatalogAliasTypeArtistName CatalogAliasType = "artist_name"
+	// CatalogAliasTypeLegalName is the artist's legal name.
+	CatalogAliasTypeLegalName CatalogAliasType = "legal_name"
+	// CatalogAliasTypeSearchHint is a spelling that only helps a search find
+	// the artist and is not a name of it.
+	CatalogAliasTypeSearchHint CatalogAliasType = "search_hint"
+)
+
+// CatalogAlias is one alias of a [CatalogArtist].
+type CatalogAlias struct {
+	// Name is the alias as the catalog writes it.
+	Name string
+	// Locale is the catalog's locale of the alias ("ja", "en_US"); nil when
+	// the catalog gives none.
+	Locale *string
+	// Type is the alias's type, empty when the catalog gives none.
+	Type CatalogAliasType
+	// Primary reports whether the alias is the primary one for its locale.
+	Primary bool
+}
+
+// Market is a country with the language fans there read names in. A
+// [CatalogArtist] is relevant to a market by its own data; see
+// [CatalogArtist.IsRelevantTo].
+type Market struct {
+	// Country is an ISO 3166-1 alpha-2 code in upper case ("JP").
+	Country string
+	// Language is an ISO 639-1 code in lower case ("ja").
+	Language string
+}
+
+// String returns the market as "JP:ja", the form [ParseMarkets] reads.
+func (m Market) String() string { return m.Country + ":" + m.Language }
+
+// ParseMarkets reads a comma-separated list of markets, each "COUNTRY:lang"
+// such as "JP:ja,KR:ko". A market is listed once.
+//
+// # Possible errors
+//
+//   - InvalidArgument: the list is empty, an item is not a two-letter upper
+//     case country and a two-letter lower case language joined by a colon, or
+//     a market is listed twice.
+func ParseMarkets(list string) ([]Market, error) {
+	var markets []Market
+	seen := make(map[Market]bool)
+	for _, item := range strings.Split(list, ",") {
+		item = strings.TrimSpace(item)
+		country, language, ok := strings.Cut(item, ":")
+		if !ok || !isLetters(country, 2, unicode.IsUpper) || !isLetters(language, 2, unicode.IsLower) {
+			return nil, apperr.New(codes.InvalidArgument, "a market must be a country and a language such as JP:ja",
+				slog.String("market", item))
+		}
+		m := Market{Country: country, Language: language}
+		if seen[m] {
+			return nil, apperr.New(codes.InvalidArgument, "a market is listed twice", slog.String("market", item))
+		}
+		seen[m] = true
+		markets = append(markets, m)
+	}
+	return markets, nil
+}
+
+func isLetters(s string, n int, kind func(rune) bool) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, r := range s {
+		if !kind(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsRelevantTo reports whether the artist matters to fans of the market,
+// judged by the artist's own data: its activity has not ended and either its
+// country is the market's, or it has a knowledge-base entry and either came
+// out with a release in the market's country or has a name in the market's
+// language. A name is in the language when an alias carries that language's
+// locale and, for Japanese, also when the name or an alias contains kana or
+// kanji.
+func (c *CatalogArtist) IsRelevantTo(m Market) bool {
+	if c.ActivityEnded {
+		return false
+	}
+	if c.Country != nil && *c.Country == m.Country {
+		return true
+	}
+	if !c.HasKnowledgeBaseEntry {
+		return false
+	}
+	for _, rc := range c.ReleaseCountries {
+		if rc == m.Country {
+			return true
+		}
+	}
+	return c.hasNameIn(m.Language)
+}
+
+// hasNameIn reports whether the artist has a name in the language.
+func (c *CatalogArtist) hasNameIn(language string) bool {
+	for _, a := range c.Aliases {
+		if a.Locale != nil {
+			if lang, _, _ := strings.Cut(*a.Locale, "_"); lang == language {
+				return true
+			}
+		}
+	}
+	if language != "ja" {
+		return false
+	}
+	if hasJapaneseScript(c.Name) {
+		return true
+	}
+	for _, a := range c.Aliases {
+		if hasJapaneseScript(a.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasJapaneseScript reports whether s contains hiragana, katakana or kanji.
+func hasJapaneseScript(s string) bool {
+	for _, r := range s {
+		if unicode.In(r, unicode.Hiragana, unicode.Katakana, unicode.Han) {
+			return true
+		}
+	}
+	return false
 }
 
 // ActivityDate is a day an artist's activity began or ended, as precise as the
@@ -60,6 +221,43 @@ type ActivityDate struct {
 	Month int
 	// Day is 1 to 31, or 0 when only the year and month are known.
 	Day int
+}
+
+// String returns the date as the music catalog writes it: "1995", "1995-10"
+// or "1995-10-02".
+func (d ActivityDate) String() string {
+	switch {
+	case d.Month == 0:
+		return fmt.Sprintf("%04d", d.Year)
+	case d.Day == 0:
+		return fmt.Sprintf("%04d-%02d", d.Year, d.Month)
+	default:
+		return fmt.Sprintf("%04d-%02d-%02d", d.Year, d.Month, d.Day)
+	}
+}
+
+// ParseActivityDate parses a partial date of the music catalog ("1995",
+// "1995-10" or "1995-10-02"); nil for an empty or malformed one.
+func ParseActivityDate(s string) *ActivityDate {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, "-")
+	if len(parts) > 3 {
+		return nil
+	}
+	var nums [3]int
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return nil
+		}
+		nums[i] = n
+	}
+	if nums[0] < 1 || nums[0] > 9999 || nums[1] < 0 || nums[1] > 12 || nums[2] < 0 || nums[2] > 31 {
+		return nil
+	}
+	return &ActivityDate{Year: nums[0], Month: nums[1], Day: nums[2]}
 }
 
 // Validate checks that the CatalogArtist has an MBID of 36 characters and a

@@ -80,6 +80,40 @@ COMMENT ON COLUMN artists.official_site_check_time IS 'Timestamp of the last off
 COMMENT ON COLUMN artists.activity_ended IS 'True when MusicBrainz marks the artist''s activity as ended (a group dissolved, a solo artist died); false when it does not or before the artist was first read from MusicBrainz. Name search, charts and similar-artist lists leave out ended artists, and concert and ticket-sale searches skip them.';
 COMMENT ON COLUMN artists.known_names IS 'Names the artist is found by: its name and every alias MusicBrainz gives for it, each once and normalized (Unicode NFKC, lowercased, surrounding white space removed, inner runs made one space). A similar artist the listening service lists without an MBID is matched against them.';
 
+-- The markets each catalog artist is relevant to, derived from the copy of the
+-- music catalog (schema musicbrainz, written by hand in a migration) by the
+-- musicbrainz-import job. It carries no foreign key to the copy: Atlas diffs
+-- schema app only.
+CREATE TABLE IF NOT EXISTS artist_markets (
+    mbid TEXT NOT NULL,
+    market TEXT NOT NULL,
+    PRIMARY KEY (mbid, market),
+    CONSTRAINT chk_artist_markets_mbid_format CHECK (char_length(mbid) = 36),
+    CONSTRAINT chk_artist_markets_market_format CHECK (market ~ '^[A-Z]{2}$')
+);
+
+COMMENT ON TABLE artist_markets IS 'The configured markets each catalog artist (musicbrainz.artists) is relevant to: its activity has not ended and it is from the market''s country, or it is well known and released in the country or has a name in the market''s language. Rewritten by the musicbrainz-import job together with the copy of the catalog. An artist relevant to no market has no row.';
+COMMENT ON COLUMN artist_markets.mbid IS 'The catalog artist''s MBID (musicbrainz.artists.mbid)';
+COMMENT ON COLUMN artist_markets.market IS 'The market''s country as an ISO 3166-1 alpha-2 code in upper case; the market''s language is recorded with the applied dump (musicbrainz.dump_state)';
+
+-- The names of the catalog artists relevant to a market, which name search
+-- matches in part (trigram index; the pg_trgm extension is created by a
+-- migration, and scripts/atlas-dev.sh creates it in the dev database).
+CREATE TABLE IF NOT EXISTS artist_search_terms (
+    mbid TEXT NOT NULL,
+    term TEXT NOT NULL,
+    PRIMARY KEY (mbid, term),
+    CONSTRAINT chk_artist_search_terms_mbid_format CHECK (char_length(mbid) = 36),
+    CONSTRAINT chk_artist_search_terms_term_not_empty CHECK (term <> '')
+);
+
+CREATE INDEX IF NOT EXISTS idx_artist_search_terms_term_trgm ON artist_search_terms USING gin (term gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_artist_search_terms_term_prefix ON artist_search_terms (term text_pattern_ops);
+
+COMMENT ON TABLE artist_search_terms IS 'Every name and alias of a catalog artist that is relevant to a market, in the search form entity.SearchName returns (normalized, katakana folded to hiragana), so a search can match a part of it. Rewritten by the musicbrainz-import job with artist_markets.';
+COMMENT ON COLUMN artist_search_terms.mbid IS 'The catalog artist''s MBID (musicbrainz.artists.mbid)';
+COMMENT ON COLUMN artist_search_terms.term IS 'One name or alias of the artist in the form entity.SearchName returns';
+
 -- Artist official site
 CREATE TABLE IF NOT EXISTS artist_official_site (
     id UUID PRIMARY KEY,
