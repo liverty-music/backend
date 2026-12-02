@@ -49,6 +49,7 @@ func TestFromArtistWithHero(t *testing.T) {
 	})
 
 	t.Run("returns the hero in a Fanart of its own when the artist's fanart is gone", func(t *testing.T) {
+		// @spec components/adapter/fan/api/rpc/artist "Hero without catalog images"
 		t.Parallel()
 		a := heroTestArtist(new("10361"))
 		a.Fanart = nil
