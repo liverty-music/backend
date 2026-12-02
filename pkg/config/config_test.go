@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"reflect"
 	"testing"
 	"time"
@@ -1381,4 +1382,35 @@ func TestArtistHeroMirrorConfig_Validate_RequiresBucketOutsideLocal(t *testing.T
 		Logging:     LoggingConfig{Level: "info", Format: "json"},
 	}
 	assert.NoError(t, local.Validate())
+}
+
+func TestLoad_MusicCatalogImportConfig(t *testing.T) {
+	// t.Setenv forbids t.Parallel.
+	t.Setenv("ENVIRONMENT", "local")
+	t.Setenv("DATABASE_NAME", "testdb")
+	t.Setenv("DATABASE_USER", "testuser")
+
+	t.Run("the markets are required", func(t *testing.T) {
+		t.Setenv("MUSIC_CATALOG_MARKETS", "JP:ja")
+		require.NoError(t, os.Unsetenv("MUSIC_CATALOG_MARKETS")) // restored by t.Setenv
+		_, err := Load[MusicCatalogImportConfig]()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "MUSIC_CATALOG_MARKETS")
+
+		t.Setenv("MUSIC_CATALOG_MARKETS", "")
+		cfg, err := Load[MusicCatalogImportConfig]()
+		require.NoError(t, err)
+		err = cfg.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "MUSIC_CATALOG_MARKETS")
+	})
+
+	t.Run("the download site defaults to MetaBrainz", func(t *testing.T) {
+		t.Setenv("MUSIC_CATALOG_MARKETS", "JP:ja")
+		cfg, err := Load[MusicCatalogImportConfig]()
+		require.NoError(t, err)
+		assert.Equal(t, "JP:ja", cfg.Markets)
+		assert.Equal(t, "https://data.metabrainz.org/pub/musicbrainz/data/fullexport/", cfg.DumpBaseURL)
+		assert.NoError(t, cfg.Validate())
+	})
 }

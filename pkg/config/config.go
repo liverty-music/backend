@@ -879,6 +879,38 @@ func (c *ArtistHeroMirrorConfig) Validate() error {
 	return requireSet(envVar{"STORAGE_BUCKET", c.StorageBucket})
 }
 
+// MusicCatalogImportConfig is the configuration for the musicbrainz-import
+// job, which keeps Liverty Music's copy of the music catalog current.
+type MusicCatalogImportConfig struct {
+	BaseConfig
+
+	// Markets lists the markets the copy decides relevance for, each a
+	// country and a language joined by a colon, separated by commas
+	// ("JP:ja", "JP:ja,KR:ko"). A new market takes effect at the next run.
+	// It has no default: a job that does not know its markets would decide
+	// relevance for none.
+	Markets string `envconfig:"MUSIC_CATALOG_MARKETS" required:"true"`
+
+	// DumpBaseURL is the download site of the catalog's full exports.
+	DumpBaseURL string `envconfig:"MUSIC_CATALOG_DUMP_BASE_URL" default:"https://data.metabrainz.org/pub/musicbrainz/data/fullexport/"`
+}
+
+// Validate validates MusicCatalogImportConfig including base checks. The
+// markets' format is checked where they are parsed (entity.ParseMarkets), at
+// startup of the job.
+func (c *MusicCatalogImportConfig) Validate() error {
+	if err := c.BaseConfig.Validate(); err != nil {
+		return err
+	}
+	if c.Markets == "" {
+		return fmt.Errorf("MUSIC_CATALOG_MARKETS must not be empty")
+	}
+	if c.DumpBaseURL == "" {
+		return fmt.Errorf("MUSIC_CATALOG_DUMP_BASE_URL must not be empty")
+	}
+	return nil
+}
+
 // IdentityConfig is the configuration for the identity service, the only
 // workload that holds identity-provider credentials. It has no database and
 // no messaging: it serves one listener per calling workload and a gRPC health
@@ -1037,7 +1069,7 @@ func requireSet(vars ...envVar) error {
 // LoggingConfig is loadable on its own so a process can build its logger
 // before, and independently of, its workload config.
 type Loadable interface {
-	ServerConfig | JobConfig | ArtistHeroMirrorConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | WorkerConfig | LoggingConfig
+	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | WorkerConfig | LoggingConfig
 }
 
 // Load loads configuration from environment variables into the specified workload config type.
