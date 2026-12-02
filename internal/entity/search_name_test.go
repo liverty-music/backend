@@ -30,8 +30,10 @@ func TestSearchName(t *testing.T) {
 		})
 	}
 
-	// @spec components/entity/artist/search "Alias written in the other kana"
-	t.Run("alias written in the other kana", func(t *testing.T) {
+	// The Search contract test of the read adapter (task 6.1) is the one that
+	// verifies the scenario "Alias written in the other kana"; this checks only
+	// the folding it relies on.
+	t.Run("katakana and hiragana give one search name", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, entity.SearchName("ヨルシカ"), entity.SearchName("よるしか"))
 	})
