@@ -3,6 +3,7 @@ package entity
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -125,7 +126,7 @@ func (m Market) String() string { return m.Country + ":" + m.Language }
 func ParseMarkets(list string) ([]Market, error) {
 	var markets []Market
 	seen := make(map[Market]bool)
-	for _, item := range strings.Split(list, ",") {
+	for item := range strings.SplitSeq(list, ",") {
 		item = strings.TrimSpace(item)
 		country, language, ok := strings.Cut(item, ":")
 		if !ok || !isLetters(country, 2, unicode.IsUpper) || !isLetters(language, 2, unicode.IsLower) {
@@ -171,10 +172,8 @@ func (c *CatalogArtist) IsRelevantTo(m Market) bool {
 	if !c.HasKnowledgeBaseEntry {
 		return false
 	}
-	for _, rc := range c.ReleaseCountries {
-		if rc == m.Country {
-			return true
-		}
+	if slices.Contains(c.ReleaseCountries, m.Country) {
+		return true
 	}
 	return c.hasNameIn(m.Language)
 }

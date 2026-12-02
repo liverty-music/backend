@@ -298,8 +298,7 @@ func (p *dumpParser) readTable(ctx context.Context, name string, spec tableSpec,
 		rows++
 	}
 	if s.err != nil {
-		var ae *apperr.AppErr
-		if errors.As(s.err, &ae) {
+		if _, ok := errors.AsType[*apperr.AppErr](s.err); ok {
 			return s.err
 		}
 		return apperr.Wrap(s.err, codes.Internal, "the dump archive is damaged", slog.String("table", name))

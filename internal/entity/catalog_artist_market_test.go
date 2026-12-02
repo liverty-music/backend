@@ -9,8 +9,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 var (
 	marketJapan = entity.Market{Country: "JP", Language: "ja"}
 	marketKorea = entity.Market{Country: "KR", Language: "ko"}
@@ -22,21 +20,21 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 	// @spec components/entity/catalog-artist "Active in the country"
 	t.Run("active in the country", func(t *testing.T) {
 		t.Parallel()
-		a := &entity.CatalogArtist{Country: ptr("JP")}
+		a := &entity.CatalogArtist{Country: new("JP")}
 		assert.True(t, a.IsRelevantTo(marketJapan))
 	})
 
 	// @spec components/entity/catalog-artist "Released in the country and well known"
 	t.Run("released in the country and well known", func(t *testing.T) {
 		t.Parallel()
-		a := &entity.CatalogArtist{Country: ptr("US"), HasKnowledgeBaseEntry: true, ReleaseCountries: []string{"US", "JP"}}
+		a := &entity.CatalogArtist{Country: new("US"), HasKnowledgeBaseEntry: true, ReleaseCountries: []string{"US", "JP"}}
 		assert.True(t, a.IsRelevantTo(marketJapan))
 	})
 
 	// @spec components/entity/catalog-artist "Released in the country but not well known"
 	t.Run("released in the country but not well known", func(t *testing.T) {
 		t.Parallel()
-		a := &entity.CatalogArtist{Country: ptr("US"), ReleaseCountries: []string{"JP"}}
+		a := &entity.CatalogArtist{Country: new("US"), ReleaseCountries: []string{"JP"}}
 		assert.False(t, a.IsRelevantTo(marketJapan))
 	})
 
@@ -44,7 +42,7 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 	t.Run("japanese name and well known", func(t *testing.T) {
 		t.Parallel()
 		a := &entity.CatalogArtist{
-			Country: ptr("KR"), HasKnowledgeBaseEntry: true, Name: "BTS",
+			Country: new("KR"), HasKnowledgeBaseEntry: true, Name: "BTS",
 			Aliases: []entity.CatalogAlias{{Name: "バンタン"}},
 		}
 		assert.True(t, a.IsRelevantTo(marketJapan))
@@ -53,8 +51,8 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 	t.Run("an alias with the language's locale is a name in the language", func(t *testing.T) {
 		t.Parallel()
 		a := &entity.CatalogArtist{
-			Country: ptr("US"), HasKnowledgeBaseEntry: true, Name: "Band",
-			Aliases: []entity.CatalogAlias{{Name: "Band", Locale: ptr("ja_JP")}},
+			Country: new("US"), HasKnowledgeBaseEntry: true, Name: "Band",
+			Aliases: []entity.CatalogAlias{{Name: "Band", Locale: new("ja_JP")}},
 		}
 		assert.True(t, a.IsRelevantTo(marketJapan))
 		assert.False(t, a.IsRelevantTo(marketKorea))
@@ -62,7 +60,7 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 
 	t.Run("kana and kanji count as a Japanese name only for Japanese", func(t *testing.T) {
 		t.Parallel()
-		a := &entity.CatalogArtist{Country: ptr("US"), HasKnowledgeBaseEntry: true, Name: "米津玄師"}
+		a := &entity.CatalogArtist{Country: new("US"), HasKnowledgeBaseEntry: true, Name: "米津玄師"}
 		assert.True(t, a.IsRelevantTo(marketJapan))
 		assert.False(t, a.IsRelevantTo(marketKorea))
 	})
@@ -72,14 +70,14 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 		t.Parallel()
 		// A worldwide (XW) release is no country's release, so it never
 		// appears in ReleaseCountries; the artist has no other tie to Japan.
-		a := &entity.CatalogArtist{Country: ptr("US"), HasKnowledgeBaseEntry: true, Name: "Band"}
+		a := &entity.CatalogArtist{Country: new("US"), HasKnowledgeBaseEntry: true, Name: "Band"}
 		assert.False(t, a.IsRelevantTo(marketJapan))
 	})
 
 	// @spec components/entity/catalog-artist "Activity ended"
 	t.Run("activity ended", func(t *testing.T) {
 		t.Parallel()
-		a := &entity.CatalogArtist{Country: ptr("JP"), ActivityEnded: true}
+		a := &entity.CatalogArtist{Country: new("JP"), ActivityEnded: true}
 		assert.False(t, a.IsRelevantTo(marketJapan))
 		assert.False(t, a.IsRelevantTo(marketKorea))
 	})
@@ -87,7 +85,7 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 	// @spec components/entity/catalog-artist "Another market"
 	t.Run("another market", func(t *testing.T) {
 		t.Parallel()
-		a := &entity.CatalogArtist{Country: ptr("KR")}
+		a := &entity.CatalogArtist{Country: new("KR")}
 		assert.True(t, a.IsRelevantTo(marketKorea))
 		assert.False(t, a.IsRelevantTo(marketJapan))
 	})
