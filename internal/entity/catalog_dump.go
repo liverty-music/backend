@@ -74,9 +74,15 @@ type CatalogSource interface {
 	//
 	// # Possible errors
 	//
-	//   - FailedPrecondition: the dump's format version is not the one this
-	//     release reads.
-	//   - Internal: a file does not match the dump's published checksum.
+	//   - InvalidArgument: dumpID is not a dump identifier.
+	//   - NotFound: the dump's checksum list does not name the core archive,
+	//     or the site has no such dump.
+	//   - FailedPrecondition: the dump is not in the layout this release
+	//     reads: another format version, a table with another number of
+	//     columns, a table missing, or a table read before the tables it
+	//     depends on.
+	//   - Internal: a file does not match the dump's published checksum, or
+	//     the archive is damaged.
 	//   - Unavailable: the site cannot be reached or stops answering.
 	ReadDump(ctx context.Context, dumpID string) (*CatalogDump, error)
 }
@@ -99,10 +105,13 @@ type CatalogArtistRepository interface {
 	// differs and removes what the dump no longer has, aliases, links, merged
 	// MBIDs and markets included, and records the dump as applied with
 	// markets in the same transaction. A reader sees the copy before or
-	// after, never between. No registered [Artist] is changed.
+	// after, never between. No registered [Artist] is changed. A dump older
+	// than the one the copy holds is refused, so a slow run cannot write an
+	// older dump over a newer one that another run applied meanwhile.
 	//
 	// # Possible errors
 	//
+	//   - FailedPrecondition: the copy holds a newer dump than dumpID.
 	//   - Unavailable: the store cannot be reached.
 	//   - Internal: unexpected failure; the copy is unchanged.
 	Sync(ctx context.Context, dumpID string, markets []Market, artists []MarketedCatalogArtist, redirects []CatalogRedirect) (CatalogSyncResult, error)

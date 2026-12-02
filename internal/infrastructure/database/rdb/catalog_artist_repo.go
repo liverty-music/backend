@@ -105,6 +105,10 @@ func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, marke
 		return result, toAppErr(err, "failed to lock the catalog sync")
 	}
 
+	if err := refuseOlderDump(ctx, tx, dumpID); err != nil {
+		return result, err
+	}
+
 	existing, err := readFingerprints(ctx, tx)
 	if err != nil {
 		return result, err
@@ -140,6 +144,23 @@ func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, marke
 		return entity.CatalogSyncResult{}, toAppErr(err, "failed to commit the catalog sync")
 	}
 	return result, nil
+}
+
+// refuseOlderDump fails when the copy holds a newer dump than dumpID. A run
+// that was slow to download may get the lock after a run of a newer dump; dump
+// ids sort by their time, so the older one is refused.
+func refuseOlderDump(ctx context.Context, tx pgx.Tx, dumpID string) error {
+	var current string
+	switch err := tx.QueryRow(ctx, `SELECT dump_id FROM musicbrainz.dump_state`).Scan(&current); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return toAppErr(err, "failed to read the applied dump")
+	case current > dumpID:
+		return apperr.New(codes.FailedPrecondition, "the catalog copy holds a newer dump",
+			slog.String("applied_dump_id", current), slog.String("dump_id", dumpID))
+	}
+	return nil
 }
 
 // diffCatalog compares the dump's artists with the fingerprints in the copy.

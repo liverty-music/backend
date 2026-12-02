@@ -164,6 +164,20 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		assert.Equal(t, "20261202-002233", applied.ID)
 	})
 
+	t.Run("An older dump is refused", func(t *testing.T) {
+		truncateCatalog(t, db)
+		_, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Newer"))}, nil)
+		require.NoError(t, err)
+
+		_, err = repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Older"))}, nil)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		assert.Equal(t, "Newer", artistNameInCopy(t, db, catalogMBID(1)))
+		applied, err := repo.GetAppliedDump(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "20261202-002233", applied.ID)
+	})
+
 	// @spec components/entity/catalog-artist/sync "Artist gone from the catalog"
 	t.Run("Artist gone from the catalog", func(t *testing.T) {
 		truncateCatalog(t, db)
