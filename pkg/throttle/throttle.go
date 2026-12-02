@@ -12,7 +12,9 @@ import (
 // Throttler ensures that tasks are executed at a controlled rate in FIFO order.
 // It uses a single worker goroutine to process tasks sequentially with a delay.
 type Throttler struct {
-	tasks chan func()
+	// tasks report whether they ran: a task whose caller had already given
+	// up runs nothing and takes no slot.
+	tasks chan func() bool
 	done  chan struct{}
 }
 
@@ -24,7 +26,7 @@ type Throttler struct {
 //	defer t.Close()
 func New(interval time.Duration, bufferSize int) *Throttler {
 	t := &Throttler{
-		tasks: make(chan func(), bufferSize),
+		tasks: make(chan func() bool, bufferSize),
 		done:  make(chan struct{}),
 	}
 
@@ -46,7 +48,11 @@ func (t *Throttler) run(interval time.Duration) {
 	defer ticker.Stop()
 
 	for task := range t.tasks {
-		task()
+		if !task() {
+			// The caller gave up while the task was queued: nothing ran, so
+			// the next task need not wait for a tick.
+			continue
+		}
 		// Wait for the next tick before picking up the next task
 		<-ticker.C
 	}
@@ -64,13 +70,14 @@ func (t *Throttler) Do(ctx context.Context, f func() error) error {
 	// even if the caller has already stopped waiting due to context timeout.
 	res := make(chan error, 1)
 
-	task := func() {
+	task := func() bool {
 		// Even if the task reached the worker, we check if the caller still cares.
 		if ctx.Err() != nil {
 			res <- ctx.Err()
-			return
+			return false
 		}
 		res <- f()
+		return true
 	}
 
 	select {

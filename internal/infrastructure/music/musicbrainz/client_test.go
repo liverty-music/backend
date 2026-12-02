@@ -745,23 +745,63 @@ func TestClient_Search_BusyAfterRetries(t *testing.T) {
 	assert.Greater(t, calls.Load(), int32(1), "a busy answer is retried")
 }
 
-// TestClient_Search_EscapesQuery checks that Lucene's syntax characters in a
-// fan's query are searched for, not read as operators.
+// TestClient_Search_EscapesQuery checks that Lucene's syntax characters and
+// operator words in a fan's query are searched for, not read as operators.
 func TestClient_Search_EscapesQuery(t *testing.T) {
 	t.Parallel()
 
-	var got string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got = r.URL.Query().Get("query")
-		w.Header().Set("Content-Type", "application/json")
+	tests := []struct {
+		query string
+		want  string
+	}{
+		{query: `AC/DC: "Live" (1+1)!`, want: `AC\/DC\: \"Live\" \(1\+1\)\!`},
+		// MusicBrainz reads "NOT WONK" as every artist but WONK, and "not
+		// wonk" as the band NOT WONK (checked on 2026-12-02).
+		{query: "NOT WONK", want: "not WONK"},
+		{query: "OR", want: "or"},
+		{query: "Perfume AND", want: "Perfume and"},
+		{query: "ORANGE RANGE", want: "ORANGE RANGE"},
+		{query: "Andor", want: "Andor"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.URL.Query().Get("query")
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"artists":[]}`))
+			}))
+			t.Cleanup(server.Close)
+			client := musicbrainz.NewClient(server.Client(), testLogger(t))
+			client.SetBaseURL(server.URL + "/")
+
+			_, err := client.Search(context.Background(), tt.query)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestClient_Search_BlankQuery checks that a query of white space only
+// matches nothing without asking MusicBrainz.
+func TestClient_Search_BlankQuery(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
 		_, _ = w.Write([]byte(`{"artists":[]}`))
 	}))
 	t.Cleanup(server.Close)
 	client := musicbrainz.NewClient(server.Client(), testLogger(t))
 	client.SetBaseURL(server.URL + "/")
 
-	_, err := client.Search(context.Background(), `AC/DC: "Live" (1+1)!`)
+	got, err := client.Search(context.Background(), "   ")
 
 	require.NoError(t, err)
-	assert.Equal(t, `AC\/DC\: \"Live\" \(1\+1\)\!`, got)
+	assert.NotNil(t, got)
+	assert.Empty(t, got)
+	assert.Zero(t, calls.Load())
 }

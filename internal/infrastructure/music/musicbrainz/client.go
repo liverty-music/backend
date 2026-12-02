@@ -297,9 +297,13 @@ func (c *client) ListOfficialSiteRelations(ctx context.Context, mbid string) (*e
 // across names and aliases (no field prefix, so an alias such as 「よるしか」
 // finds its artist), at most searchLimit of them, in MusicBrainz's order of
 // relevance, each with its name and its id as MBID. The query is escaped so
-// its characters are searched for, never read as Lucene syntax.
+// its characters are searched for, never read as Lucene syntax. A query of
+// white space only matches nothing, without a request.
 func (c *client) Search(ctx context.Context, query string) ([]*entity.Artist, error) {
 	c.logger.Info(ctx, "searching artists", slog.String("query", query))
+	if strings.TrimSpace(query) == "" {
+		return []*entity.Artist{}, nil
+	}
 
 	params := url.Values{}
 	params.Set("query", escapeLuceneQuery(query))
@@ -339,7 +343,10 @@ func (c *client) Search(ctx context.Context, query string) ([]*entity.Artist, er
 const searchLimit = 25
 
 // escapeLuceneQuery escapes every character Lucene's query syntax gives a
-// meaning to, so a fan's query is searched for as typed.
+// meaning to, and lower-cases the words AND, OR and NOT, which Lucene reads
+// as operators only in capitals, so a fan's query is searched for as typed
+// ("NOT WONK" finds the band, not every other artist). The search ignores
+// letter case, so lower-casing them changes no match.
 func escapeLuceneQuery(s string) string {
 	var b strings.Builder
 	for _, r := range s {
@@ -348,7 +355,13 @@ func escapeLuceneQuery(s string) string {
 		}
 		b.WriteRune(r)
 	}
-	return b.String()
+	words := strings.Split(b.String(), " ")
+	for i, w := range words {
+		if w == "AND" || w == "OR" || w == "NOT" {
+			words[i] = strings.ToLower(w)
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 // ListNamesakes returns the artists MusicBrainz records under exactly the given
