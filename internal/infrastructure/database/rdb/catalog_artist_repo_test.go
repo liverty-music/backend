@@ -211,6 +211,29 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		assert.Equal(t, int64(5), applied.ArtistCount)
 	})
 
+	t.Run("Two first imports at once", func(t *testing.T) {
+		truncateCatalog(t, db)
+		dump := firstImport(catalogArtistOf(5, "Artist 5"))
+		var wg sync.WaitGroup
+		results := make([]entity.CatalogSyncResult, 2)
+		errs := make([]error, 2)
+		for i := range results {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				chunked := rdb.NewCatalogArtistRepository(db)
+				chunked.SetChunkSize(2)
+				results[i], errs[i] = chunked.Sync(ctx, "20261202-002233", markets, dump, nil)
+			}()
+		}
+		wg.Wait()
+
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		assert.Equal(t, 5, results[0].Added+results[1].Added, "the run that came second finds the copy filled and writes nothing")
+		assert.Equal(t, 5, catalogRowCount(t, db, "musicbrainz.artists"))
+	})
+
 	t.Run("An older dump is refused", func(t *testing.T) {
 		truncateCatalog(t, db)
 		_, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Newer"))}, nil)
