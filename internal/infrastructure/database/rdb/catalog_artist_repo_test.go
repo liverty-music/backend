@@ -164,6 +164,74 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		assert.Equal(t, "20261202-002233", applied.ID)
 	})
 
+	// firstImport is a dump of five artists whose last one violates the MBID
+	// check, so a first import in chunks of two writes the first four and fails.
+	firstImport := func(last *entity.CatalogArtist) []entity.MarketedCatalogArtist {
+		out := make([]entity.MarketedCatalogArtist, 0, 5)
+		for n := 1; n <= 4; n++ {
+			out = append(out, marketed(catalogArtistOf(n, fmt.Sprintf("Artist %d", n))))
+		}
+		return append(out, marketed(last))
+	}
+	brokenLast := catalogArtistOf(5, "Artist 5")
+	brokenLast.MBID = "too-short"
+
+	// @spec components/entity/catalog-artist/sync "First import interrupted"
+	t.Run("First import interrupted", func(t *testing.T) {
+		truncateCatalog(t, db)
+		chunked := rdb.NewCatalogArtistRepository(db)
+		chunked.SetChunkSize(2)
+
+		_, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(brokenLast), nil)
+
+		require.Error(t, err)
+		applied, err := chunked.GetAppliedDump(ctx)
+		require.NoError(t, err)
+		assert.Nil(t, applied, "no dump is recorded as applied")
+		assert.Equal(t, 4, catalogRowCount(t, db, "musicbrainz.artists"), "the chunks that committed stay")
+	})
+
+	// @spec components/entity/catalog-artist/sync "First import resumed"
+	t.Run("First import resumed", func(t *testing.T) {
+		truncateCatalog(t, db)
+		chunked := rdb.NewCatalogArtistRepository(db)
+		chunked.SetChunkSize(2)
+		_, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(brokenLast), nil)
+		require.Error(t, err)
+
+		result, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(catalogArtistOf(5, "Artist 5")), nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.CatalogSyncResult{Added: 1}, result, "only the artist the copy lacks is written")
+		assert.Equal(t, 5, catalogRowCount(t, db, "musicbrainz.artists"))
+		applied, err := chunked.GetAppliedDump(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, applied)
+		assert.Equal(t, "20261202-002233", applied.ID)
+		assert.Equal(t, int64(5), applied.ArtistCount)
+	})
+
+	t.Run("Two first imports at once", func(t *testing.T) {
+		truncateCatalog(t, db)
+		dump := firstImport(catalogArtistOf(5, "Artist 5"))
+		var wg sync.WaitGroup
+		results := make([]entity.CatalogSyncResult, 2)
+		errs := make([]error, 2)
+		for i := range results {
+			wg.Go(func() {
+				chunked := rdb.NewCatalogArtistRepository(db)
+				chunked.SetChunkSize(2)
+				results[i], errs[i] = chunked.Sync(ctx, "20261202-002233", markets, dump, nil)
+			})
+		}
+		wg.Wait()
+
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		assert.Equal(t, 5, results[0].Added+results[1].Added, "the run that came second finds the copy filled and writes nothing")
+		assert.Equal(t, 5, catalogRowCount(t, db, "musicbrainz.artists"))
+	})
+
 	t.Run("An older dump is refused", func(t *testing.T) {
 		truncateCatalog(t, db)
 		_, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Newer"))}, nil)

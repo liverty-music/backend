@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 
@@ -22,6 +23,9 @@ import (
 // from it in schema app.
 type CatalogArtistRepository struct {
 	db *Database
+	// chunkSize is the number of artists one transaction of a first import
+	// writes.
+	chunkSize int
 }
 
 var _ entity.CatalogArtistRepository = (*CatalogArtistRepository)(nil)
@@ -29,13 +33,17 @@ var _ entity.CatalogArtistRepository = (*CatalogArtistRepository)(nil)
 // NewCatalogArtistRepository creates the repository of the copy of the music
 // catalog.
 func NewCatalogArtistRepository(db *Database) *CatalogArtistRepository {
-	return &CatalogArtistRepository{db: db}
+	return &CatalogArtistRepository{db: db, chunkSize: catalogFirstImportChunk}
 }
 
 const (
 	// catalogSyncLockKey serialises Syncs: two runs of the import cannot
 	// write the copy at the same time.
 	catalogSyncLockKey = 7105336101
+
+	// catalogFirstImportChunk is the number of artists one transaction of a
+	// first import writes, with their rows in every table.
+	catalogFirstImportChunk = 20000
 
 	// catalogDeleteBatch is the number of artists one delete statement
 	// removes, so a statement stays small on the shared core.
@@ -66,12 +74,19 @@ var catalogDeleteQueries = []string{
 
 // GetAppliedDump implements [entity.CatalogArtistRepository].
 func (r *CatalogArtistRepository) GetAppliedDump(ctx context.Context) (*entity.AppliedCatalogDump, error) {
+	return appliedDumpOf(ctx, r.db.Pool)
+}
+
+// appliedDumpOf reads the applied dump through q; nil when none was applied.
+func appliedDumpOf(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (*entity.AppliedCatalogDump, error) {
 	var (
 		id      string
 		markets []string
 		count   int64
 	)
-	err := r.db.Pool.QueryRow(ctx, getAppliedDumpQuery).Scan(&id, &markets, &count)
+	err := q.QueryRow(ctx, getAppliedDumpQuery).Scan(&id, &markets, &count)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -87,63 +102,172 @@ func (r *CatalogArtistRepository) GetAppliedDump(ctx context.Context) (*entity.A
 
 // Sync implements [entity.CatalogArtistRepository].
 //
-// It reads the fingerprint of every artist in the copy, works out outside the
-// database which artists are new, changed or gone, and in one transaction
-// removes the changed and gone artists with their rows and copies in the new
-// and changed ones. Nothing is renamed or swapped, so a reader's prepared
-// statements stay valid and MVCC gives it the copy before or after.
+// It reads the fingerprint of every artist in the copy and works out outside
+// the database which artists are new, changed or gone. A copy that holds a
+// dump is brought in line in one transaction (removes the changed and gone
+// artists with their rows, copies in the new and changed ones), so MVCC gives a
+// reader the copy before or after and nothing is renamed or swapped, which
+// keeps a reader's prepared statements valid.
+//
+// A copy that holds no dump is filled in chunks, each a transaction of its
+// own, and a last transaction records the dump: the shared database is too
+// slow to write the whole catalog in one transaction (see the design of
+// OpenSpec change mirror-musicbrainz-catalog, D2). A run that stops part way is
+// continued by the next one, which finds the artists already written by their
+// fingerprint.
 func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect) (entity.CatalogSyncResult, error) {
-	var result entity.CatalogSyncResult
-
-	tx, err := r.db.Pool.Begin(ctx)
+	// One connection, with the lock of its session, serves the whole run: a
+	// second run waits here and then diffs the copy as the first left it. The
+	// same connection runs every transaction, because a first import takes
+	// several and the pool of a job may hold one connection only.
+	conn, err := r.db.Pool.Raw().Acquire(ctx)
 	if err != nil {
-		return result, toAppErr(err, "failed to begin the catalog sync")
+		return entity.CatalogSyncResult{}, toAppErr(err, "failed to connect for the catalog sync")
+	}
+	defer releaseCatalogSyncConn(ctx, conn)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, catalogSyncLockKey); err != nil {
+		return entity.CatalogSyncResult{}, toAppErr(err, "failed to lock the catalog sync")
+	}
+
+	applied, err := appliedDumpOf(ctx, conn)
+	if err != nil {
+		return entity.CatalogSyncResult{}, err
+	}
+	finish := func(tx pgx.Tx, gone []string) error {
+		return finishCatalogSync(ctx, tx, dumpID, markets, len(artists), gone, redirects)
+	}
+	if applied == nil {
+		return r.syncFirstImport(ctx, conn, dumpID, artists, finish)
+	}
+
+	var result entity.CatalogSyncResult
+	err = r.inTx(ctx, conn, dumpID, func(tx pgx.Tx) error {
+		existing, err := readFingerprints(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var writes []catalogWrite
+		var gone []string
+		writes, gone, result = diffCatalog(existing, artists)
+		if err := writeCatalogArtists(ctx, tx, artists, writes); err != nil {
+			return err
+		}
+		return finish(tx, gone)
+	})
+	if err != nil {
+		return entity.CatalogSyncResult{}, err
+	}
+	return result, nil
+}
+
+// syncFirstImport fills a copy that holds no dump, chunk by chunk, and ends
+// with the transaction that finish makes.
+func (r *CatalogArtistRepository) syncFirstImport(ctx context.Context, conn *pgxpool.Conn, dumpID string, artists []entity.MarketedCatalogArtist, finish func(pgx.Tx, []string) error) (entity.CatalogSyncResult, error) {
+	existing, err := readFingerprints(ctx, conn)
+	if err != nil {
+		return entity.CatalogSyncResult{}, err
+	}
+	writes, gone, result := diffCatalog(existing, artists)
+	for chunk := range slices.Chunk(writes, r.chunkSize) {
+		if err := r.inTx(ctx, conn, dumpID, func(tx pgx.Tx) error {
+			return writeCatalogArtists(ctx, tx, artists, chunk)
+		}); err != nil {
+			return entity.CatalogSyncResult{}, err
+		}
+	}
+	if err := r.inTx(ctx, conn, dumpID, func(tx pgx.Tx) error { return finish(tx, gone) }); err != nil {
+		return entity.CatalogSyncResult{}, err
+	}
+	return result, nil
+}
+
+// inTx runs fn in a transaction on conn, whose session holds the lock of the
+// catalog sync, refuses a dump older than the one the copy holds, and commits.
+func (r *CatalogArtistRepository) inTx(ctx context.Context, conn *pgxpool.Conn, dumpID string, fn func(pgx.Tx) error) error {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return toAppErr(err, "failed to begin the catalog sync")
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, catalogSyncLockKey); err != nil {
-		return result, toAppErr(err, "failed to lock the catalog sync")
-	}
-
 	if err := refuseOlderDump(ctx, tx, dumpID); err != nil {
-		return result, err
+		return err
 	}
-
-	existing, err := readFingerprints(ctx, tx)
-	if err != nil {
-		return result, err
+	if err := fn(tx); err != nil {
+		return err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return toAppErr(err, "failed to commit the catalog sync")
+	}
+	return nil
+}
 
-	var written []catalogRows
+// releaseCatalogSyncConn frees the lock of the session and returns the
+// connection to the pool. A connection whose lock cannot be freed is closed
+// instead, so a lock never outlives the run.
+func releaseCatalogSyncConn(ctx context.Context, conn *pgxpool.Conn) {
+	ctx = context.WithoutCancel(ctx)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, catalogSyncLockKey); err != nil {
+		_ = conn.Hijack().Close(ctx)
+		return
+	}
+	conn.Release()
+}
+
+// catalogWrite is an artist to write: its place in the dump, its MBID, and
+// whether the copy holds an older version of it that goes first.
+type catalogWrite struct {
+	index   int
+	mbid    string
+	replace bool
+}
+
+// writeCatalogArtists removes the older versions of the artists and copies in
+// their rows, built here so that only one batch of rows is in memory.
+func writeCatalogArtists(ctx context.Context, tx pgx.Tx, artists []entity.MarketedCatalogArtist, writes []catalogWrite) error {
 	var stale []string
-	written, stale, result = diffCatalog(existing, artists)
+	rows := make([]catalogRows, len(writes))
+	for i, w := range writes {
+		if w.replace {
+			stale = append(stale, w.mbid)
+		}
+		rows[i] = newCatalogRows(&artists[w.index])
+	}
+	if err := deleteCatalogArtists(ctx, tx, stale); err != nil {
+		return err
+	}
+	return copyCatalogRows(ctx, tx, rows)
+}
 
-	for batch := range slices.Chunk(stale, catalogDeleteBatch) {
+// deleteCatalogArtists removes the artists with their rows in every table.
+func deleteCatalogArtists(ctx context.Context, tx pgx.Tx, mbids []string) error {
+	for batch := range slices.Chunk(mbids, catalogDeleteBatch) {
 		for _, q := range catalogDeleteQueries {
 			if _, err := tx.Exec(ctx, q, batch); err != nil {
-				return entity.CatalogSyncResult{}, toAppErr(err, "failed to remove artists from the catalog copy")
+				return toAppErr(err, "failed to remove artists from the catalog copy")
 			}
 		}
 	}
+	return nil
+}
 
-	if err := copyCatalogRows(ctx, tx, written); err != nil {
-		return entity.CatalogSyncResult{}, err
+// finishCatalogSync removes the artists the dump lacks, applies the redirect
+// differences and records the dump as applied.
+func finishCatalogSync(ctx context.Context, tx pgx.Tx, dumpID string, markets []entity.Market, artistCount int, gone []string, redirects []entity.CatalogRedirect) error {
+	if err := deleteCatalogArtists(ctx, tx, gone); err != nil {
+		return err
 	}
 	if err := syncRedirects(ctx, tx, redirects); err != nil {
-		return entity.CatalogSyncResult{}, err
+		return err
 	}
-
 	marketNames := make([]string, len(markets))
 	for i, m := range markets {
 		marketNames[i] = m.String()
 	}
-	if _, err := tx.Exec(ctx, upsertDumpStateQuery, dumpID, marketNames, int64(len(artists))); err != nil {
-		return entity.CatalogSyncResult{}, toAppErr(err, "failed to record the applied dump")
+	if _, err := tx.Exec(ctx, upsertDumpStateQuery, dumpID, marketNames, int64(artistCount)); err != nil {
+		return toAppErr(err, "failed to record the applied dump")
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return entity.CatalogSyncResult{}, toAppErr(err, "failed to commit the catalog sync")
-	}
-	return result, nil
+	return nil
 }
 
 // refuseOlderDump fails when the copy holds a newer dump than dumpID. A run
@@ -164,10 +288,10 @@ func refuseOlderDump(ctx context.Context, tx pgx.Tx, dumpID string) error {
 }
 
 // diffCatalog compares the dump's artists with the fingerprints in the copy.
-// It returns the rows of the new and changed artists, to copy in, the mbids of
-// the changed and gone artists, to remove first, and the counts. It empties
-// existing as it goes.
-func diffCatalog(existing map[string][sha256.Size]byte, artists []entity.MarketedCatalogArtist) (written []catalogRows, stale []string, result entity.CatalogSyncResult) {
+// It returns the artists to write, the new and the changed ones, the MBIDs of
+// the artists the dump no longer has, and the counts. It empties existing as it
+// goes.
+func diffCatalog(existing map[string][sha256.Size]byte, artists []entity.MarketedCatalogArtist) (writes []catalogWrite, gone []string, result entity.CatalogSyncResult) {
 	for i := range artists {
 		rows := newCatalogRows(&artists[i])
 		old, found := existing[rows.mbid]
@@ -175,24 +299,24 @@ func diffCatalog(existing map[string][sha256.Size]byte, artists []entity.Markete
 		switch {
 		case !found:
 			result.Added++
+			writes = append(writes, catalogWrite{index: i, mbid: rows.mbid})
 		case old != rows.fingerprint:
 			result.Changed++
-			stale = append(stale, rows.mbid)
-		default:
-			continue
+			writes = append(writes, catalogWrite{index: i, mbid: rows.mbid, replace: true})
 		}
-		written = append(written, rows)
 	}
 	for mbid := range existing {
 		result.Removed++
-		stale = append(stale, mbid)
+		gone = append(gone, mbid)
 	}
-	return written, stale, result
+	return writes, gone, result
 }
 
 // readFingerprints returns the fingerprint of every artist in the copy.
-func readFingerprints(ctx context.Context, tx pgx.Tx) (map[string][sha256.Size]byte, error) {
-	rows, err := tx.Query(ctx, catalogFingerprintsQuery)
+func readFingerprints(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}) (map[string][sha256.Size]byte, error) {
+	rows, err := q.Query(ctx, catalogFingerprintsQuery)
 	if err != nil {
 		return nil, toAppErr(err, "failed to read the catalog fingerprints")
 	}

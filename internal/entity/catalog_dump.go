@@ -109,10 +109,16 @@ type CatalogArtistRepository interface {
 	// than the one the copy holds is refused, so a slow run cannot write an
 	// older dump over a newer one that another run applied meanwhile.
 	//
+	// A copy that holds no dump is filled in several transactions and the
+	// dump is recorded only in the last one, so a Sync that fails part way
+	// leaves the artists already written in the copy, records no dump, and a
+	// Sync of the same dump continues from them. Until the dump is recorded
+	// the copy counts as never filled.
+	//
 	// # Possible errors
 	//
 	//   - FailedPrecondition: the copy holds a newer dump than dumpID.
 	//   - Unavailable: the store cannot be reached.
-	//   - Internal: unexpected failure; the copy is unchanged.
+	//   - Internal: unexpected failure; a copy that holds a dump is unchanged.
 	Sync(ctx context.Context, dumpID string, markets []Market, artists []MarketedCatalogArtist, redirects []CatalogRedirect) (CatalogSyncResult, error)
 }
