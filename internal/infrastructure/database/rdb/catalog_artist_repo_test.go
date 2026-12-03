@@ -218,13 +218,11 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		results := make([]entity.CatalogSyncResult, 2)
 		errs := make([]error, 2)
 		for i := range results {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				chunked := rdb.NewCatalogArtistRepository(db)
 				chunked.SetChunkSize(2)
 				results[i], errs[i] = chunked.Sync(ctx, "20261202-002233", markets, dump, nil)
-			}()
+			})
 		}
 		wg.Wait()
 
