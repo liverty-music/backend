@@ -30,3 +30,7 @@ var SaleInstant = saleInstant
 
 // SaleEndInstantSQL is the SQL for the instant a sale ends.
 const SaleEndInstantSQL = saleEndInstant
+
+// SetChunkSize sets the number of artists one transaction of a first import
+// writes, so that a test can make a small import span several transactions.
+func (r *CatalogArtistRepository) SetChunkSize(n int) { r.chunkSize = n }
