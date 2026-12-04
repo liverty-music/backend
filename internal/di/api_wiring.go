@@ -62,7 +62,6 @@ import (
 	gcsstorage "github.com/liverty-music/backend/internal/infrastructure/gcp/storage"
 	googlemaps "github.com/liverty-music/backend/internal/infrastructure/maps/google"
 	"github.com/liverty-music/backend/internal/infrastructure/music/listenbrainz"
-	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainz"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	infrapocketsign "github.com/liverty-music/backend/internal/infrastructure/pocketsign"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
@@ -240,7 +239,9 @@ func (w *apiWiring) buildCatalogue() error {
 	var err error
 	// Infrastructure - Music
 	musicHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	musicbrainzClient := musicbrainz.NewClient(musicHTTPClient, logger)
+	// The music catalog is read from the copy in the database, which the
+	// musicbrainz-import job keeps current; nothing is sent to MusicBrainz.
+	catalog := rdb.NewCatalogArtistRepository(db)
 	listenbrainzClient := listenbrainz.NewClient(musicHTTPClient, logger)
 	wikidataClient := wikidata.NewClient(musicHTTPClient, logger)
 
@@ -271,10 +272,10 @@ func (w *apiWiring) buildCatalogue() error {
 		return err
 	}
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog)
-	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, musicbrainzClient, listenbrainzClient, musicbrainzClient, musicbrainzClient, wikidataClient, w.artistCache, time.Now, logger)
+	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, listenbrainzClient, catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
-	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, musicbrainzClient, w.businessMetrics, logger)
-	w.externals = append(w.externals, listenbrainzClient, musicbrainzClient)
+	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, w.businessMetrics, logger)
+	w.externals = append(w.externals, listenbrainzClient)
 	return nil
 }
 

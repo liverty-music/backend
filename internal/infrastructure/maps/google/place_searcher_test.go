@@ -130,3 +130,45 @@ func TestPlaceSearcher_SearchPlace_Area(t *testing.T) {
 	assert.Empty(t, places[3].CountryCode)
 	assert.Nil(t, places[3].AdminArea)
 }
+
+func TestPlaceSearcher_SearchPlace_Places(t *testing.T) {
+	t.Parallel()
+
+	search := func(t *testing.T, body string) ([]string, []string, error) {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}))
+		t.Cleanup(server.Close)
+		client := google.NewClient(staticTokenSource(), "test-project", server.Client(), nil, testLogger(t))
+		client.SetBaseURL(server.URL)
+
+		places, err := google.NewPlaceSearcher(client).SearchPlace(context.Background(), "日本武道館", "JP-13")
+		ids, names := []string{}, []string{}
+		for _, p := range places {
+			ids, names = append(ids, p.ProviderUserID), append(names, p.Name)
+		}
+		return ids, names, err
+	}
+
+	// @spec components/entity/venue/search-place "Known venue"
+	t.Run("Known venue", func(t *testing.T) {
+		ids, names, err := search(t, `{"places":[
+			{"id":"ChIJ001","displayName":{"text":"日本武道館"}},
+			{"id":"ChIJ002","displayName":{"text":"日本武道館 北の丸公園"}}]}`)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ChIJ001", "ChIJ002"}, ids, "each place with its place id, in the catalog's order")
+		assert.Equal(t, []string{"日本武道館", "日本武道館 北の丸公園"}, names)
+	})
+
+	// @spec components/entity/venue/search-place "No match"
+	t.Run("No match", func(t *testing.T) {
+		ids, names, err := search(t, `{}`)
+
+		require.NoError(t, err)
+		assert.Empty(t, ids)
+		assert.Empty(t, names)
+	})
+}

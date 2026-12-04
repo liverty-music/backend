@@ -178,6 +178,51 @@ func (c *CatalogArtist) IsRelevantTo(m Market) bool {
 	return c.hasNameIn(m.Language)
 }
 
+// NamesakeMatch tells how a catalog artist is a namesake of a name.
+type NamesakeMatch int
+
+const (
+	// NotNamesake means neither the artist's name nor an alias equals the name.
+	NotNamesake NamesakeMatch = iota
+	// NamesakeByName means the artist's name equals the name.
+	NamesakeByName
+	// NamesakeByAlias means an alias equals the name and the artist's name does not.
+	NamesakeByAlias
+)
+
+// NamesakeOf reports whether the artist is a namesake of name: by its name when
+// the name equals name ignoring letter case, otherwise by an alias when one of
+// its aliases does. Only letter case is ignored: a name in another width or the
+// other kana (「よるしか」 for ヨルシカ) is not the same name, and a name that only
+// resembles it ("Adore" for "Ado") is not either.
+func (c *CatalogArtist) NamesakeOf(name string) NamesakeMatch {
+	if strings.EqualFold(c.Name, name) {
+		return NamesakeByName
+	}
+	if slices.ContainsFunc(c.Aliases, func(a CatalogAlias) bool { return strings.EqualFold(a.Name, name) }) {
+		return NamesakeByAlias
+	}
+	return NotNamesake
+}
+
+// OrderNamesakes returns the candidates that are namesakes of name (see
+// [CatalogArtist.NamesakeOf]): first those that are by their name, then those
+// that are only by an alias, each group in the order of candidates.
+func OrderNamesakes(name string, candidates []*CatalogArtist) []*CatalogArtist {
+	byName := make([]*CatalogArtist, 0, len(candidates))
+	var byAlias []*CatalogArtist
+	for _, c := range candidates {
+		switch c.NamesakeOf(name) {
+		case NamesakeByName:
+			byName = append(byName, c)
+		case NamesakeByAlias:
+			byAlias = append(byAlias, c)
+		case NotNamesake:
+		}
+	}
+	return append(byName, byAlias...)
+}
+
 // hasNameIn reports whether the artist has a name in the language.
 func (c *CatalogArtist) hasNameIn(language string) bool {
 	for _, a := range c.Aliases {
