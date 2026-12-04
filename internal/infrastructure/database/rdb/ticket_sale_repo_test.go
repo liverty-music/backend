@@ -321,7 +321,7 @@ func TestTicketSaleRepository_ListDueForDraw(t *testing.T) {
 		TimeZone: "Asia/Tokyo",
 		SeriesID: seedSeriesOnly(t, db, "Discovered Tour"), Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: saleWindowStart, SaleEndTime: closedAt.Add(-time.Hour),
-	})
+	}, time.Now())
 	require.NoError(t, err)
 
 	got, err := repo.ListDueForDraw(ctx, now)

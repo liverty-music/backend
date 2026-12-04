@@ -250,7 +250,7 @@ func (r *TicketSaleRepository) ListDueForDraw(ctx context.Context, now time.Time
 // TICKET_SALE.discovered with the TicketSale, in the transaction of the
 // insert, when it creates the sale (Inserted). Nothing when it updates or
 // skips one.
-func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *entity.DiscoveredTicketSale) (entity.TicketSaleID, entity.UpsertOutcome, error) {
+func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *entity.DiscoveredTicketSale, now time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error) {
 	if found == nil {
 		return "", entity.UpsertOutcomeSkipped, apperr.New(codes.InvalidArgument, "discovered sale must not be nil")
 	}
@@ -263,7 +263,7 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 		r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale without a start or end time", attrs...)
 		return "", entity.UpsertOutcomeSkipped, nil
 	}
-	if err := found.Validate(time.Now()); err != nil {
+	if err := found.Validate(now); err != nil {
 		return "", entity.UpsertOutcomeSkipped, err
 	}
 
@@ -326,7 +326,7 @@ func (r *TicketSaleRepository) ListBySeries(ctx context.Context, seriesID string
 
 // ListWithPendingMilestones returns the sales with a reminder milestone
 // still pending or just past.
-func (r *TicketSaleRepository) ListWithPendingMilestones(ctx context.Context, lookahead, lookback time.Duration) ([]*entity.TicketSale, error) {
+func (r *TicketSaleRepository) ListWithPendingMilestones(ctx context.Context, now time.Time, lookahead, lookback time.Duration) ([]*entity.TicketSale, error) {
 	if lookahead <= 0 {
 		return nil, apperr.New(codes.InvalidArgument, "lookahead must be positive")
 	}
@@ -341,7 +341,6 @@ func (r *TicketSaleRepository) ListWithPendingMilestones(ctx context.Context, lo
 			slog.Float64("lookback_secs", lookback.Seconds()),
 		)
 	}
-	now := time.Now()
 	return slices.DeleteFunc(sales, func(s *entity.TicketSale) bool {
 		return s.SaleStartTime.After(now.Add(lookahead)) || s.SaleEndTime.Before(now.Add(-lookback))
 	}), nil

@@ -188,6 +188,7 @@ configMapGenerator:
   - migrations/20261201234727_describe_artist_mbids_by_first_find.sql
   - migrations/20261202120000_create_musicbrainz_catalog_copy.sql
   - migrations/20261202120100_grant_musicbrainz_catalog_copy.sql
+  - migrations/20261204091552_outbox_comment_entity_behavior.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

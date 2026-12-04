@@ -85,7 +85,7 @@ func (uc *ticketSaleReminderUseCase) ScanDueReminders(ctx context.Context) (int,
 	now := uc.clock().UTC()
 	uc.logger.Info(ctx, "ticket_sale_reminder: starting scan", slog.String("now", now.Format(time.RFC3339)))
 
-	sales, err := uc.ticketSaleRepo.ListWithPendingMilestones(ctx, uc.lookahead, uc.lookbackMargin)
+	sales, err := uc.ticketSaleRepo.ListWithPendingMilestones(ctx, now, uc.lookahead, uc.lookbackMargin)
 	if err != nil {
 		return 0, fmt.Errorf("ticket_sale_reminder: list sales: %w", err)
 	}

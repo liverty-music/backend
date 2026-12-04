@@ -239,7 +239,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		cleanTables(t, db)
 		seriesID := seedSeriesOnly(t, db, "Tour")
 
-		_, _, err := repo.UpsertDiscovered(ctx, withResult(lottery(seriesID, oct5At18), resultDay(time.October, 20)))
+		_, _, err := repo.UpsertDiscovered(ctx, withResult(lottery(seriesID, oct5At18), resultDay(time.October, 20)), time.Now())
 
 		assertAppErrCode(t, err, codes.InvalidArgument)
 		assert.Empty(t, listOf(t, seriesID))
@@ -281,7 +281,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 			cleanTables(t, db)
 			seriesID := seedSeriesOnly(t, db, "Tour")
 
-			saleID, outcome, err := repo.UpsertDiscovered(ctx, tc.sale(seriesID))
+			saleID, outcome, err := repo.UpsertDiscovered(ctx, tc.sale(seriesID), time.Now())
 
 			require.NoError(t, err)
 			assert.Equal(t, entity.UpsertOutcomeSkipped, outcome)
@@ -305,7 +305,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 	t.Run("No series", func(t *testing.T) {
 		cleanTables(t, db)
 
-		_, _, err := repo.UpsertDiscovered(ctx, lottery("", oct5At18))
+		_, _, err := repo.UpsertDiscovered(ctx, lottery("", oct5At18), time.Now())
 		assertAppErrCode(t, err, codes.InvalidArgument)
 	})
 
@@ -316,7 +316,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		unnamed := lottery(seriesID, oct5At18)
 		unnamed.Name = ""
 
-		_, _, err := repo.UpsertDiscovered(ctx, unnamed)
+		_, _, err := repo.UpsertDiscovered(ctx, unnamed, time.Now())
 		assertAppErrCode(t, err, codes.InvalidArgument)
 		assert.Empty(t, listOf(t, seriesID))
 	})
@@ -329,7 +329,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		sale.SaleEndTime = time.Date(2026, 11, 10, 23, 59, 0, 0, jst)
 		sale.TimeZone = ""
 
-		_, _, err := repo.UpsertDiscovered(ctx, sale)
+		_, _, err := repo.UpsertDiscovered(ctx, sale, time.Now())
 		assertAppErrCode(t, err, codes.InvalidArgument)
 		assert.Empty(t, listOf(t, seriesID))
 	})
@@ -338,7 +338,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 	t.Run("Unknown series", func(t *testing.T) {
 		cleanTables(t, db)
 
-		_, _, err := repo.UpsertDiscovered(ctx, lottery(mustNewV7(), oct5At18))
+		_, _, err := repo.UpsertDiscovered(ctx, lottery(mustNewV7(), oct5At18), time.Now())
 		assertAppErrCode(t, err, codes.FailedPrecondition)
 	})
 
@@ -347,7 +347,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		cleanTables(t, db)
 		seriesID := seriesOf(t, db, seedPublishedEvent(t, db))
 
-		_, _, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18))
+		_, _, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 		assertAppErrCode(t, err, codes.FailedPrecondition)
 		assert.Empty(t, listOf(t, seriesID))
 	})
@@ -485,7 +485,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		cleanTables(t, db)
 		id := discovered(t, entity.TicketSaleMethodLottery, now.Add(-10*day), now.Add(day))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Equal(t, []entity.TicketSaleID{id}, saleIDs(sales))
 	})
@@ -495,7 +495,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		cleanTables(t, db)
 		discovered(t, entity.TicketSaleMethodFirstCome, now.Add(10*day), now.Add(12*day))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
@@ -505,7 +505,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		cleanTables(t, db)
 		discovered(t, entity.TicketSaleMethodFirstCome, now.Add(-5*time.Hour), now.Add(-3*time.Hour))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
@@ -515,7 +515,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		cleanTables(t, db)
 		id := discovered(t, entity.TicketSaleMethodFirstCome, now.Add(-5*time.Hour), now.Add(-time.Hour))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Equal(t, []entity.TicketSaleID{id}, saleIDs(sales))
 	})
@@ -540,7 +540,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		yesterday := japanDate(now.Add(-lookback)).AddDate(0, 0, -1)
 		lotteryWithResult(t, now.Add(-20*day), now.Add(-12*day), yesterday)
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
@@ -550,7 +550,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		cleanTables(t, db)
 		lotteryWithResult(t, now.Add(-15*day), now.Add(-5*day), japanDate(now.Add(day)))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
@@ -560,7 +560,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		cleanTables(t, db)
 		lotteryWithResult(t, now.Add(-30*day), now.Add(-20*day), japanDate(now.Add(-10*day)))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
@@ -571,7 +571,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		eventID := seedPublishedEvent(t, db)
 		sale := createSale(t, db, newSaleFor(t, db, entity.TicketSaleMethodLottery, now.Add(day), now.Add(6*day), eventID))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		require.Equal(t, []entity.TicketSaleID{sale.ID}, saleIDs(sales))
 		assert.Equal(t, []string{eventID}, sales[0].EventIDs, "the sale comes with its events")
@@ -583,7 +583,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 		eventID := seedFirstPartyEvents(t, db, "CANCELLED")[0]
 		createSale(t, db, newSaleFor(t, db, entity.TicketSaleMethodLottery, now.Add(day), now.Add(6*day), eventID))
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
@@ -592,20 +592,20 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 	t.Run("Nothing pending", func(t *testing.T) {
 		cleanTables(t, db)
 
-		sales, err := repo.ListWithPendingMilestones(ctx, lookahead, lookback)
+		sales, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, lookback)
 		require.NoError(t, err)
 		assert.Empty(t, sales)
 	})
 
 	// @spec components/entity/ticket-sale/list-with-pending-milestones "Zero lookahead"
 	t.Run("Zero lookahead", func(t *testing.T) {
-		_, err := repo.ListWithPendingMilestones(ctx, 0, lookback)
+		_, err := repo.ListWithPendingMilestones(ctx, time.Now(), 0, lookback)
 		assertAppErrCode(t, err, codes.InvalidArgument)
 	})
 
 	// @spec components/entity/ticket-sale/list-with-pending-milestones "Negative lookback"
 	t.Run("Negative lookback", func(t *testing.T) {
-		_, err := repo.ListWithPendingMilestones(ctx, lookahead, -time.Hour)
+		_, err := repo.ListWithPendingMilestones(ctx, time.Now(), lookahead, -time.Hour)
 		assertAppErrCode(t, err, codes.InvalidArgument)
 	})
 }
@@ -615,7 +615,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 // upsertDiscovered calls repo.UpsertDiscovered and fails the test on error.
 func upsertDiscovered(t *testing.T, repo *rdb.TicketSaleRepository, ctx context.Context, sale *entity.DiscoveredTicketSale) (entity.TicketSaleID, entity.UpsertOutcome) {
 	t.Helper()
-	id, outcome, err := repo.UpsertDiscovered(ctx, sale)
+	id, outcome, err := repo.UpsertDiscovered(ctx, sale, time.Now())
 	require.NoError(t, err)
 	return id, outcome
 }
