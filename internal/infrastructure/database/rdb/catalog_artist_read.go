@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -89,17 +88,22 @@ const (
 			a.name, a.mbid
 		LIMIT 25`
 
-	// listNamesakesQuery finds the artists whose name or alias has the search
-	// name $1, with the aliases that have it. Go then keeps the names equal to
-	// the given name ignoring letter case alone.
+	// listNamesakesQuery reads the candidates for namesakes of a name: the
+	// artists whose name or one of whose aliases has the search name $1, with
+	// all their aliases, artists relevant to a market first, then those with a
+	// knowledge-base entry, then by name and MBID. Which of them are namesakes,
+	// and in which order, is the entity's rule ([entity.OrderNamesakes]).
 	listNamesakesQuery = `
 		SELECT a.mbid, a.name, a.country, a.begin_date, a.end_date, a.activity_ended, a.disambiguation,
-			COALESCE((SELECT array_agg(al.name ORDER BY al.position)
-				FROM musicbrainz.artist_aliases al
-				WHERE al.mbid = a.mbid AND al.search_name = $1), '{}') AS alias_names
+			COALESCE(al.names, '{}'), COALESCE(al.locales, '{}'), COALESCE(al.types, '{}'), COALESCE(al.primaries, '{}')
 		FROM musicbrainz.artists a
+		LEFT JOIN LATERAL (
+			SELECT array_agg(name ORDER BY position) AS names, array_agg(locale ORDER BY position) AS locales,
+				array_agg(type ORDER BY position) AS types, array_agg(is_primary ORDER BY position) AS primaries
+			FROM musicbrainz.artist_aliases WHERE mbid = a.mbid
+		) al ON true
 		WHERE a.search_name = $1
-			OR EXISTS (SELECT 1 FROM musicbrainz.artist_aliases al WHERE al.mbid = a.mbid AND al.search_name = $1)
+			OR EXISTS (SELECT 1 FROM musicbrainz.artist_aliases x WHERE x.mbid = a.mbid AND x.search_name = $1)
 		ORDER BY EXISTS (SELECT 1 FROM app.artist_markets m WHERE m.mbid = a.mbid) DESC,
 			a.has_knowledge_base_entry DESC,
 			a.name, a.mbid`
@@ -211,7 +215,9 @@ func searchCopy(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]*e
 	return artists, exactOrPrefix, nil
 }
 
-// ListNamesakes implements [entity.NamesakeCatalog].
+// ListNamesakes implements [entity.NamesakeCatalog]. It reads the candidates
+// whose name or alias has the name's search name and leaves to the entity
+// which of them are namesakes and in which order.
 func (r *CatalogArtistRepository) ListNamesakes(ctx context.Context, name string) ([]*entity.CatalogArtist, error) {
 	searchName := entity.SearchName(name)
 	namesakes := []*entity.CatalogArtist{}
@@ -224,25 +230,18 @@ func (r *CatalogArtistRepository) ListNamesakes(ctx context.Context, name string
 			return toAppErr(err, "failed to list the namesakes in the catalog copy")
 		}
 		defer rows.Close()
-
-		var byName, byAlias []*entity.CatalogArtist
+		var candidates []*entity.CatalogArtist
 		for rows.Next() {
-			artist, foundByName, found, err := scanNamesake(rows, name)
+			candidate, err := scanNamesakeCandidate(rows)
 			if err != nil {
 				return err
 			}
-			switch {
-			case !found:
-			case foundByName:
-				byName = append(byName, artist)
-			default:
-				byAlias = append(byAlias, artist)
-			}
+			candidates = append(candidates, candidate)
 		}
 		if err := rows.Err(); err != nil {
 			return toAppErr(err, "failed to list the namesakes in the catalog copy")
 		}
-		namesakes = append(append(namesakes, byName...), byAlias...)
+		namesakes = append(namesakes, entity.OrderNamesakes(name, candidates)...)
 		return nil
 	})
 	if err != nil {
@@ -251,23 +250,20 @@ func (r *CatalogArtistRepository) ListNamesakes(ctx context.Context, name string
 	return namesakes, nil
 }
 
-// scanNamesake reads one row of listNamesakesQuery. It reports whether the
-// artist's name, or else one of the aliases the row lists, equals name ignoring
-// letter case alone (the spec does not fold width or kana, so 「よるしか」 is no
-// namesake of ヨルシカ), and found is false for an artist that only resembles it.
-func scanNamesake(rows pgx.Rows, name string) (artist *entity.CatalogArtist, foundByName, found bool, err error) {
+// scanNamesakeCandidate reads one row of listNamesakesQuery into a
+// CatalogArtist with its aliases.
+func scanNamesakeCandidate(rows pgx.Rows) (*entity.CatalogArtist, error) {
 	var (
 		a          entity.CatalogArtist
 		begin, end *string
-		aliasNames []string
+		names      []string
+		locales    []*string
+		types      []*string
+		primaries  []bool
 	)
-	if err := rows.Scan(&a.MBID, &a.Name, &a.Country, &begin, &end, &a.ActivityEnded, &a.Disambiguation, &aliasNames); err != nil {
-		return nil, false, false, toAppErr(err, "failed to scan a namesake")
-	}
-	foundByName = strings.EqualFold(a.Name, name)
-	foundByAlias := slices.ContainsFunc(aliasNames, func(alias string) bool { return strings.EqualFold(alias, name) })
-	if !foundByName && !foundByAlias {
-		return nil, false, false, nil
+	if err := rows.Scan(&a.MBID, &a.Name, &a.Country, &begin, &end, &a.ActivityEnded, &a.Disambiguation,
+		&names, &locales, &types, &primaries); err != nil {
+		return nil, toAppErr(err, "failed to scan a namesake")
 	}
 	if begin != nil {
 		a.Begin = entity.ParseActivityDate(*begin)
@@ -275,10 +271,17 @@ func scanNamesake(rows pgx.Rows, name string) (artist *entity.CatalogArtist, fou
 	if end != nil {
 		a.End = entity.ParseActivityDate(*end)
 	}
-	if err := a.Validate(); err != nil {
-		return nil, false, false, apperr.Wrap(err, codes.Internal, "the catalog copy holds a malformed artist", slog.String("mbid", a.MBID))
+	for i, n := range names {
+		alias := entity.CatalogAlias{Name: n, Locale: locales[i], Primary: primaries[i]}
+		if types[i] != nil {
+			alias.Type = entity.CatalogAliasType(*types[i])
+		}
+		a.Aliases = append(a.Aliases, alias)
 	}
-	return &a, foundByName, true, nil
+	if err := a.Validate(); err != nil {
+		return nil, apperr.Wrap(err, codes.Internal, "the catalog copy holds a malformed artist", slog.String("mbid", a.MBID))
+	}
+	return &a, nil
 }
 
 // canonicalArtist reads the artist for the MBID in tx, following a merged MBID.
