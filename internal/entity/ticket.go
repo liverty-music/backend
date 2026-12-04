@@ -161,6 +161,23 @@ func (t *Ticket) IsAdmissible() bool {
 	return t.Status == TicketStatusIssued && t.AdmitTime == nil
 }
 
+// CheckListable fails with FailedPrecondition when the ticket may not be
+// listed for resale: its Order is disputed (orderDisputed, an open or
+// unsettled Dispute, [IsDisputed]), since a resale would refund the fan from
+// the payment the Dispute claims back; or it is not Issued or was admitted
+// ([Ticket.IsAdmissible]). A caller that does not hold the Order's lock, and
+// so cannot read its Disputes for the listing, passes false;
+// [ResaleListingRepository.Create] asks again with them.
+func (t *Ticket) CheckListable(orderDisputed bool) error {
+	if orderDisputed {
+		return apperr.New(codes.FailedPrecondition, "the ticket's payment is disputed")
+	}
+	if !t.IsAdmissible() {
+		return apperr.New(codes.FailedPrecondition, "the ticket is voided or was admitted")
+	}
+	return nil
+}
+
 // AdmitOutcome decides the outcome of an admission that admitted nothing, from
 // the ticket and whether the Scanner is usable, as read after the attempt: an
 // unusable Scanner is PermissionDenied; a ticket with an admit time was

@@ -207,6 +207,54 @@ func (d *Dispute) IsSettled() bool {
 	return (d.Status == DisputeStatusLost || d.Status == DisputeStatusAccepted) && d.SettleTime != nil
 }
 
+// CheckAccept decides whether the Dispute may be accepted: an Open Dispute,
+// inquiry or chargeback, or a Contested inquiry, whose payment the platform
+// can still refund, may (repeat false); an Accepted one needs nothing more
+// (repeat true). A Contested chargeback, a Won and a Lost Dispute fail with
+// FailedPrecondition.
+func (d *Dispute) CheckAccept() (repeat bool, err error) {
+	switch {
+	case d.Status == DisputeStatusAccepted:
+		return true, nil
+	case d.Status == DisputeStatusOpen, d.Status == DisputeStatusContested && d.Inquiry:
+		return false, nil
+	}
+	return false, apperr.New(codes.FailedPrecondition, "only an open dispute or a contested inquiry is accepted",
+		slog.String("status", d.Status.String()))
+}
+
+// CheckSubmitEvidence decides whether the Dispute takes evidence: an Open one
+// does (repeat false); a Contested one needs nothing more (repeat true). An
+// Accepted, Won or Lost Dispute fails with FailedPrecondition.
+func (d *Dispute) CheckSubmitEvidence() (repeat bool, err error) {
+	switch d.Status {
+	case DisputeStatusContested:
+		return true, nil
+	case DisputeStatusOpen:
+		return false, nil
+	}
+	return false, apperr.New(codes.FailedPrecondition, "only an open dispute takes evidence",
+		slog.String("status", d.Status.String()))
+}
+
+// CheckSettleBy decides what a refund recorded on the Order orderID does to
+// the Dispute: a Dispute of another Order fails with NotFound; a settled one
+// keeps its settle time (repeat true); an unsettled one is settled at the
+// refund time (repeat false); an Open, Contested or Won Dispute, which has no
+// money outcome to apply, fails with FailedPrecondition.
+func (d *Dispute) CheckSettleBy(orderID OrderID) (repeat bool, err error) {
+	switch {
+	case d.OrderID != orderID:
+		return false, apperr.New(codes.NotFound, "the order has no such dispute")
+	case d.IsSettled():
+		return true, nil
+	case d.IsUnsettled():
+		return false, nil
+	}
+	return false, apperr.New(codes.FailedPrecondition, "only a lost or accepted dispute is settled",
+		slog.String("status", d.Status.String()))
+}
+
 // IsDisputed reports whether an Order with these Disputes is disputed: one of
 // them is open or unsettled. A disputed Order's Settlement is not released, its
 // Tickets are not listed or allocated for resale, and its cancellation refund

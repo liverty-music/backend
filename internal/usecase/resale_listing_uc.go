@@ -139,8 +139,9 @@ func (uc *resaleListingUseCase) Create(ctx context.Context, userID entity.UserID
 	if ticket == nil {
 		return nil, apperr.New(codes.PermissionDenied, "the ticket is not the fan's")
 	}
-	if !ticket.IsAdmissible() {
-		return nil, apperr.New(codes.FailedPrecondition, "the ticket is voided or was admitted")
+	// The Order's Disputes are read under its lock by ResaleListing.Create.
+	if err := ticket.CheckListable(false); err != nil {
+		return nil, err
 	}
 	order, err := uc.Orders.Get(ctx, ticket.OrderID)
 	if err != nil {

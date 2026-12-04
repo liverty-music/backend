@@ -220,13 +220,8 @@ func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID) err
 		return err
 	}
 	attrs := slog.String("dispute_id", string(id))
-	switch {
-	case d.Status == entity.DisputeStatusAccepted:
-		return nil
-	case d.Status == entity.DisputeStatusOpen, d.Status == entity.DisputeStatusContested && d.Inquiry:
-	default:
-		return apperr.New(codes.FailedPrecondition, "only an open dispute or a contested inquiry is accepted", attrs,
-			slog.String("status", d.Status.String()))
+	if repeat, err := d.CheckAccept(); err != nil || repeat {
+		return err
 	}
 	if !d.Inquiry {
 		if err := r.provider.Concede(ctx, d.ProviderDisputeID); err != nil {
@@ -250,12 +245,8 @@ func (r *DisputeRepository) SubmitEvidence(ctx context.Context, id entity.Disput
 		return err
 	}
 	attrs := slog.String("dispute_id", string(id))
-	switch d.Status {
-	case entity.DisputeStatusContested:
-		return nil
-	case entity.DisputeStatusOpen:
-	default:
-		return apperr.New(codes.FailedPrecondition, "only an open dispute takes evidence", attrs, slog.String("status", d.Status.String()))
+	if repeat, err := d.CheckSubmitEvidence(); err != nil || repeat {
+		return err
 	}
 	if err := r.provider.SubmitEvidence(ctx, d.ProviderDisputeID, d.Inquiry, evidence); err != nil {
 		return err
@@ -301,10 +292,10 @@ func (r *DisputeRepository) MarkSettled(ctx context.Context, id entity.DisputeID
 	if err != nil {
 		return err
 	}
-	if d.IsSettled() {
-		return nil
+	if repeat, err := d.CheckSettleBy(d.OrderID); err != nil || repeat {
+		return err
 	}
-	return apperr.New(codes.FailedPrecondition, "only a lost or accepted dispute is settled", attrs, slog.String("status", d.Status.String()))
+	return apperr.New(codes.FailedPrecondition, "the dispute was changed concurrently", attrs, slog.String("status", d.Status.String()))
 }
 
 // scanDispute maps one row of disputeColumns.
