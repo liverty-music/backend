@@ -593,7 +593,7 @@ func (r *ConcertRepository) ListUpcomingByArtist(ctx context.Context, artistID s
 // rule.
 func upcomingAt(concerts []*entity.Concert, now time.Time) []*entity.Concert {
 	return slices.DeleteFunc(concerts, func(c *entity.Concert) bool {
-		return c.LocalDate.Before(entity.CurrentDateAtVenue(now, c.Venue))
+		return !c.UpcomingAt(now)
 	})
 }
 
@@ -1331,17 +1331,15 @@ const (
 )
 
 // Merge implements entity.ConcertRepository. It locks both events (D3 of the
-// change recognize-same-discovered-concert), checks them, copies the
-// source's performers, ticket journeys and sale links to the target, adds the
-// source's names to the target's other listed venue names and deletes the
-// source, in one transaction. A ticket journey or sale link written for the
+// change recognize-same-discovered-concert), asks the Event rule whether the
+// source is mergeable into the target, copies the source's performers, ticket
+// journeys and sale links to the target, adds the names the Event rule gives
+// to the target's other listed venue names and deletes the source, in one
+// transaction. A ticket journey or sale link written for the
 // source after the lock waits for it, as its foreign key check takes a key
 // share lock on the source row, and then fails instead of being removed.
 func (r *ConcertRepository) Merge(ctx context.Context, sourceID, targetID string) error {
 	attrs := []slog.Attr{slog.String("source_event_id", sourceID), slog.String("target_event_id", targetID)}
-	if sourceID == targetID {
-		return apperr.New(codes.InvalidArgument, "an event cannot be merged into itself", attrs...)
-	}
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
 		return toAppErr(err, "failed to begin merge transaction", attrs...)
@@ -1352,7 +1350,9 @@ func (r *ConcertRepository) Merge(ctx context.Context, sourceID, targetID string
 	if err != nil {
 		return err
 	}
-	if err := checkMerge(ctx, tx, source, target, attrs); err != nil {
+	if err := source.CheckMergeInto(target, func() (bool, error) {
+		return lastOfSeriesWithSale(ctx, tx, source, attrs)
+	}); err != nil {
 		return err
 	}
 
@@ -1367,13 +1367,7 @@ func (r *ConcertRepository) Merge(ctx context.Context, sourceID, targetID string
 	}
 	// A copy, never nil: pgx sends a nil slice as NULL, which the NOT NULL
 	// column refuses.
-	names := append([]string{}, target.OtherListedVenueNames...)
-	for _, n := range sourceNames(source) {
-		if !target.ListedUnder(n) {
-			names = append(names, n)
-			target.OtherListedVenueNames = names
-		}
-	}
+	names := append(append([]string{}, target.OtherListedVenueNames...), target.VenueNamesAddedByMerge(source)...)
 	if _, err := tx.Exec(ctx, setOtherListedVenueNamesQuery, targetID, names); err != nil {
 		return toAppErr(err, "failed to merge listed venue names", attrs...)
 	}
@@ -1386,33 +1380,22 @@ func (r *ConcertRepository) Merge(ctx context.Context, sourceID, targetID string
 	return nil
 }
 
-// checkMerge reports why the locked source and target cannot be merged: at
-// different venues or dates (InvalidArgument), an Organizer's event, or a
-// source that is the last event of a Series with ticket sales
-// (FailedPrecondition).
-func checkMerge(ctx context.Context, tx pgx.Tx, source, target *entity.Event, attrs []slog.Attr) error {
-	if source.VenueID != target.VenueID || !source.LocalDate.Equal(target.LocalDate) {
-		return apperr.New(codes.InvalidArgument, "merged events must be at the same venue and date", attrs...)
-	}
-	if source.PublishState != nil || target.PublishState != nil {
-		return apperr.New(codes.FailedPrecondition, "an Organizer's event is never merged", attrs...)
-	}
+// lastOfSeriesWithSale reports whether the locked source is the last event of
+// a Series with ticket sales, the store fact of [entity.Event.CheckMergeInto].
+func lastOfSeriesWithSale(ctx context.Context, tx pgx.Tx, source *entity.Event, attrs []slog.Attr) (bool, error) {
 	// The source's Series row is locked first: another Merge of an event of
 	// the Series locks it too, and inserting a TicketSale for it takes a key
 	// share lock on it for the foreign key, so neither can change the answer
 	// before this transaction commits. While one of them holds it, the lock
 	// fails with Unavailable.
 	if _, err := tx.Exec(ctx, lockMergedSeriesQuery, source.SeriesID); err != nil {
-		return toAppErr(err, "failed to lock the merged event's series", attrs...)
+		return false, toAppErr(err, "failed to lock the merged event's series", attrs...)
 	}
 	var sellsAlone bool
 	if err := tx.QueryRow(ctx, mergeSourceSellsAloneQuery, source.ID, source.SeriesID).Scan(&sellsAlone); err != nil {
-		return toAppErr(err, "failed to check the merged event's series", attrs...)
+		return false, toAppErr(err, "failed to check the merged event's series", attrs...)
 	}
-	if sellsAlone {
-		return apperr.New(codes.FailedPrecondition, "the merged event is the last of a series with ticket sales", attrs...)
-	}
-	return nil
+	return sellsAlone, nil
 }
 
 // lockMergedEvents locks and reads the source and target of a merge. It fails
@@ -1432,10 +1415,12 @@ func lockMergedEvents(ctx context.Context, tx pgx.Tx, sourceID, targetID string)
 			return nil, nil, toAppErr(err, "failed to scan merged event")
 		}
 		e.PublishState = nullPublishState(state)
-		switch e.ID {
-		case sourceID:
+		// A merge of an event into itself reads one row as both; the
+		// Event rule refuses it.
+		if e.ID == sourceID {
 			source = &e
-		case targetID:
+		}
+		if e.ID == targetID {
 			target = &e
 		}
 	}
@@ -1447,14 +1432,4 @@ func lockMergedEvents(ctx context.Context, tx pgx.Tx, sourceID, targetID string)
 			slog.String("source_event_id", sourceID), slog.String("target_event_id", targetID))
 	}
 	return source, target, nil
-}
-
-// sourceNames returns the listed venue name and the other listed venue names
-// of a merged event.
-func sourceNames(e *entity.Event) []string {
-	var names []string
-	if e.ListedVenueName != nil && *e.ListedVenueName != "" {
-		names = append(names, *e.ListedVenueName)
-	}
-	return append(names, e.OtherListedVenueNames...)
 }
