@@ -178,6 +178,27 @@ func (c *CatalogArtist) IsRelevantTo(m Market) bool {
 	return c.hasNameIn(m.Language)
 }
 
+// WorldwideReleaseCountry is the code the catalog gives a release published
+// for the whole world. It is no country.
+const WorldwideReleaseCountry = "XW"
+
+// SetReleaseCountries sets ReleaseCountries from the country codes of the
+// releases crediting the artist, which may repeat: each country once, in
+// alphabetical order. A worldwide release ([WorldwideReleaseCountry]) and a
+// release with no country ("") add none; with no country left the artist
+// has no ReleaseCountries.
+func (c *CatalogArtist) SetReleaseCountries(codes []string) {
+	var countries []string
+	for _, code := range codes {
+		if code == "" || code == WorldwideReleaseCountry || slices.Contains(countries, code) {
+			continue
+		}
+		countries = append(countries, code)
+	}
+	slices.Sort(countries)
+	c.ReleaseCountries = countries
+}
+
 // NamesakeMatch tells how a catalog artist is a namesake of a name.
 type NamesakeMatch int
 
