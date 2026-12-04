@@ -141,6 +141,16 @@ func AnnouncesActivation(from, to OrganizerStatus) bool {
 	return from == OrganizerStatusProvisioning && to == OrganizerStatusActive
 }
 
+// CheckRosterChangeable fails with FailedPrecondition when the Artists the
+// Organizer represents may not change: its roster is fixed once it is
+// deactivated, and changeable while it is provisioning or active.
+func (o *Organizer) CheckRosterChangeable() error {
+	if o.Status == OrganizerStatusDeactivated {
+		return apperr.New(codes.FailedPrecondition, "organizer is deactivated")
+	}
+	return nil
+}
+
 // CheckDeactivated fails with FailedPrecondition unless the Organizer is
 // Deactivated: only a deactivated Organizer is deleted.
 func (o *Organizer) CheckDeactivated() error {

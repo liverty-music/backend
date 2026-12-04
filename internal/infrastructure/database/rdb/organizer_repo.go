@@ -344,7 +344,7 @@ func (r *OrganizerRepository) AssociateArtist(ctx context.Context, organizerID, 
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// A deactivated organizer gains no artist. The status is read under a
+	// A deactivated organizer gains no artist (the Organizer rule). The status is read under a
 	// row lock in the link's transaction, so a Deactivate that commits after
 	// the caller's own read is not missed. An organizer that does not exist
 	// is the caller's concern: the insert's foreign key rejects it.
@@ -353,8 +353,10 @@ func (r *OrganizerRepository) AssociateArtist(ctx context.Context, organizerID, 
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return toAppErr(err, "failed to read the organizer's status", attrs...)
 	}
-	if err == nil && entity.OrganizerStatus(status) == entity.OrganizerStatusDeactivated {
-		return apperr.New(codes.FailedPrecondition, "the organizer is deactivated", attrs...)
+	if err == nil {
+		if err := (&entity.Organizer{ID: organizerID, Status: entity.OrganizerStatus(status)}).CheckRosterChangeable(); err != nil {
+			return err
+		}
 	}
 
 	// The unique index on artist_id rejects an already-represented artist with a
