@@ -261,6 +261,45 @@ func ValidateLotteryEntrySale(sale *TicketSale, stock *TicketStock) error {
 	return nil
 }
 
+// LotteryEntryCreateSnapshot is what a repository reads, under the locks it
+// takes, to decide whether a LotteryEntry can be created.
+type LotteryEntryCreateSnapshot struct {
+	// Sale is the entry's TicketSale, or nil when none exists.
+	Sale *TicketSale
+	// Stock is the entry's Order's TicketStock.
+	Stock *TicketStock
+	// Event is the stock's event with its per-account limit.
+	Event *Event
+	// EnteredForEvent is true when the Order's user already has an entry for
+	// the sale for the stock's event, of any TicketStock of that event and in
+	// any state.
+	EnteredForEvent bool
+	// Held is what the user holds for the event.
+	Held HeldTickets
+}
+
+// CheckCreate decides whether the entry is one the fan may make, in this
+// order, the first failure deciding:
+//
+//   - the sale exists and is a Lottery sale that names the stock's event
+//     ([ValidateLotteryEntrySale]), or FailedPrecondition;
+//   - the user has no entry for the sale for the event, or AlreadyExists;
+//   - the application for the Order's ticket count of the stock's seat type
+//     fits the event for the tickets the user holds ([Event.Fits]), or
+//     FailedPrecondition.
+func (e *LotteryEntry) CheckCreate(s LotteryEntryCreateSnapshot) error {
+	if err := ValidateLotteryEntrySale(s.Sale, s.Stock); err != nil {
+		return err
+	}
+	if s.EnteredForEvent {
+		return apperr.New(codes.AlreadyExists, "the user has already entered the sale for the event")
+	}
+	if !s.Event.Fits(s.Held, s.Stock.SeatTypeID, e.Order.TicketCount) {
+		return apperr.New(codes.FailedPrecondition, "the application does not fit the event's per-account limit or seat type")
+	}
+	return nil
+}
+
 // LotteryEntryStats are the counts of one sale's entries for one TicketStock,
 // for the Organizer's view of the sale.
 type LotteryEntryStats struct {
