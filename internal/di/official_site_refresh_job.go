@@ -2,17 +2,14 @@ package di
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
-	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainz"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // OfficialSiteRefreshJobApp represents the official site refresh CronJob application.
@@ -53,16 +50,14 @@ func InitializeOfficialSiteRefreshJobApp(ctx context.Context) (*OfficialSiteRefr
 	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
 	followRepo := rdb.NewFollowRepository(db, newOutbox(logger))
 
-	// Infrastructure - MusicBrainz
-	extHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	musicbrainzClient := musicbrainz.NewClient(extHTTPClient, logger)
+	// Infrastructure - the music catalog, read from its copy in the database
+	catalog := rdb.NewCatalogArtistRepository(db)
 
 	// Use Cases
-	officialSiteRefreshUC := usecase.NewOfficialSiteRefreshUseCase(artistRepo, followRepo, musicbrainzClient, time.Now, logger)
+	officialSiteRefreshUC := usecase.NewOfficialSiteRefreshUseCase(artistRepo, followRepo, catalog, time.Now, logger)
 
 	// Register shutdown phases.
 	shutdown.Init(logger)
-	shutdown.AddExternalPhase(musicbrainzClient)
 	shutdown.AddObservePhase(telemetryCloser)
 	shutdown.AddDatastorePhase(db)
 
