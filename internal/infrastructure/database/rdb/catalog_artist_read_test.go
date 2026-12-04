@@ -104,30 +104,36 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 
 	// @spec components/entity/artist/search "Name before alias"
 	t.Run("Name before alias", func(t *testing.T) {
-		lisa := catalogArtistOf(1, "LiSA")
-		komine := withAliases(catalogArtistOf(2, "コミネリサ"), "lisa")
-		lisa.HasKnowledgeBaseEntry, komine.HasKnowledgeBaseEntry = true, true
-		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{relevant(komine), relevant(lisa)})
+		// The artist matched only by an alias wins every later key (a
+		// knowledge-base entry, a name that sorts first, the lower MBID), so
+		// only the match by name can put LiSA first.
+		byAlias := withAliases(catalogArtistOf(31, "Aaa"), "lisa")
+		byAlias.HasKnowledgeBaseEntry = true
+		lisa := catalogArtistOf(32, "LiSA")
+		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{relevant(byAlias), relevant(lisa)})
 
 		got, err := repo.Search(ctx, "Lisa")
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"LiSA", "コミネリサ"}, catalogNamesOf(got))
+		assert.Equal(t, []string{"LiSA", "Aaa"}, catalogNamesOf(got))
 	})
 
 	// @spec components/entity/artist/search "From the market's country first"
 	t.Run("From the market's country first", func(t *testing.T) {
+		// The US singer wins every later key (a knowledge-base entry, a name
+		// that sorts first in any collation, the lower MBID), so only her
+		// country can put LiSA first.
 		us, jp := "US", "JP"
-		singer := catalogArtistOf(21, "Lisa")
+		singer := withAliases(catalogArtistOf(21, "LISA"))
 		singer.Country, singer.HasKnowledgeBaseEntry = &us, true
 		lisa := catalogArtistOf(22, "LiSA")
-		lisa.Country, lisa.HasKnowledgeBaseEntry = &jp, true
+		lisa.Country = &jp
 		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{relevant(singer), relevant(lisa)})
 
 		got, err := repo.Search(ctx, "Lisa")
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"LiSA", "Lisa"}, catalogNamesOf(got), "both relevant to Japan; LiSA is from Japan")
+		assert.Equal(t, []string{"LiSA", "LISA"}, catalogNamesOf(got), "both relevant to Japan; LiSA is from Japan")
 	})
 
 	t.Run("A registered artist is not ranked first", func(t *testing.T) {
