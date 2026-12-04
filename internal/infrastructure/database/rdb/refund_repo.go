@@ -171,13 +171,8 @@ func settleDispute(ctx context.Context, tx pgx.Tx, commit entity.RefundCommit) e
 	if err != nil {
 		return toAppErr(err, "failed to read the dispute in refund tx", attrs)
 	}
-	switch {
-	case d.OrderID != commit.OrderID:
-		return apperr.New(codes.NotFound, "the order has no such dispute", attrs)
-	case d.IsSettled():
-		return nil
-	case !d.IsUnsettled():
-		return apperr.New(codes.FailedPrecondition, "only a lost or accepted dispute is settled", attrs)
+	if repeat, err := d.CheckSettleBy(commit.OrderID); err != nil || repeat {
+		return err
 	}
 	if _, err := tx.Exec(ctx, disputeSettleQuery, string(commit.DisputeID), commit.RefundTime, []string{}); err != nil {
 		return toAppErr(err, "failed to settle the dispute in refund tx", attrs)
