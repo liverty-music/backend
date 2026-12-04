@@ -289,6 +289,73 @@ func (e *Event) ListedUnder(name string) bool {
 	return false
 }
 
+// CheckMergeInto returns why the event (the source) may not be merged into
+// target, or nil when it may. The checks run in this order and the first
+// that fails decides:
+//
+//  1. the two are the same Event: InvalidArgument;
+//  2. they are at different Venues or on different local dates:
+//     InvalidArgument;
+//  3. either has a publish state, so is an Event of a first-party Series:
+//     FailedPrecondition;
+//  4. the source is the last Event of a Series that has a TicketSale:
+//     FailedPrecondition.
+//
+// lastOfSeriesWithSale reports the fact of check 4, which only the store
+// knows; it is called only once checks 1 to 3 pass, so a caller that must
+// lock to answer it locks only for a merge that may go ahead. Its error is
+// returned as it is. Start times play no part.
+func (e *Event) CheckMergeInto(target *Event, lastOfSeriesWithSale func() (bool, error)) error {
+	if e.ID == target.ID {
+		return apperr.New(codes.InvalidArgument, "an event cannot be merged into itself")
+	}
+	if e.VenueID != target.VenueID || !e.LocalDate.Equal(target.LocalDate) {
+		return apperr.New(codes.InvalidArgument, "merged events must be at the same venue and date")
+	}
+	if e.PublishState != nil || target.PublishState != nil {
+		return apperr.New(codes.FailedPrecondition, "an Organizer's event is never merged")
+	}
+	last, err := lastOfSeriesWithSale()
+	if err != nil {
+		return err
+	}
+	if last {
+		return apperr.New(codes.FailedPrecondition, "the merged event is the last of a series with ticket sales")
+	}
+	return nil
+}
+
+// VenueNamesAddedByMerge returns the names a merge of source into the event
+// adds to the event's other listed venue names: the source's listed venue
+// name, when it has one, then its other listed venue names, each only when
+// the event, together with the names already added, is not yet listed under
+// it ([Event.ListedUnder]). The event itself is not changed.
+func (e *Event) VenueNamesAddedByMerge(source *Event) []string {
+	var names []string
+	if source.ListedVenueName != nil && *source.ListedVenueName != "" {
+		names = append(names, *source.ListedVenueName)
+	}
+	names = append(names, source.OtherListedVenueNames...)
+
+	listed := *e
+	listed.OtherListedVenueNames = append([]string{}, e.OtherListedVenueNames...)
+	var added []string
+	for _, n := range names {
+		if !listed.ListedUnder(n) {
+			added = append(added, n)
+			listed.OtherListedVenueNames = append(listed.OtherListedVenueNames, n)
+		}
+	}
+	return added
+}
+
+// UpcomingAt reports whether the event is upcoming at now: its local date is
+// not before the current date at its Venue at now ([CurrentDateAtVenue]), so
+// the whole day of the event counts in the Venue's own time zone.
+func (e *Event) UpcomingAt(now time.Time) bool {
+	return !e.LocalDate.Before(CurrentDateAtVenue(now, e.Venue))
+}
+
 // HasStartTime reports whether the event's start time is t, where an unknown
 // start time equals only another unknown one.
 func (e *Event) HasStartTime(t *TimeOfDay) bool {
