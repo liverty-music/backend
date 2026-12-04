@@ -102,18 +102,45 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 		assert.Equal(t, []string{"LiSA", "Lisa Loeb", "Mona Lisa Twins"}, catalogNamesOf(got))
 	})
 
-	// @spec components/entity/artist/search "Registered artist first"
-	t.Run("Registered artist first", func(t *testing.T) {
+	// @spec components/entity/artist/search "Name before alias"
+	t.Run("Name before alias", func(t *testing.T) {
+		lisa := catalogArtistOf(1, "LiSA")
+		komine := withAliases(catalogArtistOf(2, "コミネリサ"), "lisa")
+		lisa.HasKnowledgeBaseEntry, komine.HasKnowledgeBaseEntry = true, true
+		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{relevant(komine), relevant(lisa)})
+
+		got, err := repo.Search(ctx, "Lisa")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"LiSA", "コミネリサ"}, catalogNamesOf(got))
+	})
+
+	// @spec components/entity/artist/search "From the market's country first"
+	t.Run("From the market's country first", func(t *testing.T) {
+		us, jp := "US", "JP"
+		singer := catalogArtistOf(21, "Lisa")
+		singer.Country, singer.HasKnowledgeBaseEntry = &us, true
+		lisa := catalogArtistOf(22, "LiSA")
+		lisa.Country, lisa.HasKnowledgeBaseEntry = &jp, true
+		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{relevant(singer), relevant(lisa)})
+
+		got, err := repo.Search(ctx, "Lisa")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"LiSA", "Lisa"}, catalogNamesOf(got), "both relevant to Japan; LiSA is from Japan")
+	})
+
+	t.Run("A registered artist is not ranked first", func(t *testing.T) {
 		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{
-			relevant(catalogArtistOf(1, "Penthouse")),
-			relevant(catalogArtistOf(2, "Penthouse")),
+			relevant(catalogArtistOf(11, "Penthouse")),
+			relevant(catalogArtistOf(12, "Penthouse")),
 		})
-		seedArtist(t, db, "Penthouse", catalogMBID(2))
+		seedArtist(t, db, "Penthouse", catalogMBID(12))
 
 		got, err := repo.Search(ctx, "Penthouse")
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{catalogMBID(2), catalogMBID(1)}, mbidsOf(got))
+		assert.Equal(t, []string{catalogMBID(11), catalogMBID(12)}, mbidsOf(got), "by MBID once everything else ties")
 	})
 
 	// @spec components/entity/artist/search "Relevant to a market before the rest"
@@ -207,13 +234,14 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 			relevant(catalogArtistOf(301, "Big Yar")),
 			plain(catalogArtistOf(302, "Yar Plain")),
 			relevant(catalogArtistOf(303, "Yar Band")),
+			relevant(withAliases(catalogArtistOf(304, "Other"), "Yar Alias")),
 		})
 
 		got, err := repo.Search(ctx, "yar")
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"Yar Band", "Yar Plain", "Big Yar"}, catalogNamesOf(got),
-			"relevant prefix, other prefix, then partial")
+		assert.Equal(t, []string{"Yar Band", "Yar Plain", "Other", "Big Yar"}, catalogNamesOf(got),
+			"prefix by name (relevant, then the rest), prefix by alias only, then partial")
 	})
 
 	// @spec components/entity/artist/search "No match"

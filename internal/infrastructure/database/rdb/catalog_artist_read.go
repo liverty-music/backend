@@ -30,7 +30,9 @@ const (
 	// partial matches only over the artists relevant to a configured market
 	// (artist_search_terms) and the artists a registered Artist holds as its
 	// mbid. Each artist keeps its best match, then the results are ordered:
-	// match, registered, relevant to a market, knowledge-base entry, name, MBID.
+	// match, a match by the artist's own name before one only by an alias,
+	// from a market's own country, relevant to a market, knowledge-base entry,
+	// name, MBID.
 	searchCatalogQuery = `
 		WITH hits AS (
 			SELECT mbid, 0 AS rank FROM musicbrainz.artists WHERE search_name = $1
@@ -49,32 +51,28 @@ const (
 		FROM best b
 		JOIN musicbrainz.artists a ON a.mbid = b.mbid
 		ORDER BY b.rank,
-			EXISTS (SELECT 1 FROM app.artists r WHERE r.mbid = a.mbid) DESC,
+			CASE b.rank WHEN 0 THEN a.search_name = $1 WHEN 1 THEN a.search_name LIKE $2
+				ELSE a.search_name LIKE $3 END DESC,
+			EXISTS (SELECT 1 FROM app.artist_markets m WHERE m.mbid = a.mbid AND m.market = a.country) DESC,
 			EXISTS (SELECT 1 FROM app.artist_markets m WHERE m.mbid = a.mbid) DESC,
 			a.has_knowledge_base_entry DESC,
 			a.name, a.mbid
 		LIMIT 25`
 
 	// searchNarrowQuery is searchCatalogQuery over the exact matches and the
-	// prefix matches of the artists that are registered or relevant to a
-	// market only ($1 and $2 as above), without partial matches. A short query
-	// has tens of thousands of prefix matches, and ordering all of them by
-	// name takes seconds; see [CatalogArtistRepository.Search] for why this
-	// answer can stand in for the full one. Each prefix branch is a join: a
-	// filter written as IN subqueries joined by OR was planned as one subquery
-	// per row and took minutes.
+	// prefix matches by name of the artists relevant to a market only ($1 and
+	// $2 as above), without the other matches. A short query has tens of
+	// thousands of prefix matches, and ordering all of them by name takes
+	// seconds; see [CatalogArtistRepository.Search] for why this answer can
+	// stand in for the full one. The prefix branch is a join: a filter written
+	// as IN subqueries joined by OR was planned as one subquery per row and
+	// took minutes.
 	searchNarrowQuery = `
 		WITH hits AS (
 			SELECT mbid, 0 AS rank FROM musicbrainz.artists WHERE search_name = $1
 			UNION ALL SELECT mbid, 0 FROM musicbrainz.artist_aliases WHERE search_name = $1
 			UNION ALL SELECT a.mbid, 1 FROM musicbrainz.artists a
 				JOIN app.artist_markets m ON m.mbid = a.mbid WHERE a.search_name LIKE $2
-			UNION ALL SELECT a.mbid, 1 FROM musicbrainz.artists a
-				JOIN app.artists r ON r.mbid = a.mbid WHERE a.search_name LIKE $2
-			UNION ALL SELECT al.mbid, 1 FROM musicbrainz.artist_aliases al
-				JOIN app.artist_markets m ON m.mbid = al.mbid WHERE al.search_name LIKE $2
-			UNION ALL SELECT al.mbid, 1 FROM musicbrainz.artist_aliases al
-				JOIN app.artists r ON r.mbid = al.mbid WHERE al.search_name LIKE $2
 		), best AS (
 			SELECT mbid, min(rank) AS rank FROM hits GROUP BY mbid
 		)
@@ -82,7 +80,8 @@ const (
 		FROM best b
 		JOIN musicbrainz.artists a ON a.mbid = b.mbid
 		ORDER BY b.rank,
-			EXISTS (SELECT 1 FROM app.artists r WHERE r.mbid = a.mbid) DESC,
+			CASE b.rank WHEN 0 THEN a.search_name = $1 ELSE true END DESC,
+			EXISTS (SELECT 1 FROM app.artist_markets m WHERE m.mbid = a.mbid AND m.market = a.country) DESC,
 			EXISTS (SELECT 1 FROM app.artist_markets m WHERE m.mbid = a.mbid) DESC,
 			a.has_knowledge_base_entry DESC,
 			a.name, a.mbid
@@ -154,15 +153,15 @@ func escapeLike(s string) string {
 // Search implements [entity.ArtistSearcher].
 //
 // The results are ordered by match (exact, prefix, partial) and, within a
-// match, registered artists, artists relevant to a market, artists with a
-// knowledge-base entry, then name and MBID. A partial match is always an
-// artist that is registered or relevant to a market, so the order is: every
-// exact match, the prefix matches that are registered or relevant, the other
-// prefix matches, the partial matches. A first query over the exact matches
-// and the registered or relevant prefix matches (searchNarrowQuery) therefore
-// gives the first 25 results of the full query whenever it finds 25 of them;
-// only otherwise the full query runs. That keeps a one-character query, whose
-// prefix matches number in the hundreds of thousands, from ordering them all.
+// match, artists matched by their own name before those matched only by an
+// alias, then artists from a market's own country, then the other artists
+// relevant to a market, then artists with a knowledge-base entry, then name
+// and MBID. So the full order begins with
+// every exact match, then the prefix matches by name of artists relevant to a
+// market. A first query over just those (searchNarrowQuery) therefore gives
+// the first 25 results of the full query whenever it finds 25 of them; only
+// otherwise the full query runs. That keeps a short query, whose prefix
+// matches number in the tens of thousands, from ordering them all.
 func (r *CatalogArtistRepository) Search(ctx context.Context, query string) ([]*entity.Artist, error) {
 	name := entity.SearchName(query)
 	artists := []*entity.Artist{}
