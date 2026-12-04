@@ -233,6 +233,20 @@ func (s *TicketSale) Location() *time.Location {
 	return loc
 }
 
+// DrawDueAt reports whether the Lottery sale's draw is due at now: its end
+// time is at least [LotteryDrawDelay] before now. Whether entries are left to
+// draw is not part of it.
+func (s *TicketSale) DrawDueAt(now time.Time) bool {
+	return !s.SaleEndTime.After(now.Add(-LotteryDrawDelay))
+}
+
+// HasPendingMilestoneAt reports whether the sale has a pending milestone at now
+// within lookahead and lookback: its start time is no later than now plus
+// lookahead and its end time is no earlier than now minus lookback.
+func (s *TicketSale) HasPendingMilestoneAt(now time.Time, lookahead, lookback time.Duration) bool {
+	return !s.SaleStartTime.After(now.Add(lookahead)) && !s.SaleEndTime.Before(now.Add(-lookback))
+}
+
 // IsResultDateOnOrAfterEnd reports whether the result date (a calendar day, see
 // [TicketSale.ResultDate]) is no earlier than the day of end in loc, the sale's
 // time zone.

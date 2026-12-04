@@ -2,6 +2,7 @@ package entity
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,51 @@ type DiscoveredTicketSale struct {
 	// ResultDate is the calendar day on which a lottery's results are
 	// announced, as [TicketSale.ResultDate]. Nil when the pages do not say.
 	ResultDate *time.Time
+}
+
+// DiscoveredSaleTimeZone returns the time zone of a sale found on an artist's
+// pages: pageZone, the zone read from its pages, and only when that is empty,
+// seriesZone, the zone given with its Series. A pageZone that is not an IANA
+// name (such as "JST") does not fall back to seriesZone. ok is false, and the
+// sale is not kept, when neither gives a zone or the one taken is not an IANA
+// name.
+func DiscoveredSaleTimeZone(pageZone, seriesZone string) (zone string, loc *time.Location, ok bool) {
+	zone = strings.TrimSpace(pageZone)
+	if zone == "" {
+		zone = seriesZone
+	}
+	loc, err := LoadZone(zone)
+	if err != nil {
+		return "", nil, false
+	}
+	return zone, loc, true
+}
+
+// IsStorable reports whether the discovered sale may be stored: both its
+// start time and its end time are known. A sale whose pages do not give the
+// window is skipped, which is not an error.
+func (d *DiscoveredTicketSale) IsStorable() bool {
+	return !d.SaleStartTime.IsZero() && !d.SaleEndTime.IsZero()
+}
+
+// ResultDateDropReason decides whether day, the result date the pages state,
+// is kept as the sale's result date, and returns the reason it is dropped, or
+// "" when it is kept. It is dropped when the sale is not a Lottery sale
+// ("result_date on a first-come sale") or day is before the calendar day of
+// the sale's end time in its time zone ("result_date before the end date").
+// A dropped date never drops the sale, which is kept without one.
+func (d *DiscoveredTicketSale) ResultDateDropReason(day time.Time) string {
+	if d.Method != TicketSaleMethodLottery {
+		return "result_date on a first-come sale"
+	}
+	loc := d.Location()
+	if loc == nil {
+		loc = time.UTC
+	}
+	if !IsResultDateOnOrAfterEnd(day, d.SaleEndTime, loc) {
+		return "result_date before the end date"
+	}
+	return ""
 }
 
 // TicketSale returns the discovered TicketSale with the given discovered time

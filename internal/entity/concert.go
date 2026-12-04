@@ -139,6 +139,59 @@ func (e *DiscoveredEvent) RepeatKey() DiscoveredEventKey {
 	return DiscoveredEventKey{LocalDate: e.LocalDate.Format("2006-01-02"), Venue: ListedVenueKey(e.ListedVenueName), StartTime: TimeOfDayKey(e.StartTime)}
 }
 
+// RepeatedEvents keeps the first of discovered events that repeat one
+// another: the same local date, the same listed venue ([SameListedVenue]) and
+// the same start time, an unknown start time matching only another unknown
+// one ([DiscoveredEvent.RepeatKey]). One RepeatedEvents is used across every
+// DiscoveredSeries of one search; its zero value is ready to use.
+type RepeatedEvents struct {
+	seen map[DiscoveredEventKey]struct{}
+}
+
+// IsRepeat reports whether e repeats an event seen before, and otherwise
+// records it as seen. Events are given in the order the source lists them.
+func (r *RepeatedEvents) IsRepeat(e *DiscoveredEvent) bool {
+	key := e.RepeatKey()
+	if _, dup := r.seen[key]; dup {
+		return true
+	}
+	if r.seen == nil {
+		r.seen = map[DiscoveredEventKey]struct{}{}
+	}
+	r.seen[key] = struct{}{}
+	return false
+}
+
+// DiscoveredEventTimeZone chooses the time zone of a discovered event whose
+// admin area resolves to area, given sourceZone, the zone its source implies:
+// the Area's own time zone when it has one; else sourceZone when it is one of
+// the time zones of the Area's country, which countryZones reads; else none.
+// countryZones is asked only when the Area has no zone of its own and
+// sourceZone is given, and its error is returned as it is. An admin area that
+// resolves to no Area (a nil area) gives no zone.
+func DiscoveredEventTimeZone(area *Area, sourceZone string, countryZones func() ([]*AreaTimeZone, error)) (*string, error) {
+	if area == nil {
+		return nil, nil
+	}
+	if area.TimeZone != nil {
+		return area.TimeZone, nil
+	}
+	if sourceZone == "" {
+		return nil, nil
+	}
+	zones, err := countryZones()
+	if err != nil {
+		return nil, err
+	}
+	for _, z := range zones {
+		if z.Name == sourceZone {
+			zone := z.Name
+			return &zone, nil
+		}
+	}
+	return nil, nil
+}
+
 // HasPassedAt reports whether the event's local date is before the current
 // date at its Venue at t ([CurrentDateAtVenue]): the whole event day still
 // counts as upcoming, and at 23:30 UTC the Venue is already on the next day.
