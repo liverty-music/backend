@@ -63,9 +63,20 @@ func TestIsRetryable(t *testing.T) {
 			want: false,
 		},
 		{
-			// Not observed: the wording of Cloud Billing's own spend cap.
-			name: "429 that names a spend cap is not retryable",
-			err:  genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "Spend cap reached for the billing account"},
+			// Observed in prod on 2026-11-27: it names the cap, but each search
+			// it refused got an answer on a later attempt.
+			name: "429 that is temporarily rate-limited before the spending cap is retryable",
+			err: genai.APIError{
+				Code:    http.StatusTooManyRequests,
+				Status:  "RESOURCE_EXHAUSTED",
+				Message: "Your project is temporarily rate-limited to prevent exceeding its monthly spending cap. Please raise your project spend cap or wait before retrying.",
+			},
+			want: true,
+		},
+		{
+			// Observed in prod on 2026-11-30: the Cloud Billing spend cap.
+			name: "403 of the Cloud Billing spend cap is not retryable",
+			err:  genai.APIError{Code: http.StatusForbidden, Status: "PERMISSION_DENIED", Message: "Permission denied on the service."},
 			want: false,
 		},
 		{
