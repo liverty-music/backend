@@ -389,8 +389,8 @@ func (_c *MockTicketSaleRepository_ListDueForDraw_Call) RunAndReturn(run func(ct
 }
 
 // ListWithPendingMilestones provides a mock function for the type MockTicketSaleRepository
-func (_mock *MockTicketSaleRepository) ListWithPendingMilestones(ctx context.Context, lookahead time.Duration, lookback time.Duration) ([]*entity.TicketSale, error) {
-	ret := _mock.Called(ctx, lookahead, lookback)
+func (_mock *MockTicketSaleRepository) ListWithPendingMilestones(ctx context.Context, now time.Time, lookahead time.Duration, lookback time.Duration) ([]*entity.TicketSale, error) {
+	ret := _mock.Called(ctx, now, lookahead, lookback)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListWithPendingMilestones")
@@ -398,18 +398,18 @@ func (_mock *MockTicketSaleRepository) ListWithPendingMilestones(ctx context.Con
 
 	var r0 []*entity.TicketSale
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Duration, time.Duration) ([]*entity.TicketSale, error)); ok {
-		return returnFunc(ctx, lookahead, lookback)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time, time.Duration, time.Duration) ([]*entity.TicketSale, error)); ok {
+		return returnFunc(ctx, now, lookahead, lookback)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Duration, time.Duration) []*entity.TicketSale); ok {
-		r0 = returnFunc(ctx, lookahead, lookback)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time, time.Duration, time.Duration) []*entity.TicketSale); ok {
+		r0 = returnFunc(ctx, now, lookahead, lookback)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*entity.TicketSale)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, time.Duration, time.Duration) error); ok {
-		r1 = returnFunc(ctx, lookahead, lookback)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, time.Time, time.Duration, time.Duration) error); ok {
+		r1 = returnFunc(ctx, now, lookahead, lookback)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -423,30 +423,36 @@ type MockTicketSaleRepository_ListWithPendingMilestones_Call struct {
 
 // ListWithPendingMilestones is a helper method to define mock.On call
 //   - ctx context.Context
+//   - now time.Time
 //   - lookahead time.Duration
 //   - lookback time.Duration
-func (_e *MockTicketSaleRepository_Expecter) ListWithPendingMilestones(ctx any, lookahead any, lookback any) *MockTicketSaleRepository_ListWithPendingMilestones_Call {
-	return &MockTicketSaleRepository_ListWithPendingMilestones_Call{Call: _e.mock.On("ListWithPendingMilestones", ctx, lookahead, lookback)}
+func (_e *MockTicketSaleRepository_Expecter) ListWithPendingMilestones(ctx any, now any, lookahead any, lookback any) *MockTicketSaleRepository_ListWithPendingMilestones_Call {
+	return &MockTicketSaleRepository_ListWithPendingMilestones_Call{Call: _e.mock.On("ListWithPendingMilestones", ctx, now, lookahead, lookback)}
 }
 
-func (_c *MockTicketSaleRepository_ListWithPendingMilestones_Call) Run(run func(ctx context.Context, lookahead time.Duration, lookback time.Duration)) *MockTicketSaleRepository_ListWithPendingMilestones_Call {
+func (_c *MockTicketSaleRepository_ListWithPendingMilestones_Call) Run(run func(ctx context.Context, now time.Time, lookahead time.Duration, lookback time.Duration)) *MockTicketSaleRepository_ListWithPendingMilestones_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 time.Duration
+		var arg1 time.Time
 		if args[1] != nil {
-			arg1 = args[1].(time.Duration)
+			arg1 = args[1].(time.Time)
 		}
 		var arg2 time.Duration
 		if args[2] != nil {
 			arg2 = args[2].(time.Duration)
 		}
+		var arg3 time.Duration
+		if args[3] != nil {
+			arg3 = args[3].(time.Duration)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -457,7 +463,7 @@ func (_c *MockTicketSaleRepository_ListWithPendingMilestones_Call) Return(ticket
 	return _c
 }
 
-func (_c *MockTicketSaleRepository_ListWithPendingMilestones_Call) RunAndReturn(run func(ctx context.Context, lookahead time.Duration, lookback time.Duration) ([]*entity.TicketSale, error)) *MockTicketSaleRepository_ListWithPendingMilestones_Call {
+func (_c *MockTicketSaleRepository_ListWithPendingMilestones_Call) RunAndReturn(run func(ctx context.Context, now time.Time, lookahead time.Duration, lookback time.Duration) ([]*entity.TicketSale, error)) *MockTicketSaleRepository_ListWithPendingMilestones_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -623,8 +629,8 @@ func (_c *MockTicketSaleRepository_SetWindow_Call) RunAndReturn(run func(ctx con
 }
 
 // UpsertDiscovered provides a mock function for the type MockTicketSaleRepository
-func (_mock *MockTicketSaleRepository) UpsertDiscovered(ctx context.Context, sale *entity.DiscoveredTicketSale) (entity.TicketSaleID, entity.UpsertOutcome, error) {
-	ret := _mock.Called(ctx, sale)
+func (_mock *MockTicketSaleRepository) UpsertDiscovered(ctx context.Context, sale *entity.DiscoveredTicketSale, now time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error) {
+	ret := _mock.Called(ctx, sale, now)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpsertDiscovered")
@@ -633,21 +639,21 @@ func (_mock *MockTicketSaleRepository) UpsertDiscovered(ctx context.Context, sal
 	var r0 entity.TicketSaleID
 	var r1 entity.UpsertOutcome
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.DiscoveredTicketSale) (entity.TicketSaleID, entity.UpsertOutcome, error)); ok {
-		return returnFunc(ctx, sale)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.DiscoveredTicketSale, time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error)); ok {
+		return returnFunc(ctx, sale, now)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.DiscoveredTicketSale) entity.TicketSaleID); ok {
-		r0 = returnFunc(ctx, sale)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.DiscoveredTicketSale, time.Time) entity.TicketSaleID); ok {
+		r0 = returnFunc(ctx, sale, now)
 	} else {
 		r0 = ret.Get(0).(entity.TicketSaleID)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *entity.DiscoveredTicketSale) entity.UpsertOutcome); ok {
-		r1 = returnFunc(ctx, sale)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *entity.DiscoveredTicketSale, time.Time) entity.UpsertOutcome); ok {
+		r1 = returnFunc(ctx, sale, now)
 	} else {
 		r1 = ret.Get(1).(entity.UpsertOutcome)
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, *entity.DiscoveredTicketSale) error); ok {
-		r2 = returnFunc(ctx, sale)
+	if returnFunc, ok := ret.Get(2).(func(context.Context, *entity.DiscoveredTicketSale, time.Time) error); ok {
+		r2 = returnFunc(ctx, sale, now)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -662,11 +668,12 @@ type MockTicketSaleRepository_UpsertDiscovered_Call struct {
 // UpsertDiscovered is a helper method to define mock.On call
 //   - ctx context.Context
 //   - sale *entity.DiscoveredTicketSale
-func (_e *MockTicketSaleRepository_Expecter) UpsertDiscovered(ctx any, sale any) *MockTicketSaleRepository_UpsertDiscovered_Call {
-	return &MockTicketSaleRepository_UpsertDiscovered_Call{Call: _e.mock.On("UpsertDiscovered", ctx, sale)}
+//   - now time.Time
+func (_e *MockTicketSaleRepository_Expecter) UpsertDiscovered(ctx any, sale any, now any) *MockTicketSaleRepository_UpsertDiscovered_Call {
+	return &MockTicketSaleRepository_UpsertDiscovered_Call{Call: _e.mock.On("UpsertDiscovered", ctx, sale, now)}
 }
 
-func (_c *MockTicketSaleRepository_UpsertDiscovered_Call) Run(run func(ctx context.Context, sale *entity.DiscoveredTicketSale)) *MockTicketSaleRepository_UpsertDiscovered_Call {
+func (_c *MockTicketSaleRepository_UpsertDiscovered_Call) Run(run func(ctx context.Context, sale *entity.DiscoveredTicketSale, now time.Time)) *MockTicketSaleRepository_UpsertDiscovered_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -676,9 +683,14 @@ func (_c *MockTicketSaleRepository_UpsertDiscovered_Call) Run(run func(ctx conte
 		if args[1] != nil {
 			arg1 = args[1].(*entity.DiscoveredTicketSale)
 		}
+		var arg2 time.Time
+		if args[2] != nil {
+			arg2 = args[2].(time.Time)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -689,7 +701,7 @@ func (_c *MockTicketSaleRepository_UpsertDiscovered_Call) Return(ticketSaleID en
 	return _c
 }
 
-func (_c *MockTicketSaleRepository_UpsertDiscovered_Call) RunAndReturn(run func(ctx context.Context, sale *entity.DiscoveredTicketSale) (entity.TicketSaleID, entity.UpsertOutcome, error)) *MockTicketSaleRepository_UpsertDiscovered_Call {
+func (_c *MockTicketSaleRepository_UpsertDiscovered_Call) RunAndReturn(run func(ctx context.Context, sale *entity.DiscoveredTicketSale, now time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error)) *MockTicketSaleRepository_UpsertDiscovered_Call {
 	_c.Call.Return(run)
 	return _c
 }

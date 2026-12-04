@@ -424,13 +424,13 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 		TimeZone: "Asia/Tokyo",
 		SeriesID: shadows, Name: "一般発売", Method: entity.TicketSaleMethodFirstCome,
 		SaleStartTime: now.Add(10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
 		TimeZone: "Asia/Tokyo",
 		SeriesID: kickoff, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.Add(-10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	_, err = db.Pool.Exec(ctx, `UPDATE ticket_sales SET find_time = NOW() - INTERVAL '1 day' WHERE find_time IS NOT NULL`)
 	require.NoError(t, err)
@@ -519,13 +519,13 @@ func TestStory_LotteryClosingSoon(t *testing.T) {
 		TimeZone: "Asia/Tokyo",
 		SeriesID: kickoff, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, -10), SaleEndTime: kickoffEnd, ResultDate: &kickoffResult,
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
 		TimeZone: "Asia/Tokyo",
 		SeriesID: shadows, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, -15), SaleEndTime: now.AddDate(0, 0, -3), ResultDate: &today,
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	// Known since after the lotteries opened, so only the closing reminder of
 	// KICKOFF is due.

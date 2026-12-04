@@ -386,7 +386,7 @@ func newScanDeps(t *testing.T, now time.Time, sales ...*entity.TicketSale) *scan
 		pub:            ucmocks.NewMockWorkflows(t),
 	}
 	d.ticketSaleRepo.EXPECT().
-		ListWithPendingMilestones(mock.Anything, scanLookahead, usecase.ReminderScanLookbackMargin).
+		ListWithPendingMilestones(mock.Anything, now, scanLookahead, usecase.ReminderScanLookbackMargin).
 		Return(sales, nil).Once()
 	d.uc = usecase.NewTicketSaleReminderUseCase(
 		d.ticketSaleRepo, d.reminderRepo, d.journeyRepo, d.userRepo,

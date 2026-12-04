@@ -1389,7 +1389,7 @@ CREATE TABLE IF NOT EXISTS watermill_events_outbox (
     create_time TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-COMMENT ON TABLE watermill_events_outbox IS 'Announcements not yet delivered to NATS JetStream; a row is deleted when JetStream acknowledges it. Written by entity operations in their own transaction, read by the forwarder in workflow-worker.';
+COMMENT ON TABLE watermill_events_outbox IS 'Announcements not yet delivered to NATS JetStream; a row is deleted when JetStream acknowledges it. Written by entity behaviors in their own transaction, read by the forwarder in workflow-worker.';
 COMMENT ON COLUMN watermill_events_outbox."offset" IS 'Insertion order; the forwarder reads rows in this order and deletes them by it';
 COMMENT ON COLUMN watermill_events_outbox.uuid IS 'The forwarder envelope id (watermill message UUID)';
 COMMENT ON COLUMN watermill_events_outbox.payload IS 'The forwarder envelope as JSON: destination subject, the announcement id, its metadata and its binary protobuf payload (base64)';

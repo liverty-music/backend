@@ -770,7 +770,7 @@ func TestLotteryEntryUseCase_EndForCancelledEvent(t *testing.T) {
 	t.Run("concert cancelled during the window", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/lottery-entry/end-for-cancelled-event "Concert cancelled during the window"
-		// The entity operation ends every Entered entry of the event; the
+		// The entity behavior ends every Entered entry of the event; the
 		// usecase calls it for the event and leaves the sale alone.
 		f := newLotteryFixture(t, duringWindow, 1)
 		f.entries.EXPECT().EndEnteredByEvent(mock.Anything, "event-1").Return(nil).Once()
