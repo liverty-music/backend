@@ -356,6 +356,17 @@ func (o *Order) ValidateSource() error {
 	return nil
 }
 
+// CheckEntryCardAuthorization fails with InvalidArgument when the Order, applied
+// for through a LotteryEntry or a ResaleEntry, has no card authorization: the
+// entry is paid by it, so the Order holds it from the moment the entry is
+// made.
+func (o *Order) CheckEntryCardAuthorization() error {
+	if o.CardAuthorizationID == "" {
+		return apperr.New(codes.InvalidArgument, "an entry is made for an order with its card authorization")
+	}
+	return nil
+}
+
 // CanBePaid reports whether the Order has what a Paid Order needs: its card
 // authorization, the provider payment ID and the pay time.
 func (o *Order) CanBePaid() bool {
@@ -602,6 +613,65 @@ type RefundCommit struct {
 	// values populated after ReversePayout calls. Ignored when SettlementID
 	// is empty. Only splits with a non-empty ProviderPayoutReversalID are updated.
 	ReversedSplits []SettlementSplit
+}
+
+// Validate fails with InvalidArgument when the refund lacks what recording it
+// needs: a reason (Cancellation or Dispute), an amount of at least 0 and, with
+// a Settlement, the status it was read in, Held or Released.
+func (c RefundCommit) Validate() error {
+	if !c.Reason.IsValid() {
+		return apperr.New(codes.InvalidArgument, "the refund reason must be given")
+	}
+	if c.Amount < 0 {
+		return apperr.New(codes.InvalidArgument, "the refund amount must not be below 0")
+	}
+	if c.SettlementID != "" && c.SettlementStatus != SettlementStatusHeld && c.SettlementStatus != SettlementStatusReleased {
+		return apperr.New(codes.InvalidArgument, "a settlement is given as Held or Released")
+	}
+	return nil
+}
+
+// RefundOutcome is what recording a refund does to an Order.
+type RefundOutcome int
+
+const (
+	// RefundApplied means the Paid Order becomes Refunded with this refund
+	// ([Order.RefundPlan]).
+	RefundApplied RefundOutcome = iota + 1
+	// RefundRepeated means the Order is already Refunded and keeps its first
+	// refund's reason, amount, provider refund ID and refund time.
+	RefundRepeated
+)
+
+// OutcomeOn decides what recording the refund does to an Order in status:
+//
+//   - Paid: the refund is applied, except that a Cancellation without a
+//     provider refund ID fails with FailedPrecondition while the Order has an
+//     open or unsettled Dispute, which then decides the money. disputed
+//     reports that fact and is asked only for such a Cancellation; its error
+//     is returned as it is. A refund whose money already moved, or a Dispute
+//     refund, is applied whatever the Disputes are.
+//   - Refunded: the refund is a repeat.
+//   - Pending or Void: FailedPrecondition, since the Order was never paid and a
+//     refund recorded against it is an error, not a repeat.
+func (c RefundCommit) OutcomeOn(status OrderStatus, disputed func() (bool, error)) (RefundOutcome, error) {
+	switch status {
+	case OrderStatusPaid:
+		if c.Reason == RefundReasonCancellation && c.ProviderRefundID == "" {
+			d, err := disputed()
+			if err != nil {
+				return 0, err
+			}
+			if d {
+				return 0, apperr.New(codes.FailedPrecondition, "the order is disputed; the dispute decides the money")
+			}
+		}
+		return RefundApplied, nil
+	case OrderStatusRefunded:
+		return RefundRepeated, nil
+	default:
+		return 0, apperr.New(codes.FailedPrecondition, "the order was never paid; no refund is recorded")
+	}
 }
 
 // RefundRepository provides the atomic DB commit for the refund path.

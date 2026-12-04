@@ -161,7 +161,7 @@ func (r *LotteryEntryRepository) Create(ctx context.Context, entry *entity.Lotte
 		slog.String("user_id", string(order.UserID)),
 		slog.String("card_authorization_id", order.CardAuthorizationID),
 	}
-	if err := checkLotteryEntryOrder(order, attrs); err != nil {
+	if err := checkLotteryEntryOrder(order); err != nil {
 		return nil, err
 	}
 	tx, err := r.db.Pool.Begin(ctx)
@@ -211,10 +211,10 @@ func (r *LotteryEntryRepository) Create(ctx context.Context, entry *entity.Lotte
 }
 
 // checkLotteryEntryOrder checks that the order a lottery entry is made for
-// names its card authorization and a valid source.
-func checkLotteryEntryOrder(order *entity.Order, attrs []slog.Attr) error {
-	if order.CardAuthorizationID == "" {
-		return apperr.New(codes.InvalidArgument, "a lottery entry is made for an order with its card authorization", attrs...)
+// holds its card authorization (the Order rule) and names a valid source.
+func checkLotteryEntryOrder(order *entity.Order) error {
+	if err := order.CheckEntryCardAuthorization(); err != nil {
+		return err
 	}
 	return order.ValidateSource()
 }
@@ -338,10 +338,11 @@ type drawnRow struct {
 	position int
 }
 
-// checkEntryAllowed checks, inside tx, that the entry may be made: its sale
-// and stock exist and fit ([entity.ValidateLotteryEntrySale]), the user has not
-// entered the sale for the event, and the application fits the event's
-// per-account limit and seat type.
+// checkEntryAllowed reads, inside tx, what the LotteryEntry rule needs (the
+// sale, the stock, whether the user has entered the sale for the event, the
+// event's per-account limit and the tickets the user holds) and asks
+// [entity.LotteryEntry.CheckCreate]. A stock that does not exist fails with
+// FailedPrecondition.
 func checkEntryAllowed(ctx context.Context, tx pgx.Tx, entry *entity.LotteryEntry, now time.Time, attrs []slog.Attr) error {
 	order := entry.Order
 	sale, err := getTicketSale(ctx, tx, entry.TicketSaleID)
@@ -358,15 +359,9 @@ func checkEntryAllowed(ctx context.Context, tx pgx.Tx, entry *entity.LotteryEntr
 	if err != nil {
 		return toAppErr(err, "failed to read the entry's stock", attrs...)
 	}
-	if err := entity.ValidateLotteryEntrySale(sale, stock); err != nil {
-		return err
-	}
 	var entered bool
 	if err := tx.QueryRow(ctx, lotteryEntryOfUserForEventQuery, string(entry.TicketSaleID), string(order.UserID), stock.EventID).Scan(&entered); err != nil {
 		return toAppErr(err, "failed to read the user's entries", attrs...)
-	}
-	if entered {
-		return apperr.New(codes.AlreadyExists, "the user has already entered the sale for the event", attrs...)
 	}
 	event, err := eventLimit(ctx, tx, stock.EventID)
 	if err != nil {
@@ -376,10 +371,9 @@ func checkEntryAllowed(ctx context.Context, tx pgx.Tx, entry *entity.LotteryEntr
 	if err != nil {
 		return toAppErr(err, "failed to count the user's tickets", attrs...)
 	}
-	if !event.Fits(held, stock.SeatTypeID, order.TicketCount) {
-		return apperr.New(codes.FailedPrecondition, "the application does not fit the event's per-account limit or seat type", attrs...)
-	}
-	return nil
+	return entry.CheckCreate(entity.LotteryEntryCreateSnapshot{
+		Sale: sale, Stock: stock, Event: event, EnteredForEvent: entered, Held: held,
+	})
 }
 
 // PersistDrawOutcome admits each stock's entries in draw order against the

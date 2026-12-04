@@ -157,7 +157,7 @@ func (r *ResaleEntryRepository) Create(ctx context.Context, entry *entity.Resale
 		slog.String("user_id", string(order.UserID)),
 		slog.String("card_authorization_id", order.CardAuthorizationID),
 	}
-	if err := checkResaleEntryOrder(order, attrs); err != nil {
+	if err := checkResaleEntryOrder(order); err != nil {
 		return nil, err
 	}
 	tx, err := r.db.Pool.Begin(ctx)
@@ -208,11 +208,11 @@ func (r *ResaleEntryRepository) Create(ctx context.Context, entry *entity.Resale
 	return &created, nil
 }
 
-// checkResaleEntryOrder checks that the order a resale entry is made for names
-// its card authorization and a valid source.
-func checkResaleEntryOrder(order *entity.Order, attrs []slog.Attr) error {
-	if order.CardAuthorizationID == "" {
-		return apperr.New(codes.InvalidArgument, "a resale entry is made for an order with its card authorization", attrs...)
+// checkResaleEntryOrder checks that the order a resale entry is made for holds
+// its card authorization (the Order rule) and names a valid source.
+func checkResaleEntryOrder(order *entity.Order) error {
+	if err := order.CheckEntryCardAuthorization(); err != nil {
+		return err
 	}
 	return order.ValidateSource()
 }
