@@ -92,7 +92,10 @@ const (
 	// artists whose name or one of whose aliases has the search name $1, with
 	// all their aliases, artists relevant to a market first, then those with a
 	// knowledge-base entry, then by name and MBID. Which of them are namesakes,
-	// and in which order, is the entity's rule ([entity.OrderNamesakes]).
+	// and in which order, is the entity's rule ([entity.OrderNamesakes]). The
+	// candidates are found through the two search_name indexes and joined
+	// back: the same test written as an OR with an EXISTS scanned all 3 M
+	// artists (2 s per call on the full copy).
 	listNamesakesQuery = `
 		SELECT a.mbid, a.name, a.country, a.begin_date, a.end_date, a.activity_ended, a.disambiguation,
 			COALESCE(al.names, '{}'), COALESCE(al.locales, '{}'), COALESCE(al.types, '{}'), COALESCE(al.primaries, '{}')
@@ -102,8 +105,9 @@ const (
 				array_agg(type ORDER BY position) AS types, array_agg(is_primary ORDER BY position) AS primaries
 			FROM musicbrainz.artist_aliases WHERE mbid = a.mbid
 		) al ON true
-		WHERE a.search_name = $1
-			OR EXISTS (SELECT 1 FROM musicbrainz.artist_aliases x WHERE x.mbid = a.mbid AND x.search_name = $1)
+		WHERE a.mbid IN (
+			SELECT mbid FROM musicbrainz.artists WHERE search_name = $1
+			UNION SELECT mbid FROM musicbrainz.artist_aliases WHERE search_name = $1)
 		ORDER BY EXISTS (SELECT 1 FROM app.artist_markets m WHERE m.mbid = a.mbid) DESC,
 			a.has_knowledge_base_entry DESC,
 			a.name, a.mbid`
