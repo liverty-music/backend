@@ -270,6 +270,18 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 			},
 		},
 		{
+			// @spec components/entity/ticket-sale/search-published-sales "Zone reported that is not an IANA name"
+			name: "Zone reported that is not an IANA name",
+			input: func() *entity.PublishedSaleSearchInput {
+				in := spInput()
+				in.Series[0].TimeZone = "Asia/Tokyo"
+				return in
+			}(),
+			phases: []map[string]any{
+				phaseIn("JST", spTourA, "抽選", "lottery", "2026-11-10T18:00", "2026-11-19T23:59"),
+			},
+		},
+		{
 			// @spec components/entity/ticket-sale/search-published-sales "Time skipped by the clock change"
 			name: "Time skipped by the clock change",
 			input: &entity.PublishedSaleSearchInput{

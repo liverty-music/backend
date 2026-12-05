@@ -178,6 +178,22 @@ func TestLotteryEntryRepository_Create(t *testing.T) {
 		assert.Equal(t, got, stored)
 	})
 
+	t.Run("no card authorization", func(t *testing.T) {
+		// @spec components/entity/lottery-entry/create "No card authorization"
+		f := openLotteryStock(t, db)
+		userID := newUserID(t, db)
+		entry := newEntry(db, f, f.SaleID, userID, 2, nil)
+		entry.Order.CardAuthorizationID = ""
+
+		_, err := repo.Create(ctx, entry, time.Now())
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+		all, err := repo.ListByTicketSaleAndUser(ctx, f.SaleID, userID)
+		require.NoError(t, err)
+		assert.Empty(t, all, "nothing is stored")
+		assert.Zero(t, countOrdersOfUser(t, db, userID), "no Order is stored")
+	})
+
 	t.Run("second entry", func(t *testing.T) {
 		// @spec components/entity/lottery-entry/create "Second entry"
 		for _, state := range []entity.LotteryEntryState{entity.LotteryEntryStateEntered, entity.LotteryEntryStateWon, entity.LotteryEntryStateLost} {
