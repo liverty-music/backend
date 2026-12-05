@@ -492,8 +492,8 @@ func (uc *organizerUseCase) AssociateArtist(ctx context.Context, organizerID, ar
 	if err != nil {
 		return err
 	}
-	if org.Status == entity.OrganizerStatusDeactivated {
-		return apperr.New(codes.FailedPrecondition, "organizer is deactivated")
+	if err := org.CheckRosterChangeable(); err != nil {
+		return err
 	}
 	// No create-on-demand: an unknown artist is rejected with NotFound.
 	if _, err := uc.artistRepo.Get(ctx, artistID); err != nil {
@@ -514,8 +514,8 @@ func (uc *organizerUseCase) DisassociateArtist(ctx context.Context, organizerID,
 	if err != nil {
 		return err
 	}
-	if org.Status == entity.OrganizerStatusDeactivated {
-		return apperr.New(codes.FailedPrecondition, "organizer is deactivated")
+	if err := org.CheckRosterChangeable(); err != nil {
+		return err
 	}
 	return uc.organizerRepo.DisassociateArtist(ctx, organizerID, artistID)
 }

@@ -174,6 +174,26 @@ func (s *Series) IsPublic() bool {
 	return s.Visibility != nil && *s.Visibility == SeriesVisibilityPublic
 }
 
+// MayHoldShareToken reports whether the series may have a share token: only
+// an UNLISTED series may. A PUBLIC series and a discovered series, which has
+// no visibility, never have one.
+func (s *Series) MayHoldShareToken() bool {
+	return s.Visibility != nil && *s.Visibility == SeriesVisibilityUnlisted
+}
+
+// CheckFirstShareToken fails with FailedPrecondition unless the series can
+// take a first share token: it may hold one ([Series.MayHoldShareToken]) and
+// has none yet.
+func (s *Series) CheckFirstShareToken() error {
+	if !s.MayHoldShareToken() {
+		return apperr.New(codes.FailedPrecondition, "a share token is given only to an UNLISTED series")
+	}
+	if s.UnlistedToken != nil {
+		return apperr.New(codes.FailedPrecondition, "the series already has a share token")
+	}
+	return nil
+}
+
 // DerivePublishState returns the publish state of a first-party series from
 // the publish states of its Events: PUBLISHED when at least one is PUBLISHED;
 // CANCELLED when none is PUBLISHED and at least one is CANCELLED; DRAFT

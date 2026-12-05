@@ -532,11 +532,12 @@ func setFirstShareToken(ctx context.Context, tx pgx.Tx, seriesID, token string) 
 	if err := tx.QueryRow(ctx, seriesShareStateQuery, seriesID).Scan(&visibility, &current); err != nil {
 		return toAppErr(err, "failed to read the series share state", attr)
 	}
-	if visibility == nil || entity.SeriesVisibility(*visibility) != entity.SeriesVisibilityUnlisted {
-		return apperr.New(codes.FailedPrecondition, "a share token is given only to an UNLISTED series", attr)
+	series := entity.Series{ID: seriesID, UnlistedToken: current}
+	if visibility != nil {
+		series.Visibility = new(entity.SeriesVisibility(*visibility))
 	}
-	if current != nil {
-		return apperr.New(codes.FailedPrecondition, "the series already has a share token", attr)
+	if err := series.CheckFirstShareToken(); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, setUnlistedTokenQuery, seriesID, token); err != nil {
 		return toAppErr(err, "failed to store the share token", attr)
