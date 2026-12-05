@@ -52,6 +52,9 @@ const (
 	// grantsProbeTable is created after every migration has run, to check the
 	// default privileges a future table inherits.
 	grantsProbeTable = "grants_probe"
+	// grantsRevisionTable is Atlas's migration history, which only the
+	// owner of the schema may write.
+	grantsRevisionTable = "atlas_schema_revisions"
 )
 
 // grantsReadWriteRoles keep full CRUD on the app schema.
@@ -181,6 +184,15 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsOrganizerRole), "sequence privilege")
 	})
 
+	t.Run("no IAM role or app_writer changes the Atlas migration history", func(t *testing.T) {
+		require.Contains(t, tables, grantsRevisionTable)
+		for _, role := range append([]string{"app_writer", grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...) {
+			for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+				assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsRevisionTable, privilege), "%s on the revision table by %s", privilege, role)
+			}
+		}
+	})
+
 	t.Run("organizer-console-api cannot alter evidence or fan records", func(t *testing.T) {
 		for _, table := range []string{"admissions", "rejected_scans", "orders", "users", "identity_verifications"} {
 			assert.False(t, hasAnyColumnPrivilege(t, ctx, conn, grantsOrganizerRole, table, "UPDATE"), "UPDATE on %s", table)
@@ -235,7 +247,8 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		const writer = "app_writer"
 		for _, table := range listTables(t, ctx, conn, "app") {
 			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-				assert.True(t, hasTablePrivilege(t, ctx, conn, writer, table, privilege), "%s on app.%s", privilege, table)
+				want := privilege == "SELECT" || table != grantsRevisionTable
+				assert.Equal(t, want, hasTablePrivilege(t, ctx, conn, writer, table, privilege), "%s on app.%s", privilege, table)
 			}
 			assert.False(t, hasTablePrivilege(t, ctx, conn, writer, table, "TRUNCATE"), "TRUNCATE on app.%s", table)
 		}
@@ -380,7 +393,8 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		for _, role := range grantsReadWriteRoles {
 			for _, table := range tables {
 				for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-					assert.True(t, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s: %s on %s", role, privilege, table)
+					want := privilege == "SELECT" || table != grantsRevisionTable
+					assert.Equal(t, want, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s: %s on %s", role, privilege, table)
 				}
 			}
 		}
