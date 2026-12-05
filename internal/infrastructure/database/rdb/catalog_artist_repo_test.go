@@ -232,6 +232,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		assert.Equal(t, 5, catalogRowCount(t, db, "musicbrainz.artists"))
 	})
 
+	// @spec components/entity/catalog-artist/sync "Older dump than the copy's"
 	t.Run("An older dump is refused", func(t *testing.T) {
 		truncateCatalog(t, db)
 		_, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Newer"))}, nil)
