@@ -238,7 +238,7 @@ func (r *TicketSaleRepository) ListDueForDraw(ctx context.Context, now time.Time
 	if err != nil {
 		return nil, toAppErr(err, "failed to list ticket sales due for draw")
 	}
-	return slices.DeleteFunc(sales, func(s *entity.TicketSale) bool { return s.SaleEndTime.After(endedBy) }), nil
+	return slices.DeleteFunc(sales, func(s *entity.TicketSale) bool { return !s.DrawDueAt(now) }), nil
 }
 
 // UpsertDiscovered stores a discovered sale, converging on the known
@@ -259,7 +259,7 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	}
 	attrs := []slog.Attr{slog.String("series_id", found.SeriesID)}
 	// A sale whose start or end the pages do not give is skipped, not stored.
-	if found.SaleStartTime.IsZero() || found.SaleEndTime.IsZero() {
+	if !found.IsStorable() {
 		r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale without a start or end time", attrs...)
 		return "", entity.UpsertOutcomeSkipped, nil
 	}
@@ -342,7 +342,7 @@ func (r *TicketSaleRepository) ListWithPendingMilestones(ctx context.Context, no
 		)
 	}
 	return slices.DeleteFunc(sales, func(s *entity.TicketSale) bool {
-		return s.SaleStartTime.After(now.Add(lookahead)) || s.SaleEndTime.Before(now.Add(-lookback))
+		return !s.HasPendingMilestoneAt(now, lookahead, lookback)
 	}), nil
 }
 
