@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -35,6 +36,10 @@ var (
 	// grantsRetiredMediaConsumerRole is the IAM user of the retired
 	// media-consumer worker. Its grants were revoked so Cloud SQL can drop it.
 	grantsRetiredMediaConsumerRole = "media-consumer@" + grantsRoleProject
+
+	// grantsHumanRole is a person's Cloud SQL IAM user: its name has no
+	// `.iam` suffix, unlike a service account's.
+	grantsHumanRole = "developer@" + strings.TrimSuffix(grantsRoleProject, ".iam") + ".example"
 
 	// grantsAdminRole, grantsBackendRole and grantsFanRole keep full CRUD on
 	// the app schema and reach the workflow tables.
@@ -208,6 +213,23 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsReceptionRole), "sequence privilege")
 	})
 
+	// 20261205081444_grant_human_iam_users_readonly_all_schemas.sql
+	t.Run("a human IAM user reads every table of every schema and writes none", func(t *testing.T) {
+		role := grantsHumanRole
+		for _, schema := range []string{"app", "dbos", "musicbrainz"} {
+			assert.True(t, hasSchemaPrivilege(t, ctx, conn, role, schema, "USAGE"), "USAGE on schema %s", schema)
+			tables := listTables(t, ctx, conn, schema)
+			require.NotEmpty(t, tables, "no table in schema %s", schema)
+			for _, table := range tables {
+				assert.True(t, hasTablePrivilegeIn(t, ctx, conn, role, schema, table, "SELECT"), "SELECT on %s.%s", schema, table)
+				for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
+					assert.False(t, hasTablePrivilegeIn(t, ctx, conn, role, schema, table, privilege), "%s on %s.%s", privilege, schema, table)
+				}
+			}
+		}
+		assert.True(t, hasTablePrivilege(t, ctx, conn, role, grantsProbeTable, "SELECT"), "default privileges reach a table created later")
+	})
+
 	// 20261201150000_grant_artist_hero_mirror_app_schema.sql
 	t.Run("artist-hero-mirror reads artists and updates only hero_fanart_image_id", func(t *testing.T) {
 		role := grantsArtistHeroMirrorRole
@@ -357,7 +379,7 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 
 	// Released after the roles are dropped: cleanups run last first.
 	testutil.LockMigrations(t)
-	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...)
+	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...)
 	// Registered before the database, so it runs after the database is
 	// dropped: dropping the database removes the privileges the roles hold.
 	t.Cleanup(func() {
@@ -389,6 +411,15 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 func listAppTables(t *testing.T, ctx context.Context, conn *pgx.Conn) []string {
 	t.Helper()
 	rows, err := conn.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'app' ORDER BY tablename`)
+	require.NoError(t, err)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return tables
+}
+
+func listTables(t *testing.T, ctx context.Context, conn *pgx.Conn, schema string) []string {
+	t.Helper()
+	rows, err := conn.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = $1 ORDER BY tablename`, schema)
 	require.NoError(t, err)
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
