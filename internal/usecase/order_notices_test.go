@@ -324,7 +324,7 @@ func TestNotificationUseCase_RunNotifyEventCancelled(t *testing.T) {
 		r.concertsReadable(renderedConcert("event-1"))
 		msg := r.push(t, push)
 		assert.Equal(t, "/concerts/event-1", msg.Data[entity.NotificationDataKeyURL], "it opens the event's page")
-		assert.Equal(t, "11/20のZepp Shinjuku公演は中止となりました。チケット代金はカードに返金されます。\nLiverty Live 2026", msg.Body)
+		assert.Equal(t, "公演中止になりました。【11/20】Zepp Shinjuku公演のチケット代金はカードに返金します。\nLiverty Live 2026", msg.Body)
 	})
 
 	t.Run("every ticket resold", func(t *testing.T) {

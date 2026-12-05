@@ -148,7 +148,7 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		assert.Contains(t, mail.TextBody, "/resale-entries")
 		assert.Contains(t, mail.TextBody, "S席")
 		msg := f.pushedFor(t, *push, open, entity.ResaleEntryLostReasonUnspecified, "ja")
-		assert.Contains(t, msg.Body, "再度、リセール申し込みをお願いします。", "the message invites them to apply again")
+		assert.Contains(t, msg.Body, "再度お申し込みください。", "the message invites them to apply again")
 		assert.Equal(t, "/resale-entries", msg.Data[entity.NotificationDataKeyURL])
 	})
 
@@ -165,7 +165,7 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 
 		assert.Contains(t, mail.TextBody, "割り当てられるリセールチケットがありませんでした")
 		assert.Contains(t, mail.TextBody, "カードへの請求はありません")
-		assert.Contains(t, f.pushedFor(t, *push, closed, entity.ResaleEntryLostReasonNoTicketLeft, "ja").Body, "チケットの割り当てはありませんでした。")
+		assert.Contains(t, f.pushedFor(t, *push, closed, entity.ResaleEntryLostReasonNoTicketLeft, "ja").Body, "公式リセールは落選となりました。")
 	})
 
 	t.Run("run again after the email was sent", func(t *testing.T) {

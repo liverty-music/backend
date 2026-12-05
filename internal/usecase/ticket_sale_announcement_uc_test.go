@@ -228,27 +228,27 @@ func TestAnnouncementMessage(t *testing.T) {
 			// @spec components/usecase/ticket-sale/announce-discovered-sale "First-come sale in Japanese"
 			name: "First-come sale in Japanese", method: entity.TicketSaleMethodFirstCome,
 			start: time.Date(2026, 10, 6, 19, 0, 0, 0, announcementJST), language: "ja", timeZone: "Asia/Tokyo", tour: "星降る晩餐会",
-			wantTitle: "[Vaundy] 先着販売のお知らせ",
-			wantBody:  "10/6(火) 19:00から先着販売スタート!!\n星降る晩餐会",
+			wantTitle: "Vaundy",
+			wantBody:  "チケット先着販売が10/6(火) 19:00スタート!!\n星降る晩餐会",
 		},
 		{
 			// @spec components/usecase/ticket-sale/announce-discovered-sale "Lottery in English"
 			name: "Lottery in English", method: entity.TicketSaleMethodLottery,
 			start: time.Date(2026, 10, 5, 18, 0, 0, 0, announcementJST), language: "fr", timeZone: "Asia/Tokyo", tour: "KICKOFF",
-			wantTitle: "[Vaundy] Ticket Lottery",
-			wantBody:  "Ticket lottery entry starts Oct 5 (Mon) 18:00!\nKICKOFF",
+			wantTitle: "Vaundy",
+			wantBody:  "Ticket lottery opens Oct 5 (Mon) 18:00!\nKICKOFF",
 		},
 		{
 			name: "lottery in Japanese", method: entity.TicketSaleMethodLottery,
 			start: time.Date(2026, 10, 5, 18, 0, 0, 0, announcementJST), language: "ja", timeZone: "", tour: "KICKOFF",
-			wantTitle: "[Vaundy] 抽選受付のお知らせ",
-			wantBody:  "10/5(月) 18:00から抽選申し込みスタート!!\nKICKOFF",
+			wantTitle: "Vaundy",
+			wantBody:  "チケット抽選受付が10/5(月) 18:00スタート!!\nKICKOFF",
 		},
 		{
 			name: "first-come in English, in the recipient's time zone", method: entity.TicketSaleMethodFirstCome,
 			start: time.Date(2026, 10, 6, 19, 0, 0, 0, announcementJST), language: "en", timeZone: "Asia/Taipei", tour: "Tour",
-			wantTitle: "[Vaundy] First-Come Ticket Sale",
-			wantBody:  "Ticket sale (first come) starts Oct 6 (Tue) 18:00!\nTour",
+			wantTitle: "Vaundy",
+			wantBody:  "First-come sale starts Oct 6 (Tue) 18:00!\nTour",
 		},
 	}
 
