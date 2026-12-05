@@ -190,6 +190,7 @@ configMapGenerator:
   - migrations/20261202120100_grant_musicbrainz_catalog_copy.sql
   - migrations/20261204091552_outbox_comment_entity_behavior.sql
   - migrations/20261205081444_grant_human_iam_users_readonly_all_schemas.sql
+  - migrations/20261205094039_create_app_writer_role.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir
