@@ -226,40 +226,44 @@ func TestReminderMessage(t *testing.T) {
 			// @spec components/usecase/ticket-sale/scan-due-reminders "Lottery closing in Japanese"
 			// @spec components/usecase/ticket-sale/scan-due-reminders "Deferred close reminder keeps the absolute deadline"
 			name: "Lottery closing in Japanese", sale: lottery, stage: entity.ReminderStageApplyClose24H, user: ja(),
-			wantTitle: "[King Gnu] 抽選締切が近づいています",
-			wantBody:  "抽選申し込みの締切は10/22(木) 23:59!!\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "まもなく抽選締切!! 10/22(木) 23:59まで\n" + kickoffTitle,
 		},
 		{
 			name: "lottery closing in English", sale: lottery, stage: entity.ReminderStageApplyClose24H, user: en(),
-			wantTitle: "[King Gnu] Ticket Lottery Closing Soon",
-			wantBody:  "Ticket lottery entry closes Oct 22 (Thu) 23:59!\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "Ticket lottery closes soon: Oct 22 (Thu) 23:59\n" + kickoffTitle,
 		},
 		{
+			// The text half of the story scenario; its fire time is in TestScheduledFireTime.
+			// @spec stories/get-reminded-of-ticket-sale-milestones "Lottery opening at 02:00"
 			name: "lottery opens in Japanese", sale: lottery, stage: entity.ReminderStageApplyOpen, user: ja(),
-			wantTitle: "[King Gnu] 抽選受付スタート",
-			wantBody:  "抽選申し込みがスタートしました!! 締切は10/22(木) 23:59\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "チケット抽選受付スタート!! 締切は10/22(木) 23:59\n" + kickoffTitle,
 		},
 		{
 			name: "lottery opens in English", sale: lottery, stage: entity.ReminderStageApplyOpen, user: en(),
-			wantTitle: "[King Gnu] Ticket Lottery Open",
-			wantBody:  "Ticket lottery entry is open! Closes Oct 22 (Thu) 23:59.\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "Ticket lottery is open! Closes Oct 22 (Thu) 23:59.\n" + kickoffTitle,
 		},
 		{
+			// The text half of the story scenario; its fire time is in TestScheduledFireTime.
+			// @spec stories/get-reminded-of-ticket-sale-milestones "First-come sale at midnight"
 			name: "first-come sale in Japanese", sale: firstCome, stage: entity.ReminderStageApplyOpen, user: ja(),
-			wantTitle: "[King Gnu] まもなく先着販売開始",
-			wantBody:  "10/6(火) 19:00から先着販売スタート!!\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "まもなくチケット先着!! 10/6(火) 19:00から\n" + kickoffTitle,
 		},
 		{
 			name: "first-come sale, in a language without copy", sale: firstCome, stage: entity.ReminderStageApplyOpen,
 			user:      &entity.User{ID: "user-001", PreferredLanguage: "fr", TimeZone: "Asia/Tokyo"},
-			wantTitle: "[King Gnu] First-Come Sale Starting Soon",
-			wantBody:  "Ticket sale (first come) starts Oct 6 (Tue) 19:00!\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "First-come sale starts soon, at Oct 6 (Tue) 19:00!\n" + kickoffTitle,
 		},
 		{
 			name: "times are in the fan's time zone", sale: firstCome, stage: entity.ReminderStageApplyOpen,
 			user:      &entity.User{ID: "user-001", PreferredLanguage: "en", TimeZone: "Asia/Taipei"},
-			wantTitle: "[King Gnu] First-Come Sale Starting Soon",
-			wantBody:  "Ticket sale (first come) starts Oct 6 (Tue) 18:00!\n" + kickoffTitle,
+			wantTitle: "King Gnu",
+			wantBody:  "First-come sale starts soon, at Oct 6 (Tue) 18:00!\n" + kickoffTitle,
 		},
 	}
 

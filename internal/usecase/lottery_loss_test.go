@@ -208,7 +208,7 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		}, "event-1")
 		r.concertsReadable(renderedConcert("event-1"))
 		msg := r.push(t, *started)
-		assert.Equal(t, "[Vaundy] 抽選結果のお知らせ", msg.Title)
+		assert.Equal(t, "Vaundy", msg.Title)
 		assert.Equal(t, "/concerts/event-1", msg.Data[entity.NotificationDataKeyURL], "it opens the event's page")
 	})
 
@@ -247,8 +247,8 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-lottery-loss "Concert cancelled push"
 		tests := []struct{ lang, title, body string }{
-			{lang: "ja", title: "[Vaundy] 公演が中止になりました", body: "公演が中止になったため、抽選のお申し込みは終了しました。請求はありません。"},
-			{lang: "en", title: "[Vaundy] Concert Cancelled", body: "was cancelled, so your lottery entry ended. You were not charged."},
+			{lang: "ja", title: "Vaundy", body: "公演中止のため抽選を終了しました。【11/20】Zepp Shinjuku公演への請求はありません。"},
+			{lang: "en", title: "Vaundy", body: "Concert cancelled, so your lottery entry ended. Zepp Shinjuku, Nov 20. You were not charged."},
 		}
 		for _, tt := range tests {
 			t.Run(tt.lang, func(t *testing.T) {

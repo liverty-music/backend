@@ -134,7 +134,7 @@ func TestDeliver_Delivered(t *testing.T) {
 	for _, p := range *pushed {
 		msg := decodeMessage(t, p.raw)
 		assert.Equal(t, "01890000-0000-7000-8000-000000000abc", msg.Data[entity.NotificationDataKeyNotificationID])
-		assert.Equal(t, "[Vaundy] 新着ライブ発表!!", msg.Title)
+		assert.Equal(t, "Vaundy", msg.Title)
 	}
 	// Logged for usage analytics with the fan, the type and the id.
 	logs := f.logs.String()
@@ -517,8 +517,8 @@ func TestNotificationUseCase_List(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, listed, 1)
 		assert.Equal(t, "notif-1", listed[0].Notification.ID)
-		assert.Equal(t, "[Vaundy] 抽選結果のお知らせ", listed[0].Message.Title)
-		assert.Equal(t, "11/20のZepp Shinjuku公演のチケット抽選が落選となりました。\nLiverty Live 2026", listed[0].Message.Body)
+		assert.Equal(t, "Vaundy", listed[0].Message.Title)
+		assert.Equal(t, "抽選は落選となりました。【11/20】Zepp Shinjuku\nLiverty Live 2026", listed[0].Message.Body)
 	})
 
 	t.Run("language changed since the push", func(t *testing.T) {
@@ -534,8 +534,8 @@ func TestNotificationUseCase_List(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, listed, 1)
-		assert.Equal(t, "[Vaundy] Ticket Lottery Result", listed[0].Message.Title)
-		assert.Equal(t, "Your lottery entry for Zepp Shinjuku on Nov 20 was not drawn.\nLiverty Live 2026", listed[0].Message.Body)
+		assert.Equal(t, "Vaundy", listed[0].Message.Title)
+		assert.Equal(t, "Your lottery entry was not drawn. Zepp Shinjuku, Nov 20.\nLiverty Live 2026", listed[0].Message.Body)
 	})
 
 	t.Run("read and unread", func(t *testing.T) {

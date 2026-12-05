@@ -223,7 +223,7 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
 
 		msg := pushedFor(t, *started, order, "ja")
-		assert.Equal(t, "[Vaundy] 抽選に当選しました", msg.Title)
+		assert.Equal(t, "Vaundy", msg.Title)
 		assert.Equal(t, "/tickets", msg.Data[entity.NotificationDataKeyURL], "it opens the Tickets screen")
 	})
 
@@ -241,7 +241,7 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
 
 		msg := pushedFor(t, *started, order, "ja")
-		assert.Equal(t, "[Vaundy] 公式リセールに当選しました", msg.Title)
+		assert.Equal(t, "Vaundy", msg.Title)
 		assert.Equal(t, "/tickets", msg.Data[entity.NotificationDataKeyURL], "it opens the Tickets screen")
 		assert.Equal(t, "resale_win", msg.Data[entity.NotificationDataKeyType])
 	})

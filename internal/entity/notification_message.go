@@ -57,63 +57,59 @@ const (
 	copyOrderRefunded         = "order_refunded"
 )
 
-// notificationCopy is one message's headline and detail. The detail's
-// placeholders are {n}, {start}, {end}, {date}, {venue} and {amount}.
-type notificationCopy struct {
-	headline string
-	detail   string
-}
-
-// notificationCopies holds the fixed copy by language and key.
-var notificationCopies = map[string]map[string]notificationCopy{
+// notificationCopies holds the fixed text of each message by language and copy
+// key. The text states what happened first, then the concert and the reason,
+// the charge or the refund. Its placeholders are {n}, {start}, {end}, {date},
+// {venue} and {amount}.
+var notificationCopies = map[string]map[string]string{
 	"ja": {
-		copyNewConcerts:           {"新着ライブ発表!!", "新しいライブが{n}件見つかりました"},
-		copyNewConcert:            {"新着ライブ発表!!", "新しいライブが{n}件見つかりました"},
-		copyAnnounceFirstCome:     {"先着販売のお知らせ", "{start}から先着販売スタート!!"},
-		copyAnnounceLottery:       {"抽選受付のお知らせ", "{start}から抽選申し込みスタート!!"},
-		copyApplyOpenFirstCome:    {"まもなく先着販売開始", "{start}から先着販売スタート!!"},
-		copyApplyOpenLottery:      {"抽選受付スタート", "抽選申し込みがスタートしました!! 締切は{end}"},
-		copyApplyClose24H:         {"抽選締切が近づいています", "抽選申し込みの締切は{end}!!"},
-		copyLotteryWin:            {"抽選に当選しました", "{date}の{venue}公演のチケット抽選に当選しました!!タップしてチケットを表示"},
-		copyResaleWin:             {"公式リセールに当選しました", "{date}の{venue}公演の公式リセールに当選しました!!タップしてチケットを表示"},
-		copyLotteryNotDrawn:       {"抽選結果のお知らせ", "{date}の{venue}公演のチケット抽選が落選となりました。"},
-		copyLotteryNotCharged:     {"当選を取り消しました", "カードで決済できなかったため、{date}の{venue}公演の当選を取り消しました。"},
-		copyLotteryCancelled:      {"公演が中止になりました", "{date}の{venue}公演が中止になったため、抽選のお申し込みは終了しました。請求はありません。"},
-		copyResaleLapsed:          {"公式リセールの期限切れ", "カードの与信の有効期限が来たため申し込みが終了しました。"},
-		copyResaleNoTicketLeft:    {"公式リセールの抽選結果", "チケットの割り当てはありませんでした。"},
-		copyResaleConcertCanceled: {"公式リセールの終了", "公演中止のため申し込みが終了しました。"},
-		copyResalePaymentFailed:   {"リセール当選の取り消し", "決済を完了できなかったため、{date}の{venue}公演の当選を取り消しました。請求はありません。"},
-		copyResaleListingCanceled: {"リセール当選の取り消し", "お申し込みに割り当てたチケットを販売できなくなったため、{date}の{venue}公演の当選を取り消しました。お支払いいただいた金額はカードに返金します。"},
-		copyConcertCancelled:      {"公演中止のお知らせ", "{date}の{venue}公演は中止となりました。チケット代金はカードに返金されます。"},
-		copyOrderRefunded:         {"返金が完了しました", "{date}の{venue}公演のチケット代金{amount}円をカードに返金しました。"},
+		copyNewConcerts:           "新着ライブが{n}件発表されたよ!!",
+		copyNewConcert:            "新着ライブが{n}件発表されたよ!!",
+		copyAnnounceFirstCome:     "チケット先着販売が{start}スタート!!",
+		copyAnnounceLottery:       "チケット抽選受付が{start}スタート!!",
+		copyApplyOpenFirstCome:    "まもなくチケット先着!! {start}から",
+		copyApplyOpenLottery:      "チケット抽選受付スタート!! 締切は{end}",
+		copyApplyClose24H:         "まもなく抽選締切!! {end}まで",
+		copyLotteryWin:            "チケット当選!! 【{date}】{venue}",
+		copyResaleWin:             "公式リセールに当選!! 【{date}】{venue}",
+		copyLotteryNotDrawn:       "抽選は落選となりました。【{date}】{venue}",
+		copyLotteryNotCharged:     "当選を取り消しました。【{date}】{venue}公演のカード決済ができませんでした。",
+		copyLotteryCancelled:      "公演中止のため抽選を終了しました。【{date}】{venue}公演への請求はありません。",
+		copyResaleLapsed:          "リセール申し込みが期限切れ。【{date}】{venue} (カードの与信枠の有効期限切れ)。",
+		copyResaleNoTicketLeft:    "公式リセールは落選となりました。【{date}】{venue}",
+		copyResaleConcertCanceled: "公演中止のためリセールは終了しました。【{date}】{venue}公演への請求はありません。",
+		copyResalePaymentFailed:   "リセール当選を取り消しました。【{date}】{venue}公演の決済を完了できませんでした。請求はありません。",
+		copyResaleListingCanceled: "リセール当選を取り消しました。【{date}】{venue}公演のチケットを販売できなくなりました。お支払い分はカードに返金します。",
+		copyConcertCancelled:      "公演中止になりました。【{date}】{venue}公演のチケット代金はカードに返金します。",
+		copyOrderRefunded:         "{amount}円をカードに返金しました。【{date}】{venue}公演のチケット代金です。",
 	},
 	"en": {
-		copyNewConcerts:           {"New Concerts", "{n} new concerts found"},
-		copyNewConcert:            {"New Concerts", "{n} new concert found"},
-		copyAnnounceFirstCome:     {"First-Come Ticket Sale", "Ticket sale (first come) starts {start}!"},
-		copyAnnounceLottery:       {"Ticket Lottery", "Ticket lottery entry starts {start}!"},
-		copyApplyOpenFirstCome:    {"First-Come Sale Starting Soon", "Ticket sale (first come) starts {start}!"},
-		copyApplyOpenLottery:      {"Ticket Lottery Open", "Ticket lottery entry is open! Closes {end}."},
-		copyApplyClose24H:         {"Ticket Lottery Closing Soon", "Ticket lottery entry closes {end}!"},
-		copyLotteryWin:            {"You Won the Ticket Lottery", "You won the ticket lottery for {venue} on {date}! Tap to see your tickets."},
-		copyResaleWin:             {"You Won the Official Resale", "You won the official resale for {venue} on {date}! Tap to see your tickets."},
-		copyLotteryNotDrawn:       {"Ticket Lottery Result", "Your lottery entry for {venue} on {date} was not drawn."},
-		copyLotteryNotCharged:     {"Lottery Win Cancelled", "Your win for {venue} on {date} was cancelled because your card could not be charged."},
-		copyLotteryCancelled:      {"Concert Cancelled", "The concert at {venue} on {date} was cancelled, so your lottery entry ended. You were not charged."},
-		copyResaleLapsed:          {"Official Resale Entry Expired", "Your entry ended because the card authorization expired."},
-		copyResaleNoTicketLeft:    {"Official Resale Result", "No ticket was allocated to your entry."},
-		copyResaleConcertCanceled: {"Official Resale Ended", "Your entry ended because the concert was cancelled."},
-		copyResalePaymentFailed:   {"Resale Win Cancelled", "Your win for {venue} on {date} was cancelled because the payment could not be completed. You were not charged."},
-		copyResaleListingCanceled: {"Resale Win Cancelled", "Your win for {venue} on {date} was cancelled because the ticket could no longer be sold. The amount charged is refunded to your card."},
-		copyConcertCancelled:      {"Concert Cancelled", "The concert at {venue} on {date} has been cancelled. Your tickets will be refunded to your card."},
-		copyOrderRefunded:         {"Refund Complete", "JPY {amount} for the concert at {venue} on {date} has been refunded to your card."},
+		copyNewConcerts:           "{n} new concerts found",
+		copyNewConcert:            "{n} new concert found",
+		copyAnnounceFirstCome:     "First-come sale starts {start}!",
+		copyAnnounceLottery:       "Ticket lottery opens {start}!",
+		copyApplyOpenFirstCome:    "First-come sale starts soon, at {start}!",
+		copyApplyOpenLottery:      "Ticket lottery is open! Closes {end}.",
+		copyApplyClose24H:         "Ticket lottery closes soon: {end}",
+		copyLotteryWin:            "You won the ticket lottery! {venue}, {date}.",
+		copyResaleWin:             "You won the official resale! {venue}, {date}.",
+		copyLotteryNotDrawn:       "Your lottery entry was not drawn. {venue}, {date}.",
+		copyLotteryNotCharged:     "Your win was cancelled: your card could not be charged. {venue}, {date}.",
+		copyLotteryCancelled:      "Concert cancelled, so your lottery entry ended. {venue}, {date}. You were not charged.",
+		copyResaleLapsed:          "Your resale entry expired. {venue}, {date}. The card authorization ran out.",
+		copyResaleNoTicketLeft:    "Your resale entry was not drawn. {venue}, {date}.",
+		copyResaleConcertCanceled: "Concert cancelled, so the resale ended. {venue}, {date}. You were not charged.",
+		copyResalePaymentFailed:   "Your resale win was cancelled: the payment could not be completed. {venue}, {date}. You were not charged.",
+		copyResaleListingCanceled: "Your resale win was cancelled: the ticket could no longer be sold. {venue}, {date}. The amount charged is refunded to your card.",
+		copyConcertCancelled:      "Concert cancelled. {venue}, {date}. Your tickets will be refunded to your card.",
+		copyOrderRefunded:         "JPY {amount} refunded to your card. Tickets for {venue}, {date}.",
 	},
 }
 
-// Sentences added to a detail while resale of the event is open, by language.
+// Sentences added to a text while resale of the event is open, by language.
 var (
 	resaleApplyAgain = map[string]string{
-		"ja": "再度、リセール申し込みをお願いします。",
+		"ja": "再度お申し込みください。",
 		"en": " Please apply again.",
 	}
 	resaleApplyAgainWithCard = map[string]string{
@@ -147,27 +143,21 @@ func (n *Notification) Stamp(p *NotificationPayload) {
 }
 
 // Message renders n from the records of s in lang, which falls back to English
-// for anything but Japanese: the title reads "[<artist>] <headline>", the body
-// "<detail>", a line break and the tour title. It reads nothing and holds no
-// clock. s holds what the type's subject names.
+// for anything but Japanese: the title is the artist's name alone, so a phone
+// shows it whole on its one line, and the body reads "<text>", a line break
+// and the tour title, the text stating the outcome first. It reads nothing and
+// holds no clock. s holds what the type's subject names.
 func (n *Notification) Message(lang string, s *LoadedSubject) *NotificationPayload {
 	if lang != "ja" {
 		lang = "en"
 	}
 	concert := s.concert()
-	c := notificationCopies[lang][n.copyKey(s)]
-	detail := c.detail + n.detailTail(lang, s, concert)
-
-	artist := s.headlineArtist(n.Type, concert)
-	title := c.headline
-	if artist != "" {
-		title = "[" + artist + "] " + c.headline
-	}
+	text := notificationCopies[lang][n.copyKey(s)] + n.textTail(lang, s, concert)
 	tour := ""
 	if concert.Series != nil {
 		tour = concert.Series.Title
 	}
-	return NewNotificationPayload(title, s.fill(lang, detail, concert)+"\n"+tour, n.link(s, concert), n.tag())
+	return NewNotificationPayload(s.titleArtist(n.Type, concert), s.fill(lang, text, concert)+"\n"+tour, n.link(s, concert), n.tag())
 }
 
 // concert returns the concert the message is about: the earliest of the
@@ -247,10 +237,10 @@ func resaleLostCopyKey(reason ResaleEntryLostReason) string {
 	}
 }
 
-// detailTail is the invitation to apply again while resale of the event is
+// textTail is the invitation to apply again while resale of the event is
 // open: for a lapsed entry, and for a lost entry whose card could not be
 // charged.
-func (n *Notification) detailTail(lang string, s *LoadedSubject, c *Concert) string {
+func (n *Notification) textTail(lang string, s *LoadedSubject, c *Concert) string {
 	var tail map[string]string
 	switch {
 	case n.Type == NotificationTypeResaleEntryLapsed:
@@ -267,11 +257,11 @@ func (n *Notification) detailTail(lang string, s *LoadedSubject, c *Concert) str
 	return tail[lang]
 }
 
-// headlineArtist is the artist in the title: the subject's artist for
+// titleArtist is the title: the subject's artist for
 // new_concerts, and otherwise the performer the fan follows at the highest
 // hype level, the earliest in display order among equals, or the first
 // performer when the fan follows none.
-func (s *LoadedSubject) headlineArtist(typ NotificationType, c *Concert) string {
+func (s *LoadedSubject) titleArtist(typ NotificationType, c *Concert) string {
 	if typ == NotificationTypeNewConcerts {
 		return s.Artist.Name
 	}
@@ -296,8 +286,8 @@ func (s *LoadedSubject) headlineArtist(typ NotificationType, c *Concert) string 
 	return name
 }
 
-// fill replaces the detail's placeholders.
-func (s *LoadedSubject) fill(lang, detail string, c *Concert) string {
+// fill replaces the text's placeholders.
+func (s *LoadedSubject) fill(lang, text string, c *Concert) string {
 	var start, end, amount string
 	if s.TicketSale != nil {
 		start = formatNotificationTime(s.TicketSale.SaleStartTime, s.TimeZone, lang)
@@ -313,7 +303,7 @@ func (s *LoadedSubject) fill(lang, detail string, c *Concert) string {
 		"{date}", formatConcertDate(c.LocalDate, lang),
 		"{venue}", c.VenueName(),
 		"{amount}", amount,
-	).Replace(detail)
+	).Replace(text)
 }
 
 // link is the in-app link the message opens; it does not depend on the
