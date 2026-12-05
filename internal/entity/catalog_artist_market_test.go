@@ -65,8 +65,8 @@ func TestCatalogArtist_IsRelevantTo(t *testing.T) {
 		assert.False(t, a.IsRelevantTo(marketKorea))
 	})
 
-	// @spec components/entity/catalog-artist "Worldwide release only"
-	t.Run("worldwide release only", func(t *testing.T) {
+	// @spec components/entity/catalog-artist "Worldwide releases give no market"
+	t.Run("worldwide releases give no market", func(t *testing.T) {
 		t.Parallel()
 		// A worldwide (XW) release is no country's release, so it never
 		// appears in ReleaseCountries; the artist has no other tie to Japan.
