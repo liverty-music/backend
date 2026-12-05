@@ -233,7 +233,9 @@ type TicketSaleSearcher interface {
 	//
 	//  - InvalidArgument: the service rejects the request.
 	//  - Unavailable: the external search service is unreachable or fails.
-	//  - ResourceExhausted: the service's quota or spend cap is reached.
+	//  - PermissionDenied: the service denies access, as it does once a spend
+	//    cap has stopped it.
+	//  - ResourceExhausted: the service refuses for a rate or spending limit.
 	//  - DeadlineExceeded: the call times out.
 	//  - Internal: the response is empty, cut off or not valid JSON.
 	SearchPublishedSales(ctx context.Context, in *PublishedSaleSearchInput) ([]*DiscoveredTicketSale, error)

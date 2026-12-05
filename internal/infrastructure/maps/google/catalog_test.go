@@ -171,6 +171,17 @@ func TestClient_SearchPlaces(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
+	// @spec components/entity/venue/search-places "Request limit spent"
+	t.Run("fail with RESOURCE_EXHAUSTED when the request limit is spent", func(t *testing.T) {
+		t.Parallel()
+		c := catalogServer(t, http.StatusTooManyRequests, []byte(`{}`), nil)
+
+		got, err := c.SearchPlaces(context.Background(), "Zepp Haneda")
+
+		assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
+		assert.Nil(t, got)
+	})
+
 	// @spec components/entity/venue/search-places "Catalog down"
 	t.Run("fail with UNAVAILABLE when the catalog cannot be reached", func(t *testing.T) {
 		t.Parallel()
