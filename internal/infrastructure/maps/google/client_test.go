@@ -98,6 +98,13 @@ func TestClient_SearchText(t *testing.T) {
 			wantNames:    []string{},
 		},
 		{
+			// @spec components/entity/venue/search-place "Request limit spent"
+			name:       "error - request limit spent",
+			venueName:  "Test Venue",
+			statusCode: http.StatusTooManyRequests,
+			wantErr:    apperr.New(codes.ResourceExhausted, "google maps places search failed"),
+		},
+		{
 			name:       "error - HTTP 500",
 			venueName:  "Test Venue",
 			adminArea:  "",

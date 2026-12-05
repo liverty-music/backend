@@ -501,7 +501,8 @@ func (s *TicketSaleSearcher) readResponse(
 
 // publishedSalesCallErr maps a failed Gemini call to an apperr code (design D4):
 // a context deadline is DeadlineExceeded, a 5xx or a transport error is
-// Unavailable, and a 4xx (including the 429 spend cap) maps by status.
+// Unavailable, and a 4xx maps by status: a rate or spending limit answers 429,
+// the Cloud Billing spend cap 403.
 func publishedSalesCallErr(err error, attrs ...slog.Attr) error {
 	const msg = "TicketSaleSearcher: Gemini call failed"
 	switch {

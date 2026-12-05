@@ -444,8 +444,15 @@ func TestTicketSaleSearcher_Failures(t *testing.T) {
 	}{
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Spend cap reached"
+			// The answer of the Cloud Billing spend cap, observed on 2026-11-30.
 			name:     "Spend cap reached",
-			err:      genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "spend cap reached"},
+			err:      genai.APIError{Code: http.StatusForbidden, Status: "PERMISSION_DENIED", Message: "Permission denied on the service."},
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Refused for a limit"
+			name:     "Refused for a limit",
+			err:      genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "rate limit exceeded"},
 			wantCode: codes.ResourceExhausted,
 		},
 		{
