@@ -230,6 +230,45 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.True(t, hasTablePrivilege(t, ctx, conn, role, grantsProbeTable, "SELECT"), "default privileges reach a table created later")
 	})
 
+	// 20261205094039_create_app_writer_role.sql
+	t.Run("a human IAM user writes app only after SET ROLE app_writer", func(t *testing.T) {
+		const writer = "app_writer"
+		for _, table := range listTables(t, ctx, conn, "app") {
+			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+				assert.True(t, hasTablePrivilege(t, ctx, conn, writer, table, privilege), "%s on app.%s", privilege, table)
+			}
+			assert.False(t, hasTablePrivilege(t, ctx, conn, writer, table, "TRUNCATE"), "TRUNCATE on app.%s", table)
+		}
+		assert.False(t, hasSchemaPrivilege(t, ctx, conn, writer, "app", "CREATE"), "CREATE on schema app")
+		assert.False(t, hasSchemaPrivilege(t, ctx, conn, writer, "dbos", "USAGE"), "USAGE on schema dbos")
+
+		tx, err := conn.Begin(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{grantsHumanRole}.Sanitize())
+		require.NoError(t, err)
+		insert := "INSERT INTO app." + grantsProbeTable + " (id) VALUES ('0192f6a0-0000-7000-8000-0000000000bb')"
+		_, err = tx.Exec(ctx, "SAVEPOINT s")
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, insert)
+		require.ErrorContains(t, err, "permission denied", "the user's own privileges only read")
+		_, err = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT s")
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+writer)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, insert)
+		require.NoError(t, err)
+		require.NoError(t, tx.Rollback(ctx))
+
+		var options struct{ inherit, set bool }
+		require.NoError(t, conn.QueryRow(ctx, `
+			SELECT m.inherit_option, m.set_option FROM pg_auth_members m
+			JOIN pg_roles r ON r.oid = m.roleid JOIN pg_roles u ON u.oid = m.member
+			WHERE r.rolname = $1 AND u.rolname = $2`, writer, grantsHumanRole).Scan(&options.inherit, &options.set))
+		assert.False(t, options.inherit, "the membership must not be inherited")
+		assert.True(t, options.set, "the user can assume the role")
+	})
+
 	// 20261201150000_grant_artist_hero_mirror_app_schema.sql
 	t.Run("artist-hero-mirror reads artists and updates only hero_fanart_image_id", func(t *testing.T) {
 		role := grantsArtistHeroMirrorRole
