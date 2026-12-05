@@ -34,10 +34,6 @@ const (
 	linkTypeHomepage = "fe33d22f-c3b0-4d68-bd53-a856badf2b15" // artist official homepage url
 	linkTypeWikidata = "689870a4-a1e4-4912-b17f-7b2664215698" // artist wikidata url
 
-	// worldwideCountry is the code MusicBrainz gives a release published for
-	// the whole world; it is no country.
-	worldwideCountry = "XW"
-
 	// maxAreaDepth bounds the walk up "part of" links from an area to the
 	// country that contains it.
 	maxAreaDepth = 10
@@ -548,15 +544,13 @@ func (p *dumpParser) attachAliases() {
 }
 
 // resolveReleaseCountries gives every artist credited on a release the
-// release's countries, except the worldwide one.
+// release's country codes; the CatalogArtist decides which of them count
+// as its release countries.
 func (p *dumpParser) resolveReleaseCountries() {
 	codeIndex := map[string]uint16{}
 	var codeNames []string
 	for _, rr := range p.releaseRows {
 		code := p.isoArea[rr[1]]
-		if code == "" || code == worldwideCountry {
-			continue
-		}
 		credit, ok := p.releaseOf[rr[0]]
 		if !ok {
 			continue
@@ -575,12 +569,11 @@ func (p *dumpParser) resolveReleaseCountries() {
 		if len(rec.releaseCodes) == 0 {
 			continue
 		}
-		countries := make([]string, len(rec.releaseCodes))
+		codes := make([]string, len(rec.releaseCodes))
 		for j, ci := range rec.releaseCodes {
-			countries[j] = codeNames[ci]
+			codes[j] = codeNames[ci]
 		}
-		slices.Sort(countries)
-		rec.art.ReleaseCountries = countries
+		rec.art.SetReleaseCountries(codes)
 		rec.releaseCodes = nil
 	}
 }
