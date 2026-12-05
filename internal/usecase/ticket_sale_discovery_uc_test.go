@@ -133,7 +133,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 	}
 	const day = 24 * time.Hour
 	jst := time.FixedZone("JST", 9*60*60)
-	searchErr := apperr.New(codes.ResourceExhausted, "spend cap reached")
+	searchErr := apperr.New(codes.PermissionDenied, "spend cap reached")
 
 	tests := []struct {
 		name       string
