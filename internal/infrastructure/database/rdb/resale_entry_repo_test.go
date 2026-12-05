@@ -95,6 +95,22 @@ func TestResaleEntryRepository_Create(t *testing.T) {
 		assert.True(t, stored.CardAuthorizationExpireTime.Equal(resaleCardExpiry))
 	})
 
+	t.Run("no card authorization", func(t *testing.T) {
+		// @spec components/entity/resale-entry/create "No card authorization"
+		f := seedResaleStock(t, db, 4, 4)
+		fan := newUserID(t, db)
+		entry := newResaleEntry(db, f, fan, 2)
+		entry.Order.CardAuthorizationID = ""
+
+		_, err := repo.Create(ctx, entry)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+		entries, err := repo.ListByUser(ctx, fan)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "nothing is stored")
+		assert.Zero(t, countOrdersOfUser(t, db, fan), "no Order is stored")
+	})
+
 	t.Run("resale not open", func(t *testing.T) {
 		// @spec components/entity/resale-entry/create "Resale not open"
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 4, 4)
