@@ -26,10 +26,19 @@ const (
 
 	// searchCatalogQuery finds the catalog artists a query matches. $1 is the
 	// search name of the query, $2 its prefix pattern and $3 its containment
-	// pattern. Exact and prefix matches are read over every artist and alias;
-	// partial matches only over the artists relevant to a configured market
-	// (artist_search_terms) and the artists a registered Artist holds as its
-	// mbid. Each artist keeps its best match, then the results are ordered:
+	// pattern; $4 and $5 are the katakana and the hiragana they fold to
+	// ([entity.KatakanaFold]). Exact and prefix matches are read over every
+	// artist and alias; partial matches only over the artists relevant to a
+	// configured market (artist_search_terms) and the registered artists, by
+	// the names each is known by (app.artists.known_names: its catalog name and
+	// aliases as of its last refresh, folded here like the search names; the
+	// names are joined by a line feed, which no name or pattern holds, so one
+	// LIKE tests them all).
+	// Reading the catalog's names of the registered artists instead cost a
+	// sequential scan of every alias, or one primary-key lookup per registered
+	// artist, on each search that the cheaper first query could not answer; the
+	// registered artists are the table's few thousand rows. Each artist keeps
+	// its best match, then the results are ordered:
 	// match, a match by the artist's own name before one only by an alias,
 	// from a market's own country, relevant to a market, knowledge-base entry,
 	// name, MBID.
@@ -40,10 +49,9 @@ const (
 			UNION ALL SELECT mbid, 1 FROM musicbrainz.artists WHERE search_name LIKE $2
 			UNION ALL SELECT mbid, 1 FROM musicbrainz.artist_aliases WHERE search_name LIKE $2
 			UNION ALL SELECT mbid, 2 FROM app.artist_search_terms WHERE term LIKE $3
-			UNION ALL SELECT a.mbid, 2 FROM musicbrainz.artists a
-				JOIN app.artists r ON r.mbid = a.mbid WHERE a.search_name LIKE $3
-			UNION ALL SELECT al.mbid, 2 FROM musicbrainz.artist_aliases al
-				JOIN app.artists r ON r.mbid = al.mbid WHERE al.search_name LIKE $3
+			UNION ALL SELECT r.mbid, 2 FROM app.artists r
+				WHERE r.mbid IS NOT NULL
+					AND translate(array_to_string(r.known_names, chr(10)), $4, $5) LIKE $3
 		), best AS (
 			SELECT mbid, min(rank) AS rank FROM hits GROUP BY mbid
 		)
@@ -145,6 +153,10 @@ func (r *CatalogArtistRepository) readCopy(ctx context.Context, fn func(pgx.Tx) 
 	return fn(tx)
 }
 
+// katakana and hiragana are the fold [searchCatalogQuery] applies to the known
+// names of the registered artists.
+var katakana, hiragana = entity.KatakanaFold()
+
 // escapeLike escapes the characters LIKE gives a meaning to.
 func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
@@ -175,7 +187,7 @@ func (r *CatalogArtistRepository) Search(ctx context.Context, query string) ([]*
 			return err
 		}
 		if exactOrPrefix < catalogSearchLimit {
-			found, _, err = searchCopy(ctx, tx, searchCatalogQuery, name, pattern+"%", "%"+pattern+"%")
+			found, _, err = searchCopy(ctx, tx, searchCatalogQuery, name, pattern+"%", "%"+pattern+"%", katakana, hiragana)
 			if err != nil {
 				return err
 			}

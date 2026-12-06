@@ -38,3 +38,16 @@ func TestSearchName(t *testing.T) {
 		assert.Equal(t, entity.SearchName("ヨルシカ"), entity.SearchName("よるしか"))
 	})
 }
+
+func TestKatakanaFold(t *testing.T) {
+	t.Parallel()
+
+	katakana, hiragana := entity.KatakanaFold()
+	from, to := []rune(katakana), []rune(hiragana)
+	assert.NotEmpty(t, from)
+	assert.Len(t, to, len(from), "translate() pairs the two strings by position")
+	for i := range from {
+		assert.Equal(t, string(to[i]), entity.SearchName(string(from[i])), "%c", from[i])
+	}
+	assert.NotContains(t, katakana, "ー", "the prolonged sound mark stays")
+}
