@@ -217,14 +217,20 @@ func NewArtist(name, mbid string) *Artist {
 // artist's recorded namesakes, with an auto-generated UUIDv7 ID: the
 // namesake's name, its MBID, no listening MBID (the listening service files
 // the namesake under another artist's name page), its MBID Verified (the fan
-// named it among well-known namesakes) and the recorded activity status.
+// named it among well-known namesakes), the recorded activity status and the
+// namesake's name and aliases as known names.
 func NewArtistFromNamesake(namesake *CatalogArtist) *Artist {
+	names := []string{namesake.Name}
+	for _, alias := range namesake.Aliases {
+		names = append(names, alias.Name)
+	}
 	return &Artist{
 		ID:            NewID(),
 		Name:          namesake.Name,
 		MBID:          namesake.MBID,
 		MBIDStatus:    MBIDStatusVerified,
 		ActivityEnded: namesake.ActivityEnded,
+		KnownNames:    NewKnownNames(names...),
 	}
 }
 

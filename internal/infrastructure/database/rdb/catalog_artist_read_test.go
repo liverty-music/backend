@@ -86,6 +86,7 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "ヨルシカ", got[0].Name, "returned under its catalog name")
+		assert.Equal(t, []string{"ヨルシカ", "yorushika"}, got[0].KnownNames, "the search registers it, so it carries its catalog names")
 	})
 
 	// @spec components/entity/artist/search "Exact before prefix before partial"

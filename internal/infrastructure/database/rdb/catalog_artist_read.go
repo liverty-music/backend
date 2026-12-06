@@ -127,7 +127,10 @@ const (
 		FROM musicbrainz.artists
 		WHERE mbid = COALESCE((SELECT mbid FROM musicbrainz.artist_redirects WHERE merged_mbid = $1), $1)`
 
-	artistAliasNamesQuery = `SELECT name FROM musicbrainz.artist_aliases WHERE mbid = $1 ORDER BY position`
+	// artistsAliasNamesQuery reads the aliases of the artists with the MBIDs in
+	// $1, each artist's in position order.
+	artistsAliasNamesQuery = `SELECT mbid, name FROM musicbrainz.artist_aliases WHERE mbid = ANY($1) ORDER BY mbid, position`
+	artistAliasNamesQuery  = `SELECT name FROM musicbrainz.artist_aliases WHERE mbid = $1 ORDER BY position`
 
 	artistHomepageLinksQuery = `
 		SELECT url, credit, ended FROM musicbrainz.artist_homepage_links WHERE mbid = $1 ORDER BY position`
@@ -193,6 +196,9 @@ func (r *CatalogArtistRepository) Search(ctx context.Context, query string) ([]*
 				return err
 			}
 		}
+		if err := addKnownNames(ctx, tx, found); err != nil {
+			return err
+		}
 		artists = found
 		return nil
 	})
@@ -200,6 +206,40 @@ func (r *CatalogArtistRepository) Search(ctx context.Context, query string) ([]*
 		return nil, err
 	}
 	return artists, nil
+}
+
+// addKnownNames sets the known names of the found artists to their catalog
+// name and aliases, as GetArtist reads them: the search registers the artists
+// it returns, and an artist registered with its name alone would not be found
+// by an alias in a partial match until its refresh slot.
+func addKnownNames(ctx context.Context, tx pgx.Tx, artists []*entity.Artist) error {
+	if len(artists) == 0 {
+		return nil
+	}
+	mbids := make([]string, len(artists))
+	for i, a := range artists {
+		mbids[i] = a.MBID
+	}
+	rows, err := tx.Query(ctx, artistsAliasNamesQuery, mbids)
+	if err != nil {
+		return toAppErr(err, "failed to read the aliases from the catalog copy")
+	}
+	defer rows.Close()
+	names := make(map[string][]string, len(artists))
+	for rows.Next() {
+		var mbid, alias string
+		if err := rows.Scan(&mbid, &alias); err != nil {
+			return toAppErr(err, "failed to scan an alias")
+		}
+		names[mbid] = append(names[mbid], alias)
+	}
+	if err := rows.Err(); err != nil {
+		return toAppErr(err, "failed to read the aliases from the catalog copy")
+	}
+	for _, a := range artists {
+		a.KnownNames = entity.NewKnownNames(append([]string{a.Name}, names[a.MBID]...)...)
+	}
+	return nil
 }
 
 // searchCopy runs the search query and returns its artists and how many of

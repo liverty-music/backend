@@ -150,6 +150,17 @@ func TestNewArtistFromNamesake(t *testing.T) {
 
 		assert.True(t, got.ActivityEnded, "the recorded activity status")
 	})
+
+	t.Run("known by the namesake's name and aliases", func(t *testing.T) {
+		t.Parallel()
+
+		got := entity.NewArtistFromNamesake(&entity.CatalogArtist{
+			MBID: "bbbbbbbb-0000-0000-0000-000000000004", Name: "LiSA",
+			Aliases: []entity.CatalogAlias{{Name: "織部里沙"}, {Name: "lisa"}},
+		})
+
+		assert.Equal(t, []string{"lisa", "織部里沙"}, got.KnownNames)
+	})
 }
 
 func TestNewOfficialSite(t *testing.T) {
