@@ -86,6 +86,7 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "ヨルシカ", got[0].Name, "returned under its catalog name")
+		assert.Equal(t, []string{"ヨルシカ", "yorushika"}, got[0].KnownNames, "the search registers it, so it carries its catalog names")
 	})
 
 	// @spec components/entity/artist/search "Exact before prefix before partial"
@@ -185,12 +186,42 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 
 	t.Run("Part of the name of a registered artist's catalog entry", func(t *testing.T) {
 		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{plain(catalogArtistOf(1, "Noise Unit"))})
-		seedArtist(t, db, "Noise Unit", catalogMBID(1))
+		seedKnownArtist(t, db, "Noise Unit", catalogMBID(1), "Noise Unit")
 
 		got, err := repo.Search(ctx, "oise")
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Noise Unit"}, catalogNamesOf(got), "an artist a registered Artist holds is found by a part of its name")
+	})
+
+	t.Run("Part of an alias of a registered artist", func(t *testing.T) {
+		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{plain(withAliases(catalogArtistOf(201, "Noise Unit"), "Hum Collective"))})
+		seedKnownArtist(t, db, "Noise Unit", catalogMBID(201), "Noise Unit", "Hum Collective")
+
+		got, err := repo.Search(ctx, "collect")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Noise Unit"}, catalogNamesOf(got), "the registered artist is known by the alias, so a part of it finds the artist")
+	})
+
+	t.Run("Part of a katakana name of a registered artist, written in hiragana", func(t *testing.T) {
+		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{plain(catalogArtistOf(202, "ノイズユニット"))})
+		seedKnownArtist(t, db, "ノイズユニット", catalogMBID(202), "ノイズユニット")
+
+		got, err := repo.Search(ctx, "いずゆに")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"ノイズユニット"}, catalogNamesOf(got), "the known name is folded like the search names")
+	})
+
+	t.Run("A part of a name nobody registered finds nothing", func(t *testing.T) {
+		repo := seedCatalog(t, db, []entity.MarketedCatalogArtist{plain(catalogArtistOf(203, "Noise Unit"))})
+		seedKnownArtist(t, db, "Other Band", catalogMBID(204), "Other Band")
+
+		got, err := repo.Search(ctx, "oise")
+
+		require.NoError(t, err)
+		assert.Empty(t, got, "the registered artist is another one and Noise Unit is relevant to no market")
 	})
 
 	// @spec components/entity/artist/search "More than 25 matches"
@@ -617,4 +648,14 @@ func TestCatalogArtistRepository_Read_StoreUnreachable(t *testing.T) {
 		_, err = repo.ListOfficialSiteRelations(ctx, catalogMBID(1))
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	}
+}
+
+// seedKnownArtist registers an artist the way Artist creation does: with the
+// names it is known by (its name and the catalog's aliases), each normalized.
+func seedKnownArtist(t *testing.T, db *rdb.Database, name, mbid string, knownNames ...string) {
+	t.Helper()
+	seedArtist(t, db, name, mbid)
+	_, err := db.Pool.Exec(context.Background(),
+		`UPDATE artists SET known_names = $1 WHERE mbid = $2`, entity.NewKnownNames(knownNames...), mbid)
+	require.NoError(t, err)
 }

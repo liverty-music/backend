@@ -108,7 +108,6 @@ CREATE TABLE IF NOT EXISTS artist_search_terms (
 );
 
 CREATE INDEX IF NOT EXISTS idx_artist_search_terms_term_trgm ON artist_search_terms USING gin (term gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS idx_artist_search_terms_term_prefix ON artist_search_terms (term text_pattern_ops);
 
 COMMENT ON TABLE artist_search_terms IS 'Every name and alias of a catalog artist that is relevant to a market, in the search form entity.SearchName returns (normalized, katakana folded to hiragana), so a search can match a part of it. Rewritten by the musicbrainz-import job with artist_markets.';
 COMMENT ON COLUMN artist_search_terms.mbid IS 'The catalog artist''s MBID (musicbrainz.artists.mbid)';

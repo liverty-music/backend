@@ -1,4 +1,4 @@
-h1:olT0QnS1plX+vMwluKhjoCVsWXOsj+ps6+hYxOtgpWA=
+h1:/GNuLhS5N3TOP6CSyIhznWu+S5ZVnZWwak4MZriluoM=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -177,3 +177,5 @@ h1:olT0QnS1plX+vMwluKhjoCVsWXOsj+ps6+hYxOtgpWA=
 20261205081444_grant_human_iam_users_readonly_all_schemas.sql h1:LhevgPD/MqCBtfTp72cRrM8XjuGIWV7CMPyBiNQaD6U=
 20261205094039_create_app_writer_role.sql h1:n1dV3PIrWzGiAchbOGguoVwmfQx2gTKChsvYLLSZYL0=
 20261206040000_hide_test_artist_from_charts.sql h1:rCTcLlbf8p6s1zXJKcLFqxhaGqeV6xBr7kPj8O0zSys=
+20261206040732_drop_artist_search_terms_term_prefix.sql h1:LHRcXN8lDW2nhRBc0ipthMXWH/KKEzGkA9zuNlPDyWM=
+20261206050000_backfill_artist_known_names_aliases.sql h1:fqlFxHtprwk9kRdoe+Pw/cRgJ7YDRE0fnd77oGTvYqw=
