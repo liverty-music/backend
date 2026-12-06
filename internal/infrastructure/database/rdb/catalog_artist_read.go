@@ -31,7 +31,8 @@ const (
 	// artist and alias; partial matches only over the artists relevant to a
 	// configured market (artist_search_terms) and the registered artists, by
 	// the names each is known by (app.artists.known_names: its catalog name and
-	// aliases as of its last refresh, folded here like the search names; the
+	// aliases as of its last refresh, which comes every ArtistRefreshSlots days
+	// after the backfill of 20261206050000; folded here like the search names; the
 	// names are joined by a line feed, which no name or pattern holds, so one
 	// LIKE tests them all).
 	// Reading the catalog's names of the registered artists instead cost a
