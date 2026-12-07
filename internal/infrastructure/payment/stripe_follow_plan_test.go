@@ -789,6 +789,18 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 
 		assertCode(t, apperr.ErrUnavailable, plans.EndSubscriptions(ctx, "cus_1"))
 	})
+
+	t.Run("a server error is retried", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs:                         list(subscriptionBody("active", arenaPrice, nil)),
+			"DELETE /v1/subscriptions/sub_1": {status: http.StatusBadGateway, body: stripeErrorBody("api_error", "")},
+			"GET /v1/subscriptions/sub_1":    {status: http.StatusBadGateway, body: stripeErrorBody("api_error", "")},
+		})
+		plans := newFollowPlans(t, stub)
+
+		assertCode(t, apperr.ErrUnavailable, plans.EndSubscriptions(context.Background(), "cus_1"))
+	})
 }
 
 func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
