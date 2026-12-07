@@ -27,6 +27,20 @@
       "allowedVersions": "<19"
     },
     {
+      "description": "A postgres digest update merges itself, in the manifests too. One pull request moves the digest in CI, compose and the Atlas dev database containers (k8s/atlas/overlays). The organization preset automerges the first two but no rule automerges an image in a Kubernetes manifest, so the whole pull request waited for a person at every rebuild of the tag. The major stays capped by the rule above, and the manifest images only run Atlas's scratch databases, not the production database. Merging still reaches production, because ArgoCD syncs the prod overlay from main.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": true,
+      "rebaseWhen": "behind-base-branch"
+    },
+    {
       "description": "Go `tool` directive entries, grouped to keep build tooling to one pull request rather than four. These are independent CLIs and are NOT version-coupled — nothing breaks if they are split, so this grouping may be undone at any time. Stated explicitly because two neighbouring groups were removed for being presented as coupling when they were not.",
       "matchManagers": [
         "gomod"
