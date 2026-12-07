@@ -121,6 +121,7 @@ packages:
       FeatureFlagEvaluator: {}
       Flow: {}
       FollowMetrics: {}
+      FollowPlanUseCase: {}
       FollowUseCase: {}
       IdentityOrganizationUseCase: {}
       IdentityOrganizations: {}
