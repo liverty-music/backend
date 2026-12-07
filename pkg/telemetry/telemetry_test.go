@@ -2,6 +2,7 @@ package telemetry_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 )
 
 func TestSetupTelemetry(t *testing.T) {
@@ -101,4 +103,19 @@ func TestSetupTelemetry_SamplerRatio(t *testing.T) {
 			span.End()
 		})
 	}
+}
+
+// @spec components/infrastructure/backend/process/metrics-export "Two servers of one service"
+func TestNewResource_IdentifiesTheInstance(t *testing.T) {
+	t.Parallel()
+
+	host, err := os.Hostname()
+	require.NoError(t, err)
+
+	res, err := telemetry.NewResource(context.Background(), config.TelemetryConfig{ServiceName: "liverty-music-backend"}, "prod")
+	require.NoError(t, err)
+
+	got, ok := res.Set().Value(semconv.ServiceInstanceIDKey)
+	require.True(t, ok, "without an instance id the processes of one service share their time series")
+	assert.Equal(t, host, got.AsString())
 }
