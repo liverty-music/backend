@@ -446,8 +446,8 @@ func (s *StripeFollowPlanSubscriptions) fillSchedule(ctx context.Context, sub *s
 		Phases: []*stripe.SubscriptionScheduleUpdatePhaseParams{
 			{
 				Items:     []*stripe.SubscriptionScheduleUpdatePhaseItemParams{{Price: stripe.String(currentPrice)}},
-				StartDate: stripe.Int64(schedule.CurrentPhase.StartDate),
-				EndDate:   stripe.Int64(schedule.CurrentPhase.EndDate),
+				StartDate: new(schedule.CurrentPhase.StartDate),
+				EndDate:   new(schedule.CurrentPhase.EndDate),
 			},
 			{
 				Items:    []*stripe.SubscriptionScheduleUpdatePhaseItemParams{{Price: stripe.String(priceID)}},
@@ -478,7 +478,7 @@ func (s *StripeFollowPlanSubscriptions) releaseSchedule(ctx context.Context, sch
 // setCancelAtPeriodEnd schedules or withdraws the end of the Subscription with
 // its current period.
 func (s *StripeFollowPlanSubscriptions) setCancelAtPeriodEnd(ctx context.Context, id string, cancel bool) error {
-	if _, err := s.client.V1Subscriptions.Update(ctx, id, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: stripe.Bool(cancel)}); err != nil {
+	if _, err := s.client.V1Subscriptions.Update(ctx, id, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: new(cancel)}); err != nil {
 		return s.appErr(ctx, err, "failed to set cancel_at_period_end")
 	}
 	return nil
@@ -497,8 +497,8 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 			continue
 		}
 		_, err := s.client.V1Subscriptions.Cancel(ctx, sub.ID, &stripe.SubscriptionCancelParams{
-			Prorate:    stripe.Bool(false),
-			InvoiceNow: stripe.Bool(false),
+			Prorate:    new(false),
+			InvoiceNow: new(false),
 		})
 		if err != nil {
 			// A Subscription that ended meanwhile counts as done.

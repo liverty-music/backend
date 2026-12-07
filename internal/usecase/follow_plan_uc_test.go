@@ -46,13 +46,11 @@ func (d *followPlanTestDeps) serializeRuns(userID string) {
 		RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error { return fn(ctx) })
 }
 
-func planPtr[T any](v T) *T { return &v }
-
 func paidPlan(userID string, tier entity.FollowPlanTier, subscriptionID string) *entity.FollowPlan {
 	end := time.Date(2027, 1, 7, 0, 0, 0, 0, time.UTC)
 	return &entity.FollowPlan{
 		UserID: userID, Tier: tier, Status: entity.FollowPlanStatusActive, PeriodEndTime: &end,
-		KeptArtistIDs: []string{}, ProviderCustomerID: planPtr("cus_1"), ProviderSubscriptionID: planPtr(subscriptionID),
+		KeptArtistIDs: []string{}, ProviderCustomerID: new("cus_1"), ProviderSubscriptionID: new(subscriptionID),
 	}
 }
 
@@ -156,9 +154,9 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		// @spec components/usecase/follow-plan/subscribe "Paying again after ending a plan"
 		d := newFollowPlanTestDeps(t)
 		plan := entity.NewFollowPlan("user-1")
-		plan.ProviderCustomerID = planPtr("cus_1")
+		plan.ProviderCustomerID = new("cus_1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
-		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierArena, planPtr("cus_1")).Return(started, nil)
+		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierArena, new("cus_1")).Return(started, nil)
 
 		secret, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierArena)
 
@@ -236,12 +234,12 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		d.serializeRuns("user-1")
 		arena := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		scheduled := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
-		scheduled.NextTier = planPtr(entity.FollowPlanTierLiveHouse)
+		scheduled.NextTier = new(entity.FollowPlanTierLiveHouse)
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(arena, nil).Times(2)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil).Once()
 		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse).Return(nil)
 		sub := activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena)
-		sub.NextTier = planPtr(entity.FollowPlanTierLiveHouse)
+		sub.NextTier = new(entity.FollowPlanTierLiveHouse)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(sub, nil)
 		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
 		d.serializeRuns("user-1")
@@ -374,7 +372,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		d := newFollowPlanTestDeps(t)
 		d.serializeRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
-		plan.ProviderCustomerID = planPtr("cus_1")
+		plan.ProviderCustomerID = new("cus_1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
 
 		err := d.uc.SetKeptArtists(ctx, "user-1", []string{"a-00"})
@@ -435,7 +433,7 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		// @spec components/usecase/follow-plan/sync "Notices out of order"
 		d := newFollowPlanTestDeps(t)
 		stored := entity.NewFollowPlan("user-1")
-		stored.ProviderCustomerID = planPtr("cus_1")
+		stored.ProviderCustomerID = new("cus_1")
 		sub := activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall)
 		expectSync(d, sub, stored)
 		d.plans.EXPECT().Upsert(mock.Anything, mock.MatchedBy(func(p *entity.FollowPlan) bool {
@@ -465,7 +463,7 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		// @spec components/usecase/follow-plan/sync "Downgrade scheduled"
 		d := newFollowPlanTestDeps(t)
 		sub := activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena)
-		sub.NextTier = planPtr(entity.FollowPlanTierHall)
+		sub.NextTier = new(entity.FollowPlanTierHall)
 		expectSync(d, sub, paidPlan("user-1", entity.FollowPlanTierArena, "sub_1"))
 		d.plans.EXPECT().Upsert(mock.Anything, mock.MatchedBy(func(p *entity.FollowPlan) bool {
 			return p.Tier == entity.FollowPlanTierArena && p.NextTier != nil && *p.NextTier == entity.FollowPlanTierHall
@@ -525,7 +523,7 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		// later state, so whichever notice runs last stores no next tier.
 		d := newFollowPlanTestDeps(t)
 		scheduled := activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall)
-		scheduled.NextTier = planPtr(entity.FollowPlanTierLiveHouse)
+		scheduled.NextTier = new(entity.FollowPlanTierLiveHouse)
 		withdrawn := activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(scheduled, nil).Once()
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(withdrawn, nil).Once()

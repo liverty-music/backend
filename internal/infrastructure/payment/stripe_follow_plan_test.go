@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -50,9 +51,7 @@ func newFollowPlanStub(routes map[string]*stubResponse) *followPlanStub {
 		"GET /v1/prices/" + hallPrice:  ok(priceBody(hallPrice, 300, "jpy", "month", "inclusive")),
 		"GET /v1/prices/" + arenaPrice: ok(priceBody(arenaPrice, 700, "jpy", "month", "inclusive")),
 	}
-	for k, v := range routes {
-		all[k] = v
-	}
+	maps.Copy(all, routes)
 	return &followPlanStub{routes: all}
 }
 
@@ -61,9 +60,7 @@ func (s *followPlanStub) handler(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	raw, _ := io.ReadAll(r.Body)
 	form, _ := url.ParseQuery(string(raw))
-	for k, v := range r.URL.Query() {
-		form[k] = v
-	}
+	maps.Copy(form, r.URL.Query())
 	s.calls = append(s.calls, followPlanCall{method: r.Method, path: r.URL.Path, form: form})
 	if hook := s.hooks[r.Method+" "+r.URL.Path]; hook != nil {
 		hook()
@@ -174,9 +171,7 @@ func subscriptionBody(status, price string, extra map[string]any) map[string]any
 			"current_period_end": periodEnd.Unix(),
 		}}},
 	}
-	for k, v := range extra {
-		body[k] = v
-	}
+	maps.Copy(body, extra)
 	return body
 }
 
