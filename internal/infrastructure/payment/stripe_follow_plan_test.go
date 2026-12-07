@@ -397,6 +397,22 @@ func TestStripeFollowPlanSubscriptions_StartSubscription(t *testing.T) {
 		assert.Equal(t, arenaPrice, stub.form(t, "POST /v1/subscriptions", 0).Get("items[0][price]"))
 	})
 
+	t.Run("an unpaid subscription is ended before a new one", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			"GET /v1/subscriptions":          subscriptionList(subscriptionBody("unpaid", arenaPrice, nil)),
+			"DELETE /v1/subscriptions/sub_1": ok(subscriptionBody("canceled", arenaPrice, nil)),
+			"POST /v1/subscriptions":         created,
+		})
+		plans := newFollowPlans(t, stub)
+		customer := "cus_1"
+
+		_, err := plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierHall, &customer)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1", "POST /v1/subscriptions"}, stub.writes(), "it can never bill next to the new one")
+	})
+
 	t.Run("another fan's subscription of the customer is not looked at", func(t *testing.T) {
 		t.Parallel()
 		other := subscriptionBody("active", hallPrice, map[string]any{"metadata": map[string]any{"user_id": "user-2"}})

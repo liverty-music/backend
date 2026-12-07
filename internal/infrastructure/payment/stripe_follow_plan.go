@@ -232,8 +232,9 @@ func (s *StripeFollowPlanSubscriptions) StartSubscription(ctx context.Context, u
 // one is started, so one fan never pays twice: one that is paid or being paid
 // fails with FailedPrecondition (the fan paid and the notice has not arrived);
 // a pending one at priceID is returned with its payment secret; a pending one
-// at another Price is ended, unpaid. It returns nil when a new subscription
-// should be created.
+// at another Price, and an unpaid one (ended for the fan, but revived by
+// Stripe if its open invoice were paid), are ended. It returns nil when a new
+// subscription should be created.
 func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID, customerID, priceID string) (*entity.StartedFollowPlanSubscription, error) {
 	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("customer_id", customerID)}
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID)}
@@ -264,6 +265,14 @@ func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID
 				return nil, s.appErr(ctx, err, "failed to end a subscription waiting for payment")
 			}
 			s.logger.Info(ctx, "Stripe Subscription waiting for payment at another tier ended", append(attrs, slog.String("subscription_id", sub.ID))...)
+		case stripe.SubscriptionStatusUnpaid:
+			// Ended for the fan (Sync stores LiveHouse), but Stripe would make it
+			// active again if its open invoice were paid later; end it for good
+			// so it can never bill next to the new one.
+			if _, err := s.client.V1Subscriptions.Cancel(ctx, sub.ID, &stripe.SubscriptionCancelParams{}); err != nil {
+				return nil, s.appErr(ctx, err, "failed to end an unpaid subscription")
+			}
+			s.logger.Info(ctx, "unpaid Stripe Subscription ended before a new one", append(attrs, slog.String("subscription_id", sub.ID))...)
 		}
 	}
 	return nil, nil
