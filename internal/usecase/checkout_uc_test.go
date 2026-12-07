@@ -142,7 +142,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		expectStartReads(f, coStock(150, 0, 0), coSale())
 		expectFitReads(f, 4, nil, nil, entity.HeldTickets{})
 		checkout := fanCheckout(now)
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil), now).Return(checkout, nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil)).Return(checkout, nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, nil)
 
@@ -181,7 +181,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		expectStartReads(f, coStock(150, 120, 0), presale, coSale())
 		f.entries.EXPECT().ListEnteredByTicketSaleAndTicketStock(mock.Anything, entity.TicketSaleID("sale-pre"), entity.TicketStockID("stock-1")).Return(nil, nil)
 		expectFitReads(f, 4, nil, nil, entity.HeldTickets{})
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil), now).Return(fanCheckout(now), nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil)).Return(fanCheckout(now), nil)
 
 		_, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, nil)
 
@@ -196,7 +196,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		expectStartReads(f, coStock(150, 0, 2), coSale())
 		except := original.OrderID
 		expectFitReads(f, 4, []*entity.Checkout{original}, &except, entity.HeldTickets{})
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil), mock.Anything).Return(original, nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil)).Return(original, nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, nil)
 
@@ -282,7 +282,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		f := newCheckoutFixture(t, now)
 		expectStartReads(f, coStock(150, 147, 3), coSale())
 		expectFitReads(f, 4, nil, nil, entity.HeldTickets{})
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil), now).
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil)).
 			Return(nil, apperr.New(codes.ResourceExhausted, "not enough tickets remain"))
 
 		_, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, nil)
@@ -350,7 +350,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		expectFitReads(f, 4, []*entity.Checkout{holding}, &except, entity.HeldTickets{})
 		replacement := fanCheckout(now.Add(time.Minute))
 		replacement.ID, replacement.OrderID, replacement.Order.ID, replacement.Order.TicketCount = "checkout-2", "order-2", "order-2", 3
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 3, (*entity.ReferralCode)(nil), mock.Anything).Return(replacement, nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 3, (*entity.ReferralCode)(nil)).Return(replacement, nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 3, nil)
 
@@ -366,7 +366,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		expectFitReads(f, 4, nil, nil, entity.HeldTickets{})
 		checkout := fanCheckout(now)
 		checkout.Order.ReferralCode = &code
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, &code, now).Return(checkout, nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, &code).Return(checkout, nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, &code)
 
@@ -385,7 +385,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		except := original.OrderID
 		expectFitReads(f, 4, []*entity.Checkout{original}, &except, entity.HeldTickets{})
 		// The repository resumes the Checkout; its Order keeps its code.
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, &other, mock.Anything).Return(original, nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, &other).Return(original, nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, &other)
 
@@ -399,7 +399,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 		f := newCheckoutFixture(t, now)
 		expectStartReads(f, coStock(150, 0, 0), coSale())
 		expectFitReads(f, 4, nil, nil, entity.HeldTickets{})
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil), now).Return(fanCheckout(now), nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil)).Return(fanCheckout(now), nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, nil)
 
@@ -459,7 +459,7 @@ func TestCheckoutUseCase_Start(t *testing.T) {
 			Return(&entity.IdentityVerification{ID: "identity verification-1", UserID: "fan-1", Status: entity.VerificationStatusActive}, nil)
 		expectFitReads(f, 4, nil, nil, entity.HeldTickets{})
 		checkout := fanCheckout(now)
-		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil), now).Return(checkout, nil)
+		f.checkouts.EXPECT().GetOrCreateHeld(mock.Anything, entity.TicketStockID("stock-1"), entity.TicketSaleID("sale-1"), entity.UserID("fan-1"), 2, (*entity.ReferralCode)(nil)).Return(checkout, nil)
 
 		got, err := f.uc.Start(context.Background(), "fan-1", "stock-1", 2, nil)
 

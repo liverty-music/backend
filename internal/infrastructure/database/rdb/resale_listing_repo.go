@@ -95,8 +95,14 @@ func NewResaleListingRepository(db *Database, outbox Announcer) *ResaleListingRe
 	return &ResaleListingRepository{db: db, outbox: outbox}
 }
 
-// Create stores a Listed listing under the user's shared deletion lock, the
-// Order's shared row lock and the ticket's row lock.
+// Create stores a Listed listing. It locks, in this order, the user's shared
+// deletion lock, the listing's TicketStock row, the Order's shared row lock
+// and the ticket's row lock: the order of every purchase path (user, stock,
+// then the stock's Orders and Tickets). The INSERT's foreign-key check also
+// locks the stock row, but only at INSERT time, after the Order; taking the
+// stock explicitly first makes Create wait for a checkout, draw, issuance or
+// listing cancellation of the same stock instead of deadlocking with it
+// (design D3 of fix-db-lock-races).
 func (r *ResaleListingRepository) Create(ctx context.Context, listing *entity.ResaleListing) (*entity.ResaleListing, error) {
 	attrs := []slog.Attr{slog.String("ticket_id", string(listing.TicketID))}
 	tx, err := r.db.Pool.Begin(ctx)
@@ -112,6 +118,9 @@ func (r *ResaleListingRepository) Create(ctx context.Context, listing *entity.Re
 	)
 	if err := lockUserForCreate(ctx, tx, listing.UserID); err != nil {
 		return nil, err
+	}
+	if _, err := tx.Exec(ctx, ticketStockLockQuery, string(listing.TicketStockID)); err != nil {
+		return nil, toAppErr(err, "failed to lock ticket stock", attrs...)
 	}
 	var orderID string
 	if err := tx.QueryRow(ctx, resaleListingTicketOrderQuery, string(listing.TicketID)).Scan(&orderID); err != nil {

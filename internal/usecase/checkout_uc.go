@@ -197,7 +197,7 @@ func (uc *checkoutUseCase) Start(ctx context.Context, userID entity.UserID, stoc
 	if !event.Fits(held, stock.SeatTypeID, count) {
 		return nil, apperr.New(codes.FailedPrecondition, "the application does not fit the event's per-account limit or seat type")
 	}
-	return uc.checkoutRepo.GetOrCreateHeld(ctx, stockID, sale.ID, userID, count, code, now)
+	return uc.checkoutRepo.GetOrCreateHeld(ctx, stockID, sale.ID, userID, count, code)
 }
 
 // openFirstComeSale returns the FirstCome sale whose window is open at now,

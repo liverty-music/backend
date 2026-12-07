@@ -49,8 +49,8 @@ func (_m *MockCheckoutRepository) EXPECT() *MockCheckoutRepository_Expecter {
 }
 
 // Commit provides a mock function for the type MockCheckoutRepository
-func (_mock *MockCheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID, now time.Time) (entity.CommitOutcome, error) {
-	ret := _mock.Called(ctx, id, now)
+func (_mock *MockCheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID) (entity.CommitOutcome, error) {
+	ret := _mock.Called(ctx, id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Commit")
@@ -58,16 +58,16 @@ func (_mock *MockCheckoutRepository) Commit(ctx context.Context, id entity.Check
 
 	var r0 entity.CommitOutcome
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.CheckoutID, time.Time) (entity.CommitOutcome, error)); ok {
-		return returnFunc(ctx, id, now)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.CheckoutID) (entity.CommitOutcome, error)); ok {
+		return returnFunc(ctx, id)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.CheckoutID, time.Time) entity.CommitOutcome); ok {
-		r0 = returnFunc(ctx, id, now)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.CheckoutID) entity.CommitOutcome); ok {
+		r0 = returnFunc(ctx, id)
 	} else {
 		r0 = ret.Get(0).(entity.CommitOutcome)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.CheckoutID, time.Time) error); ok {
-		r1 = returnFunc(ctx, id, now)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.CheckoutID) error); ok {
+		r1 = returnFunc(ctx, id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -82,12 +82,11 @@ type MockCheckoutRepository_Commit_Call struct {
 // Commit is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id entity.CheckoutID
-//   - now time.Time
-func (_e *MockCheckoutRepository_Expecter) Commit(ctx any, id any, now any) *MockCheckoutRepository_Commit_Call {
-	return &MockCheckoutRepository_Commit_Call{Call: _e.mock.On("Commit", ctx, id, now)}
+func (_e *MockCheckoutRepository_Expecter) Commit(ctx any, id any) *MockCheckoutRepository_Commit_Call {
+	return &MockCheckoutRepository_Commit_Call{Call: _e.mock.On("Commit", ctx, id)}
 }
 
-func (_c *MockCheckoutRepository_Commit_Call) Run(run func(ctx context.Context, id entity.CheckoutID, now time.Time)) *MockCheckoutRepository_Commit_Call {
+func (_c *MockCheckoutRepository_Commit_Call) Run(run func(ctx context.Context, id entity.CheckoutID)) *MockCheckoutRepository_Commit_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -97,14 +96,9 @@ func (_c *MockCheckoutRepository_Commit_Call) Run(run func(ctx context.Context, 
 		if args[1] != nil {
 			arg1 = args[1].(entity.CheckoutID)
 		}
-		var arg2 time.Time
-		if args[2] != nil {
-			arg2 = args[2].(time.Time)
-		}
 		run(
 			arg0,
 			arg1,
-			arg2,
 		)
 	})
 	return _c
@@ -115,7 +109,7 @@ func (_c *MockCheckoutRepository_Commit_Call) Return(commitOutcome entity.Commit
 	return _c
 }
 
-func (_c *MockCheckoutRepository_Commit_Call) RunAndReturn(run func(ctx context.Context, id entity.CheckoutID, now time.Time) (entity.CommitOutcome, error)) *MockCheckoutRepository_Commit_Call {
+func (_c *MockCheckoutRepository_Commit_Call) RunAndReturn(run func(ctx context.Context, id entity.CheckoutID) (entity.CommitOutcome, error)) *MockCheckoutRepository_Commit_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -257,8 +251,8 @@ func (_c *MockCheckoutRepository_GetByCardAuthorizationID_Call) RunAndReturn(run
 }
 
 // GetOrCreateHeld provides a mock function for the type MockCheckoutRepository
-func (_mock *MockCheckoutRepository) GetOrCreateHeld(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode, now time.Time) (*entity.Checkout, error) {
-	ret := _mock.Called(ctx, stockID, saleID, userID, count, referralCode, now)
+func (_mock *MockCheckoutRepository) GetOrCreateHeld(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode) (*entity.Checkout, error) {
+	ret := _mock.Called(ctx, stockID, saleID, userID, count, referralCode)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetOrCreateHeld")
@@ -266,18 +260,18 @@ func (_mock *MockCheckoutRepository) GetOrCreateHeld(ctx context.Context, stockI
 
 	var r0 *entity.Checkout
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.TicketStockID, entity.TicketSaleID, entity.UserID, int, *entity.ReferralCode, time.Time) (*entity.Checkout, error)); ok {
-		return returnFunc(ctx, stockID, saleID, userID, count, referralCode, now)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.TicketStockID, entity.TicketSaleID, entity.UserID, int, *entity.ReferralCode) (*entity.Checkout, error)); ok {
+		return returnFunc(ctx, stockID, saleID, userID, count, referralCode)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.TicketStockID, entity.TicketSaleID, entity.UserID, int, *entity.ReferralCode, time.Time) *entity.Checkout); ok {
-		r0 = returnFunc(ctx, stockID, saleID, userID, count, referralCode, now)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.TicketStockID, entity.TicketSaleID, entity.UserID, int, *entity.ReferralCode) *entity.Checkout); ok {
+		r0 = returnFunc(ctx, stockID, saleID, userID, count, referralCode)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*entity.Checkout)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.TicketStockID, entity.TicketSaleID, entity.UserID, int, *entity.ReferralCode, time.Time) error); ok {
-		r1 = returnFunc(ctx, stockID, saleID, userID, count, referralCode, now)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.TicketStockID, entity.TicketSaleID, entity.UserID, int, *entity.ReferralCode) error); ok {
+		r1 = returnFunc(ctx, stockID, saleID, userID, count, referralCode)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -296,12 +290,11 @@ type MockCheckoutRepository_GetOrCreateHeld_Call struct {
 //   - userID entity.UserID
 //   - count int
 //   - referralCode *entity.ReferralCode
-//   - now time.Time
-func (_e *MockCheckoutRepository_Expecter) GetOrCreateHeld(ctx any, stockID any, saleID any, userID any, count any, referralCode any, now any) *MockCheckoutRepository_GetOrCreateHeld_Call {
-	return &MockCheckoutRepository_GetOrCreateHeld_Call{Call: _e.mock.On("GetOrCreateHeld", ctx, stockID, saleID, userID, count, referralCode, now)}
+func (_e *MockCheckoutRepository_Expecter) GetOrCreateHeld(ctx any, stockID any, saleID any, userID any, count any, referralCode any) *MockCheckoutRepository_GetOrCreateHeld_Call {
+	return &MockCheckoutRepository_GetOrCreateHeld_Call{Call: _e.mock.On("GetOrCreateHeld", ctx, stockID, saleID, userID, count, referralCode)}
 }
 
-func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) Run(run func(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode, now time.Time)) *MockCheckoutRepository_GetOrCreateHeld_Call {
+func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) Run(run func(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode)) *MockCheckoutRepository_GetOrCreateHeld_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -327,10 +320,6 @@ func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) Run(run func(ctx context.
 		if args[5] != nil {
 			arg5 = args[5].(*entity.ReferralCode)
 		}
-		var arg6 time.Time
-		if args[6] != nil {
-			arg6 = args[6].(time.Time)
-		}
 		run(
 			arg0,
 			arg1,
@@ -338,7 +327,6 @@ func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) Run(run func(ctx context.
 			arg3,
 			arg4,
 			arg5,
-			arg6,
 		)
 	})
 	return _c
@@ -349,7 +337,7 @@ func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) Return(checkout *entity.C
 	return _c
 }
 
-func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) RunAndReturn(run func(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode, now time.Time) (*entity.Checkout, error)) *MockCheckoutRepository_GetOrCreateHeld_Call {
+func (_c *MockCheckoutRepository_GetOrCreateHeld_Call) RunAndReturn(run func(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode) (*entity.Checkout, error)) *MockCheckoutRepository_GetOrCreateHeld_Call {
 	_c.Call.Return(run)
 	return _c
 }

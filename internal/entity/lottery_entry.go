@@ -498,8 +498,8 @@ type LotteryEntryRepository interface {
 	// once ([AdmitInDrawOrder]): an entry whose ticket count fits the
 	// remaining count is Won and deducts its whole count, every other entry is
 	// Lost with the lost reason not drawn and its Order Void, each with its
-	// draw position. now is the caller's time, at which the stock's held
-	// tickets are counted. A given entry that is no longer Entered is left
+	// draw position. The stock's held tickets are counted at the database's
+	// time read once the stock's lock is granted. A given entry that is no longer Entered is left
 	// unchanged and deducts nothing, so recording the same draw again changes nothing,
 	// including any entry made Lost since. On failure nothing is recorded.
 	//
@@ -516,7 +516,7 @@ type LotteryEntryRepository interface {
 	// LOTTERY_ENTRY.won once per entry it sets Won and LOTTERY_ENTRY.lost once
 	// per entry it sets Lost, as it is after the draw, together with the
 	// outcome. Nothing for an entry left unchanged.
-	PersistDrawOutcome(ctx context.Context, saleID TicketSaleID, orders []StockDrawOrder, now time.Time) error
+	PersistDrawOutcome(ctx context.Context, saleID TicketSaleID, orders []StockDrawOrder) error
 
 	// RevertWin makes a Won entry whose Order is Pending Lost with the lost
 	// reason, [LotteryEntryLostReasonCardNotCharged] or

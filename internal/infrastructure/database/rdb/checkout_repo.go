@@ -76,9 +76,12 @@ const (
 		WHERE c.order_id = o.id AND c.id = $1 AND c.status = 1
 		  AND (o.card_authorization_id IS NULL OR o.card_authorization_id = $2)
 	`
+	// checkoutCommitQuery judges the hold and records the commit time at the
+	// database's time at the start of this statement, which runs after the
+	// stock's row lock is granted (design D2 of fix-db-lock-races).
 	checkoutCommitQuery = `
-		UPDATE checkouts SET status = 2, commit_time = $2
-		WHERE id = $1 AND status = 1 AND hold_expire_time > $2
+		UPDATE checkouts SET status = 2, commit_time = statement_timestamp()
+		WHERE id = $1 AND status = 1 AND hold_expire_time > statement_timestamp()
 	`
 	checkoutReleaseQuery = `
 		UPDATE checkouts SET status = 4
@@ -150,7 +153,8 @@ func insertPendingOrder(ctx context.Context, tx pgx.Tx, o *entity.Order) error {
 
 // GetOrCreateHeld returns the user's holding checkout of the sale for the
 // stock with the same count, or creates a new Held one with its Pending Order
-// under the user's row lock and the stock's row lock.
+// under the user's row lock and the stock's row lock, judged at the
+// database's time read once the stock's lock is granted.
 //
 // # Announces
 //
@@ -158,7 +162,7 @@ func insertPendingOrder(ctx context.Context, tx pgx.Tx, o *entity.Order) error {
 // CHECKOUT.released or CHECKOUT.expired with each Checkout it
 // ends, in the transaction of the creation. Nothing when it returns an
 // existing holding Checkout.
-func (r *CheckoutRepository) GetOrCreateHeld(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode, now time.Time) (*entity.Checkout, error) {
+func (r *CheckoutRepository) GetOrCreateHeld(ctx context.Context, stockID entity.TicketStockID, saleID entity.TicketSaleID, userID entity.UserID, count int, referralCode *entity.ReferralCode) (*entity.Checkout, error) {
 	attrs := []slog.Attr{slog.String("ticket_stock_id", string(stockID)), slog.String("user_id", string(userID))}
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
@@ -170,7 +174,9 @@ func (r *CheckoutRepository) GetOrCreateHeld(ctx context.Context, stockID entity
 	if err := lockUserForOrder(ctx, tx, userID); err != nil {
 		return nil, err
 	}
-	stock, err := lockTicketStock(ctx, tx, stockID, now)
+	// now is the database's time read under the stock's lock: the stock is
+	// counted, the user's checkouts judged and the new one's hold set at it.
+	stock, now, err := lockTicketStock(ctx, tx, stockID)
 	if err != nil {
 		return nil, toAppErr(err, "failed to lock ticket stock", attrs...)
 	}
@@ -310,8 +316,10 @@ func (r *CheckoutRepository) SetCardAuthorization(ctx context.Context, id entity
 		slog.String("checkout_id", string(id)))
 }
 
-// Commit makes a holding checkout Committed under its stock's row lock.
-func (r *CheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID, now time.Time) (entity.CommitOutcome, error) {
+// Commit makes a holding checkout Committed under its stock's row lock,
+// judging the hold and recording the commit time at the database's time read
+// after the lock is granted.
+func (r *CheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID) (entity.CommitOutcome, error) {
 	attrs := slog.String("checkout_id", string(id))
 	current, err := r.Get(ctx, id)
 	if err != nil {
@@ -331,7 +339,7 @@ func (r *CheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID, n
 	if _, err := tx.Exec(ctx, ticketStockLockQuery, string(current.Order.TicketStockID)); err != nil {
 		return 0, toAppErr(err, "failed to lock ticket stock", attrs)
 	}
-	tag, err := tx.Exec(ctx, checkoutCommitQuery, string(id), now)
+	tag, err := tx.Exec(ctx, checkoutCommitQuery, string(id))
 	if err != nil {
 		return 0, toAppErr(err, "failed to commit checkout", attrs)
 	}

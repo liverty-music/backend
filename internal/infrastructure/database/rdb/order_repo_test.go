@@ -263,7 +263,7 @@ func TestOrderRepository_GetByCheckoutID(t *testing.T) {
 
 	t.Run("checkout not paid", func(t *testing.T) {
 		// @spec components/entity/order/get-by-checkout-id "Checkout not paid"
-		c := heldCheckout(t, db, checkouts, 1, start)
+		c := heldCheckout(t, db, checkouts, 1)
 
 		got, err := repo.GetByCheckoutID(ctx, c.ID)
 
@@ -393,7 +393,7 @@ func TestOrderRepository_GetHeldForEvent(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 		fan := nextFan(t, db)
 		seedIssuedTicketsOf(t, db, f, string(fan), 2)
-		_, err := checkouts.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 1, nil, at)
+		_, err := checkouts.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 1, nil)
 		require.NoError(t, err)
 
 		got, err := repo.GetHeldForEvent(ctx, fan, f.EventID, nil, at)
@@ -469,7 +469,7 @@ func TestOrderRepository_GetHeldForEvent(t *testing.T) {
 		// @spec components/entity/order/get-held-for-event "Holding checkout left out"
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 		fan := nextFan(t, db)
-		c, err := checkouts.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil, at)
+		c, err := checkouts.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 
 		got, err := repo.GetHeldForEvent(ctx, fan, f.EventID, &c.OrderID, at)
@@ -485,7 +485,7 @@ func TestOrderRepository_GetHeldForEvent(t *testing.T) {
 		// @spec components/entity/order/get-held-for-event "Lapsed hold"
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 		fan := nextFan(t, db)
-		c, err := checkouts.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil, at)
+		c, err := checkouts.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 
 		got, err := repo.GetHeldForEvent(ctx, fan, f.EventID, nil, c.HoldExpireTime.Add(time.Minute))

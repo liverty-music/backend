@@ -194,11 +194,12 @@ func (uc *orderUseCase) issueCheckout(ctx context.Context, f Flow, checkoutID en
 		return IssueResult{OrderID: plan.OrderID, Paid: true}, nil
 	}
 
-	// The commit judges "holding" at the time the step runs, never the
-	// placement time: a hold that lapsed while Issue waited in the queue may
+	// The commit judges "holding" at the database's time once it holds the
+	// stock's lock, never the placement time or a time read before that lock:
+	// a hold that lapsed while Issue waited in the queue or for the lock may
 	// have had its tickets sold to another fan.
 	commit, err := Step(ctx, f, "commit", func(ctx context.Context) (checkoutCommit, error) {
-		outcome, err := uc.checkoutRepo.Commit(ctx, checkoutID, uc.clock())
+		outcome, err := uc.checkoutRepo.Commit(ctx, checkoutID)
 		if err != nil || outcome == entity.CommitOutcomeNotHeld {
 			return checkoutCommit{}, err
 		}
