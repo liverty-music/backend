@@ -209,6 +209,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "Upgrade"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		arena := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil).Times(2)
@@ -231,6 +232,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "Downgrade"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		arena := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		scheduled := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		scheduled.NextTier = planPtr(entity.FollowPlanTierLiveHouse)
@@ -259,6 +261,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "LiveHouse fan"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 
 		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall)
@@ -270,6 +273,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "Card declined on upgrade"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).
 			Return(apperr.New(codes.FailedPrecondition, "card declined"))
@@ -282,6 +286,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 	t.Run("sync failure after the change still succeeds", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
 		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).Return(nil)

@@ -37,8 +37,8 @@ type FollowPlanUseCase interface {
 	//     be reached).
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
 
-	// SetTier moves a paying fan's subscription to tier, runs Sync for it, and
-	// returns the stored FollowPlan. A Sync failure after the change is logged
+	// SetTier moves a paying fan's subscription to tier under the lock on the
+	// fan's users row, runs Sync for it, and returns the stored FollowPlan. A Sync failure after the change is logged
 	// and not returned, because the payment provider's notice runs Sync again.
 	//
 	// # Possible errors
@@ -185,15 +185,25 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 
 // SetTier implements FollowPlanUseCase.
 func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error) {
-	plan, err := uc.paidPlan(ctx, userID)
+	// The change runs under the fan's lock, so two changes of one
+	// subscription never overlap at the payment provider (a change may take
+	// two calls and put the first back when the second fails) and none
+	// overlaps a Sync.
+	var plan *entity.FollowPlan
+	var subscriptionID string
+	err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
+		var err error
+		plan, err = uc.paidPlan(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if plan.ProviderSubscriptionID == nil {
+			return apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", userID))
+		}
+		subscriptionID = *plan.ProviderSubscriptionID
+		return uc.subscriptions.ChangeSubscription(ctx, subscriptionID, plan.Tier, tier)
+	})
 	if err != nil {
-		return nil, err
-	}
-	if plan.ProviderSubscriptionID == nil {
-		return nil, apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", userID))
-	}
-	subscriptionID := *plan.ProviderSubscriptionID
-	if err := uc.subscriptions.ChangeSubscription(ctx, subscriptionID, plan.Tier, tier); err != nil {
 		return nil, err
 	}
 	if err := uc.Sync(ctx, subscriptionID); err != nil {
