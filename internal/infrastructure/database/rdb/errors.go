@@ -86,9 +86,14 @@ var pgErrorCodes = map[string]codes.Code{
 	"22007": codes.InvalidArgument, // invalid_datetime_format
 	"22012": codes.InvalidArgument, // division_by_zero
 
-	// Transaction/concurrency errors (Class 40)
-	"40001": codes.Aborted, // serialization_failure
-	"40P01": codes.Aborted, // deadlock_detected
+	// Transaction rollback (Class 40). PostgreSQL has already rolled back the
+	// whole transaction, so nothing it wrote is stored and the caller retries
+	// the same call from the start, as it retries any other Unavailable
+	// failure: a workflow step through its retry policy, the fan app through
+	// its retry interceptor. Aborted would end a workflow for good; it stays
+	// reserved for the workflow runtime's own conflicts.
+	"40001": codes.Unavailable, // serialization_failure
+	"40P01": codes.Unavailable, // deadlock_detected
 
 	// Lock wait bounded by lock_timeout (Class 55)
 	"55P03": codes.Unavailable, // lock_not_available
