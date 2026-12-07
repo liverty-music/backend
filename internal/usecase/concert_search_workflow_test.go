@@ -238,7 +238,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 func newUseCaseWithWorkflows(t *testing.T, d *concertTestDeps, workflows usecase.Workflows, organizers entity.OrganizerRepository) usecase.ConcertUseCase {
 	t.Helper()
 	return usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, organizers, d.concertSearchRepo, d.concertCandidateRepo,
-		d.rejectedConcertRepo, d.searcher, d.areas, workflows, anyConcertMetrics(t), d.analytics, testSearchCacheTTL, testDiscoveryWindow, time.Now, newTestLogger(t))
+		d.rejectedConcertRepo, d.searcher, d.areas, workflows, anyConcertMetrics(t), d.analytics, testFreshness, time.Now, newTestLogger(t))
 }
 
 // The skip rules, on a fake clock.
@@ -257,7 +257,7 @@ func TestConcertUseCase_SearchNewConcerts_SkipRules(t *testing.T) {
 	}{
 		// @spec components/usecase/concert/search-new-concerts "Searched 2 hours ago"
 		{name: "Searched 2 hours ago", status: entity.ConcertSearchStatusCompleted, searchedAgo: 2 * time.Hour},
-		{name: "completed search older than the freshness window", status: entity.ConcertSearchStatusCompleted, searchedAgo: 25 * time.Hour, wantSearch: true},
+		{name: "completed search older than the freshness window", status: entity.ConcertSearchStatusCompleted, searchedAgo: 25 * time.Hour, foundAgo: 20 * day, wantSearch: true},
 		// @spec components/usecase/concert/search-new-concerts "New concert found 3 days ago"
 		{name: "New concert found 3 days ago", status: entity.ConcertSearchStatusCompleted, searchedAgo: 30 * time.Hour, foundAgo: 3 * day},
 		{name: "found longer ago than the discovery window", status: entity.ConcertSearchStatusCompleted, searchedAgo: 15 * day, foundAgo: 15 * day, wantSearch: true},
@@ -268,6 +268,13 @@ func TestConcertUseCase_SearchNewConcerts_SkipRules(t *testing.T) {
 		{name: "pending search started 20 hours ago", status: entity.ConcertSearchStatusPending, searchedAgo: 20 * time.Hour, wantSearch: true},
 		// @spec components/usecase/concert/search-new-concerts "Previous search failed"
 		{name: "Previous search failed", status: entity.ConcertSearchStatusFailed, searchedAgo: time.Minute, wantSearch: true},
+		// @spec components/usecase/concert/search-new-concerts "Quiet artist searched 5 days ago"
+		{name: "Quiet artist searched 5 days ago", status: entity.ConcertSearchStatusCompleted, searchedAgo: 5 * day, foundAgo: 40 * day},
+		// @spec components/usecase/concert/search-new-concerts "Quiet artist searched 8 days ago"
+		{name: "Quiet artist searched 8 days ago", status: entity.ConcertSearchStatusCompleted, searchedAgo: 8 * day, wantSearch: true},
+		{name: "never-found artist searched 2 days ago", status: entity.ConcertSearchStatusCompleted, searchedAgo: 2 * day},
+		// @spec components/usecase/concert/search-new-concerts "Artist found 20 days ago"
+		{name: "Artist found 20 days ago", status: entity.ConcertSearchStatusCompleted, searchedAgo: 5 * day, foundAgo: 20 * day, wantSearch: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -950,7 +957,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 			require.NoError(t, err)
 			uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo,
-				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testSearchCacheTTL, testDiscoveryWindow, time.Now, logger)
+				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, time.Now, logger)
 
 			_, err = uc.RunSearch(context.Background(), &inlineFlow{}, in)
 

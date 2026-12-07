@@ -532,7 +532,7 @@ type GCPConfig struct {
 
 	// Freshness window for the concert-search cache. A completed search within
 	// this window suppresses a repeat external call. Empty/zero falls back
-	// to defaultSearchCacheTTL via SearchCacheTTL(); prod sets 72h.
+	// to defaultSearchCacheTTL via SearchCacheTTL(); prod sets 96h.
 	GeminiSearchCacheTTL time.Duration `envconfig:"GCP_GEMINI_SEARCH_CACHE_TTL"`
 
 	// Skip window after a successful discovery. If a new concert was found
@@ -540,6 +540,13 @@ type GCPConfig struct {
 	// (announcements are batch-then-quiet, so re-searching just re-finds the
 	// same events). Empty/zero falls back to defaultSearchDiscoveryWindow.
 	GeminiSearchDiscoveryWindow time.Duration `envconfig:"GCP_GEMINI_SEARCH_DISCOVERY_WINDOW"`
+
+	// An artist whose last find is longer ago than GeminiSearchQuietAfter, or
+	// that was never found, is quiet: its completed search stays fresh for
+	// GeminiSearchQuietTTL instead of the cache TTL. Empty/zero fall back to
+	// defaultSearchQuietAfter and defaultSearchQuietTTL.
+	GeminiSearchQuietAfter time.Duration `envconfig:"GCP_GEMINI_SEARCH_QUIET_AFTER"`
+	GeminiSearchQuietTTL   time.Duration `envconfig:"GCP_GEMINI_SEARCH_QUIET_TTL"`
 
 	// Look-ahead window for the sales-reminders scan. TicketSales whose
 	// start falls within [now, now+window] are included in the
@@ -567,6 +574,9 @@ const (
 const (
 	defaultSearchCacheTTL        = 24 * time.Hour
 	defaultSearchDiscoveryWindow = 14 * 24 * time.Hour
+	// A quiet artist (no find in 30 days) is searched weekly.
+	defaultSearchQuietAfter = 30 * 24 * time.Hour
+	defaultSearchQuietTTL   = 7 * 24 * time.Hour
 )
 
 // Defaults for the ticket sale discovery and reminder jobs.
@@ -633,6 +643,25 @@ func (c *GCPConfig) SearchDiscoveryWindow() time.Duration {
 		return c.GeminiSearchDiscoveryWindow
 	}
 	return defaultSearchDiscoveryWindow
+}
+
+// SearchQuietAfter returns how long after its last find an artist counts as
+// quiet. Resolution: env override (GCP_GEMINI_SEARCH_QUIET_AFTER) → built-in
+// default.
+func (c *GCPConfig) SearchQuietAfter() time.Duration {
+	if c.GeminiSearchQuietAfter > 0 {
+		return c.GeminiSearchQuietAfter
+	}
+	return defaultSearchQuietAfter
+}
+
+// SearchQuietTTL returns the freshness window of a quiet artist's search.
+// Resolution: env override (GCP_GEMINI_SEARCH_QUIET_TTL) → built-in default.
+func (c *GCPConfig) SearchQuietTTL() time.Duration {
+	if c.GeminiSearchQuietTTL > 0 {
+		return c.GeminiSearchQuietTTL
+	}
+	return defaultSearchQuietTTL
 }
 
 // ConcertSearchModel returns the model name for the concert searcher's
@@ -1087,7 +1116,7 @@ func Load[T Loadable]() (*T, error) {
 //   - GeminiSearchThinkingLevel / Extract: each must be one of "", "minimal", "low", "medium", "high"
 //   - GeminiConcertSearchServiceTier: "flex" or "standard" ("" only when the
 //     struct is built without envconfig, and sends no tier)
-//   - GeminiSearchCacheTTL / DiscoveryWindow: not negative
+//   - GeminiSearchCacheTTL / DiscoveryWindow / QuietAfter / QuietTTL: not negative
 func (c *GCPConfig) Validate() error {
 	// validThinkingLevels must mirror the set accepted by
 	// gemini.thinkingLevelFromConfig (searcher.go). Keeping these in sync
@@ -1110,6 +1139,12 @@ func (c *GCPConfig) Validate() error {
 	}
 	if c.GeminiSearchDiscoveryWindow < 0 {
 		return fmt.Errorf("invalid GCP_GEMINI_SEARCH_DISCOVERY_WINDOW: %s (must be >= 0)", c.GeminiSearchDiscoveryWindow)
+	}
+	if c.GeminiSearchQuietAfter < 0 {
+		return fmt.Errorf("invalid GCP_GEMINI_SEARCH_QUIET_AFTER: %s (must be >= 0)", c.GeminiSearchQuietAfter)
+	}
+	if c.GeminiSearchQuietTTL < 0 {
+		return fmt.Errorf("invalid GCP_GEMINI_SEARCH_QUIET_TTL: %s (must be >= 0)", c.GeminiSearchQuietTTL)
 	}
 	return nil
 }

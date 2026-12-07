@@ -69,7 +69,7 @@ func startSearchWorker(t *testing.T, search func(ctx context.Context, artistID s
 
 	logger, _ := newLogger(t)
 	uc := usecase.NewConcertUseCase(artists, concerts, nil, nil, nil, searches, candidates, rejected, searcher, nil, nil,
-		metrics, nil, 24*time.Hour, 14*24*time.Hour, time.Now, logger)
+		metrics, nil, usecase.SearchFreshness{CacheTTL: 24 * time.Hour, DiscoveryWindow: 14 * 24 * time.Hour}, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		require.NoError(t, rt.RegisterQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueConcurrency))
 		workflow.Register(rt, usecase.WorkflowSearchConcerts, uc.RunSearch)

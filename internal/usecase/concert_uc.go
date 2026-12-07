@@ -189,14 +189,36 @@ type concertUseCase struct {
 	metrics              ConcertMetrics
 	// analytics receives the concert.search.completed signal; nil sends none.
 	analytics AnalyticsClient
-	// searchCacheTTL is how long a completed search is reused before a repeat
-	// external call is allowed. Configured per environment (prod runs longer).
-	searchCacheTTL time.Duration
-	// discoveryWindow is how long after a successful discovery the external
+	// freshness decides how long a search or a find suppresses the next
+	// external search.
+	freshness SearchFreshness
+	clock     Clock
+	logger    *logging.Logger
+}
+
+// SearchFreshness holds the windows that decide whether SearchNewConcerts
+// skips an Artist's external search. Each is configured per environment.
+type SearchFreshness struct {
+	// CacheTTL is how long a completed search is reused before a repeat
+	// external call is allowed.
+	CacheTTL time.Duration
+	// DiscoveryWindow is how long after a successful discovery the external
 	// search is skipped, since announcements arrive in batches then go quiet.
-	discoveryWindow time.Duration
-	clock           Clock
-	logger          *logging.Logger
+	DiscoveryWindow time.Duration
+	// QuietAfter makes an Artist quiet when its last find is longer ago than
+	// this, or when it was never found; zero makes no Artist quiet.
+	QuietAfter time.Duration
+	// QuietTTL replaces CacheTTL for a quiet Artist.
+	QuietTTL time.Duration
+}
+
+// cacheTTL is how long the completed search s suppresses the next one:
+// QuietTTL for a quiet Artist, CacheTTL otherwise.
+func (f SearchFreshness) cacheTTL(s *entity.ConcertSearch, now time.Time) time.Duration {
+	if f.QuietAfter > 0 && (s.LastFindTime.IsZero() || now.Sub(s.LastFindTime) > f.QuietAfter) {
+		return f.QuietTTL
+	}
+	return f.CacheTTL
 }
 
 // pendingTimeout is the age up to which a pending concert search counts as in
@@ -229,8 +251,7 @@ func NewConcertUseCase(
 	workflows Workflows,
 	metrics ConcertMetrics,
 	analytics AnalyticsClient,
-	searchCacheTTL time.Duration,
-	discoveryWindow time.Duration,
+	freshness SearchFreshness,
 	clock Clock,
 	logger *logging.Logger,
 ) *concertUseCase {
@@ -248,8 +269,7 @@ func NewConcertUseCase(
 		workflows:            workflows,
 		metrics:              metrics,
 		analytics:            analytics,
-		searchCacheTTL:       searchCacheTTL,
-		discoveryWindow:      discoveryWindow,
+		freshness:            freshness,
 		clock:                clock,
 		logger:               logger,
 	}
@@ -484,7 +504,9 @@ func (uc *concertUseCase) skipSearch(ctx context.Context, artistID string) (bool
 		return false, nil
 	}
 	now := uc.clock()
-	if concertSearch.IsFresh(now, uc.searchCacheTTL) {
+	// A quiet Artist (no find in QuietAfter, or never) is searched less
+	// often: a fan following it gains little from a daily search.
+	if concertSearch.IsFresh(now, uc.freshness.cacheTTL(concertSearch, now)) {
 		uc.logger.Debug(ctx, "skipping external search, recently searched",
 			slog.String("artist_id", artistID),
 			slog.Time("search_time", concertSearch.SearchTime),
@@ -494,7 +516,7 @@ func (uc *concertUseCase) skipSearch(ctx context.Context, artistID string) (bool
 	// Skip even when the last search is stale if a new concert was found
 	// recently: announcements arrive in batches then go quiet, so a repeat
 	// search would just re-find the same events and dedup to nothing.
-	if concertSearch.WasRecentlyDiscovered(now, uc.discoveryWindow) {
+	if concertSearch.WasRecentlyDiscovered(now, uc.freshness.DiscoveryWindow) {
 		uc.logger.Debug(ctx, "skipping external search, recently discovered new concert",
 			slog.String("artist_id", artistID),
 			slog.Time("last_find_time", concertSearch.LastFindTime),

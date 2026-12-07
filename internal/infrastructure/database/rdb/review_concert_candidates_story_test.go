@@ -43,7 +43,7 @@ func newReviewStory(t *testing.T, db *rdb.Database) *reviewStory {
 	s.creation = usecase.NewConcertCreationUseCase(candidateRepo, venueRepo, concertRepo, seriesRepo, s.places, nil, time.Now, logger)
 	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(db, testOutbox), concertRepo, venueRepo, seriesRepo, nil,
 		nil, candidateRepo, rdb.NewRejectedConcertRepository(db), nil, rdb.NewAreaRepository(db),
-		nil, nil, nil, 0, 0, time.Now, logger)
+		nil, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
 	s.review = usecase.NewConcertCandidateUseCase(concerts, nil)
 	return s
 }

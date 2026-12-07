@@ -62,7 +62,7 @@ func newPublishStory(t *testing.T, db *rdb.Database) *publishStory {
 	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testOutbox), venueRepo, nil, organizerRepo,
 		rdb.NewTicketSaleRepository(db, testOutbox), nil, usecase.StorageBuckets{}, logger, time.Now)
 	s.concerts = usecase.NewConcertUseCase(nil, concertRepo, venueRepo, seriesRepo, organizerRepo,
-		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, 0, 0, time.Now, logger)
+		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
 	return s
 }
 

@@ -214,8 +214,7 @@ func (b *consumerBuilder) concertUseCase() usecase.ConcertUseCase {
 		b.workflows,
 		infratelemetry.NewBusinessMetrics(),
 		b.analyticsClient,
-		cfg.GCP.SearchCacheTTL(),
-		cfg.GCP.SearchDiscoveryWindow(), time.Now,
+		searchFreshness(&cfg.GCP), time.Now,
 		logger,
 	)
 }

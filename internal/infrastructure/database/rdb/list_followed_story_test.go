@@ -17,7 +17,7 @@ import (
 // Concerts in every group.
 func listFollowedIDs(t *testing.T, f *visibilityFixture, userID string) []string {
 	t.Helper()
-	uc := usecase.NewConcertUseCase(nil, f.repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 0, 0, time.Now, nil)
+	uc := usecase.NewConcertUseCase(nil, f.repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, usecase.SearchFreshness{}, time.Now, nil)
 
 	groups, err := uc.ListFollowed(f.ctx, userID, &entity.Home{CountryCode: "JP", Level1: "JP-13"}, nil)
 

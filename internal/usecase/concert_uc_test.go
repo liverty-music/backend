@@ -17,11 +17,14 @@ import (
 )
 
 // Default skip windows used to construct the use case in tests; they mirror the
-// production defaults so the timing-boundary cases reason about a 24h TTL.
-const (
-	testSearchCacheTTL  = 24 * time.Hour
-	testDiscoveryWindow = 14 * 24 * time.Hour
-)
+// production defaults so the timing-boundary cases reason about a 24h TTL
+// and a quiet artist's 7-day TTL.
+var testFreshness = usecase.SearchFreshness{
+	CacheTTL:        24 * time.Hour,
+	DiscoveryWindow: 14 * 24 * time.Hour,
+	QuietAfter:      30 * 24 * time.Hour,
+	QuietTTL:        7 * 24 * time.Hour,
+}
 
 // concertTestDeps holds all dependencies for ConcertUseCase tests.
 type concertTestDeps struct {
@@ -79,7 +82,7 @@ func newConcertTestDeps(t *testing.T) *concertTestDeps {
 	}
 	d.starts = captureStarts(d.workflows)
 	d.signals = captureAnalytics(d.analytics, nil)
-	uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo, d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), d.analytics, testSearchCacheTTL, testDiscoveryWindow, time.Now, logger)
+	uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo, d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), d.analytics, testFreshness, time.Now, logger)
 	d.uc = uc
 	return d
 }

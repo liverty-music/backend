@@ -167,8 +167,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		workflows,
 		infratelemetry.NewBusinessMetrics(),
 		analyticsClient,
-		cfg.GCP.SearchCacheTTL(),
-		cfg.GCP.SearchDiscoveryWindow(), time.Now,
+		searchFreshness(&cfg.GCP), time.Now,
 		logger,
 	)
 	if err := rt.RegisterQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueConcurrency); err != nil {

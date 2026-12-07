@@ -524,6 +524,27 @@ func TestGCPConfig_SearchDiscoveryWindowResolution(t *testing.T) {
 	})
 }
 
+func TestGCPConfig_SearchQuietResolution(t *testing.T) {
+	t.Run("env override takes precedence", func(t *testing.T) {
+		c := GCPConfig{GeminiSearchQuietAfter: 240 * time.Hour, GeminiSearchQuietTTL: 48 * time.Hour}
+		assert.Equal(t, 240*time.Hour, c.SearchQuietAfter())
+		assert.Equal(t, 48*time.Hour, c.SearchQuietTTL())
+	})
+	t.Run("defaults applied when unset", func(t *testing.T) {
+		c := GCPConfig{}
+		assert.Equal(t, 720*time.Hour, c.SearchQuietAfter())
+		assert.Equal(t, 168*time.Hour, c.SearchQuietTTL())
+	})
+	t.Run("rejects negative quiet windows", func(t *testing.T) {
+		err := (&GCPConfig{GeminiSearchQuietAfter: -time.Hour}).Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GCP_GEMINI_SEARCH_QUIET_AFTER")
+		err = (&GCPConfig{GeminiSearchQuietTTL: -time.Hour}).Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GCP_GEMINI_SEARCH_QUIET_TTL")
+	})
+}
+
 func TestGCPConfig_Validate_SearchDurations(t *testing.T) {
 	t.Run("accepts zero (falls back to default)", func(t *testing.T) {
 		c := GCPConfig{}
