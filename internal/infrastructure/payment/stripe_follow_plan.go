@@ -543,6 +543,12 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 	}
 	tier, ok := s.tierByPrice[item.Price.ID]
 	if !ok {
+		// It names a fan, so it may be a plan subscription still on a Price
+		// that was replaced in the configuration; logged as an error so the
+		// ignored notices are seen.
+		s.logger.Error(ctx, "a paid subscription that names a fan is on a Price that is no tier's; its notices are ignored",
+			errors.New("unknown follow plan Price"),
+			slog.String("subscription_id", sub.ID), slog.String("price_id", item.Price.ID))
 		return nil, apperr.New(codes.NotFound, "the subscription is not a follow plan subscription: its Price is no tier's",
 			slog.String("subscription_id", sub.ID), slog.String("price_id", item.Price.ID))
 	}
