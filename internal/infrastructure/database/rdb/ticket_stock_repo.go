@@ -66,6 +66,9 @@ const (
 	// ticketStockLockQuery takes the stock's row lock, which every change of
 	// its sold or held count takes first (design D5).
 	ticketStockLockQuery = `SELECT 1 FROM ticket_stocks WHERE id = $1 FOR UPDATE`
+	// databaseTimeQuery reads the database's time at the start of its own
+	// statement; lockTicketStock runs it after the lock is granted.
+	databaseTimeQuery = `SELECT statement_timestamp()`
 	// ticketStockDeleteQuery runs TicketStock.Delete in the SECURITY DEFINER
 	// function of the migration remodel_ticket_sales (design D8).
 	ticketStockDeleteQuery = `SELECT delete_ticket_stock($1)`
@@ -129,14 +132,26 @@ func (r *TicketStockRepository) ListByEvent(ctx context.Context, eventID string,
 }
 
 // lockTicketStock takes the stock's row lock in tx and returns the stock with
-// its counts at at, read after the lock is granted, so they include every
-// change committed by the transactions that held the lock before.
-func lockTicketStock(ctx context.Context, tx pgx.Tx, id entity.TicketStockID, at time.Time) (*entity.TicketStock, error) {
+// its counts at the database's time read after the lock is granted, and that
+// time. The time is read by a statement that starts once the locking one has
+// returned (statement_timestamp() is the start of its own statement), so it is
+// no earlier than the time of any change of the stock that held the lock
+// before; every judgment of a hold under the lock uses it, never a time the
+// caller read before waiting.
+func lockTicketStock(ctx context.Context, tx pgx.Tx, id entity.TicketStockID) (*entity.TicketStock, time.Time, error) {
 	var one int
 	if err := tx.QueryRow(ctx, ticketStockLockQuery, string(id)).Scan(&one); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
-	return getTicketStock(ctx, tx, id, at)
+	var at time.Time
+	if err := tx.QueryRow(ctx, databaseTimeQuery).Scan(&at); err != nil {
+		return nil, time.Time{}, err
+	}
+	stock, err := getTicketStock(ctx, tx, id, at)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return stock, at, nil
 }
 
 // getTicketStock reads one stock with its counts at at.

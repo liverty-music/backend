@@ -3,7 +3,6 @@ package rdb_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
@@ -59,13 +58,12 @@ func TestCheckoutRepository_GetOrCreateHeld_ReferralCode(t *testing.T) {
 
 	repo := rdb.NewCheckoutRepository(db, testOutbox)
 	ctx := context.Background()
-	at := saleWindowStart.Add(time.Hour)
 	code := func(c entity.ReferralCode) *entity.ReferralCode { return &c }
 
 	t.Run("the code is stored on the new order", func(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 
-		c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, nextFan(t, db), 2, code("member-a"), at)
+		c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, nextFan(t, db), 2, code("member-a"))
 
 		require.NoError(t, err)
 		assert.Equal(t, code("member-a"), c.Order.ReferralCode)
@@ -77,10 +75,10 @@ func TestCheckoutRepository_GetOrCreateHeld_ReferralCode(t *testing.T) {
 	t.Run("a resumed hold keeps the code it started with", func(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 		fan := nextFan(t, db)
-		first, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, code("member-a"), at)
+		first, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, code("member-a"))
 		require.NoError(t, err)
 
-		again, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, code("member-b"), at.Add(time.Minute))
+		again, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, code("member-b"))
 
 		require.NoError(t, err)
 		assert.Equal(t, first.ID, again.ID)
@@ -90,7 +88,7 @@ func TestCheckoutRepository_GetOrCreateHeld_ReferralCode(t *testing.T) {
 	t.Run("no code", func(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 
-		c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, nextFan(t, db), 1, nil, at)
+		c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, nextFan(t, db), 1, nil)
 
 		require.NoError(t, err)
 		got, err := repo.Get(ctx, c.ID)

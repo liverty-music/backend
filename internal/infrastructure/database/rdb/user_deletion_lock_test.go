@@ -65,7 +65,7 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 				f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 10, 4)
 				repo := rdb.NewCheckoutRepository(db, testOutbox)
 				return func() error {
-						_, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, userID, 1, nil, saleWindowStart.Add(time.Hour))
+						_, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, userID, 1, nil)
 						return err
 					}, func() int {
 						return countUserRows(db, ctx, t, `SELECT count(*) FROM orders WHERE user_id = $1`, string(userID))

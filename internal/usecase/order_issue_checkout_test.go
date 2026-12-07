@@ -150,7 +150,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		// @spec components/usecase/order/issue "No requirement on a first-come sale"
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(entity.CommitOutcomeCommitted, nil).Once()
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).Return(entity.CommitOutcomeCommitted, nil).Once()
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(committedCopy(authorizedCheckout(), false), nil).Once()
 		f.auth.EXPECT().Capture(mock.Anything, "pi_1").Return(nil).Once()
 		f.checkouts.EXPECT().RecordCapture(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(nil).Once()
@@ -187,7 +187,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		f := newCheckoutOrderFixture(t, coStart.Add(15*time.Minute))
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
 		// The commit is judged at the time it runs, after the hold expiry.
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), coStart.Add(15*time.Minute)).
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).
 			Return(entity.CommitOutcomeNotHeld, nil).Once()
 
 		got, err := issueCheckout(f.uc)
@@ -201,7 +201,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		// @spec components/usecase/order/issue "Card no longer chargeable"
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(entity.CommitOutcomeCommitted, nil).Once()
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).Return(entity.CommitOutcomeCommitted, nil).Once()
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(committedCopy(authorizedCheckout(), false), nil).Once()
 		f.auth.EXPECT().Capture(mock.Anything, "pi_1").Return(apperr.New(codes.FailedPrecondition, "card closed")).Once()
 		// RevertCommit makes the Checkout Released and its Order Void, so the
@@ -219,7 +219,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		// @spec components/usecase/order/issue "Payment provider unavailable during capture"
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(entity.CommitOutcomeCommitted, nil).Once()
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).Return(entity.CommitOutcomeCommitted, nil).Once()
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(committedCopy(authorizedCheckout(), false), nil).Once()
 		f.auth.EXPECT().Capture(mock.Anything, "pi_1").Return(unavailable).Once()
 		f.auth.EXPECT().Capture(mock.Anything, "pi_1").Return(nil).Once()
@@ -243,7 +243,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		// @spec components/usecase/order/issue "Charged but never issued"
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(entity.CommitOutcomeCommitted, nil).Once()
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).Return(entity.CommitOutcomeCommitted, nil).Once()
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(committedCopy(authorizedCheckout(), false), nil).Once()
 		f.auth.EXPECT().Capture(mock.Anything, "pi_1").Return(nil).Once()
 		f.checkouts.EXPECT().RecordCapture(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(nil).Once()
@@ -262,7 +262,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		t.Parallel()
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(committedCopy(authorizedCheckout(), true), nil)
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(entity.CommitOutcomeCommitted, nil).Once()
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).Return(entity.CommitOutcomeCommitted, nil).Once()
 		f.capturesPI1()
 		f.recordsIssue()
 
@@ -291,7 +291,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		f.identityVerifications.EXPECT().GetByUserID(mock.Anything, "fan-1").
 			Return(&entity.IdentityVerification{ID: "iv-1", UserID: "fan-1", Status: entity.VerificationStatusNeedsReverification}, nil)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
-		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(entity.CommitOutcomeCommitted, nil).Once()
+		f.checkouts.EXPECT().Commit(mock.Anything, entity.CheckoutID("checkout-1")).Return(entity.CommitOutcomeCommitted, nil).Once()
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(committedCopy(authorizedCheckout(), false), nil).Once()
 		f.auth.EXPECT().Capture(mock.Anything, "pi_1").Return(nil).Once()
 		f.checkouts.EXPECT().RecordCapture(mock.Anything, entity.CheckoutID("checkout-1"), commitAt).Return(nil).Once()

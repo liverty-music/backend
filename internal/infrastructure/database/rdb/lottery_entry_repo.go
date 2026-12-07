@@ -387,7 +387,7 @@ func checkEntryAllowed(ctx context.Context, tx pgx.Tx, entry *entity.LotteryEntr
 // per entry it sets Lost, with the entry as it is after the draw, in the
 // transaction of the outcome, inserted in chunks. Nothing for an entry it
 // leaves unchanged.
-func (r *LotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder, now time.Time) error {
+func (r *LotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder) error {
 	if saleID == "" {
 		return apperr.New(codes.InvalidArgument, "ticket sale ID must not be empty")
 	}
@@ -408,7 +408,7 @@ func (r *LotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID 
 		return apperr.New(codes.NotFound, "ticket sale not found", attrs...)
 	}
 
-	sorted, remaining, ids, err := lockDrawnStocks(ctx, tx, orders, now, attrs)
+	sorted, remaining, ids, err := lockDrawnStocks(ctx, tx, orders, attrs)
 	if err != nil {
 		return err
 	}
@@ -454,7 +454,7 @@ func (r *LotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID 
 // of a stock's counts does, and reads what remains of it under the lock. It
 // returns the orders sorted by stock id, what remains per stock and the ids of
 // the drawn entries.
-func lockDrawnStocks(ctx context.Context, tx pgx.Tx, orders []entity.StockDrawOrder, now time.Time, attrs []slog.Attr) ([]entity.StockDrawOrder, map[entity.TicketStockID]int, []string, error) {
+func lockDrawnStocks(ctx context.Context, tx pgx.Tx, orders []entity.StockDrawOrder, attrs []slog.Attr) ([]entity.StockDrawOrder, map[entity.TicketStockID]int, []string, error) {
 	sorted := slices.Clone(orders)
 	slices.SortFunc(sorted, func(a, b entity.StockDrawOrder) int {
 		return strings.Compare(string(a.TicketStockID), string(b.TicketStockID))
@@ -465,7 +465,7 @@ func lockDrawnStocks(ctx context.Context, tx pgx.Tx, orders []entity.StockDrawOr
 		if len(o.Entries) == 0 {
 			continue
 		}
-		stock, err := lockTicketStock(ctx, tx, o.TicketStockID, now)
+		stock, _, err := lockTicketStock(ctx, tx, o.TicketStockID)
 		if err != nil {
 			return nil, nil, nil, toAppErr(err, "failed to lock the drawn stock", append(attrs, slog.String("ticket_stock_id", string(o.TicketStockID)))...)
 		}

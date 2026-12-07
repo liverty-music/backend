@@ -316,7 +316,7 @@ type CheckoutRepository interface {
 	// stock when its Order's count equals count, changing nothing; otherwise
 	// it creates a new Held Checkout of the sale with its Pending Order for
 	// the stock, the user, the count and the referral code. It creates one
-	// only when the stock's remaining count at now, counting the user's own
+	// only when the stock's remaining count at its time, counting the user's own
 	// holding Checkout for the stock as free, is at least count, and when the
 	// application fits the stock's event for the user
 	// ([Event.Fits], with [OrderRepository.GetHeldForEvent] leaving out the
@@ -324,7 +324,11 @@ type CheckoutRepository interface {
 	// user's holding Checkout for the stock becomes Released, a lapsed Held one
 	// Expired, and the Order of each Void. It locks the user's users row, then
 	// the stock's row, so it is serialized with every other Order creation by
-	// the user and with every change of the stock. On failure nothing changes.
+	// the user and with every change of the stock. Its time is the database's
+	// time read once the stock's lock is granted, never earlier than the time
+	// of any change of the stock that held the lock before; the stock is
+	// counted, the user's Checkouts are judged and the new Checkout's create
+	// time and hold expiry are set at it. On failure nothing changes.
 	//
 	// # Possible errors
 	//
@@ -341,7 +345,7 @@ type CheckoutRepository interface {
 	// CHECKOUT.released or CHECKOUT.expired with each Checkout it
 	// ends as it is after the change, all together with the creation. Nothing
 	// when it returns an existing holding Checkout.
-	GetOrCreateHeld(ctx context.Context, stockID TicketStockID, saleID TicketSaleID, userID UserID, count int, referralCode *ReferralCode, now time.Time) (*Checkout, error)
+	GetOrCreateHeld(ctx context.Context, stockID TicketStockID, saleID TicketSaleID, userID UserID, count int, referralCode *ReferralCode) (*Checkout, error)
 
 	// Get returns the Checkout with the given id, whatever its status.
 	//
@@ -381,8 +385,12 @@ type CheckoutRepository interface {
 	//  - Internal: database failure.
 	SetCardAuthorization(ctx context.Context, id CheckoutID, cardAuthorizationID string) error
 
-	// Commit makes a holding Checkout Committed at now under its stock's row
-	// lock; its Order's ticket count then counts in the stock's sold count. It
+	// Commit makes a holding Checkout Committed under its stock's row lock,
+	// judging the hold at, and recording as its commit time, the database's
+	// time read once that lock is granted. That time is never earlier than the
+	// time of any change of the stock that held the lock before, so a hold
+	// another start already counted as lapsed is never committed. Its Order's
+	// ticket count then counts in the stock's sold count. It
 	// is one indivisible step that succeeds only while the Checkout is Held
 	// and before its hold expiry. A Committed or Completed Checkout reports
 	// Committed without a change; any other reports NotHeld.
@@ -391,7 +399,7 @@ type CheckoutRepository interface {
 	//
 	//  - NotFound: no Checkout has the id.
 	//  - Internal: database failure.
-	Commit(ctx context.Context, id CheckoutID, now time.Time) (CommitOutcome, error)
+	Commit(ctx context.Context, id CheckoutID) (CommitOutcome, error)
 
 	// Release makes a Held Checkout whose hold expired at or before now
 	// Expired and its Order Void, in one indivisible step, and reports whether
