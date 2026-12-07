@@ -667,16 +667,16 @@ func (_c *MockLotteryEntryRepository_MarkLossEmailSent_Call) RunAndReturn(run fu
 }
 
 // PersistDrawOutcome provides a mock function for the type MockLotteryEntryRepository
-func (_mock *MockLotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder, now time.Time) error {
-	ret := _mock.Called(ctx, saleID, orders, now)
+func (_mock *MockLotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder) error {
+	ret := _mock.Called(ctx, saleID, orders)
 
 	if len(ret) == 0 {
 		panic("no return value specified for PersistDrawOutcome")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.TicketSaleID, []entity.StockDrawOrder, time.Time) error); ok {
-		r0 = returnFunc(ctx, saleID, orders, now)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.TicketSaleID, []entity.StockDrawOrder) error); ok {
+		r0 = returnFunc(ctx, saleID, orders)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -692,12 +692,11 @@ type MockLotteryEntryRepository_PersistDrawOutcome_Call struct {
 //   - ctx context.Context
 //   - saleID entity.TicketSaleID
 //   - orders []entity.StockDrawOrder
-//   - now time.Time
-func (_e *MockLotteryEntryRepository_Expecter) PersistDrawOutcome(ctx any, saleID any, orders any, now any) *MockLotteryEntryRepository_PersistDrawOutcome_Call {
-	return &MockLotteryEntryRepository_PersistDrawOutcome_Call{Call: _e.mock.On("PersistDrawOutcome", ctx, saleID, orders, now)}
+func (_e *MockLotteryEntryRepository_Expecter) PersistDrawOutcome(ctx any, saleID any, orders any) *MockLotteryEntryRepository_PersistDrawOutcome_Call {
+	return &MockLotteryEntryRepository_PersistDrawOutcome_Call{Call: _e.mock.On("PersistDrawOutcome", ctx, saleID, orders)}
 }
 
-func (_c *MockLotteryEntryRepository_PersistDrawOutcome_Call) Run(run func(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder, now time.Time)) *MockLotteryEntryRepository_PersistDrawOutcome_Call {
+func (_c *MockLotteryEntryRepository_PersistDrawOutcome_Call) Run(run func(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder)) *MockLotteryEntryRepository_PersistDrawOutcome_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -711,15 +710,10 @@ func (_c *MockLotteryEntryRepository_PersistDrawOutcome_Call) Run(run func(ctx c
 		if args[2] != nil {
 			arg2 = args[2].([]entity.StockDrawOrder)
 		}
-		var arg3 time.Time
-		if args[3] != nil {
-			arg3 = args[3].(time.Time)
-		}
 		run(
 			arg0,
 			arg1,
 			arg2,
-			arg3,
 		)
 	})
 	return _c
@@ -730,7 +724,7 @@ func (_c *MockLotteryEntryRepository_PersistDrawOutcome_Call) Return(err error) 
 	return _c
 }
 
-func (_c *MockLotteryEntryRepository_PersistDrawOutcome_Call) RunAndReturn(run func(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder, now time.Time) error) *MockLotteryEntryRepository_PersistDrawOutcome_Call {
+func (_c *MockLotteryEntryRepository_PersistDrawOutcome_Call) RunAndReturn(run func(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder) error) *MockLotteryEntryRepository_PersistDrawOutcome_Call {
 	_c.Call.Return(run)
 	return _c
 }

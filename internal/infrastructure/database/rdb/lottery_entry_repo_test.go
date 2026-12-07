@@ -680,7 +680,7 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		winB := insertLotteryEntry(t, db, b, saleID, newUserID(t, db), 1, entity.LotteryEntryStateEntered)
 		require.False(t, drawn(t, saleID))
 
-		err := repo.PersistDrawOutcome(ctx, saleID, []entity.StockDrawOrder{drawOrder(a, winA, loseA), drawOrder(b, loseB, winB)}, time.Now())
+		err := repo.PersistDrawOutcome(ctx, saleID, []entity.StockDrawOrder{drawOrder(a, winA, loseA), drawOrder(b, loseB, winB)})
 
 		require.NoError(t, err)
 		for _, tc := range []struct {
@@ -715,7 +715,7 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		// The last write fails: voiding the loser's Order is refused.
 		failOrderUpdate(t, db, lost.OrderID)
 
-		err := repo.PersistDrawOutcome(ctx, saleID, []entity.StockDrawOrder{drawOrder(a, won), drawOrder(b, lost)}, time.Now())
+		err := repo.PersistDrawOutcome(ctx, saleID, []entity.StockDrawOrder{drawOrder(a, won), drawOrder(b, lost)})
 
 		require.Error(t, err)
 		assert.Equal(t, won, get(t, won.ID))
@@ -727,7 +727,7 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 		e := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 
-		err := repo.PersistDrawOutcome(ctx, entity.TicketSaleID(entity.NewID()), []entity.StockDrawOrder{drawOrder(f, e)}, time.Now())
+		err := repo.PersistDrawOutcome(ctx, entity.TicketSaleID(entity.NewID()), []entity.StockDrawOrder{drawOrder(f, e)})
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 		assert.Equal(t, e, get(t, e.ID))
@@ -738,7 +738,7 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 		bystander := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 
-		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, nil, time.Now()))
+		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, nil))
 
 		assert.Equal(t, bystander, get(t, bystander.ID))
 	})
@@ -749,14 +749,14 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		won := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		lost := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		order := []entity.StockDrawOrder{drawOrder(f, won, lost)}
-		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order, time.Now()))
+		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order))
 		// The winner is made Lost since, which frees its 2 tickets.
 		require.NoError(t, repo.RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonCardNotCharged))
 		wonBefore, lostBefore := get(t, won.ID), get(t, lost.ID)
 
 		// The same order again, and one that would put the loser first.
-		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order, time.Now()))
-		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, lost, won)}, time.Now()))
+		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order))
+		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, lost, won)}))
 
 		assert.Equal(t, wonBefore, get(t, won.ID))
 		assert.Equal(t, lostBefore, get(t, lost.ID))
@@ -775,13 +775,13 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		checkouts := rdb.NewCheckoutRepository(db, testOutbox)
 		firstCome := seedSale(t, db, f.EventID, entity.TicketSaleMethodFirstCome, saleWindowStart, saleWindowStart.Add(24*time.Hour))
 		at := saleWindowStart.Add(time.Hour)
-		held, err := checkouts.GetOrCreateHeld(ctx, f.ID, firstCome, nextFan(t, db), 2, nil, at)
+		held, err := checkouts.GetOrCreateHeld(ctx, f.ID, firstCome, nextFan(t, db), 2, nil)
 		require.NoError(t, err)
-		outcome, err := checkouts.Commit(ctx, held.ID, at)
+		outcome, err := checkouts.Commit(ctx, held.ID)
 		require.NoError(t, err)
 		require.Equal(t, entity.CommitOutcomeCommitted, outcome)
 
-		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order, time.Now()))
+		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order))
 
 		assert.Equal(t, entity.LotteryEntryStateWon, get(t, first.ID).State)
 		assert.Equal(t, entity.LotteryEntryStateLost, get(t, second.ID).State)
@@ -791,7 +791,7 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 	})
 
 	t.Run("empty sale id", func(t *testing.T) {
-		err := repo.PersistDrawOutcome(ctx, "", nil, time.Now())
+		err := repo.PersistDrawOutcome(ctx, "", nil)
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 	})
@@ -814,7 +814,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 			order = append(order, insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 3, entity.LotteryEntryStateEntered))
 		}
 		won := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
-		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, append(order, won)...)}, time.Now()))
+		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, append(order, won)...)}))
 		got, err := repo.Get(ctx, won.ID)
 		require.NoError(t, err)
 		require.Equal(t, entity.LotteryEntryStateWon, got.State)

@@ -34,3 +34,6 @@ const SaleEndInstantSQL = saleEndInstant
 // SetChunkSize sets the number of artists one transaction of a first import
 // writes, so that a test can make a small import span several transactions.
 func (r *CatalogArtistRepository) SetChunkSize(n int) { r.chunkSize = n }
+
+// ToAppErr exposes toAppErr for its mapping test.
+var ToAppErr = toAppErr

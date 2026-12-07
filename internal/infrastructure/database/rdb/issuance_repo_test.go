@@ -61,10 +61,10 @@ func issuanceCheckout(t *testing.T, db *rdb.Database, captured bool) (*entity.Ch
 	repo := rdb.NewCheckoutRepository(db, testOutbox)
 	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 	start := saleWindowStart.Add(time.Hour)
-	c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, newUserID(t, db), 2, nil, start)
+	c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, newUserID(t, db), 2, nil)
 	require.NoError(t, err)
 	require.NoError(t, repo.SetCardAuthorization(ctx, c.ID, newCardAuthorizationID(db)))
-	outcome, err := repo.Commit(ctx, c.ID, start.Add(time.Minute))
+	outcome, err := repo.Commit(ctx, c.ID)
 	require.NoError(t, err)
 	require.Equal(t, entity.CommitOutcomeCommitted, outcome)
 	if captured {
