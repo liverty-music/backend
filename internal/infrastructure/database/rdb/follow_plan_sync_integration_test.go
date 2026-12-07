@@ -85,6 +85,41 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 		assert.Equal(t, entity.FollowPlanTierLiveHouse, plan.Tier)
 	})
 
+	t.Run("picks saved while the plan ends", func(t *testing.T) {
+		userID, _ := seedFan(t, db)
+		customerID, subscriptionID := seedHall(t, userID)
+		ids := seedStoredFollows(t, db, userID, 45)
+		ended := &entity.FollowPlanSubscription{
+			ProviderSubscriptionID: subscriptionID, ProviderCustomerID: customerID, UserID: userID,
+			State: entity.FollowPlanSubscriptionEnded,
+		}
+		subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
+		inLock := make(chan struct{})
+		var calls atomic.Int32
+		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).
+			RunAndReturn(func(context.Context, string) (*entity.FollowPlanSubscription, error) {
+				if calls.Add(1) == 2 {
+					close(inLock)
+					time.Sleep(200 * time.Millisecond)
+				}
+				return ended, nil
+			}).Times(2)
+		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", logger)
+
+		syncDone := make(chan error, 1)
+		go func() { syncDone <- uc.Sync(ctx, subscriptionID) }()
+		<-inLock
+		pickErr := uc.SetKeptArtists(ctx, userID, ids[:30])
+
+		require.NoError(t, <-syncDone)
+		// The picks waited for the end and were refused on the LiveHouse plan.
+		assert.ErrorIs(t, pickErr, apperr.ErrFailedPrecondition)
+		plan, err := plans.GetByUserID(ctx, userID)
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanTierLiveHouse, plan.Tier)
+		assert.Empty(t, plan.KeptArtistIDs)
+	})
+
 	t.Run("two Syncs store the later provider state", func(t *testing.T) {
 		// @spec components/usecase/follow-plan/sync "Scheduled end and its withdrawal handled at once"
 		userID, _ := seedFan(t, db)

@@ -50,7 +50,8 @@ type FollowPlanUseCase interface {
 	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error)
 
 	// SetKeptArtists stores, among artistIDs, the ones the fan follows as the
-	// artists to keep when the limit drops.
+	// artists to keep when the limit drops, under the lock on the fan's users
+	// row that Sync also takes.
 	//
 	// # Possible errors
 	//
@@ -208,28 +209,33 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 	return current, nil
 }
 
-// SetKeptArtists implements FollowPlanUseCase.
+// SetKeptArtists implements FollowPlanUseCase. It checks the plan and stores
+// the picks under the fan's lock, which Sync also holds, so picks never land
+// on a plan Sync has just ended and Sync never removes follows by picks it
+// did not read.
 func (uc *followPlanUseCase) SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error {
-	if _, err := uc.paidPlan(ctx, userID); err != nil {
-		return err
-	}
-	followed, err := uc.follows.ListByUser(ctx, userID)
-	if err != nil {
-		return err
-	}
-	following := make(map[string]bool, len(followed))
-	for _, f := range followed {
-		following[f.Artist.ID] = true
-	}
-	kept := make([]string, 0, len(artistIDs))
-	seen := make(map[string]bool, len(artistIDs))
-	for _, id := range artistIDs {
-		if following[id] && !seen[id] {
-			kept = append(kept, id)
-			seen[id] = true
+	return uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
+		if _, err := uc.paidPlan(ctx, userID); err != nil {
+			return err
 		}
-	}
-	return uc.plans.SetKeptArtists(ctx, userID, kept)
+		followed, err := uc.follows.ListByUser(ctx, userID)
+		if err != nil {
+			return err
+		}
+		following := make(map[string]bool, len(followed))
+		for _, f := range followed {
+			following[f.Artist.ID] = true
+		}
+		kept := make([]string, 0, len(artistIDs))
+		seen := make(map[string]bool, len(artistIDs))
+		for _, id := range artistIDs {
+			if following[id] && !seen[id] {
+				kept = append(kept, id)
+				seen[id] = true
+			}
+		}
+		return uc.plans.SetKeptArtists(ctx, userID, kept)
+	})
 }
 
 // OpenBillingPage implements FollowPlanUseCase.

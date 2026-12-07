@@ -302,6 +302,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-kept-artists "Fan picks 30 of 45"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		followed := planFollows("a", 45, entity.HypeHome)
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		d.follows.EXPECT().ListByUser(ctx, "user-1").Return(followed, nil)
@@ -315,6 +316,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-kept-artists "Pick no longer followed"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		followed := planFollows("a", 45, entity.HypeHome)
 		picks := artistIDs(followed[:30])
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
@@ -328,6 +330,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-kept-artists "LiveHouse fan"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
 		plan.ProviderCustomerID = planPtr("cus_1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
