@@ -25,14 +25,16 @@ type FollowPlanUseCase interface {
 	Get(ctx context.Context, userID string) (*entity.FollowPlan, error)
 
 	// Subscribe starts paying for tier for a fan on LiveHouse and returns the
-	// payment confirmation secret. When the fan had no provider customer id,
-	// the FollowPlan is stored at LiveHouse with the new one before Subscribe
-	// answers. The tier changes only when Sync sees the payment.
+	// payment confirmation secret, under the lock on the fan's users row.
+	// When the fan had no provider customer id, the FollowPlan is stored at
+	// LiveHouse with the new one before Subscribe answers. The tier changes
+	// only when Sync sees the payment.
 	//
 	// # Possible errors
 	//
 	//   - InvalidArgument: tier is not Hall or Arena.
-	//   - FailedPrecondition: the fan already pays for Hall or Arena.
+	//   - FailedPrecondition: the fan already pays for Hall or Arena, or paid
+	//     and the payment provider's notice has not arrived yet.
 	//   - each step's own code (Unavailable when the payment provider cannot
 	//     be reached).
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
@@ -152,34 +154,31 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	if !tier.IsPaid() {
 		return "", apperr.New(codes.InvalidArgument, "only a paid tier can be subscribed to", attrs...)
 	}
-	plan, _, err := uc.storedOrNew(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	if plan.Tier.IsPaid() {
-		return "", apperr.New(codes.FailedPrecondition, "the fan already pays for a follow plan; change tier instead", attrs...)
-	}
-	started, err := uc.subscriptions.StartSubscription(ctx, userID, tier, plan.ProviderCustomerID)
-	if err != nil {
-		return "", err
-	}
-	if plan.ProviderCustomerID == nil {
-		// Store the new customer under the fan's lock, on the plan as it is
-		// then, so a Sync that ran meanwhile is not overwritten.
-		err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
-			current, _, err := uc.storedOrNew(ctx, userID)
-			if err != nil {
-				return err
-			}
-			if current.ProviderCustomerID != nil {
-				return nil
-			}
-			current.ProviderCustomerID = &started.ProviderCustomerID
-			return uc.plans.Upsert(ctx, current)
-		})
+	// The whole call runs under the fan's lock, so a second Subscribe of the
+	// fan (a repeated tap) starts with the customer the first one stored, and
+	// the payment provider, which sees that customer's subscriptions, refuses
+	// a second payment.
+	var started *entity.StartedFollowPlanSubscription
+	err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
+		plan, _, err := uc.storedOrNew(ctx, userID)
 		if err != nil {
-			return "", err
+			return err
 		}
+		if plan.Tier.IsPaid() {
+			return apperr.New(codes.FailedPrecondition, "the fan already pays for a follow plan; change tier instead", attrs...)
+		}
+		started, err = uc.subscriptions.StartSubscription(ctx, userID, tier, plan.ProviderCustomerID)
+		if err != nil {
+			return err
+		}
+		if plan.ProviderCustomerID != nil {
+			return nil
+		}
+		plan.ProviderCustomerID = &started.ProviderCustomerID
+		return uc.plans.Upsert(ctx, plan)
+	})
+	if err != nil {
+		return "", err
 	}
 	uc.logger.Info(ctx, "follow plan subscription started", append(attrs,
 		slog.String("provider_subscription_id", started.ProviderSubscriptionID))...)

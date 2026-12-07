@@ -181,6 +181,8 @@ type FollowPlanRepository interface {
 	//   - FailedPrecondition: the fan does not exist; nothing is stored.
 	//   - AlreadyExists: the provider subscription id is stored for another
 	//     fan; nothing is stored.
+	//   - Unavailable: the store cannot be reached, or a deadlock or
+	//     serialization failure rolled the transaction back; try again.
 	//   - Internal: database failure.
 	Upsert(ctx context.Context, plan *FollowPlan) error
 
@@ -192,6 +194,8 @@ type FollowPlanRepository interface {
 	//
 	//   - InvalidArgument: more than [MaxKeptArtists] ids; nothing changes.
 	//   - NotFound: the fan has no FollowPlan.
+	//   - Unavailable: the store cannot be reached, or a deadlock or
+	//     serialization failure rolled the transaction back; try again.
 	//   - Internal: database failure.
 	SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error
 
@@ -205,6 +209,8 @@ type FollowPlanRepository interface {
 	// # Possible errors
 	//
 	//   - NotFound: the fan does not exist; fn does not run.
+	//   - Unavailable: the store cannot be reached, or a deadlock or
+	//     serialization failure rolled the transaction back; try again.
 	//   - Internal: database failure.
 	//   - whatever fn returns; the transaction rolls back.
 	Serialize(ctx context.Context, userID string, fn func(ctx context.Context) error) error
@@ -264,11 +270,15 @@ type FollowPlanSubscriptions interface {
 	// StartSubscription creates the fan's customer record when
 	// providerCustomerID is nil, and a subscription to tier's monthly price
 	// that waits for the first payment, carries userID and lapses unpaid after
-	// 23 hours.
+	// 23 hours. For a given customer it first looks at the customer's
+	// subscriptions: a pending one at tier is returned instead of a new one,
+	// and a pending one at another tier is ended first.
 	//
 	// # Possible errors
 	//
 	//   - InvalidArgument: tier is not a paid tier; nothing is created.
+	//   - FailedPrecondition: the customer has a subscription that is paid or
+	//     being paid; nothing is created.
 	//   - Unavailable: the payment provider cannot be reached.
 	StartSubscription(ctx context.Context, userID string, tier FollowPlanTier, providerCustomerID *string) (*StartedFollowPlanSubscription, error)
 

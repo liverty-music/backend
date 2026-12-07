@@ -186,6 +186,10 @@ func (s *StripeFollowPlanSubscriptions) StartSubscription(ctx context.Context, u
 	customerID := ""
 	if providerCustomerID != nil {
 		customerID = *providerCustomerID
+		reused, err := s.reusePending(ctx, userID, customerID, priceID)
+		if err != nil || reused != nil {
+			return reused, err
+		}
 	} else {
 		params := &stripe.CustomerCreateParams{}
 		params.AddMetadata(followPlanMetadataUserID, userID)
@@ -224,13 +228,54 @@ func (s *StripeFollowPlanSubscriptions) StartSubscription(ctx context.Context, u
 	}, nil
 }
 
+// reusePending looks at the customer's follow plan subscriptions before a new
+// one is started, so one fan never pays twice: one that is paid or being paid
+// fails with FailedPrecondition (the fan paid and the notice has not arrived);
+// a pending one at priceID is returned with its payment secret; a pending one
+// at another Price is ended, unpaid. It returns nil when a new subscription
+// should be created.
+func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID, customerID, priceID string) (*entity.StartedFollowPlanSubscription, error) {
+	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("customer_id", customerID)}
+	params := &stripe.SubscriptionListParams{Customer: stripe.String(customerID)}
+	params.AddExpand("data.latest_invoice.confirmation_secret")
+	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return nil, s.appErr(ctx, err, "failed to list the Customer's subscriptions")
+		}
+		if sub.Metadata[followPlanMetadataUserID] != userID {
+			continue
+		}
+		switch sub.Status {
+		case stripe.SubscriptionStatusActive, stripe.SubscriptionStatusTrialing, stripe.SubscriptionStatusPastDue:
+			return nil, apperr.New(codes.FailedPrecondition, "the fan already pays for a follow plan subscription",
+				append(attrs, slog.String("subscription_id", sub.ID))...)
+		case stripe.SubscriptionStatusIncomplete:
+			item := firstItem(sub)
+			if item != nil && item.Price != nil && item.Price.ID == priceID &&
+				sub.LatestInvoice != nil && sub.LatestInvoice.ConfirmationSecret != nil && sub.LatestInvoice.ConfirmationSecret.ClientSecret != "" {
+				s.logger.Info(ctx, "Stripe Subscription waiting for payment reused", append(attrs, slog.String("subscription_id", sub.ID))...)
+				return &entity.StartedFollowPlanSubscription{
+					ProviderCustomerID:        customerID,
+					ProviderSubscriptionID:    sub.ID,
+					PaymentConfirmationSecret: sub.LatestInvoice.ConfirmationSecret.ClientSecret,
+				}, nil
+			}
+			if _, err := s.client.V1Subscriptions.Cancel(ctx, sub.ID, &stripe.SubscriptionCancelParams{}); err != nil {
+				return nil, s.appErr(ctx, err, "failed to end a subscription waiting for payment")
+			}
+			s.logger.Info(ctx, "Stripe Subscription waiting for payment at another tier ended", append(attrs, slog.String("subscription_id", sub.ID))...)
+		}
+	}
+	return nil, nil
+}
+
 // ChangeSubscription implements [entity.FollowPlanSubscriptions]. It replaces
 // any scheduled change, so a Schedule and a pending cancel never coexist:
 //
-//   - a bigger tier is charged first, with the prorated difference invoiced at
-//     once to the saved card (error_if_incomplete); a pending cancel is
-//     withdrawn only after the charge succeeded, so a declined charge leaves
-//     the scheduled end as it was;
+//   - a bigger tier is charged with the prorated difference invoiced at once
+//     to the saved card (error_if_incomplete); a pending cancel is withdrawn
+//     in the same update, so a declined charge leaves the scheduled end as it
+//     was;
 //   - a smaller paid tier clears a pending cancel, then replaces the attached
 //     Schedule's next phase or creates a Schedule whose next phase has it;
 //   - LiveHouse releases an attached Schedule, then sets cancel_at_period_end;
@@ -393,13 +438,14 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe
 		// and leaves the Subscription at its tier.
 		PaymentBehavior: stripe.String("error_if_incomplete"),
 	}
+	if sub.CancelAtPeriodEnd {
+		// Withdrawn in the same update, so it is withdrawn exactly when the
+		// charge succeeds: a declined charge leaves the scheduled end, and a
+		// charged upgrade never keeps it.
+		params.CancelAtPeriodEnd = new(false)
+	}
 	if _, err := s.client.V1Subscriptions.Update(ctx, sub.ID, params); err != nil {
 		return s.appErr(ctx, err, "failed to move the subscription to a bigger tier")
-	}
-	if sub.CancelAtPeriodEnd {
-		if err := s.setCancelAtPeriodEnd(ctx, sub.ID, false); err != nil {
-			return err
-		}
 	}
 	s.logger.Info(ctx, "Stripe Subscription moved to a bigger tier", slog.String("subscription_id", sub.ID), slog.String("tier", string(to)))
 	return nil

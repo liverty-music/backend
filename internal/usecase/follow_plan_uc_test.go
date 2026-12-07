@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -153,6 +154,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Paying again after ending a plan"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
 		plan.ProviderCustomerID = new("cus_1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
@@ -169,6 +171,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Already paying"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 
 		_, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierArena)
@@ -180,6 +183,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Provider unreachable"
 		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).
 			Return(nil, apperr.New(codes.Unavailable, "stripe down"))
@@ -187,6 +191,43 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		_, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	t.Run("subscribe twice at once", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow-plan/subscribe "Subscribe twice at once"
+		// Each Subscribe reads the plan, starts and stores the customer while
+		// holding the fan's lock, so the second one reads the customer the
+		// first stored.
+		d := newFollowPlanTestDeps(t)
+		var inLock atomic.Bool
+		d.plans.EXPECT().Serialize(mock.Anything, "user-1", mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error {
+				inLock.Store(true)
+				defer inLock.Store(false)
+				return fn(ctx)
+			}).Times(2)
+		var stored *entity.FollowPlan
+		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").RunAndReturn(func(context.Context, string) (*entity.FollowPlan, error) {
+			require.True(t, inLock.Load(), "the plan is read under the lock")
+			if stored == nil {
+				return nil, apperr.ErrNotFound
+			}
+			return stored, nil
+		}).Times(2)
+		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).Return(started, nil).Once()
+		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, new("cus_new")).Return(started, nil).Once()
+		d.plans.EXPECT().Upsert(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, p *entity.FollowPlan) error {
+			require.True(t, inLock.Load(), "the customer is stored under the same lock")
+			stored = p
+			return nil
+		}).Once()
+
+		_, err1 := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
+		_, err2 := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
+
+		require.NoError(t, err1)
+		require.NoError(t, err2)
 	})
 
 	t.Run("free tier", func(t *testing.T) {
