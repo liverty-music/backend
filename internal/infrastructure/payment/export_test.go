@@ -35,3 +35,9 @@ func NewStripeDisputesForTest(secretKey, apiURL string, logger *logging.Logger) 
 func NewStripeFollowPlanSubscriptionsForTest(ctx context.Context, secretKey, apiURL string, prices FollowPlanPriceIDs, billingPortalConfigurationID string, logger *logging.Logger) (*StripeFollowPlanSubscriptions, error) {
 	return newStripeFollowPlanSubscriptions(ctx, secretKey, apiURL, prices, billingPortalConfigurationID, logger)
 }
+
+// NewStripeFollowPlanEnderForTest points the follow plan ender at a stub
+// Stripe API.
+func NewStripeFollowPlanEnderForTest(secretKey, apiURL string, logger *logging.Logger) *StripeFollowPlanEnder {
+	return newStripeFollowPlanEnder(secretKey, apiURL, logger)
+}

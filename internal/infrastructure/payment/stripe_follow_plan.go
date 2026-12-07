@@ -541,11 +541,10 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 		return nil, apperr.New(codes.NotFound, "the subscription is not a follow plan subscription: it has no Price",
 			slog.String("subscription_id", sub.ID))
 	}
-	tier, ok := s.tierByPrice[item.Price.ID]
+	tier, ok := s.tierOfPrice(item.Price)
 	if !ok {
-		// It names a fan, so it may be a plan subscription still on a Price
-		// that was replaced in the configuration; logged as an error so the
-		// ignored notices are seen.
+		// It names a fan but its Price is neither configured nor tagged with
+		// a tier; logged as an error so the ignored notices are seen.
 		s.logger.Error(ctx, "a paid subscription that names a fan is on a Price that is no tier's; its notices are ignored",
 			errors.New("unknown follow plan Price"),
 			slog.String("subscription_id", sub.ID), slog.String("price_id", item.Price.ID))
@@ -559,6 +558,21 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 	}
 	out.NextTier = s.nextTier(sub, tier)
 	return out, nil
+}
+
+// followPlanPriceMetadataTier is the Price metadata key cloud-provisioning
+// sets on every follow plan Price to the tier it charges for.
+const followPlanPriceMetadataTier = "follow_plan_tier"
+
+// tierOfPrice is the paid tier price charges for: the configured tier of its
+// id, otherwise the tier its follow_plan_tier metadata names, which keeps a
+// subscriber on a Price that a price change replaced at their tier.
+func (s *StripeFollowPlanSubscriptions) tierOfPrice(price *stripe.Price) (entity.FollowPlanTier, bool) {
+	if tier, ok := s.tierByPrice[price.ID]; ok {
+		return tier, true
+	}
+	tier := entity.FollowPlanTier(price.Metadata[followPlanPriceMetadataTier])
+	return tier, tier.IsValid() && tier.IsPaid()
 }
 
 // nextTier is LiveHouse when the Subscription ends with its period, the
@@ -697,4 +711,36 @@ func nextPhasePrice(schedule *stripe.SubscriptionSchedule) string {
 		return phase.Items[0].Price.ID
 	}
 	return ""
+}
+
+// StripeFollowPlanEnder ends every subscription of a Stripe Customer, as
+// [StripeFollowPlanSubscriptions.EndSubscriptions] does. It needs only the
+// secret key, not the plan Prices, so the workflow worker, which ends a
+// removed fan's plan and nothing else, has no follow plan settings.
+type StripeFollowPlanEnder struct {
+	subscriptions *StripeFollowPlanSubscriptions
+}
+
+// NewStripeFollowPlanEnder creates the ender for the Stripe account of
+// secretKey.
+func NewStripeFollowPlanEnder(secretKey string, logger *logging.Logger) *StripeFollowPlanEnder {
+	return newStripeFollowPlanEnder(secretKey, "", logger)
+}
+
+func newStripeFollowPlanEnder(secretKey, apiURL string, logger *logging.Logger) *StripeFollowPlanEnder {
+	return &StripeFollowPlanEnder{subscriptions: &StripeFollowPlanSubscriptions{
+		client: newStripeClient(secretKey, apiURL),
+		logger: logger,
+	}}
+}
+
+// EndSubscriptions ends at once, without a refund, every subscription of the
+// Customer that has not ended.
+//
+// # Possible errors
+//
+//   - Unavailable: Stripe could not be reached.
+//   - Internal: Stripe refused the call.
+func (e *StripeFollowPlanEnder) EndSubscriptions(ctx context.Context, providerCustomerID string) error {
+	return e.subscriptions.EndSubscriptions(ctx, providerCustomerID)
 }

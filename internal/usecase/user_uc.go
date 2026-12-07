@@ -363,7 +363,15 @@ const (
 // be empty.
 type FollowPlanEnding struct {
 	Plans         entity.FollowPlanRepository
-	Subscriptions entity.FollowPlanSubscriptions
+	Subscriptions FollowPlanSubscriptionEnder
+}
+
+// FollowPlanSubscriptionEnder is the one FollowPlan subscription behavior the
+// removal of a User needs (FollowPlan.EndSubscriptions);
+// entity.FollowPlanSubscriptions satisfies it.
+type FollowPlanSubscriptionEnder interface {
+	// EndSubscriptions is [entity.FollowPlanSubscriptions.EndSubscriptions].
+	EndSubscriptions(ctx context.Context, providerCustomerID string) error
 }
 
 // DeletionBlockerReads are the reads that tell whether a user can be deleted

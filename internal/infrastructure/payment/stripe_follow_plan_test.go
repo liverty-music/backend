@@ -704,6 +704,21 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 		return body
 	}
 
+	t.Run("the ender of the worker needs only the key", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs:                         list(subscriptionBody("active", arenaPrice, nil)),
+			"DELETE /v1/subscriptions/sub_1": ok(subscriptionBody("canceled", arenaPrice, nil)),
+		})
+		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+		t.Cleanup(srv.Close)
+		ender := payment.NewStripeFollowPlanEnderForTest("sk_test_stub", srv.URL, mustLogger(t))
+
+		require.NoError(t, ender.EndSubscriptions(context.Background(), "cus_1"))
+		// No Price is read: only the list and the cancel.
+		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1"}, stub.writes())
+	})
+
 	// @spec components/entity/follow-plan/end-subscriptions "Active subscription"
 	t.Run("Active subscription", func(t *testing.T) {
 		t.Parallel()
@@ -868,6 +883,19 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 		_, err := plans.GetSubscription(context.Background(), "sub_1")
 
 		assertCode(t, apperr.ErrNotFound, err)
+	})
+
+	t.Run("a subscription on a replaced Price keeps its tier", func(t *testing.T) {
+		t.Parallel()
+		body := subscriptionBody("active", "price_old_hall", nil)
+		item := body["items"].(map[string]any)["data"].([]any)[0].(map[string]any)
+		item["price"] = map[string]any{"id": "price_old_hall", "object": "price", "metadata": map[string]any{"follow_plan_tier": "hall"}}
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(body)}))
+
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
 	})
 
 	notPlan := []struct {
