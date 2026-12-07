@@ -17,8 +17,13 @@ type FollowUseCase interface {
 	//
 	// # Possible errors:
 	//
-	//   - NotFound: the artist does not exist.
-	//   - Internal: unexpected failure during relationship establishment.
+	//   - FailedPrecondition: the fan already follows as many artists as the
+	//     follow limit of their FollowPlan tier allows.
+	//   - ResourceExhausted: the fan has started MaxNewFollowsPerDay follows
+	//     since 00:00 Japan time.
+	//   - Unavailable: the announcement could not be recorded; nothing is
+	//     stored and the call can be retried.
+	//   - Internal: any other failure, including an unknown artist.
 	Follow(ctx context.Context, userID string, artistID string) error
 
 	// Unfollow terminates a subscription between a user and an artist.
@@ -82,6 +87,8 @@ func NewFollowUseCase(
 //
 // # Possible errors:
 //
+//   - FailedPrecondition: the fan is at the follow limit of their plan.
+//   - ResourceExhausted: the fan reached the daily cap of new follows.
 //   - Unavailable: the announcement could not be recorded; nothing is stored
 //     and the call can be retried.
 //   - Internal: any other failure to store the follow, including an unknown
