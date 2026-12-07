@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -46,14 +47,24 @@ type StripeFollowPlanSubscriptions struct {
 	priceByTier                  map[entity.FollowPlanTier]string
 	tierByPrice                  map[string]entity.FollowPlanTier
 	billingPortalConfigurationID string
+
+	// pricesMu guards pricesChecked, which turns true once both Prices were
+	// read and match the tier table.
+	pricesMu      sync.Mutex
+	pricesChecked bool
 }
 
 // NewStripeFollowPlanSubscriptions creates the Stripe side of FollowPlan and
 // checks the configured Prices against the tier table first: it fails when an
-// id is missing, a Price cannot be read, or its amount, currency, interval or
-// tax behavior differs from [entity.FollowPlanTier.MonthlyPrice], so the
-// charged amount always equals the shown price. The caller refuses to start on
-// the error.
+// id is missing, Stripe does not know a Price, or a Price's amount, currency,
+// interval or tax behavior differs from [entity.FollowPlanTier.MonthlyPrice],
+// so the charged amount always equals the shown price. The caller refuses to
+// start on the error.
+//
+// When Stripe cannot be reached (a network failure, a rate limit or a 5xx),
+// the check is only logged, so an outage of Stripe never keeps the API
+// servers from starting; StartSubscription and ChangeSubscription then run
+// the check before they charge anything, and fail until it passes.
 func NewStripeFollowPlanSubscriptions(ctx context.Context, secretKey string, prices FollowPlanPriceIDs, billingPortalConfigurationID string, logger *logging.Logger) (*StripeFollowPlanSubscriptions, error) {
 	return newStripeFollowPlanSubscriptions(ctx, secretKey, "", prices, billingPortalConfigurationID, logger)
 }
@@ -74,12 +85,61 @@ func newStripeFollowPlanSubscriptions(ctx context.Context, secretKey, apiURL str
 		if id == "" {
 			return nil, fmt.Errorf("follow plan: the Price id of tier %s is missing", tier)
 		}
-		if err := s.checkPrice(ctx, tier, id); err != nil {
-			return nil, err
-		}
 		s.tierByPrice[id] = tier
 	}
+	if err := s.checkPrices(ctx); err != nil {
+		if !errors.Is(err, errStripeUnreachable) {
+			return nil, err
+		}
+		logger.Warn(ctx, "follow plan Prices not checked at startup: Stripe is unreachable; checked again before the first charge",
+			slog.String("error", err.Error()))
+	}
 	return s, nil
+}
+
+// ensurePricesChecked runs the Price check unless it has passed, so nothing is
+// charged on a Price that differs from the tier table. It fails with
+// Unavailable while Stripe cannot be reached and with Internal when a Price
+// differs.
+func (s *StripeFollowPlanSubscriptions) ensurePricesChecked(ctx context.Context) error {
+	s.pricesMu.Lock()
+	defer s.pricesMu.Unlock()
+	if s.pricesChecked {
+		return nil
+	}
+	if err := s.checkPrices(ctx); err != nil {
+		if errors.Is(err, errStripeUnreachable) {
+			return apperr.Wrap(err, codes.Unavailable, "the follow plan Prices could not be checked")
+		}
+		s.logger.Error(ctx, "the follow plan Prices differ from the tier table", err)
+		return apperr.Wrap(err, codes.Internal, "the follow plan Prices differ from the tier table")
+	}
+	return nil
+}
+
+// checkPrices checks both paid tiers' Prices and records the pass.
+func (s *StripeFollowPlanSubscriptions) checkPrices(ctx context.Context) error {
+	for _, tier := range entity.PaidFollowPlanTiers {
+		if err := s.checkPrice(ctx, tier, s.priceByTier[tier]); err != nil {
+			return err
+		}
+	}
+	s.pricesChecked = true
+	return nil
+}
+
+// errStripeUnreachable marks a Price check that Stripe did not answer.
+var errStripeUnreachable = errors.New("stripe is unreachable")
+
+// stripeUnreachable reports whether err is Stripe not answering: a network
+// failure, a rate limit or a server error, as opposed to an answer about the
+// request itself.
+func stripeUnreachable(err error) bool {
+	stripeErr, ok := errors.AsType[*stripe.Error](err)
+	if !ok {
+		return true
+	}
+	return stripeErr.HTTPStatusCode == http.StatusTooManyRequests || stripeErr.HTTPStatusCode >= http.StatusInternalServerError
 }
 
 // checkPrice fails unless the Price charges the tier's monthly price in JPY,
@@ -87,6 +147,9 @@ func newStripeFollowPlanSubscriptions(ctx context.Context, secretKey, apiURL str
 func (s *StripeFollowPlanSubscriptions) checkPrice(ctx context.Context, tier entity.FollowPlanTier, id string) error {
 	price, err := s.client.V1Prices.Retrieve(ctx, id, &stripe.PriceRetrieveParams{})
 	if err != nil {
+		if stripeUnreachable(err) {
+			return fmt.Errorf("follow plan: read the Price %s of tier %s: %w: %w", id, tier, errStripeUnreachable, err)
+		}
 		return fmt.Errorf("follow plan: read the Price %s of tier %s: %w", id, tier, err)
 	}
 	var problems []string
@@ -116,6 +179,9 @@ func (s *StripeFollowPlanSubscriptions) StartSubscription(ctx context.Context, u
 	priceID, ok := s.priceByTier[tier]
 	if !ok {
 		return nil, apperr.New(codes.InvalidArgument, "only a paid tier can be subscribed to", slog.String("tier", string(tier)))
+	}
+	if err := s.ensurePricesChecked(ctx); err != nil {
+		return nil, err
 	}
 	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("tier", string(tier))}
 
@@ -176,6 +242,9 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 	if !to.IsValid() {
 		return apperr.New(codes.InvalidArgument, "unknown tier", slog.String("tier", string(to)))
 	}
+	if err := s.ensurePricesChecked(ctx); err != nil {
+		return err
+	}
 	sub, err := s.retrieveSubscription(ctx, providerSubscriptionID)
 	if err != nil {
 		return err
@@ -189,17 +258,9 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 	case from.IsSmallerThan(to):
 		return s.upgrade(ctx, sub, schedule, to)
 	case to == entity.FollowPlanTierLiveHouse:
-		if err := s.releaseSchedule(ctx, schedule); err != nil {
-			return err
-		}
-		return s.setCancelAtPeriodEnd(ctx, sub.ID, true)
+		return s.scheduleEnd(ctx, sub, schedule)
 	case to.IsSmallerThan(from):
-		if sub.CancelAtPeriodEnd {
-			if err := s.setCancelAtPeriodEnd(ctx, sub.ID, false); err != nil {
-				return err
-			}
-		}
-		return s.scheduleNextPhase(ctx, sub, schedule, s.priceByTier[to])
+		return s.scheduleSmallerTier(ctx, sub, schedule, s.priceByTier[to])
 	default: // the current tier
 		if err := s.releaseSchedule(ctx, schedule); err != nil {
 			return err
@@ -209,6 +270,48 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 		}
 		return nil
 	}
+}
+
+// scheduleEnd makes the Subscription end with its period. A scheduled move to
+// a smaller tier is released first, since Stripe refuses a cancel on a
+// Subscription a Schedule governs; when the cancel then fails, the move is
+// scheduled again, so the fan keeps one of the two.
+func (s *StripeFollowPlanSubscriptions) scheduleEnd(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule) error {
+	scheduledPrice := ""
+	if schedule != nil {
+		scheduledPrice = nextPhasePrice(schedule)
+		if err := s.releaseSchedule(ctx, schedule); err != nil {
+			return err
+		}
+	}
+	err := s.setCancelAtPeriodEnd(ctx, sub.ID, true)
+	if err != nil && scheduledPrice != "" {
+		if restoreErr := s.scheduleNextPhase(ctx, sub, nil, scheduledPrice); restoreErr != nil {
+			s.logger.Error(ctx, "failed to put back the scheduled smaller tier after a failed end", restoreErr,
+				slog.String("subscription_id", sub.ID), slog.String("price_id", scheduledPrice))
+		}
+	}
+	return err
+}
+
+// scheduleSmallerTier makes the Subscription move to priceID with its period.
+// A scheduled end is withdrawn first, since Stripe refuses a Schedule for a
+// Subscription that is set to cancel; when the Schedule then fails, the end is
+// set again, so the fan keeps one of the two.
+func (s *StripeFollowPlanSubscriptions) scheduleSmallerTier(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, priceID string) error {
+	if sub.CancelAtPeriodEnd {
+		if err := s.setCancelAtPeriodEnd(ctx, sub.ID, false); err != nil {
+			return err
+		}
+	}
+	err := s.scheduleNextPhase(ctx, sub, schedule, priceID)
+	if err != nil && sub.CancelAtPeriodEnd {
+		if restoreErr := s.setCancelAtPeriodEnd(ctx, sub.ID, true); restoreErr != nil {
+			s.logger.Error(ctx, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
+				slog.String("subscription_id", sub.ID))
+		}
+	}
+	return err
 }
 
 // upgrade moves the Subscription to the bigger tier at once and charges the

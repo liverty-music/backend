@@ -68,8 +68,18 @@ func (s *followPlanStub) handler(w http.ResponseWriter, r *http.Request) {
 		resp = &stubResponse{status: http.StatusNotFound, body: stripeErrorBody("invalid_request_error", "resource_missing")}
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if resp.status >= http.StatusInternalServerError {
+		w.Header().Set("Stripe-Should-Retry", "false")
+	}
 	w.WriteHeader(resp.status)
 	_ = json.NewEncoder(w).Encode(resp.body)
+}
+
+// setRoute replaces the response of a route.
+func (s *followPlanStub) setRoute(route string, resp *stubResponse) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routes[route] = resp
 }
 
 // writes returns the requests other than reads, in order, as "METHOD /path".
@@ -211,6 +221,52 @@ func TestStripeFollowPlanSubscriptions_PriceCheck(t *testing.T) {
 			payment.FollowPlanPriceIDs{Hall: hallPrice}, portalID, mustLogger(t))
 
 		require.Error(t, err)
+	})
+
+	t.Run("a Price Stripe does not know", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			"GET /v1/prices/" + arenaPrice: {status: http.StatusNotFound, body: stripeErrorBody("invalid_request_error", "resource_missing")},
+		})
+		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+		t.Cleanup(srv.Close)
+
+		_, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), arenaPrice)
+	})
+
+	t.Run("Stripe unreachable at startup defers the check to the first charge", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			"GET /v1/prices/" + hallPrice: serverError,
+			"POST /v1/subscriptions": ok(subscriptionBody("incomplete", hallPrice, map[string]any{
+				"latest_invoice": map[string]any{"id": "in_1", "object": "invoice", "confirmation_secret": map[string]any{"client_secret": "pi_1_secret"}},
+			})),
+		})
+		plans := newFollowPlans(t, stub)
+		customer := "cus_1"
+
+		_, err := plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierHall, &customer)
+		assertCode(t, apperr.ErrUnavailable, err)
+		assert.Empty(t, stub.writes(), "nothing is charged before the Prices are checked")
+
+		stub.setRoute("GET /v1/prices/"+hallPrice, ok(priceBody(hallPrice, 300, "jpy", "month", "inclusive")))
+		_, err = plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierHall, &customer)
+		require.NoError(t, err)
+	})
+
+	t.Run("a Price found different after startup refuses every charge", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{"GET /v1/prices/" + arenaPrice: serverError})
+		plans := newFollowPlans(t, stub)
+		stub.setRoute("GET /v1/prices/"+arenaPrice, ok(priceBody(arenaPrice, 770, "jpy", "month", "inclusive")))
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		assertCode(t, apperr.ErrInternal, err)
+		assert.Empty(t, stub.writes())
 	})
 
 	t.Run("the billing portal configuration is missing", func(t *testing.T) {
@@ -429,6 +485,41 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 
 		assertCode(t, apperr.ErrFailedPrecondition, err)
 		assert.Equal(t, []string{updateSub}, stub.writes(), "the scheduled end is left in place")
+	})
+
+	t.Run("a failed Schedule puts the scheduled end back", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:      ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub:   ok(subscriptionBody("active", arenaPrice, nil)),
+			createSched: serverError,
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
+
+		require.Error(t, err)
+		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes())
+		assert.Equal(t, "false", stub.form(t, updateSub, 0).Get("cancel_at_period_end"))
+		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"), "the fan still stops paying Arena")
+	})
+
+	t.Run("a failed end puts the scheduled smaller tier back", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:       ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, hallPrice)})),
+			releaseSched: ok(scheduleBody(arenaPrice, hallPrice)),
+			updateSub:    serverError,
+			createSched:  ok(scheduleBody(arenaPrice, "")),
+			updateSched:  ok(scheduleBody(arenaPrice, hallPrice)),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse)
+
+		require.Error(t, err)
+		assert.Equal(t, []string{releaseSched, updateSub, createSched, updateSched}, stub.writes())
+		assert.Equal(t, hallPrice, stub.form(t, updateSched, 0).Get("phases[1][items][0][price]"), "the move to Hall is scheduled again")
 	})
 
 	t.Run("a Schedule in its last phase is released before the upgrade", func(t *testing.T) {
