@@ -519,6 +519,27 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"), "the fan still stops paying Arena")
 	})
 
+	t.Run("a Schedule whose answer was lost is released before putting the end back", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:       ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub:    ok(subscriptionBody("active", arenaPrice, nil)),
+			createSched:  serverError,
+			releaseSched: ok(scheduleBody(arenaPrice, "")),
+		})
+		// Stripe created the Schedule, but its answer did not arrive.
+		stub.beforeAnswer(createSched, func() {
+			stub.routes[getSub] = ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, "")}))
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
+
+		require.Error(t, err)
+		assert.Equal(t, []string{updateSub, createSched, releaseSched, updateSub}, stub.writes())
+		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"))
+	})
+
 	t.Run("a failed Schedule update releases the new Schedule before putting the end back", func(t *testing.T) {
 		t.Parallel()
 		stub := newFollowPlanStub(map[string]*stubResponse{

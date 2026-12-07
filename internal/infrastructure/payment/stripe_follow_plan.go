@@ -313,12 +313,27 @@ func (s *StripeFollowPlanSubscriptions) scheduleSmallerTier(ctx context.Context,
 	if err != nil && sub.CancelAtPeriodEnd {
 		restoreCtx, cancel := restoreContext(ctx)
 		defer cancel()
-		if restoreErr := s.setCancelAtPeriodEnd(restoreCtx, sub.ID, true); restoreErr != nil {
+		if restoreErr := s.putBackEnd(restoreCtx, sub.ID); restoreErr != nil {
 			s.logger.Error(ctx, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
 				slog.String("subscription_id", sub.ID))
 		}
 	}
 	return err
+}
+
+// putBackEnd sets the scheduled end again after a failed move to a smaller
+// tier. It re-reads the Subscription and releases any Schedule attached to it
+// first: the failed call may have created one whose answer was lost, and
+// Stripe refuses a cancel on a Subscription a Schedule governs.
+func (s *StripeFollowPlanSubscriptions) putBackEnd(ctx context.Context, id string) error {
+	sub, err := s.retrieveSubscription(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.releaseSchedule(ctx, attachedSchedule(sub)); err != nil {
+		return err
+	}
+	return s.setCancelAtPeriodEnd(ctx, id, true)
 }
 
 // restoreContext is the context of a call that puts back an earlier scheduled
