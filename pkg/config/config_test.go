@@ -759,11 +759,22 @@ func TestStripeConfig_Validate(t *testing.T) {
 			cfg:  StripeConfig{},
 		},
 		{
-			name: "both keys set is valid",
+			name: "both keys and the follow plan set is valid",
 			cfg: StripeConfig{
 				SecretKey:            "sk_test_x",
 				WebhookSigningSecret: "whsec_x",
+				FollowPlan:           validFollowPlanConfig(),
 			},
+		},
+		{
+			// A fan could be shown a plan the backend cannot charge for.
+			name: "secret key without the follow plan is refused",
+			cfg: StripeConfig{
+				SecretKey:            "sk_test_x",
+				WebhookSigningSecret: "whsec_x",
+				FollowPlan:           StripeFollowPlanConfig{HallPriceID: "price_hall"},
+			},
+			wantErr: "STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID",
 		},
 		{
 			// The case that went wrong in prod: Stripe live enough to move
@@ -926,6 +937,7 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 			SecretKey:            "sk_test_x",
 			WebhookSigningSecret: "whsec_x",
 			OnboardingReturnURL:  "https://organizer.dev.liverty-music.app/",
+			FollowPlan:           validFollowPlanConfig(),
 		},
 	}
 	switch workload {
@@ -982,8 +994,8 @@ func TestServerConfig_Validate_RequiresWorkloadSettingsOutsideLocal(t *testing.T
 			// The gap that blocked admin refunds: the server started without a
 			// Stripe key and every payment call returned Unavailable.
 			name:    "reject a missing Stripe key",
-			mutate:  func(c *ServerConfig) { c.Stripe = StripeConfig{OnboardingReturnURL: c.Stripe.OnboardingReturnURL} },
-			wantErr: "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SIGNING_SECRET",
+			mutate:  func(c *ServerConfig) { c.Stripe = StripeConfig{} },
+			wantErr: "STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID, STRIPE_ONBOARDING_RETURN_URL, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SIGNING_SECRET",
 		},
 		{
 			name: "name every missing variable at once",
@@ -1413,4 +1425,13 @@ func TestLoad_MusicCatalogImportConfig(t *testing.T) {
 		assert.Equal(t, "https://data.metabrainz.org/pub/musicbrainz/data/fullexport/", cfg.DumpBaseURL)
 		assert.NoError(t, cfg.Validate())
 	})
+}
+
+// validFollowPlanConfig is a complete follow plan configuration.
+func validFollowPlanConfig() StripeFollowPlanConfig {
+	return StripeFollowPlanConfig{
+		HallPriceID:                  "price_hall",
+		ArenaPriceID:                 "price_arena",
+		BillingPortalConfigurationID: "bpc_follow_plan",
+	}
 }

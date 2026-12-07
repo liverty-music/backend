@@ -1,0 +1,711 @@
+package payment_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/infrastructure/payment"
+)
+
+const (
+	hallPrice  = "price_hall"
+	arenaPrice = "price_arena"
+	portalID   = "bpc_follow_plan"
+)
+
+var followPlanPrices = payment.FollowPlanPriceIDs{Hall: hallPrice, Arena: arenaPrice}
+
+// followPlanCall is one request the stub received, its query and form merged.
+type followPlanCall struct {
+	method, path string
+	form         url.Values
+}
+
+// followPlanStub is a minimal Stripe API keyed by "METHOD /path". A route
+// answers with its canned response; an unknown route answers 404
+// resource_missing. Both Prices answer as configured in the deployment unless
+// a test replaces them.
+type followPlanStub struct {
+	mu     sync.Mutex
+	routes map[string]*stubResponse
+	calls  []followPlanCall
+}
+
+func newFollowPlanStub(routes map[string]*stubResponse) *followPlanStub {
+	all := map[string]*stubResponse{
+		"GET /v1/prices/" + hallPrice:  ok(priceBody(hallPrice, 300, "jpy", "month", "inclusive")),
+		"GET /v1/prices/" + arenaPrice: ok(priceBody(arenaPrice, 700, "jpy", "month", "inclusive")),
+	}
+	for k, v := range routes {
+		all[k] = v
+	}
+	return &followPlanStub{routes: all}
+}
+
+func (s *followPlanStub) handler(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, _ := io.ReadAll(r.Body)
+	form, _ := url.ParseQuery(string(raw))
+	for k, v := range r.URL.Query() {
+		form[k] = v
+	}
+	s.calls = append(s.calls, followPlanCall{method: r.Method, path: r.URL.Path, form: form})
+	resp, found := s.routes[r.Method+" "+r.URL.Path]
+	if !found {
+		resp = &stubResponse{status: http.StatusNotFound, body: stripeErrorBody("invalid_request_error", "resource_missing")}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(resp.status)
+	_ = json.NewEncoder(w).Encode(resp.body)
+}
+
+// writes returns the requests other than reads, in order, as "METHOD /path".
+func (s *followPlanStub) writes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, c := range s.calls {
+		if c.method != http.MethodGet {
+			out = append(out, c.method+" "+c.path)
+		}
+	}
+	return out
+}
+
+// form returns the form of the n-th request to route (0-based).
+func (s *followPlanStub) form(t *testing.T, route string, n int) url.Values {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.calls {
+		if c.method+" "+c.path != route {
+			continue
+		}
+		if n == 0 {
+			return c.form
+		}
+		n--
+	}
+	t.Fatalf("no request %d to %s", n, route)
+	return nil
+}
+
+// newFollowPlans starts the stub and the adapter on it.
+func newFollowPlans(t *testing.T, stub *followPlanStub) *payment.StripeFollowPlanSubscriptions {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+	t.Cleanup(srv.Close)
+	plans, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
+	require.NoError(t, err)
+	return plans
+}
+
+// unreachableFollowPlans returns an adapter whose Stripe API stopped answering
+// after the startup check, and a context that bounds the client's retries.
+func unreachableFollowPlans(t *testing.T) (*payment.StripeFollowPlanSubscriptions, context.Context) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(newFollowPlanStub(nil).handler))
+	plans, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
+	require.NoError(t, err)
+	srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	t.Cleanup(cancel)
+	return plans, ctx
+}
+
+func priceBody(id string, amount int64, currency, interval, taxBehavior string) map[string]any {
+	return map[string]any{
+		"id": id, "object": "price", "unit_amount": amount, "currency": currency,
+		"recurring":    map[string]any{"interval": interval, "interval_count": 1},
+		"tax_behavior": taxBehavior,
+	}
+}
+
+// periodEnd is the end of the stub subscriptions' current period.
+var periodEnd = time.Date(2027, 1, 7, 0, 0, 0, 0, time.UTC)
+
+// subscriptionBody is the Subscription sub_1 of cus_1 at the Price, in the
+// status. Options add fields such as cancel_at_period_end or a schedule.
+func subscriptionBody(status, price string, extra map[string]any) map[string]any {
+	body := map[string]any{
+		"id": "sub_1", "object": "subscription", "status": status, "customer": "cus_1",
+		"metadata": map[string]any{"user_id": "user-1"},
+		"items": map[string]any{"object": "list", "data": []any{map[string]any{
+			"id": "si_1", "object": "subscription_item",
+			"price":              map[string]any{"id": price, "object": "price"},
+			"current_period_end": periodEnd.Unix(),
+		}}},
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	return body
+}
+
+// scheduleBody is the active Schedule sched_1 in its first phase, moving to
+// nextPrice when the period ends ("" for a Schedule in its last phase).
+func scheduleBody(currentPrice, nextPrice string) map[string]any {
+	start, end := periodEnd.AddDate(0, -1, 0).Unix(), periodEnd.Unix()
+	phases := []any{map[string]any{"start_date": start, "end_date": end, "items": []any{map[string]any{"price": currentPrice}}}}
+	if nextPrice != "" {
+		phases = append(phases, map[string]any{"start_date": end, "end_date": periodEnd.AddDate(0, 1, 0).Unix(), "items": []any{map[string]any{"price": nextPrice}}})
+	}
+	return map[string]any{
+		"id": "sched_1", "object": "subscription_schedule", "status": "active", "end_behavior": "release",
+		"current_phase": map[string]any{"start_date": start, "end_date": end},
+		"phases":        phases,
+	}
+}
+
+func assertCode(t *testing.T, want, err error) {
+	t.Helper()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, want)
+}
+
+func TestStripeFollowPlanSubscriptions_PriceCheck(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		price map[string]any
+	}{
+		{name: "amount differs from the tier table", price: priceBody(hallPrice, 330, "jpy", "month", "inclusive")},
+		{name: "currency is not jpy", price: priceBody(hallPrice, 300, "usd", "month", "inclusive")},
+		{name: "interval is not a month", price: priceBody(hallPrice, 300, "jpy", "year", "inclusive")},
+		{name: "tax is not included", price: priceBody(hallPrice, 300, "jpy", "month", "exclusive")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stub := newFollowPlanStub(map[string]*stubResponse{"GET /v1/prices/" + hallPrice: ok(tt.price)})
+			srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+			t.Cleanup(srv.Close)
+
+			_, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), hallPrice)
+		})
+	}
+
+	t.Run("a Price id is missing", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(newFollowPlanStub(nil).handler))
+		t.Cleanup(srv.Close)
+
+		_, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL,
+			payment.FollowPlanPriceIDs{Hall: hallPrice}, portalID, mustLogger(t))
+
+		require.Error(t, err)
+	})
+
+	t.Run("the billing portal configuration is missing", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(newFollowPlanStub(nil).handler))
+		t.Cleanup(srv.Close)
+
+		_, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, "", mustLogger(t))
+
+		require.Error(t, err)
+	})
+}
+
+func TestStripeFollowPlanSubscriptions_StartSubscription(t *testing.T) {
+	t.Parallel()
+	created := ok(subscriptionBody("incomplete", hallPrice, map[string]any{
+		"latest_invoice": map[string]any{"id": "in_1", "object": "invoice", "confirmation_secret": map[string]any{"client_secret": "pi_1_secret"}},
+	}))
+
+	// @spec components/entity/follow-plan/start-subscription "Fan pays for the first time"
+	t.Run("Fan pays for the first time", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			"POST /v1/customers":     ok(map[string]any{"id": "cus_new", "object": "customer"}),
+			"POST /v1/subscriptions": created,
+		})
+		plans := newFollowPlans(t, stub)
+
+		got, err := plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierHall, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, &entity.StartedFollowPlanSubscription{
+			ProviderCustomerID: "cus_new", ProviderSubscriptionID: "sub_1", PaymentConfirmationSecret: "pi_1_secret",
+		}, got)
+		assert.Equal(t, "user-1", stub.form(t, "POST /v1/customers", 0).Get("metadata[user_id]"))
+		form := stub.form(t, "POST /v1/subscriptions", 0)
+		assert.Equal(t, "cus_new", form.Get("customer"))
+		assert.Equal(t, hallPrice, form.Get("items[0][price]"))
+		assert.Equal(t, "default_incomplete", form.Get("payment_behavior"), "the subscription waits for the first payment")
+		assert.Equal(t, "on_subscription", form.Get("payment_settings[save_default_payment_method]"))
+		assert.Equal(t, "user-1", form.Get("metadata[user_id]"))
+	})
+
+	// @spec components/entity/follow-plan/start-subscription "Returning customer"
+	t.Run("Returning customer", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{"POST /v1/subscriptions": created})
+		plans := newFollowPlans(t, stub)
+		customer := "cus_1"
+
+		got, err := plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierArena, &customer)
+
+		require.NoError(t, err)
+		assert.Equal(t, "cus_1", got.ProviderCustomerID)
+		assert.Equal(t, []string{"POST /v1/subscriptions"}, stub.writes(), "no customer is created")
+		form := stub.form(t, "POST /v1/subscriptions", 0)
+		assert.Equal(t, "cus_1", form.Get("customer"))
+		assert.Equal(t, arenaPrice, form.Get("items[0][price]"))
+	})
+
+	// @spec components/entity/follow-plan/start-subscription "Free tier"
+	t.Run("Free tier", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(nil)
+		plans := newFollowPlans(t, stub)
+
+		_, err := plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierLiveHouse, nil)
+
+		assertCode(t, apperr.ErrInvalidArgument, err)
+		assert.Empty(t, stub.writes(), "nothing is created")
+	})
+
+	// @spec components/entity/follow-plan/start-subscription "Provider unreachable"
+	t.Run("Provider unreachable", func(t *testing.T) {
+		t.Parallel()
+		plans, ctx := unreachableFollowPlans(t)
+
+		_, err := plans.StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, nil)
+
+		assertCode(t, apperr.ErrUnavailable, err)
+	})
+}
+
+func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
+	t.Parallel()
+	const (
+		getSub       = "GET /v1/subscriptions/sub_1"
+		updateSub    = "POST /v1/subscriptions/sub_1"
+		createSched  = "POST /v1/subscription_schedules"
+		updateSched  = "POST /v1/subscription_schedules/sched_1"
+		releaseSched = "POST /v1/subscription_schedules/sched_1/release"
+	)
+	updated := ok(subscriptionBody("active", arenaPrice, nil))
+
+	// @spec components/entity/follow-plan/change-subscription "Hall to Arena"
+	t.Run("Hall to Arena", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(subscriptionBody("active", hallPrice, nil)),
+			updateSub: updated,
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{updateSub}, stub.writes())
+		form := stub.form(t, updateSub, 0)
+		assert.Equal(t, "si_1", form.Get("items[0][id]"))
+		assert.Equal(t, arenaPrice, form.Get("items[0][price]"), "the subscription is at Arena at once")
+		assert.Equal(t, "always_invoice", form.Get("proration_behavior"), "the rest of the period's difference is charged now")
+		assert.Equal(t, "error_if_incomplete", form.Get("payment_behavior"))
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Arena to Hall"
+	t.Run("Arena to Hall", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:      ok(subscriptionBody("active", arenaPrice, nil)),
+			createSched: ok(scheduleBody(arenaPrice, "")),
+			updateSched: ok(scheduleBody(arenaPrice, hallPrice)),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{createSched, updateSched}, stub.writes(), "the price is not changed now")
+		assert.Equal(t, "sub_1", stub.form(t, createSched, 0).Get("from_subscription"))
+		form := stub.form(t, updateSched, 0)
+		assert.Equal(t, arenaPrice, form.Get("phases[0][items][0][price]"), "it stays at Arena until the period ends")
+		assert.Equal(t, hallPrice, form.Get("phases[1][items][0][price]"), "then renews at Hall")
+		assert.Equal(t, "release", form.Get("end_behavior"))
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Back to LiveHouse"
+	t.Run("Back to LiveHouse", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(subscriptionBody("active", hallPrice, nil)),
+			updateSub: ok(subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true})),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{updateSub}, stub.writes())
+		form := stub.form(t, updateSub, 0)
+		assert.Equal(t, "true", form.Get("cancel_at_period_end"), "it ends with the period")
+		assert.Empty(t, form.Get("items[0][price]"), "it stays at Hall until then")
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Scheduled change withdrawn"
+	t.Run("Scheduled change withdrawn", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub: ok(subscriptionBody("active", hallPrice, nil)),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierHall)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{updateSub}, stub.writes())
+		assert.Equal(t, "false", stub.form(t, updateSub, 0).Get("cancel_at_period_end"), "it no longer ends")
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Upgrade while an end is scheduled"
+	t.Run("Upgrade while an end is scheduled", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub: updated,
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{updateSub, updateSub}, stub.writes(), "the charge comes before the end is withdrawn")
+		assert.Equal(t, arenaPrice, stub.form(t, updateSub, 0).Get("items[0][price]"))
+		assert.Equal(t, "always_invoice", stub.form(t, updateSub, 0).Get("proration_behavior"))
+		assert.Equal(t, "false", stub.form(t, updateSub, 1).Get("cancel_at_period_end"), "it renews at Arena")
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Another smaller tier while one is scheduled"
+	t.Run("Another smaller tier while one is scheduled", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:       ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, hallPrice)})),
+			releaseSched: ok(scheduleBody(arenaPrice, hallPrice)),
+			updateSub:    ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{releaseSched, updateSub}, stub.writes(), "the move to Hall is withdrawn first")
+		assert.Equal(t, "true", stub.form(t, updateSub, 0).Get("cancel_at_period_end"), "it ends with the period")
+		assert.Equal(t, "schedule", stub.form(t, getSub, 0).Get("expand[0]"))
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Card declined"
+	t.Run("Card declined", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub: {status: http.StatusPaymentRequired, body: stripeErrorBody("card_error", "card_declined")},
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		assertCode(t, apperr.ErrFailedPrecondition, err)
+		assert.Equal(t, []string{updateSub}, stub.writes(), "the scheduled end is left in place")
+	})
+
+	t.Run("a Schedule in its last phase is released before the upgrade", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:       ok(subscriptionBody("active", hallPrice, map[string]any{"schedule": scheduleBody(hallPrice, "")})),
+			releaseSched: ok(scheduleBody(hallPrice, "")),
+			updateSub:    updated,
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{releaseSched, updateSub}, stub.writes())
+	})
+
+	t.Run("an ended subscription is NotFound", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{getSub: ok(subscriptionBody("canceled", hallPrice, nil))})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		assertCode(t, apperr.ErrNotFound, err)
+		assert.Empty(t, stub.writes())
+	})
+
+	t.Run("an unknown subscription is NotFound", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub: {status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "resource_missing")},
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena)
+
+		assertCode(t, apperr.ErrNotFound, err)
+	})
+}
+
+func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
+	t.Parallel()
+	const listSubs = "GET /v1/subscriptions"
+	list := func(subs ...map[string]any) *stubResponse {
+		data := make([]any, len(subs))
+		for i, s := range subs {
+			data[i] = s
+		}
+		return ok(map[string]any{"object": "list", "url": "/v1/subscriptions", "has_more": false, "data": data})
+	}
+	withID := func(id string, body map[string]any) map[string]any {
+		body["id"] = id
+		return body
+	}
+
+	// @spec components/entity/follow-plan/end-subscriptions "Active subscription"
+	t.Run("Active subscription", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs:                         list(subscriptionBody("active", arenaPrice, nil)),
+			"DELETE /v1/subscriptions/sub_1": ok(subscriptionBody("canceled", arenaPrice, nil)),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.EndSubscriptions(context.Background(), "cus_1")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1"}, stub.writes(), "it ends at once")
+		listForm := stub.form(t, listSubs, 0)
+		assert.Equal(t, "cus_1", listForm.Get("customer"))
+		assert.Equal(t, "all", listForm.Get("status"))
+		form := stub.form(t, "DELETE /v1/subscriptions/sub_1", 0)
+		assert.Equal(t, "false", form.Get("prorate"), "nothing is refunded")
+		assert.Equal(t, "false", form.Get("invoice_now"), "nothing more is charged")
+	})
+
+	// @spec components/entity/follow-plan/end-subscriptions "Subscription waiting for payment"
+	t.Run("Subscription waiting for payment", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs: list(
+				subscriptionBody("active", arenaPrice, nil),
+				withID("sub_2", subscriptionBody("incomplete", hallPrice, nil)),
+			),
+			"DELETE /v1/subscriptions/sub_1": ok(subscriptionBody("canceled", arenaPrice, nil)),
+			"DELETE /v1/subscriptions/sub_2": ok(withID("sub_2", subscriptionBody("incomplete_expired", hallPrice, nil))),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.EndSubscriptions(context.Background(), "cus_1")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1", "DELETE /v1/subscriptions/sub_2"}, stub.writes())
+	})
+
+	// @spec components/entity/follow-plan/end-subscriptions "Already ended"
+	t.Run("Already ended", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs: list(
+				subscriptionBody("canceled", arenaPrice, nil),
+				withID("sub_2", subscriptionBody("incomplete_expired", hallPrice, nil)),
+			),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.EndSubscriptions(context.Background(), "cus_1")
+
+		require.NoError(t, err)
+		assert.Empty(t, stub.writes(), "nothing changes")
+	})
+
+	t.Run("a subscription that ended meanwhile counts as done", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs:                         list(subscriptionBody("active", arenaPrice, nil)),
+			"DELETE /v1/subscriptions/sub_1": {status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "")},
+			"GET /v1/subscriptions/sub_1":    ok(subscriptionBody("canceled", arenaPrice, nil)),
+		})
+		plans := newFollowPlans(t, stub)
+
+		require.NoError(t, plans.EndSubscriptions(context.Background(), "cus_1"))
+	})
+
+	t.Run("provider unreachable", func(t *testing.T) {
+		t.Parallel()
+		plans, ctx := unreachableFollowPlans(t)
+
+		assertCode(t, apperr.ErrUnavailable, plans.EndSubscriptions(ctx, "cus_1"))
+	})
+}
+
+func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
+	t.Parallel()
+	const getSub = "GET /v1/subscriptions/sub_1"
+	get := func(t *testing.T, body map[string]any) *entity.FollowPlanSubscription {
+		t.Helper()
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(body)}))
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+		require.NoError(t, err)
+		return got
+	}
+	liveHouse, hall := entity.FollowPlanTierLiveHouse, entity.FollowPlanTierHall
+
+	// @spec components/entity/follow-plan/get-subscription "Paid subscription"
+	t.Run("Paid subscription", func(t *testing.T) {
+		t.Parallel()
+		got := get(t, subscriptionBody("active", arenaPrice, nil))
+
+		assert.Equal(t, &entity.FollowPlanSubscription{
+			ProviderSubscriptionID: "sub_1", ProviderCustomerID: "cus_1", UserID: "user-1",
+			State: entity.FollowPlanSubscriptionActive, Tier: entity.FollowPlanTierArena, PeriodEndTime: &periodEnd,
+		}, got)
+	})
+
+	// @spec components/entity/follow-plan/get-subscription "Scheduled to end"
+	t.Run("Scheduled to end", func(t *testing.T) {
+		t.Parallel()
+		got := get(t, subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true}))
+
+		assert.Equal(t, entity.FollowPlanSubscriptionActive, got.State)
+		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
+		assert.Equal(t, &liveHouse, got.NextTier)
+	})
+
+	t.Run("scheduled to move to a smaller tier", func(t *testing.T) {
+		t.Parallel()
+		got := get(t, subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, hallPrice)}))
+
+		assert.Equal(t, entity.FollowPlanTierArena, got.Tier)
+		assert.Equal(t, &hall, got.NextTier)
+	})
+
+	t.Run("a Schedule in its last phase is no next tier", func(t *testing.T) {
+		t.Parallel()
+		got := get(t, subscriptionBody("active", hallPrice, map[string]any{"schedule": scheduleBody(hallPrice, "")}))
+
+		assert.Nil(t, got.NextTier)
+	})
+
+	// @spec components/entity/follow-plan/get-subscription "Renewal failing"
+	t.Run("Renewal failing", func(t *testing.T) {
+		t.Parallel()
+		got := get(t, subscriptionBody("past_due", hallPrice, nil))
+
+		assert.Equal(t, entity.FollowPlanSubscriptionPaymentFailed, got.State)
+		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
+		assert.Equal(t, &periodEnd, got.PeriodEndTime)
+	})
+
+	// @spec components/entity/follow-plan/get-subscription "Not yet paid"
+	t.Run("Not yet paid", func(t *testing.T) {
+		t.Parallel()
+		for _, status := range []string{"incomplete", "incomplete_expired"} {
+			got := get(t, subscriptionBody(status, hallPrice, nil))
+
+			assert.Equal(t, entity.FollowPlanSubscriptionPending, got.State, status)
+			assert.Equal(t, "user-1", got.UserID)
+			assert.Equal(t, "cus_1", got.ProviderCustomerID)
+		}
+	})
+
+	// @spec components/entity/follow-plan/get-subscription "Ended"
+	t.Run("Ended", func(t *testing.T) {
+		t.Parallel()
+		got := get(t, subscriptionBody("canceled", hallPrice, nil))
+
+		assert.Equal(t, entity.FollowPlanSubscriptionEnded, got.State)
+	})
+
+	t.Run("unknown subscription", func(t *testing.T) {
+		t.Parallel()
+		plans := newFollowPlans(t, newFollowPlanStub(nil))
+
+		_, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		assertCode(t, apperr.ErrNotFound, err)
+	})
+
+	t.Run("a Price that is no tier is Internal", func(t *testing.T) {
+		t.Parallel()
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(subscriptionBody("active", "price_other", nil))}))
+
+		_, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		assertCode(t, apperr.ErrInternal, err)
+	})
+}
+
+func TestStripeFollowPlanSubscriptions_CreateBillingPageLink(t *testing.T) {
+	t.Parallel()
+	const createSession = "POST /v1/billing_portal/sessions"
+
+	// @spec components/entity/follow-plan/create-billing-page-link "Paying fan"
+	t.Run("Paying fan", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			createSession: ok(map[string]any{"id": "bps_1", "object": "billing_portal.session", "url": "https://billing.stripe.com/p/session/bps_1"}),
+		})
+		plans := newFollowPlans(t, stub)
+
+		got, err := plans.CreateBillingPageLink(context.Background(), "cus_1", "https://liverty-music.app/settings/plan")
+
+		require.NoError(t, err)
+		assert.Equal(t, "https://billing.stripe.com/p/session/bps_1", got)
+		form := stub.form(t, createSession, 0)
+		assert.Equal(t, "cus_1", form.Get("customer"))
+		assert.Equal(t, "https://liverty-music.app/settings/plan", form.Get("return_url"))
+		assert.Equal(t, portalID, form.Get("configuration"), "the configuration that cannot change or end the plan")
+	})
+
+	// @spec components/entity/follow-plan/create-billing-page-link "Unknown customer"
+	t.Run("Unknown customer", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			createSession: {status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "resource_missing")},
+		})
+		plans := newFollowPlans(t, stub)
+
+		_, err := plans.CreateBillingPageLink(context.Background(), "cus_unknown", "https://liverty-music.app/settings/plan")
+
+		assertCode(t, apperr.ErrNotFound, err)
+	})
+}
+
+func TestNoopFollowPlanSubscriptions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	noop := payment.NewNoopFollowPlanSubscriptions(mustLogger(t))
+
+	_, err := noop.StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, nil)
+	assertCode(t, apperr.ErrUnavailable, err)
+	assertCode(t, apperr.ErrUnavailable, noop.ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena))
+	assertCode(t, apperr.ErrUnavailable, noop.EndSubscriptions(ctx, "cus_1"))
+	_, err = noop.GetSubscription(ctx, "sub_1")
+	assertCode(t, apperr.ErrUnavailable, err)
+	_, err = noop.CreateBillingPageLink(ctx, "cus_1", "https://liverty-music.app/settings/plan")
+	assertCode(t, apperr.ErrUnavailable, err)
+}

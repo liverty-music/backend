@@ -1,0 +1,520 @@
+package payment
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
+	stripe "github.com/stripe/stripe-go/v87"
+
+	"github.com/liverty-music/backend/internal/entity"
+)
+
+var _ entity.FollowPlanSubscriptions = (*StripeFollowPlanSubscriptions)(nil)
+
+// FollowPlanPriceIDs are the payment provider's Prices of the paid follow plan
+// tiers (STRIPE_FOLLOW_PLAN_HALL_PRICE_ID, STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID).
+type FollowPlanPriceIDs struct {
+	// Hall is the Price of the Hall tier.
+	Hall string
+	// Arena is the Price of the Arena tier.
+	Arena string
+}
+
+// byTier returns the Price ids keyed by tier.
+func (p FollowPlanPriceIDs) byTier() map[entity.FollowPlanTier]string {
+	return map[entity.FollowPlanTier]string{
+		entity.FollowPlanTierHall:  p.Hall,
+		entity.FollowPlanTierArena: p.Arena,
+	}
+}
+
+// StripeFollowPlanSubscriptions implements [entity.FollowPlanSubscriptions]
+// with Stripe Customers, Subscriptions, Subscription Schedules and Billing
+// Portal sessions. A paid tier is a Subscription to the tier's monthly Price;
+// a scheduled move to a smaller tier is a Subscription Schedule whose next
+// phase has the smaller Price; a scheduled end is cancel_at_period_end.
+type StripeFollowPlanSubscriptions struct {
+	client                       *stripe.Client
+	logger                       *logging.Logger
+	priceByTier                  map[entity.FollowPlanTier]string
+	tierByPrice                  map[string]entity.FollowPlanTier
+	billingPortalConfigurationID string
+}
+
+// NewStripeFollowPlanSubscriptions creates the Stripe side of FollowPlan and
+// checks the configured Prices against the tier table first: it fails when an
+// id is missing, a Price cannot be read, or its amount, currency, interval or
+// tax behavior differs from [entity.FollowPlanTier.MonthlyPrice], so the
+// charged amount always equals the shown price. The caller refuses to start on
+// the error.
+func NewStripeFollowPlanSubscriptions(ctx context.Context, secretKey string, prices FollowPlanPriceIDs, billingPortalConfigurationID string, logger *logging.Logger) (*StripeFollowPlanSubscriptions, error) {
+	return newStripeFollowPlanSubscriptions(ctx, secretKey, "", prices, billingPortalConfigurationID, logger)
+}
+
+func newStripeFollowPlanSubscriptions(ctx context.Context, secretKey, apiURL string, prices FollowPlanPriceIDs, billingPortalConfigurationID string, logger *logging.Logger) (*StripeFollowPlanSubscriptions, error) {
+	if billingPortalConfigurationID == "" {
+		return nil, errors.New("follow plan: the billing portal configuration id is missing")
+	}
+	s := &StripeFollowPlanSubscriptions{
+		client:                       newStripeClient(secretKey, apiURL),
+		logger:                       logger,
+		priceByTier:                  prices.byTier(),
+		tierByPrice:                  map[string]entity.FollowPlanTier{},
+		billingPortalConfigurationID: billingPortalConfigurationID,
+	}
+	for _, tier := range entity.PaidFollowPlanTiers {
+		id := s.priceByTier[tier]
+		if id == "" {
+			return nil, fmt.Errorf("follow plan: the Price id of tier %s is missing", tier)
+		}
+		if err := s.checkPrice(ctx, tier, id); err != nil {
+			return nil, err
+		}
+		s.tierByPrice[id] = tier
+	}
+	return s, nil
+}
+
+// checkPrice fails unless the Price charges the tier's monthly price in JPY,
+// monthly, tax included.
+func (s *StripeFollowPlanSubscriptions) checkPrice(ctx context.Context, tier entity.FollowPlanTier, id string) error {
+	price, err := s.client.V1Prices.Retrieve(ctx, id, &stripe.PriceRetrieveParams{})
+	if err != nil {
+		return fmt.Errorf("follow plan: read the Price %s of tier %s: %w", id, tier, err)
+	}
+	var problems []string
+	if price.UnitAmount != tier.MonthlyPrice() {
+		problems = append(problems, fmt.Sprintf("unit_amount %d, want %d", price.UnitAmount, tier.MonthlyPrice()))
+	}
+	if price.Currency != stripe.CurrencyJPY {
+		problems = append(problems, fmt.Sprintf("currency %q, want jpy", price.Currency))
+	}
+	if price.Recurring == nil || price.Recurring.Interval != stripe.PriceRecurringIntervalMonth || price.Recurring.IntervalCount > 1 {
+		problems = append(problems, "the interval is not one month")
+	}
+	if price.TaxBehavior != stripe.PriceTaxBehaviorInclusive {
+		problems = append(problems, fmt.Sprintf("tax_behavior %q, want inclusive", price.TaxBehavior))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("follow plan: the Price %s of tier %s differs from the tier table: %v", id, tier, problems)
+	}
+	return nil
+}
+
+// Metadata key that names the fan on a Customer and a Subscription.
+const followPlanMetadataUserID = "user_id"
+
+// StartSubscription implements [entity.FollowPlanSubscriptions].
+func (s *StripeFollowPlanSubscriptions) StartSubscription(ctx context.Context, userID string, tier entity.FollowPlanTier, providerCustomerID *string) (*entity.StartedFollowPlanSubscription, error) {
+	priceID, ok := s.priceByTier[tier]
+	if !ok {
+		return nil, apperr.New(codes.InvalidArgument, "only a paid tier can be subscribed to", slog.String("tier", string(tier)))
+	}
+	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("tier", string(tier))}
+
+	customerID := ""
+	if providerCustomerID != nil {
+		customerID = *providerCustomerID
+	} else {
+		params := &stripe.CustomerCreateParams{}
+		params.AddMetadata(followPlanMetadataUserID, userID)
+		customer, err := s.client.V1Customers.Create(ctx, params)
+		if err != nil {
+			return nil, s.appErr(ctx, err, "failed to create the Customer")
+		}
+		customerID = customer.ID
+		s.logger.Info(ctx, "Stripe Customer created", append(attrs, slog.String("customer_id", customerID))...)
+	}
+
+	params := &stripe.SubscriptionCreateParams{
+		Customer: stripe.String(customerID),
+		Items:    []*stripe.SubscriptionCreateItemParams{{Price: stripe.String(priceID)}},
+		// The Subscription waits, incomplete, for the fan to confirm the first
+		// invoice's payment in the app; Stripe expires it after 23 hours unpaid.
+		PaymentBehavior: stripe.String("default_incomplete"),
+		PaymentSettings: &stripe.SubscriptionCreatePaymentSettingsParams{
+			SaveDefaultPaymentMethod: stripe.String("on_subscription"),
+		},
+	}
+	params.AddMetadata(followPlanMetadataUserID, userID)
+	params.AddExpand("latest_invoice.confirmation_secret")
+	sub, err := s.client.V1Subscriptions.Create(ctx, params)
+	if err != nil {
+		return nil, s.appErr(ctx, err, "failed to create the Subscription")
+	}
+	if sub.LatestInvoice == nil || sub.LatestInvoice.ConfirmationSecret == nil || sub.LatestInvoice.ConfirmationSecret.ClientSecret == "" {
+		return nil, apperr.New(codes.Internal, "the Subscription has no payment confirmation secret", slog.String("subscription_id", sub.ID))
+	}
+	s.logger.Info(ctx, "Stripe Subscription started", append(attrs, slog.String("subscription_id", sub.ID))...)
+	return &entity.StartedFollowPlanSubscription{
+		ProviderCustomerID:        customerID,
+		ProviderSubscriptionID:    sub.ID,
+		PaymentConfirmationSecret: sub.LatestInvoice.ConfirmationSecret.ClientSecret,
+	}, nil
+}
+
+// ChangeSubscription implements [entity.FollowPlanSubscriptions]. It replaces
+// any scheduled change, so a Schedule and a pending cancel never coexist:
+//
+//   - a bigger tier is charged first, with the prorated difference invoiced at
+//     once to the saved card (error_if_incomplete); a pending cancel is
+//     withdrawn only after the charge succeeded, so a declined charge leaves
+//     the scheduled end as it was;
+//   - a smaller paid tier clears a pending cancel, then replaces the attached
+//     Schedule's next phase or creates a Schedule whose next phase has it;
+//   - LiveHouse releases an attached Schedule, then sets cancel_at_period_end;
+//   - the current tier releases an attached Schedule and clears a pending
+//     cancel.
+func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to entity.FollowPlanTier) error {
+	if !to.IsValid() {
+		return apperr.New(codes.InvalidArgument, "unknown tier", slog.String("tier", string(to)))
+	}
+	sub, err := s.retrieveSubscription(ctx, providerSubscriptionID)
+	if err != nil {
+		return err
+	}
+	if subscriptionEnded(sub.Status) {
+		return apperr.New(codes.NotFound, "the subscription has ended", slog.String("subscription_id", sub.ID))
+	}
+	schedule := attachedSchedule(sub)
+
+	switch {
+	case from.IsSmallerThan(to):
+		return s.upgrade(ctx, sub, schedule, to)
+	case to == entity.FollowPlanTierLiveHouse:
+		if err := s.releaseSchedule(ctx, schedule); err != nil {
+			return err
+		}
+		return s.setCancelAtPeriodEnd(ctx, sub.ID, true)
+	case to.IsSmallerThan(from):
+		if sub.CancelAtPeriodEnd {
+			if err := s.setCancelAtPeriodEnd(ctx, sub.ID, false); err != nil {
+				return err
+			}
+		}
+		return s.scheduleNextPhase(ctx, sub, schedule, s.priceByTier[to])
+	default: // the current tier
+		if err := s.releaseSchedule(ctx, schedule); err != nil {
+			return err
+		}
+		if sub.CancelAtPeriodEnd {
+			return s.setCancelAtPeriodEnd(ctx, sub.ID, false)
+		}
+		return nil
+	}
+}
+
+// upgrade moves the Subscription to the bigger tier at once and charges the
+// prorated difference to the saved card.
+//
+// A Schedule can be attached only in its last phase (a scheduled move to a
+// smaller tier has happened and the Schedule releases with the period), since
+// a move is only ever scheduled to a tier smaller than the current one and
+// nothing is smaller than Hall but LiveHouse, which is a cancel, not a
+// Schedule. Releasing it changes nothing the fan sees, so it is released before
+// the charge; a declined charge then leaves the Subscription as it was. A
+// Schedule that still has a next phase would be lost by a declined charge, so
+// it fails loudly instead of being released.
+func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, to entity.FollowPlanTier) error {
+	item := firstItem(sub)
+	if item == nil {
+		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
+	}
+	if schedule != nil {
+		if price := nextPhasePrice(schedule); price != "" {
+			return apperr.New(codes.Internal, "an upgrade while a move to a smaller tier is scheduled is not supported",
+				slog.String("subscription_id", sub.ID), slog.String("schedule_id", schedule.ID), slog.String("price_id", price))
+		}
+		if err := s.releaseSchedule(ctx, schedule); err != nil {
+			return err
+		}
+	}
+	params := &stripe.SubscriptionUpdateParams{
+		Items:             []*stripe.SubscriptionUpdateItemParams{{ID: stripe.String(item.ID), Price: stripe.String(s.priceByTier[to])}},
+		ProrationBehavior: stripe.String("always_invoice"),
+		// A charge the card refuses or the fan must confirm fails the update
+		// and leaves the Subscription at its tier.
+		PaymentBehavior: stripe.String("error_if_incomplete"),
+	}
+	if _, err := s.client.V1Subscriptions.Update(ctx, sub.ID, params); err != nil {
+		return s.appErr(ctx, err, "failed to move the subscription to a bigger tier")
+	}
+	if sub.CancelAtPeriodEnd {
+		if err := s.setCancelAtPeriodEnd(ctx, sub.ID, false); err != nil {
+			return err
+		}
+	}
+	s.logger.Info(ctx, "Stripe Subscription moved to a bigger tier", slog.String("subscription_id", sub.ID), slog.String("tier", string(to)))
+	return nil
+}
+
+// scheduleNextPhase makes the Subscription move to priceID when its current
+// period ends: it replaces the attached Schedule's phases, or creates a
+// Schedule from the Subscription first.
+func (s *StripeFollowPlanSubscriptions) scheduleNextPhase(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, priceID string) error {
+	if schedule == nil {
+		created, err := s.client.V1SubscriptionSchedules.Create(ctx, &stripe.SubscriptionScheduleCreateParams{
+			FromSubscription: stripe.String(sub.ID),
+		})
+		if err != nil {
+			return s.appErr(ctx, err, "failed to create the Subscription Schedule")
+		}
+		schedule = created
+	}
+	if schedule.CurrentPhase == nil {
+		return apperr.New(codes.Internal, "the Subscription Schedule has no current phase", slog.String("schedule_id", schedule.ID))
+	}
+	currentPrice := ""
+	if item := firstItem(sub); item != nil && item.Price != nil {
+		currentPrice = item.Price.ID
+	}
+	params := &stripe.SubscriptionScheduleUpdateParams{
+		EndBehavior: stripe.String(string(stripe.SubscriptionScheduleEndBehaviorRelease)),
+		Phases: []*stripe.SubscriptionScheduleUpdatePhaseParams{
+			{
+				Items:     []*stripe.SubscriptionScheduleUpdatePhaseItemParams{{Price: stripe.String(currentPrice)}},
+				StartDate: stripe.Int64(schedule.CurrentPhase.StartDate),
+				EndDate:   stripe.Int64(schedule.CurrentPhase.EndDate),
+			},
+			{
+				Items:    []*stripe.SubscriptionScheduleUpdatePhaseItemParams{{Price: stripe.String(priceID)}},
+				Duration: &stripe.SubscriptionScheduleUpdatePhaseDurationParams{Interval: stripe.String("month"), IntervalCount: stripe.Int64(1)},
+			},
+		},
+	}
+	if _, err := s.client.V1SubscriptionSchedules.Update(ctx, schedule.ID, params); err != nil {
+		return s.appErr(ctx, err, "failed to schedule the smaller tier")
+	}
+	s.logger.Info(ctx, "Stripe Subscription scheduled to a smaller tier",
+		slog.String("subscription_id", sub.ID), slog.String("schedule_id", schedule.ID), slog.String("price_id", priceID))
+	return nil
+}
+
+// releaseSchedule detaches an active Schedule from its Subscription, leaving
+// the Subscription as it is now; nil does nothing.
+func (s *StripeFollowPlanSubscriptions) releaseSchedule(ctx context.Context, schedule *stripe.SubscriptionSchedule) error {
+	if schedule == nil {
+		return nil
+	}
+	if _, err := s.client.V1SubscriptionSchedules.Release(ctx, schedule.ID, &stripe.SubscriptionScheduleReleaseParams{}); err != nil {
+		return s.appErr(ctx, err, "failed to release the Subscription Schedule")
+	}
+	return nil
+}
+
+// setCancelAtPeriodEnd schedules or withdraws the end of the Subscription with
+// its current period.
+func (s *StripeFollowPlanSubscriptions) setCancelAtPeriodEnd(ctx context.Context, id string, cancel bool) error {
+	if _, err := s.client.V1Subscriptions.Update(ctx, id, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: stripe.Bool(cancel)}); err != nil {
+		return s.appErr(ctx, err, "failed to set cancel_at_period_end")
+	}
+	return nil
+}
+
+// EndSubscriptions implements [entity.FollowPlanSubscriptions]: it lists every
+// Subscription of the Customer and cancels each one that has not ended, at
+// once, without proration (no refund) and without a final invoice.
+func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, providerCustomerID string) error {
+	params := &stripe.SubscriptionListParams{Customer: stripe.String(providerCustomerID), Status: stripe.String("all")}
+	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
+		if err != nil {
+			return s.appErr(ctx, err, "failed to list the Customer's subscriptions")
+		}
+		if subscriptionEnded(sub.Status) {
+			continue
+		}
+		_, err := s.client.V1Subscriptions.Cancel(ctx, sub.ID, &stripe.SubscriptionCancelParams{
+			Prorate:    stripe.Bool(false),
+			InvoiceNow: stripe.Bool(false),
+		})
+		if err != nil {
+			// A Subscription that ended meanwhile counts as done.
+			if current, getErr := s.retrieveSubscription(ctx, sub.ID); getErr == nil && subscriptionEnded(current.Status) {
+				continue
+			}
+			return s.appErr(ctx, err, "failed to end a subscription")
+		}
+		s.logger.Info(ctx, "Stripe Subscription ended", slog.String("subscription_id", sub.ID), slog.String("customer_id", providerCustomerID))
+	}
+	return nil
+}
+
+// GetSubscription implements [entity.FollowPlanSubscriptions].
+func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, providerSubscriptionID string) (*entity.FollowPlanSubscription, error) {
+	sub, err := s.retrieveSubscription(ctx, providerSubscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	out := &entity.FollowPlanSubscription{
+		ProviderSubscriptionID: sub.ID,
+		UserID:                 sub.Metadata[followPlanMetadataUserID],
+		State:                  subscriptionState(sub.Status),
+	}
+	if sub.Customer != nil {
+		out.ProviderCustomerID = sub.Customer.ID
+	}
+	if out.State != entity.FollowPlanSubscriptionActive && out.State != entity.FollowPlanSubscriptionPaymentFailed {
+		return out, nil
+	}
+	item := firstItem(sub)
+	if item == nil || item.Price == nil {
+		return nil, apperr.New(codes.Internal, "the subscription has no Price", slog.String("subscription_id", sub.ID))
+	}
+	tier, ok := s.tierByPrice[item.Price.ID]
+	if !ok {
+		return nil, apperr.New(codes.Internal, "the subscription's Price is not a follow plan tier",
+			slog.String("subscription_id", sub.ID), slog.String("price_id", item.Price.ID))
+	}
+	out.Tier = tier
+	if item.CurrentPeriodEnd > 0 {
+		end := time.Unix(item.CurrentPeriodEnd, 0).UTC()
+		out.PeriodEndTime = &end
+	}
+	out.NextTier = s.nextTier(sub, tier)
+	return out, nil
+}
+
+// nextTier is LiveHouse when the Subscription ends with its period, the
+// smaller tier an attached Schedule moves to next, and nil otherwise.
+func (s *StripeFollowPlanSubscriptions) nextTier(sub *stripe.Subscription, tier entity.FollowPlanTier) *entity.FollowPlanTier {
+	liveHouse := entity.FollowPlanTierLiveHouse
+	if sub.CancelAtPeriodEnd || sub.CancelAt > 0 {
+		return &liveHouse
+	}
+	schedule := attachedSchedule(sub)
+	if schedule == nil {
+		return nil
+	}
+	if price := nextPhasePrice(schedule); price != "" {
+		if next, ok := s.tierByPrice[price]; ok && next.IsSmallerThan(tier) {
+			return &next
+		}
+		return nil
+	}
+	if schedule.EndBehavior == stripe.SubscriptionScheduleEndBehaviorCancel {
+		return &liveHouse
+	}
+	return nil
+}
+
+// CreateBillingPageLink implements [entity.FollowPlanSubscriptions] with a
+// Billing Portal session under the configuration that allows only updating
+// the payment method and reading invoices.
+func (s *StripeFollowPlanSubscriptions) CreateBillingPageLink(ctx context.Context, providerCustomerID, returnURL string) (string, error) {
+	session, err := s.client.V1BillingPortalSessions.Create(ctx, &stripe.BillingPortalSessionCreateParams{
+		Customer:      stripe.String(providerCustomerID),
+		Configuration: stripe.String(s.billingPortalConfigurationID),
+		ReturnURL:     stripe.String(returnURL),
+	})
+	if err != nil {
+		return "", s.appErr(ctx, err, "failed to create the billing page session")
+	}
+	return session.URL, nil
+}
+
+// retrieveSubscription reads the Subscription with its Schedule expanded.
+func (s *StripeFollowPlanSubscriptions) retrieveSubscription(ctx context.Context, id string) (*stripe.Subscription, error) {
+	params := &stripe.SubscriptionRetrieveParams{}
+	params.AddExpand("schedule")
+	sub, err := s.client.V1Subscriptions.Retrieve(ctx, id, params)
+	if err != nil {
+		return nil, s.appErr(ctx, err, "failed to retrieve the subscription")
+	}
+	return sub, nil
+}
+
+// appErr maps a Stripe failure of a follow plan call: an unknown object
+// (resource_missing, which Stripe answers with 400 or 404) is NotFound, a card
+// refusal or a payment that needs the fan is FailedPrecondition, a rate limit
+// or an unreachable provider is Unavailable, and everything else maps as
+// [toMoneyAppErr] does.
+func (s *StripeFollowPlanSubscriptions) appErr(ctx context.Context, err error, msg string) error {
+	if stripeErr, ok := errors.AsType[*stripe.Error](err); ok {
+		switch {
+		case stripeErr.Code == stripe.ErrorCodeResourceMissing || stripeErr.HTTPStatusCode == http.StatusNotFound:
+			return toPaymentAppErrCode(ctx, err, codes.NotFound, msg, s.logger)
+		case isCardRefusal(err):
+			return toPaymentAppErrCode(ctx, err, codes.FailedPrecondition, msg, s.logger)
+		}
+	}
+	return toMoneyAppErr(ctx, err, msg, s.logger)
+}
+
+// toPaymentAppErrCode logs a Stripe error and wraps it with code.
+func toPaymentAppErrCode(ctx context.Context, err error, code codes.Code, msg string, logger *logging.Logger) error {
+	if stripeErr, ok := errors.AsType[*stripe.Error](err); ok {
+		logger.Warn(ctx, msg,
+			slog.String("stripe_error_type", string(stripeErr.Type)),
+			slog.String("stripe_error_code", string(stripeErr.Code)),
+			slog.Int("stripe_http_status", stripeErr.HTTPStatusCode),
+			slog.String("stripe_message", stripeErr.Msg),
+		)
+	}
+	return apperr.Wrap(err, code, msg)
+}
+
+// subscriptionState maps a Subscription status to FollowPlan terms: active and
+// trialing are Active, past_due PaymentFailed, canceled and unpaid Ended, and
+// incomplete, incomplete_expired (and anything else) Pending, which Sync
+// ignores.
+func subscriptionState(status stripe.SubscriptionStatus) entity.FollowPlanSubscriptionState {
+	switch status {
+	case stripe.SubscriptionStatusActive, stripe.SubscriptionStatusTrialing:
+		return entity.FollowPlanSubscriptionActive
+	case stripe.SubscriptionStatusPastDue:
+		return entity.FollowPlanSubscriptionPaymentFailed
+	case stripe.SubscriptionStatusCanceled, stripe.SubscriptionStatusUnpaid:
+		return entity.FollowPlanSubscriptionEnded
+	default:
+		return entity.FollowPlanSubscriptionPending
+	}
+}
+
+// subscriptionEnded reports whether a Subscription can no longer be charged or
+// changed.
+func subscriptionEnded(status stripe.SubscriptionStatus) bool {
+	return status == stripe.SubscriptionStatusCanceled || status == stripe.SubscriptionStatusIncompleteExpired
+}
+
+// firstItem returns the Subscription's one item, or nil.
+func firstItem(sub *stripe.Subscription) *stripe.SubscriptionItem {
+	if sub.Items == nil || len(sub.Items.Data) == 0 {
+		return nil
+	}
+	return sub.Items.Data[0]
+}
+
+// attachedSchedule returns the Subscription's Schedule while it still governs
+// the Subscription, or nil.
+func attachedSchedule(sub *stripe.Subscription) *stripe.SubscriptionSchedule {
+	schedule := sub.Schedule
+	if schedule == nil || schedule.ID == "" {
+		return nil
+	}
+	if schedule.Status != "" && schedule.Status != stripe.SubscriptionScheduleStatusActive && schedule.Status != stripe.SubscriptionScheduleStatusNotStarted {
+		return nil
+	}
+	return schedule
+}
+
+// nextPhasePrice returns the Price of the Schedule's first phase that starts
+// after the current one, or "".
+func nextPhasePrice(schedule *stripe.SubscriptionSchedule) string {
+	if schedule.CurrentPhase == nil {
+		return ""
+	}
+	for _, phase := range schedule.Phases {
+		if phase.StartDate < schedule.CurrentPhase.EndDate || len(phase.Items) == 0 || phase.Items[0].Price == nil {
+			continue
+		}
+		return phase.Items[0].Price.ID
+	}
+	return ""
+}

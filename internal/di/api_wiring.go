@@ -182,6 +182,8 @@ type apiWiring struct {
 	concertUC usecase.ConcertUseCase
 	// concertCandidateUC is built from the concrete concert usecase.
 	concertCandidateUC usecase.ConcertCandidateUseCase
+	// followPlanSubscriptions are the payment provider side of FollowPlan.
+	followPlanSubscriptions entity.FollowPlanSubscriptions
 	// lotteryCardAuthorizations are the card authorizations of a lottery or
 	// resale entry; the Stripe webhook releases them too.
 	lotteryCardAuthorizations entity.CardAuthorizationRepository
@@ -356,6 +358,17 @@ func (w *apiWiring) buildOrganizer() error {
 	// The hero addresses of the artists the fan-facing handlers return come
 	// from the same CDN base; the admin, organizer and event paths carry none.
 	w.artistHeroURLBuilder = gcsstorage.NewArtistHeroURLBuilder(cfg.CDNBaseURL)
+	return nil
+}
+
+// buildFollowPlanSubscriptions builds FollowPlan's payment provider side,
+// failing startup when a plan Price differs from the tier table.
+func (w *apiWiring) buildFollowPlanSubscriptions() error {
+	plans, err := newFollowPlanSubscriptions(w.ctx, w.cfg.Stripe.SecretKey, w.cfg.Stripe.FollowPlan, w.logger)
+	if err != nil {
+		return err
+	}
+	w.followPlanSubscriptions = plans
 	return nil
 }
 
@@ -1036,7 +1049,8 @@ func newAPIWiring(ctx context.Context, cfg *config.ServerConfig, db *rdb.Databas
 		return nil, err
 	}
 	for _, build := range []func() error{
-		w.buildCatalogue, w.buildOrganizer, w.buildCardAuthorizations, w.buildEntries, w.buildTicketing, w.buildPayments,
+		w.buildFollowPlanSubscriptions, w.buildCatalogue, w.buildOrganizer, w.buildCardAuthorizations, w.buildEntries,
+		w.buildTicketing, w.buildPayments,
 		w.buildNotifications, w.buildAuth, w.buildServing,
 	} {
 		if err := build(); err != nil {
