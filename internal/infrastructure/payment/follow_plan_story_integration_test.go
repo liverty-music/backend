@@ -467,6 +467,10 @@ func requireStripePermissions(t *testing.T, sc *stripe.Client) {
 		{"Customers", func() error {
 			return firstErr(sc.V1Customers.List(ctx, &stripe.CustomerListParams{ListParams: one}).All(ctx))
 		}},
+		{"PaymentMethods", func() error {
+			_, err := sc.V1PaymentMethods.Retrieve(ctx, "pm_card_visa", nil)
+			return err
+		}},
 		{"Subscriptions", func() error {
 			return firstErr(sc.V1Subscriptions.List(ctx, &stripe.SubscriptionListParams{ListParams: one}).All(ctx))
 		}},
@@ -495,8 +499,8 @@ func requireStripePermissions(t *testing.T, sc *stripe.Client) {
 			require.NoError(t, err, "read %s", c.permission)
 		}
 	}
-	require.Empty(t, missing, "the Stripe key may not read these resources; give it Write on each "+
-		"(and Write on PaymentMethods), see docs/stripe-sandbox-e2e.md")
+	require.Empty(t, missing, "the Stripe key may not read these resources; give it Write on each, "+
+		"see docs/stripe-sandbox-e2e.md")
 }
 
 func firstErr[T any](seq func(yield func(T, error) bool)) error {
