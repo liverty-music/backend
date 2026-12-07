@@ -310,37 +310,55 @@ func (s *StripeFollowPlanSubscriptions) scheduleSmallerTier(ctx context.Context,
 		}
 	}
 	err := s.scheduleNextPhase(ctx, sub, schedule, priceID)
-	if err != nil && sub.CancelAtPeriodEnd {
-		restoreCtx, cancel := restoreContext(ctx)
-		defer cancel()
-		if restoreErr := s.putBackEnd(restoreCtx, sub.ID); restoreErr != nil {
-			s.logger.Error(ctx, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
-				slog.String("subscription_id", sub.ID))
-		}
+	if err == nil || !sub.CancelAtPeriodEnd {
+		return err
+	}
+	restoreCtx, cancel := restoreContext(ctx)
+	defer cancel()
+	scheduled, restoreErr := s.putBackEnd(restoreCtx, sub.ID, priceID)
+	if restoreErr != nil {
+		s.logger.Error(ctx, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
+			slog.String("subscription_id", sub.ID))
+	}
+	if scheduled {
+		return nil
 	}
 	return err
 }
 
-// putBackEnd sets the scheduled end again after a failed move to a smaller
-// tier. It re-reads the Subscription and releases any Schedule attached to it
-// first: the failed call may have created one whose answer was lost, and
-// Stripe refuses a cancel on a Subscription a Schedule governs.
-func (s *StripeFollowPlanSubscriptions) putBackEnd(ctx context.Context, id string) error {
+// putBackEnd sets the scheduled end again after a failed move to priceID. It
+// first tries the cancel alone. When Stripe refuses it, a Schedule governs the
+// Subscription: one whose next phase is priceID means the move is in place
+// after all (an answer was lost, or a concurrent request made it), reported
+// as scheduled; any other is the unfilled Schedule of a lost create answer,
+// released before the cancel is tried again.
+func (s *StripeFollowPlanSubscriptions) putBackEnd(ctx context.Context, id, priceID string) (scheduled bool, err error) {
+	if err := s.setCancelAtPeriodEnd(ctx, id, true); err == nil {
+		return false, nil
+	}
 	sub, err := s.retrieveSubscription(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
-	if err := s.releaseSchedule(ctx, attachedSchedule(sub)); err != nil {
-		return err
+	schedule := attachedSchedule(sub)
+	if schedule == nil {
+		return false, s.setCancelAtPeriodEnd(ctx, id, true)
 	}
-	return s.setCancelAtPeriodEnd(ctx, id, true)
+	if nextPhasePrice(schedule) == priceID {
+		return true, nil
+	}
+	if err := s.releaseSchedule(ctx, schedule); err != nil {
+		return false, err
+	}
+	return false, s.setCancelAtPeriodEnd(ctx, id, true)
 }
 
-// restoreContext is the context of a call that puts back an earlier scheduled
-// change: it survives the end of the request's context, which may be why the
-// call before it failed, and is bounded by one Stripe call's timeout.
+// restoreContext is the context of the calls that put back an earlier
+// scheduled change: it survives the end of the request's context, which may be
+// why the call before it failed, and is bounded by the timeout of the up to
+// four Stripe calls a put-back makes.
 func restoreContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), stripeHTTPTimeout)
+	return context.WithTimeout(context.WithoutCancel(ctx), 4*stripeHTTPTimeout)
 }
 
 // upgrade moves the Subscription to the bigger tier at once and charges the

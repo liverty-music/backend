@@ -527,16 +527,57 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 			createSched:  serverError,
 			releaseSched: ok(scheduleBody(arenaPrice, "")),
 		})
-		// Stripe created the Schedule, but its answer did not arrive.
+		// Stripe created the Schedule, but its answer did not arrive; while it
+		// is attached, Stripe refuses the cancel.
+		refused := &stubResponse{status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "")}
 		stub.beforeAnswer(createSched, func() {
 			stub.routes[getSub] = ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, "")}))
+			stub.routes[updateSub] = refused
 		})
+		stub.beforeAnswer(releaseSched, func() { stub.routes[updateSub] = ok(subscriptionBody("active", arenaPrice, nil)) })
 		plans := newFollowPlans(t, stub)
 
 		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
 
 		require.Error(t, err)
-		assert.Equal(t, []string{updateSub, createSched, releaseSched, updateSub}, stub.writes())
+		assert.Equal(t, []string{updateSub, createSched, updateSub, releaseSched, updateSub}, stub.writes())
+		assert.Equal(t, "true", stub.form(t, updateSub, 2).Get("cancel_at_period_end"))
+	})
+
+	t.Run("a move a concurrent request scheduled is kept", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:      ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub:   ok(subscriptionBody("active", arenaPrice, nil)),
+			createSched: {status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "")},
+		})
+		// Another request scheduled the same move first.
+		stub.beforeAnswer(createSched, func() {
+			stub.routes[getSub] = ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, hallPrice)}))
+			stub.routes[updateSub] = &stubResponse{status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "")}
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
+
+		require.NoError(t, err, "the move to Hall is in place")
+		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes(), "the other request's Schedule is not released")
+	})
+
+	t.Run("the end is put back even when the Subscription cannot be re-read", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:      ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub:   ok(subscriptionBody("active", arenaPrice, nil)),
+			createSched: serverError,
+		})
+		stub.beforeAnswer(createSched, func() { stub.routes[getSub] = serverError })
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
+
+		require.Error(t, err)
+		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes(), "the cancel is tried without a re-read")
 		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"))
 	})
 
