@@ -1295,6 +1295,9 @@ func (c *ServerConfig) validateWorkloadSettings() error {
 		{"RECEPTION_CORS_ALLOWED_ORIGINS", strings.Join(c.Server.ReceptionAllowedOrigins, ",")},
 		{"STORAGE_BUCKET", c.StorageBucket},
 		{"STORAGE_INTERNAL_BUCKET", c.StorageInternalBucket},
+		{"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID", c.Stripe.FollowPlan.ArenaPriceID},
+		{"STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID", c.Stripe.FollowPlan.BillingPortalConfigurationID},
+		{"STRIPE_FOLLOW_PLAN_HALL_PRICE_ID", c.Stripe.FollowPlan.HallPriceID},
 		{"STRIPE_ONBOARDING_RETURN_URL", c.Stripe.OnboardingReturnURL},
 		{"STRIPE_SECRET_KEY", c.Stripe.SecretKey},
 		{"STRIPE_WEBHOOK_SIGNING_SECRET", c.Stripe.WebhookSigningSecret},
@@ -1601,6 +1604,55 @@ type StripeConfig struct {
 	// set — see StripeConfig.Validate for why a half-configured Stripe setup is
 	// refused at startup rather than degraded at request time.
 	WebhookSigningSecret string `envconfig:"STRIPE_WEBHOOK_SIGNING_SECRET"`
+
+	// FollowPlan names the Stripe objects of the paid follow plans. Required
+	// whenever SecretKey is set.
+	FollowPlan StripeFollowPlanConfig `envconfig:""`
+}
+
+// StripeFollowPlanConfig names the Stripe objects of the paid follow plans,
+// which cloud-provisioning creates (runbook docs/runbooks/stripe-follow-plans.md
+// there) and copies into the fan-api ConfigMap. The backend reads both Prices
+// at startup and refuses to start when one differs from the tier table.
+type StripeFollowPlanConfig struct {
+	// HallPriceID is the monthly Price of the Hall tier (price_...).
+	HallPriceID string `envconfig:"STRIPE_FOLLOW_PLAN_HALL_PRICE_ID"`
+
+	// ArenaPriceID is the monthly Price of the Arena tier (price_...).
+	ArenaPriceID string `envconfig:"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID"`
+
+	// BillingPortalConfigurationID is the Billing Portal configuration
+	// (bpc_...) of the fan's billing page, which allows only updating the card
+	// and reading receipts.
+	BillingPortalConfigurationID string `envconfig:"STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID"`
+}
+
+// requiredVars returns the follow plan settings as required variables.
+func (c StripeFollowPlanConfig) requiredVars() []envVar {
+	return []envVar{
+		{"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID", c.ArenaPriceID},
+		{"STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID", c.BillingPortalConfigurationID},
+		{"STRIPE_FOLLOW_PLAN_HALL_PRICE_ID", c.HallPriceID},
+	}
+}
+
+// Validate requires every follow plan setting when Stripe is configured
+// (secretKey set): a fan could otherwise be shown a plan the backend cannot
+// charge for.
+func (c StripeFollowPlanConfig) Validate(secretKey string) error {
+	if secretKey == "" {
+		return nil
+	}
+	var missing []string
+	for _, v := range c.requiredVars() {
+		if strings.TrimSpace(v.value) == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("required when STRIPE_SECRET_KEY is set but not set: %s", strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // Validate refuses a half-configured Stripe setup, using the same
@@ -1635,7 +1687,7 @@ func (c StripeConfig) Validate() error {
 				"and disputes are silently never processed")
 	}
 
-	return nil
+	return c.FollowPlan.Validate(c.SecretKey)
 }
 
 // validateOrigin checks that raw is an absolute origin: https (or http when

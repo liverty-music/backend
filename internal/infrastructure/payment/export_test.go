@@ -1,6 +1,10 @@
 package payment
 
-import "github.com/pannpers/go-logging/logging"
+import (
+	"context"
+
+	"github.com/pannpers/go-logging/logging"
+)
 
 // NewStripeCardAuthorizationProviderForTest points the card authorization
 // repository at a stub Stripe API.
@@ -24,4 +28,10 @@ func NewStripeSettlementPayoutsForTest(secretKey, apiURL string, logger *logging
 // Stripe API.
 func NewStripeDisputesForTest(secretKey, apiURL string, logger *logging.Logger) *StripeDisputes {
 	return &StripeDisputes{newStripeConnectAt(secretKey, apiURL, logger)}
+}
+
+// NewStripeFollowPlanSubscriptionsForTest points FollowPlan's provider side at
+// a stub Stripe API.
+func NewStripeFollowPlanSubscriptionsForTest(ctx context.Context, secretKey, apiURL string, prices FollowPlanPriceIDs, billingPortalConfigurationID string, logger *logging.Logger) (*StripeFollowPlanSubscriptions, error) {
+	return newStripeFollowPlanSubscriptions(ctx, secretKey, apiURL, prices, billingPortalConfigurationID, logger)
 }
