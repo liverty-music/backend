@@ -92,7 +92,11 @@ func (uc *followUseCase) Follow(ctx context.Context, userID string, artistID str
 		if errors.Is(err, apperr.ErrAlreadyExists) {
 			return nil
 		}
-		if errors.Is(err, apperr.ErrUnavailable) {
+		// The follow limit of the fan's plan, the daily cap and an
+		// unrecorded announcement reach the fan as they are; an unknown
+		// artist (NotFound) and anything else is Internal.
+		if errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrResourceExhausted) ||
+			errors.Is(err, apperr.ErrUnavailable) {
 			return err
 		}
 		return apperr.Wrap(err, codes.Internal, "failed to establish follow relationship")

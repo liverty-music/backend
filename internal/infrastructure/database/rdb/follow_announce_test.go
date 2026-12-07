@@ -3,6 +3,7 @@ package rdb_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	guuid "github.com/google/uuid"
@@ -289,6 +290,9 @@ func TestFollowRepository_HypeSetBy(t *testing.T) {
 			byArtist[fa.Artist.ID] = fa
 		}
 		require.Len(t, byArtist, 3)
+		for _, fa := range got {
+			assert.WithinDuration(t, time.Now(), fa.CreateTime, time.Minute, "when the fan followed the artist")
+		}
 		assert.Equal(t, entity.HypeWatch, byArtist[watched].Hype)
 		assert.Equal(t, entity.HypeSetByFan, byArtist[watched].HypeSetBy)
 		assert.Equal(t, entity.HypeNearby, byArtist[defaulted].Hype)

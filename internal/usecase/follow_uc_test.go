@@ -89,6 +89,35 @@ func TestFollowUseCase_Follow(t *testing.T) {
 		assert.ErrorIs(t, d.uc.Follow(ctx, "user-1", "missing"), apperr.ErrInternal)
 	})
 
+	// The usecase passes the store's refusal on; the store decides it from the
+	// fan's FollowPlan, at Hall at 50 or without one at 30.
+	for _, tc := range []struct{ name string }{
+		{name: "fan at the limit of their plan"},
+		{name: "fan without a follow plan at 30"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// @spec components/usecase/follow/follow "Fan at the limit of their plan"
+			// @spec components/usecase/follow/follow "Fan without a FollowPlan at 30"
+			d := newFollowTestDeps(t)
+			d.followRepo.EXPECT().Follow(ctx, "user-1", "artist-1").
+				Return(apperr.New(codes.FailedPrecondition, "the follow limit of the plan is reached")).Once()
+
+			// No background work: the strict artist mock fails on any lookup.
+			assert.ErrorIs(t, d.uc.Follow(ctx, "user-1", "artist-1"), apperr.ErrFailedPrecondition)
+		})
+	}
+
+	t.Run("daily cap reached", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow/follow "Daily cap reached"
+		d := newFollowTestDeps(t)
+		d.followRepo.EXPECT().Follow(ctx, "user-1", "artist-1").
+			Return(apperr.New(codes.ResourceExhausted, "the daily limit of new follows is reached")).Once()
+
+		assert.ErrorIs(t, d.uc.Follow(ctx, "user-1", "artist-1"), apperr.ErrResourceExhausted)
+	})
+
 	t.Run("fan follows the same artist twice", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow/follow "Fan follows the same artist twice"

@@ -190,6 +190,8 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 				require.True(t, ok, "expected artist MBID %s not found", w.Artist.MBID)
 				w.UserID = userID
 				w.Artist.ID = g.Artist.ID
+				assert.WithinDuration(t, time.Now(), g.CreateTime, time.Minute)
+				w.CreateTime = g.CreateTime
 				assert.Equal(t, w, g)
 			}
 		})
@@ -248,14 +250,14 @@ func TestFollowRepository_Follow(t *testing.T) {
 		},
 		{
 			// @spec components/entity/follow/follow "Unknown artist"
-			name: "unknown artist fails with FailedPrecondition and stores nothing",
+			name: "unknown artist fails with NotFound and stores nothing",
 			setup: func() (string, string) {
 				cleanTables(t, db)
 				userID := seedUser(t, db, "Orphan Follow User", "orphanfollow@test.com", "ext-orphanfollow-01")
 				// A syntactically valid but non-existent artist id.
 				return userID, entity.NewID()
 			},
-			wantErr: apperr.ErrFailedPrecondition,
+			wantErr: apperr.ErrNotFound,
 			verify: func(t *testing.T, userID, _ string) {
 				t.Helper()
 				followed, err := followRepo.ListByUser(ctx, userID)
