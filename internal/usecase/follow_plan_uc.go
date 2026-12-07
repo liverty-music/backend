@@ -38,13 +38,16 @@ type FollowPlanUseCase interface {
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
 
 	// SetTier moves a paying fan's subscription to tier under the lock on the
-	// fan's users row, runs Sync for it, and returns the stored FollowPlan. A Sync failure after the change is logged
-	// and not returned, because the payment provider's notice runs Sync again.
+	// fan's users row, from the tier the payment provider holds, runs Sync for
+	// it, and returns the stored FollowPlan. A Sync failure after the change is
+	// logged and not returned, because the payment provider's notice runs Sync
+	// again.
 	//
 	// # Possible errors
 	//
-	//   - FailedPrecondition: the fan has no FollowPlan or is on LiveHouse, or
-	//     the charge for a bigger tier was declined or needs confirming.
+	//   - FailedPrecondition: the fan has no FollowPlan or is on LiveHouse, the
+	//     subscription's first payment has not completed, or the charge for a
+	//     bigger tier was declined or needs confirming.
 	//   - each step's own code (NotFound for an ended subscription,
 	//     Unavailable).
 	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error)
@@ -188,7 +191,9 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 	// The change runs under the fan's lock, so two changes of one
 	// subscription never overlap at the payment provider (a change may take
 	// two calls and put the first back when the second fails) and none
-	// overlaps a Sync.
+	// overlaps a Sync. The tier it changes from is the payment provider's,
+	// read under the lock: a change that waited for the lock must start from
+	// the previous change's result, which the stored plan may not hold yet.
 	var plan *entity.FollowPlan
 	var subscriptionID string
 	err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
@@ -201,7 +206,20 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 			return apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", userID))
 		}
 		subscriptionID = *plan.ProviderSubscriptionID
-		return uc.subscriptions.ChangeSubscription(ctx, subscriptionID, plan.Tier, tier)
+		sub, err := uc.subscriptions.GetSubscription(ctx, subscriptionID)
+		if err != nil {
+			return err
+		}
+		switch sub.State {
+		case entity.FollowPlanSubscriptionActive, entity.FollowPlanSubscriptionPaymentFailed:
+		case entity.FollowPlanSubscriptionEnded:
+			return apperr.New(codes.NotFound, "the follow plan subscription has ended",
+				slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID))
+		default:
+			return apperr.New(codes.FailedPrecondition, "the follow plan subscription is not paid yet",
+				slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID))
+		}
+		return uc.subscriptions.ChangeSubscription(ctx, subscriptionID, sub.Tier, tier)
 	})
 	if err != nil {
 		return nil, err
