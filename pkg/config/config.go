@@ -111,6 +111,11 @@ type WorkerConfig struct {
 	// fail with Unavailable and are tried again until the deadline.
 	StripeSecretKey string `envconfig:"STRIPE_SECRET_KEY"`
 
+	// StripeFollowPlan names the Stripe objects of the paid follow plans. The
+	// delete-user workflow ends a removed fan's plan subscriptions with them.
+	// Required whenever StripeSecretKey is set.
+	StripeFollowPlan StripeFollowPlanConfig `envconfig:""`
+
 	// SettlementDisputeBufferDays is the minimum number of calendar days that
 	// must elapse after the event's start_time before the release-due-settlements
 	// schedule releases funds to the Organizer. This dispute-safety buffer
@@ -129,6 +134,9 @@ func (c *WorkerConfig) Validate() error {
 		return err
 	}
 	if err := c.GCP.Validate(); err != nil {
+		return err
+	}
+	if err := c.StripeFollowPlan.Validate(c.StripeSecretKey); err != nil {
 		return err
 	}
 	if c.IsLocal() {

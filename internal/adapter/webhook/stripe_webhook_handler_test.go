@@ -361,3 +361,40 @@ func TestStripeWebhookHandler_FailedEventIsRedelivered(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
+
+// TestStripeWebhookHandler_SubscriptionNotice checks that a notice that a
+// Subscription changed reaches the usecase with the Subscription's id. What
+// it does is the usecase's (TestStripeWebhook_FollowPlanSubscription).
+func TestStripeWebhookHandler_SubscriptionNotice(t *testing.T) {
+	t.Parallel()
+	const secret = "whsec_test_secret_subscription"
+	for _, eventType := range []usecase.StripeEventType{
+		usecase.StripeEventCustomerSubscriptionCreated,
+		usecase.StripeEventCustomerSubscriptionUpdated,
+		usecase.StripeEventCustomerSubscriptionDeleted,
+	} {
+		t.Run(string(eventType), func(t *testing.T) {
+			t.Parallel()
+			var got usecase.StripeWebhookEvent
+			svc := &stubWebhookSvc{handleFn: func(_ context.Context, event usecase.StripeWebhookEvent) error {
+				got = event
+				return nil
+			}}
+			payload := map[string]any{
+				"id": "evt_sub_1", "object": "event", "type": string(eventType),
+				"data": map[string]any{"object": map[string]any{"id": "sub_hall", "object": "subscription", "status": "active"}},
+			}
+			body, sigHeader := signedBody(t, payload, secret)
+			req := httptest.NewRequest(http.MethodPost, "/stripe-webhook", bytes.NewReader(body))
+			req.Header.Set("Stripe-Signature", sigHeader)
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+
+			webhook.NewStripeWebhookHandler(secret, svc, newTestLoggerWH(t)).ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusOK, w.Code)
+			assert.Equal(t, eventType, got.Type)
+			assert.Equal(t, "sub_hall", got.ProviderSubscriptionID)
+		})
+	}
+}

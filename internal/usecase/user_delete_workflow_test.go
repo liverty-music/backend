@@ -331,7 +331,9 @@ func TestUserUseCase_RunDeleteUser(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 		assert.ErrorIs(t, err, usecase.ErrWorkflowFailed)
-		assert.Equal(t, 1, f.tries)
+		// One try of ending the follow plan and one of the removal, which
+		// is not tried again.
+		assert.Equal(t, 2, f.tries)
 	})
 
 	// @spec components/usecase/user/delete "Identity that cannot be removed"
@@ -507,5 +509,96 @@ func TestUserUseCase_ForgetRemovedIdentity(t *testing.T) {
 		_, err := d.uc.RunForgetRemovedIdentity(ctx, &inlineFlow{}, "zitadel-user-1")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+}
+
+func TestUserUseCase_Delete_EndsFollowPlan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	userID := deletionTestUser.ID
+	customer := "cus_fan"
+	periodEnd := time.Now().Add(10 * 24 * time.Hour)
+
+	// removedWith runs a Delete of a User whose FollowPlan is plan through
+	// the removal with f, and expects the record and identity removed.
+	removedWith := func(t *testing.T, plan *entity.FollowPlan, f usecase.Flow, endings func(d *userTestDeps)) *userTestDeps {
+		t.Helper()
+		d := newUserTestDepsWithPlan(t, plan)
+		d.found(4)
+		deletionReads{}.expect(ctx, d, 2)
+		d.serialized(1)
+		endings(d)
+		d.removalRuns(t, f)
+		d.removes()
+		return d
+	}
+
+	t.Run("fan at Arena deletes the account", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/user/delete "Fan at Arena deletes the account"
+		plan := &entity.FollowPlan{
+			UserID: userID, Tier: entity.FollowPlanTierArena, Status: entity.FollowPlanStatusActive,
+			PeriodEndTime: &periodEnd, ProviderCustomerID: &customer, ProviderSubscriptionID: new("sub_arena"),
+		}
+		d := removedWith(t, plan, &inlineFlow{}, func(d *userTestDeps) {
+			// Ending is EndSubscriptions: at once and with no refund.
+			d.subscriptions.EXPECT().EndSubscriptions(mock.Anything, customer).Return(nil).Once()
+		})
+
+		assert.NoError(t, d.uc.Delete(ctx, userID))
+	})
+
+	t.Run("payment provider down for a minute", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/user/delete "Payment provider down for a minute"
+		plan := &entity.FollowPlan{
+			UserID: userID, Tier: entity.FollowPlanTierHall, Status: entity.FollowPlanStatusActive,
+			PeriodEndTime: &periodEnd, ProviderCustomerID: &customer, ProviderSubscriptionID: new("sub_hall"),
+		}
+		f := &retryingFlow{}
+		d := removedWith(t, plan, f, func(d *userTestDeps) {
+			d.subscriptions.EXPECT().EndSubscriptions(mock.Anything, customer).
+				Return(apperr.New(codes.Unavailable, "stripe down")).Once()
+			d.subscriptions.EXPECT().EndSubscriptions(mock.Anything, customer).Return(nil).Once()
+		})
+
+		assert.NoError(t, d.uc.Delete(ctx, userID))
+	})
+
+	t.Run("payment not yet reported", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/user/delete "Payment not yet reported"
+		// Subscribe stored the customer; the plan is still at LiveHouse.
+		plan := entity.NewFollowPlan(userID)
+		plan.ProviderCustomerID = &customer
+		d := removedWith(t, plan, &inlineFlow{}, func(d *userTestDeps) {
+			d.subscriptions.EXPECT().EndSubscriptions(mock.Anything, customer).Return(nil).Once()
+		})
+
+		assert.NoError(t, d.uc.Delete(ctx, userID))
+	})
+
+	t.Run("fan who never paid", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/user/delete "Fan who never paid"
+		// The strict subscriptions mock fails the test on any call.
+		d := removedWith(t, nil, &inlineFlow{}, func(*userTestDeps) {})
+
+		assert.NoError(t, d.uc.Delete(ctx, userID))
+	})
+
+	t.Run("failure to end stops the removal", func(t *testing.T) {
+		t.Parallel()
+		plan := entity.NewFollowPlan(userID)
+		plan.ProviderCustomerID = &customer
+		d := newUserTestDepsWithPlan(t, plan)
+		// Delete reads the User before the removal and after it failed.
+		d.found(3)
+		deletionReads{}.expect(ctx, d, 1)
+		d.subscriptions.EXPECT().EndSubscriptions(mock.Anything, customer).Return(apperr.New(codes.Internal, "card error")).Once()
+		d.removalRuns(t, &inlineFlow{})
+
+		// No lock, record or identity removal: the strict mocks fail on one.
+		assert.ErrorIs(t, d.uc.Delete(ctx, userID), apperr.ErrInternal)
 	})
 }

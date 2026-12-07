@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	adminareaconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/admin/area/v1/areav1connect"
@@ -25,6 +26,7 @@ import (
 	checkoutconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/checkout/v1/checkoutv1connect"
 	concertconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/concert/v1/concertv1connect"
 	followconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/follow/v1/followv1connect"
+	followplanconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/follow_plan/v1/follow_planv1connect"
 	identityverificationconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/identity_verification/v1/identity_verificationv1connect"
 	lotteryentryconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/lottery_entry/v1/lottery_entryv1connect"
 	notificationconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/notification/v1/notificationv1connect"
@@ -209,6 +211,7 @@ type apiWiring struct {
 	stripeWebhookSvc           usecase.StripeWebhookService
 	payoutAccountUC            usecase.PayoutAccountUseCase
 	followUC                   usecase.FollowUseCase
+	followPlanUC               usecase.FollowPlanUseCase
 	ticketJourneyUC            usecase.TicketJourneyUseCase
 	notificationUC             usecase.NotificationUseCase
 	pushSubscriptionUC         usecase.PushSubscriptionUseCase
@@ -262,7 +265,7 @@ func (w *apiWiring) buildCatalogue() error {
 		Checkouts:      w.checkoutRepo,
 		Orders:         w.orderRepo,
 		Now:            time.Now,
-	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, time.Now, logger)
+	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, logger)
 	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newOutbox(logger)), w.userRepo, w.workflows, time.Now, logger)
 
 	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), time.Now, logger)
@@ -362,13 +365,16 @@ func (w *apiWiring) buildOrganizer() error {
 }
 
 // buildFollowPlanSubscriptions builds FollowPlan's payment provider side,
-// failing startup when a plan Price differs from the tier table.
+// failing startup when a plan Price differs from the tier table, and the
+// FollowPlan usecase on it, whose billing page leads back to the Plan screen.
 func (w *apiWiring) buildFollowPlanSubscriptions() error {
 	plans, err := newFollowPlanSubscriptions(w.ctx, w.cfg.Stripe.SecretKey, w.cfg.Stripe.FollowPlan, w.logger)
 	if err != nil {
 		return err
 	}
 	w.followPlanSubscriptions = plans
+	w.followPlanUC = usecase.NewFollowPlanUseCase(rdb.NewFollowPlanRepository(w.db), plans, w.followRepo, w.userRepo,
+		strings.TrimRight(w.cfg.FanWebBaseURL, "/")+"/settings/plan", w.logger)
 	return nil
 }
 
@@ -529,6 +535,7 @@ func (w *apiWiring) buildPayments() error {
 		w.lotteryCardAuthorizations,
 		w.lotteryEntryUC,
 		w.resaleEntryUC,
+		w.followPlanUC,
 		logger,
 	)
 
@@ -693,6 +700,7 @@ func (w *apiWiring) fanHandlers() []server.RPCHandlerFunc {
 		},
 		func(s *connect.Server) {
 			followconnect.RegisterFollowServiceHandler(s, rpc.NewFollowHandler(w.followUC, w.userUC, w.artistHeroURLBuilder, logger))
+			followplanconnect.RegisterFollowPlanServiceHandler(s, rpc.NewFollowPlanHandler(w.followPlanUC, w.userUC, logger))
 		},
 		func(s *connect.Server) {
 			pushsubscriptionconnect.RegisterPushSubscriptionServiceHandler(s, rpc.NewPushSubscriptionHandler(w.pushSubscriptionUC, w.userUC, logger))

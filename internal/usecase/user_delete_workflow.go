@@ -97,6 +97,17 @@ func (uc *userUseCase) Delete(ctx context.Context, id string) error {
 // forgotten. A run that started before the forgetting existed (the patch
 // `forget-removed-identity`) ends after the identity, as it did.
 func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletion) (struct{}, error) {
+	patched, err := f.Patched(ctx, "end-follow-plan")
+	if err != nil {
+		return struct{}{}, err
+	}
+	if patched {
+		if _, err := Step(ctx, f, "end-follow-plan", func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, uc.endFollowPlan(ctx, in.UserID)
+		}); err != nil {
+			return struct{}{}, err
+		}
+	}
 	if _, err := Step(ctx, f, "remove-user", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.removeUser(ctx, in.UserID)
 	}); err != nil {
@@ -107,7 +118,7 @@ func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletio
 	}); err != nil {
 		return struct{}{}, err
 	}
-	patched, err := f.Patched(ctx, "forget-removed-identity")
+	patched, err = f.Patched(ctx, "forget-removed-identity")
 	if err != nil || !patched {
 		return struct{}{}, err
 	}
@@ -129,6 +140,33 @@ func (uc *userUseCase) RunForgetRemovedIdentity(ctx context.Context, f Flow, pro
 	return Step(ctx, f, "forget", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.userRepo.ForgetRemovedIdentity(ctx, providerUserID)
 	})
+}
+
+// endFollowPlan ends at once, with no refund, every subscription of the
+// customer on the User's FollowPlan: a paid plan, a payment not reported yet
+// and a second subscription alike. A User with no FollowPlan (never paid, or
+// already removed) or none with a customer is left alone. It runs before the
+// blocker check and the removal; when the removal then fails, the User stays
+// without a paid plan and an admin is told as for any failed removal.
+func (uc *userUseCase) endFollowPlan(ctx context.Context, userID string) error {
+	if uc.followPlans.Plans == nil || uc.followPlans.Subscriptions == nil {
+		return apperr.New(codes.Internal, "ending a follow plan is not configured")
+	}
+	plan, err := uc.followPlans.Plans.GetByUserID(ctx, userID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if plan.ProviderCustomerID == nil {
+		return nil
+	}
+	if err := uc.followPlans.Subscriptions.EndSubscriptions(ctx, *plan.ProviderCustomerID); err != nil {
+		return err
+	}
+	uc.logger.Info(ctx, "follow plan subscriptions ended for the user's removal", slog.String("user_id", userID))
+	return nil
 }
 
 // removeUser removes the User userID under the User's deletion lock when the

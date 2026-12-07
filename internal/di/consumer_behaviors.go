@@ -145,7 +145,7 @@ func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 		// The consumer's UserUseCase starts the verification and passkey change
 		// emails, which the workflow worker sends; it never deletes users.
 		user: usecase.NewUserUseCase(b.userRepo, b.areaRepo, usecase.DeletionBlockerReads{}, b.workflows, nil, nil, nil,
-			usecase.PasskeyMailers{}, time.Now, logger),
+			usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, logger),
 	}, nil
 }
 
