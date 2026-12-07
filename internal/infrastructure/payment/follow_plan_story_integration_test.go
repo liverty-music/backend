@@ -400,15 +400,19 @@ func (f *storyFan) advanceClock(sc *stripe.Client, clockID string, to time.Time)
 	// condition's goroutine.
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
+		// A read that fails is tried again on the next poll.
 		clock, err := sc.V1TestHelpersTestClocks.Retrieve(ctx, clockID, nil)
-		require.NoError(f.t, err)
+		status := stripe.TestHelpersTestClockStatusAdvancing
+		if err == nil {
+			status = clock.Status
+		}
 		switch {
-		case clock.Status == stripe.TestHelpersTestClockStatusReady:
+		case status == stripe.TestHelpersTestClockStatusReady:
 			return
-		case clock.Status == stripe.TestHelpersTestClockStatusInternalFailure:
+		case status == stripe.TestHelpersTestClockStatusInternalFailure:
 			f.t.Fatalf("the test clock %s failed to advance", clockID)
 		case time.Now().After(deadline):
-			f.t.Fatalf("the test clock %s is still %s after 5 minutes", clockID, clock.Status)
+			f.t.Fatalf("the test clock %s is not ready after 5 minutes (last status %s, last read error %v)", clockID, status, err)
 		}
 		time.Sleep(3 * time.Second)
 	}
