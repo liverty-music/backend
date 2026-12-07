@@ -345,8 +345,8 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 
 	pushes := d.push.to(tracking)
 	require.Len(t, pushes, 1, "the tracking fan's browser receives one push")
-	assert.Equal(t, "[tuki.] 先着販売のお知らせ", pushes[0].Title)
-	assert.Equal(t, "10/6(火) 19:00から先着販売スタート!!\n星降る晩餐会", pushes[0].Body)
+	assert.Equal(t, "tuki.", pushes[0].Title)
+	assert.Equal(t, "チケット先着販売が10/6(火) 19:00スタート!!\n星降る晩餐会", pushes[0].Body)
 	assert.Equal(t, "/timetable?concert="+banquetEvent, pushes[0].Data[entity.NotificationDataKeyURL],
 		"tapping the push opens the tracked 20 December event")
 	records := d.notificationList(t, tracking, entity.NotificationTypeTicketSaleAnnouncement)
@@ -370,7 +370,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
 	assert.Equal(t, entity.NotificationTypeTicketSaleAnnouncement, listed[0].Notification.Type)
-	assert.Equal(t, "[tuki.] 先着販売のお知らせ", listed[0].Message.Title)
+	assert.Equal(t, "tuki.", listed[0].Message.Title)
 	assert.Equal(t, "/timetable?concert="+banquetEvent, listed[0].Message.Data[entity.NotificationDataKeyURL])
 
 	// The next day the same presale is found again (the search log is cleared
@@ -424,13 +424,13 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 		TimeZone: "Asia/Tokyo",
 		SeriesID: shadows, Name: "一般発売", Method: entity.TicketSaleMethodFirstCome,
 		SaleStartTime: now.Add(10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
 		TimeZone: "Asia/Tokyo",
 		SeriesID: kickoff, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.Add(-10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	_, err = db.Pool.Exec(ctx, `UPDATE ticket_sales SET find_time = NOW() - INTERVAL '1 day' WHERE find_time IS NOT NULL`)
 	require.NoError(t, err)
@@ -446,17 +446,15 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 
 	pushes := d.push.to(fan)
 	require.Len(t, pushes, 2)
-	byTitle := map[string]entity.NotificationPayload{}
 	for _, p := range pushes {
-		byTitle[p.Title] = p
+		assert.Equal(t, "story-artist", p.Title, "titled with the artist alone")
 	}
-	firstCome, ok := byTitle["[story-artist] まもなく先着販売開始"]
+	firstCome, ok := pushStartingWith(pushes, "まもなくチケット先着!! ")
 	require.True(t, ok, "first-come reminder arrives before the sale opens")
-	assert.True(t, strings.HasSuffix(firstCome.Body, "から先着販売スタート!!\nSHADOWS"), firstCome.Body)
+	assert.True(t, strings.HasSuffix(firstCome.Body, "から\nSHADOWS"), firstCome.Body)
 	assert.Equal(t, "/timetable?concert="+shadowsEvent, firstCome.Data[entity.NotificationDataKeyURL])
-	lottery, ok := byTitle["[story-artist] 抽選受付スタート"]
+	lottery, ok := pushStartingWith(pushes, "チケット抽選受付スタート!! 締切は")
 	require.True(t, ok, "lottery open reminder")
-	assert.True(t, strings.HasPrefix(lottery.Body, "抽選申し込みがスタートしました!! 締切は"), lottery.Body)
 	assert.True(t, strings.HasSuffix(lottery.Body, "\nKICKOFF"), lottery.Body)
 	assert.Equal(t, "/timetable?concert="+kickoffEvent, lottery.Data[entity.NotificationDataKeyURL])
 	assert.Equal(t, 2, d.notificationsOf(t, fan, entity.NotificationTypeSalesReminder))
@@ -519,13 +517,13 @@ func TestStory_LotteryClosingSoon(t *testing.T) {
 		TimeZone: "Asia/Tokyo",
 		SeriesID: kickoff, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, -10), SaleEndTime: kickoffEnd, ResultDate: &kickoffResult,
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
 		TimeZone: "Asia/Tokyo",
 		SeriesID: shadows, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, -15), SaleEndTime: now.AddDate(0, 0, -3), ResultDate: &today,
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	// Known since after the lotteries opened, so only the closing reminder of
 	// KICKOFF is due.
@@ -543,9 +541,9 @@ func TestStory_LotteryClosingSoon(t *testing.T) {
 
 	pushes := d.push.to(tracking)
 	require.Len(t, pushes, 1, "the tracking fan gets the closing reminder and nothing about the result day")
-	assert.Equal(t, "[story-artist] 抽選締切が近づいています", pushes[0].Title)
-	assert.True(t, strings.HasPrefix(pushes[0].Body, "抽選申し込みの締切は"), pushes[0].Body)
-	assert.True(t, strings.HasSuffix(pushes[0].Body, "!!\nKICKOFF"), pushes[0].Body)
+	assert.Equal(t, "story-artist", pushes[0].Title)
+	assert.True(t, strings.HasPrefix(pushes[0].Body, "まもなく抽選締切!! "), pushes[0].Body)
+	assert.True(t, strings.HasSuffix(pushes[0].Body, "まで\nKICKOFF"), pushes[0].Body)
 	assert.Equal(t, "/timetable?concert="+kickoffEvent, pushes[0].Data[entity.NotificationDataKeyURL])
 	records := d.notificationList(t, tracking, entity.NotificationTypeSalesReminder)
 	require.Len(t, records, 1)
@@ -615,17 +613,26 @@ func TestStory_OrganizerSalesAreReminded(t *testing.T) {
 
 	pushes := d.push.to(tokyoFan)
 	require.Len(t, pushes, 2)
-	titles := map[string]entity.NotificationPayload{}
 	for _, p := range pushes {
-		titles[p.Title] = p
+		assert.Equal(t, "organizer-artist", p.Title, "titled with the artist alone")
 	}
-	lottery, ok := titles["[organizer-artist] 抽選受付スタート"]
+	lottery, ok := pushStartingWith(pushes, "チケット抽選受付スタート!! 締切は")
 	require.True(t, ok, "the Organizer's lottery is reminded when it opens")
 	assert.Equal(t, "/concerts/"+tokyo, lottery.Data[entity.NotificationDataKeyURL])
-	_, ok = titles["[organizer-artist] まもなく先着販売開始"]
+	_, ok = pushStartingWith(pushes, "まもなくチケット先着!! ")
 	assert.True(t, ok, "the Organizer's first-come sale is reminded before it opens")
 	assert.Equal(t, 2, d.notificationsOf(t, tokyoFan, entity.NotificationTypeSalesReminder))
 
 	assert.Empty(t, d.push.to(osakaFan), "no reminder for a sale that does not offer the tracked event")
 	assert.Empty(t, d.push.to(cancelledFan), "no reminder for a sale of a cancelled Series")
+}
+
+// pushStartingWith returns the push whose body starts with prefix.
+func pushStartingWith(pushes []entity.NotificationPayload, prefix string) (entity.NotificationPayload, bool) {
+	for _, p := range pushes {
+		if strings.HasPrefix(p.Body, prefix) {
+			return p, true
+		}
+	}
+	return entity.NotificationPayload{}, false
 }

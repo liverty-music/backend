@@ -121,7 +121,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 		seriesID := seedSeriesOnly(t, db, "Tour")
 		mark := outboxMark(t, db)
 
-		id, outcome, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18))
+		id, outcome, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.UpsertOutcomeInserted, outcome)
@@ -133,11 +133,11 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 	t.Run("known sale discovered again", func(t *testing.T) {
 		// @spec components/entity/ticket-sale/upsert-discovered "Known sale discovered again"
 		seriesID := seedSeriesOnly(t, db, "Tour")
-		_, _, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18))
+		_, _, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 		require.NoError(t, err)
 		mark := outboxMark(t, db)
 
-		_, outcome, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At16))
+		_, outcome, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At16), time.Now())
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.UpsertOutcomeUpdated, outcome)
@@ -148,7 +148,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 		// @spec components/entity/ticket-sale/upsert-discovered "Announcement cannot be recorded"
 		seriesID := seedSeriesOnly(t, db, "Tour")
 
-		_, _, err := rdb.NewTicketSaleRepository(db, failingOutbox{}).UpsertDiscovered(ctx, lottery(seriesID, oct5At18))
+		_, _, err := rdb.NewTicketSaleRepository(db, failingOutbox{}).UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, listOf(t, seriesID), "no sale is stored")

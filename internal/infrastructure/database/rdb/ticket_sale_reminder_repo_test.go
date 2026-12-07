@@ -24,7 +24,7 @@ func seedDiscoveredSale(t *testing.T, db *rdb.Database) entity.TicketSaleID {
 		Method:        entity.TicketSaleMethodLottery,
 		SaleStartTime: t0,
 		SaleEndTime:   t0.Add(72 * time.Hour),
-	})
+	}, time.Now())
 	require.NoError(t, err)
 	return id
 }

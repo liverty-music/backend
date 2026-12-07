@@ -89,7 +89,7 @@ func startForwarder(t *testing.T, pool *pgxpool.Pool, url string) (stop func()) 
 }
 
 // recordAndCommit records one announcement of subject in its own committed
-// transaction, as an entity operation does with its change.
+// transaction, as an entity behavior does with its change.
 func recordAndCommit(t *testing.T, pool *pgxpool.Pool, subject string) {
 	t.Helper()
 	ctx := context.Background()

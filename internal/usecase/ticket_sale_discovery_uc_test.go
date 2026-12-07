@@ -133,7 +133,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 	}
 	const day = 24 * time.Hour
 	jst := time.FixedZone("JST", 9*60*60)
-	searchErr := apperr.New(codes.ResourceExhausted, "spend cap reached")
+	searchErr := apperr.New(codes.PermissionDenied, "spend cap reached")
 
 	tests := []struct {
 		name       string
@@ -154,7 +154,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.searches([]string{"series-a"}, searchedAgo(12*day))
 				m.officialSite()
 				m.search([]string{"series-a"}, []*entity.DiscoveredTicketSale{candidate}, nil)
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate, mock.Anything).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
 				m.record([]string{"series-a"}, nil)
 			},
 			wantCount: 1,
@@ -336,7 +336,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.searches([]string{"series-a"})
 				m.officialSite()
 				m.search([]string{"series-a"}, []*entity.DiscoveredTicketSale{candidate}, nil)
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate, mock.Anything).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
 				m.record([]string{"series-a"}, errors.New("db down"))
 			},
 			wantCount:  1,
@@ -360,7 +360,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.searches([]string{"series-a"})
 				m.officialSite()
 				m.search([]string{"series-a"}, []*entity.DiscoveredTicketSale{candidate}, nil)
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeUpdated, nil).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate, mock.Anything).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeUpdated, nil).Once()
 				m.record([]string{"series-a"}, nil)
 			},
 		},
@@ -375,9 +375,9 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.searches([]string{"series-a"})
 				m.officialSite()
 				m.search([]string{"series-a"}, []*entity.DiscoveredTicketSale{candidate, candidate2, candidate3}, nil)
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate2).Return("", entity.UpsertOutcomeSkipped, apperr.New(codes.Unavailable, "failed to record the announcement")).Once()
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate3).Return(entity.TicketSaleID("sale-3"), entity.UpsertOutcomeInserted, nil).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate, mock.Anything).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate2, mock.Anything).Return("", entity.UpsertOutcomeSkipped, apperr.New(codes.Unavailable, "failed to record the announcement")).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate3, mock.Anything).Return(entity.TicketSaleID("sale-3"), entity.UpsertOutcomeInserted, nil).Once()
 				m.record([]string{"series-a"}, nil)
 			},
 			wantCount: 2,
@@ -392,7 +392,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.searches([]string{"series-a"})
 				m.officialSite()
 				m.search([]string{"series-a"}, []*entity.DiscoveredTicketSale{candidate}, nil)
-				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
+				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate, mock.Anything).Return(entity.TicketSaleID("sale-1"), entity.UpsertOutcomeInserted, nil).Once()
 				m.record([]string{"series-a"}, nil)
 			},
 			wantCount: 1,
@@ -457,8 +457,8 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		setup(m)
 		found := []*entity.DiscoveredTicketSale{sale("series-a", 7), sale("series-b", 9)}
 		m.search(series, found, nil)
-		m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, found[0]).Return(entity.TicketSaleID("sale-new"), entity.UpsertOutcomeInserted, nil).Once()
-		m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, found[1]).Return(entity.TicketSaleID("sale-old"), entity.UpsertOutcomeUpdated, nil).Once()
+		m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, found[0], mock.Anything).Return(entity.TicketSaleID("sale-new"), entity.UpsertOutcomeInserted, nil).Once()
+		m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, found[1], mock.Anything).Return(entity.TicketSaleID("sale-old"), entity.UpsertOutcomeUpdated, nil).Once()
 		m.record(series, nil)
 		analytics := ucmocks.NewMockAnalyticsClient(t)
 		signals := captureAnalytics(analytics, nil)

@@ -233,6 +233,20 @@ func (s *TicketSale) Location() *time.Location {
 	return loc
 }
 
+// DrawDueAt reports whether the Lottery sale's draw is due at now: its end
+// time is at least [LotteryDrawDelay] before now. Whether entries are left to
+// draw is not part of it.
+func (s *TicketSale) DrawDueAt(now time.Time) bool {
+	return !s.SaleEndTime.After(now.Add(-LotteryDrawDelay))
+}
+
+// HasPendingMilestoneAt reports whether the sale has a pending milestone at now
+// within lookahead and lookback: its start time is no later than now plus
+// lookahead and its end time is no earlier than now minus lookback.
+func (s *TicketSale) HasPendingMilestoneAt(now time.Time, lookahead, lookback time.Duration) bool {
+	return !s.SaleStartTime.After(now.Add(lookahead)) && !s.SaleEndTime.Before(now.Add(-lookback))
+}
+
 // IsResultDateOnOrAfterEnd reports whether the result date (a calendar day, see
 // [TicketSale.ResultDate]) is no earlier than the day of end in loc, the sale's
 // time zone.
@@ -555,7 +569,7 @@ type TicketSaleRepository interface {
 	// # Possible errors
 	//
 	//  - InvalidArgument: the sale names no series, has no name or breaks the
-	//    TicketSale rules for a discovered sale.
+	//    TicketSale rules for a discovered sale at now.
 	//  - FailedPrecondition: the series does not exist or has an Organizer.
 	//  - Unavailable: the announcement could not be recorded; nothing is
 	//    stored.
@@ -565,7 +579,7 @@ type TicketSaleRepository interface {
 	//
 	// TICKET_SALE.discovered with the TicketSale, together with the insert, when it
 	// creates the sale. Nothing when it updates or skips one.
-	UpsertDiscovered(ctx context.Context, sale *DiscoveredTicketSale) (TicketSaleID, UpsertOutcome, error)
+	UpsertDiscovered(ctx context.Context, sale *DiscoveredTicketSale, now time.Time) (TicketSaleID, UpsertOutcome, error)
 
 	// ListBySeries returns every sale of the series, of either kind, each with
 	// its events, ordered by start time, earliest first. A series with no
@@ -587,7 +601,7 @@ type TicketSaleRepository interface {
 	//
 	//  - InvalidArgument: lookahead is not positive or lookback is negative.
 	//  - Internal: database failure.
-	ListWithPendingMilestones(ctx context.Context, lookahead, lookback time.Duration) ([]*TicketSale, error)
+	ListWithPendingMilestones(ctx context.Context, now time.Time, lookahead, lookback time.Duration) ([]*TicketSale, error)
 
 	// SetWindow stores saleStart and saleEnd as the sale's window, read in
 	// timeZone, leaves its other attributes and its events unchanged, and

@@ -19,6 +19,8 @@ packages:
       ArtistSearcher: {}
       Cache: {}
       CardAuthorizationRepository: {}
+      CatalogArtistRepository: {}
+      CatalogSource: {}
       CheckoutRepository: {}
       ConcertCandidateRepository: {}
       ConcertRepository: {}

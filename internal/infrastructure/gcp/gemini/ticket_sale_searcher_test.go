@@ -270,6 +270,18 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 			},
 		},
 		{
+			// @spec components/entity/ticket-sale/search-published-sales "Zone reported that is not an IANA name"
+			name: "Zone reported that is not an IANA name",
+			input: func() *entity.PublishedSaleSearchInput {
+				in := spInput()
+				in.Series[0].TimeZone = "Asia/Tokyo"
+				return in
+			}(),
+			phases: []map[string]any{
+				phaseIn("JST", spTourA, "抽選", "lottery", "2026-11-10T18:00", "2026-11-19T23:59"),
+			},
+		},
+		{
 			// @spec components/entity/ticket-sale/search-published-sales "Time skipped by the clock change"
 			name: "Time skipped by the clock change",
 			input: &entity.PublishedSaleSearchInput{
@@ -432,8 +444,15 @@ func TestTicketSaleSearcher_Failures(t *testing.T) {
 	}{
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Spend cap reached"
+			// The answer of the Cloud Billing spend cap, observed on 2026-11-30.
 			name:     "Spend cap reached",
-			err:      genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "spend cap reached"},
+			err:      genai.APIError{Code: http.StatusForbidden, Status: "PERMISSION_DENIED", Message: "Permission denied on the service."},
+			wantCode: codes.PermissionDenied,
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Refused for a limit"
+			name:     "Refused for a limit",
+			err:      genai.APIError{Code: http.StatusTooManyRequests, Status: "RESOURCE_EXHAUSTED", Message: "rate limit exceeded"},
 			wantCode: codes.ResourceExhausted,
 		},
 		{

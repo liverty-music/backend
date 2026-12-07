@@ -58,8 +58,10 @@ var apiErrorCodes = map[int]codes.Code{
 	// Depleted prepaid credits.
 	http.StatusPaymentRequired: codes.FailedPrecondition,
 	// A denial, not missing credentials (AIP-193): a project that is
-	// restricted or whose access is denied, as opposed to a reached spending
-	// cap, which arrives as a 429 (see [isSpendLimit]).
+	// restricted or whose access is denied. The Cloud Billing spend cap, the
+	// cap in force, refuses this way ("Permission denied on the service.",
+	// reason ACCESS_DENIED, observed on 2026-11-30); the AI Studio cap
+	// arrives as a 429 instead (see [isSpendLimit]).
 	http.StatusForbidden:          codes.PermissionDenied,
 	http.StatusNotFound:           codes.NotFound,
 	http.StatusTooManyRequests:    codes.ResourceExhausted,
@@ -128,12 +130,18 @@ func isRetryable(err error) bool {
 // too_many_requests, none for a cap.
 //
 // "spending cap" is observed: the AI Studio monthly cap answered "Your project
-// has exceeded its monthly spending cap" on 2026-09-30. "spend cap" (the
-// wording of Cloud Billing's own spend cap, the cap in force) and "credits are
-// depleted" (reported for a prepaid balance of zero, which the docs say is a
-// 402) are not observed. A 429 that matches none stays a rate limit; see
-// https://github.com/liverty-music/backend/issues/980.
-var spendLimitPhrases = []string{"spending cap", "spend cap", "credits are depleted"}
+// has exceeded its monthly spending cap" on 2026-09-30. "credits are depleted"
+// (reported for a prepaid balance of zero, which the docs say is a 402) is not
+// observed. The Cloud Billing spend cap needs no phrase: it answers 403, which
+// is never retried. A 429 that matches none stays a rate limit.
+var spendLimitPhrases = []string{"spending cap", "credits are depleted"}
+
+// temporaryLimitPhrase marks a 429 that names the spending cap but limits the
+// rate only for a while, so it is retried like any rate limit. Observed on
+// 2026-11-27: "Your project is temporarily rate-limited to prevent exceeding
+// its monthly spending cap. Please raise your project spend cap or wait before
+// retrying." Each search it refused got an answer on a later attempt.
+const temporaryLimitPhrase = "temporarily rate-limited"
 
 // isSpendLimit reports whether apiErr is a 429 whose message says a spending
 // cap is reached or prepaid credits are depleted. Such a call fails again
@@ -145,6 +153,9 @@ func isSpendLimit(apiErr genai.APIError) bool {
 		return false
 	}
 	msg := strings.ToLower(apiErr.Message)
+	if strings.Contains(msg, temporaryLimitPhrase) {
+		return false
+	}
 	for _, phrase := range spendLimitPhrases {
 		if strings.Contains(msg, phrase) {
 			return true

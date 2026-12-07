@@ -124,14 +124,15 @@ func (r *ResaleListingRepository) Create(ctx context.Context, listing *entity.Re
 	if err := tx.QueryRow(ctx, `SELECT `+disputedOrderCondition("$1"), orderID).Scan(&disputed); err != nil {
 		return nil, toAppErr(err, "failed to read the ticket's order disputes", attrs...)
 	}
-	if disputed {
-		return nil, apperr.New(codes.FailedPrecondition, "the ticket's payment is disputed", attrs...)
-	}
 	if err := tx.QueryRow(ctx, resaleListingLockTicketQuery, string(listing.TicketID)).Scan(&status, &admitAt); err != nil {
 		return nil, toAppErr(err, "failed to lock ticket", attrs...)
 	}
-	if entity.TicketStatus(status) != entity.TicketStatusIssued || admitAt.Valid {
-		return nil, apperr.New(codes.FailedPrecondition, "the ticket is not Issued or was admitted", attrs...)
+	ticket := entity.Ticket{ID: listing.TicketID, Status: entity.TicketStatus(status)}
+	if admitAt.Valid {
+		ticket.AdmitTime = &admitAt.Time
+	}
+	if err := ticket.CheckListable(disputed); err != nil {
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, resaleListingInsertQuery,
 		string(listing.ID), string(listing.TicketID), string(listing.UserID), string(listing.TicketStockID),

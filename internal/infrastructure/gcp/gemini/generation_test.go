@@ -154,7 +154,7 @@ func TestSearch_ReportsPermanentFailure(t *testing.T) {
 	})
 
 	_, err := s.Search(context.Background(), &entity.Artist{ID: "a", Name: "A"}, nil, time.Now())
-	// A 403 is a denial, such as a spent spend cap, not missing credentials:
+	// A 403 is a denial, such as the reached Cloud Billing spend cap, not missing credentials:
 	// the code the pipeline signal reports as error_code.
 	require.ErrorIs(t, err, apperr.ErrPermissionDenied)
 

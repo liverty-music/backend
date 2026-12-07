@@ -961,18 +961,10 @@ func classifySeries(buckets map[int]*entity.DiscoveredSeries, order []int) (disc
 }
 
 // mergeDrafts turns the drafts into discovered series: it drops events dated
-// before the current date at their Venue at from, removes repeats by
-// (local_date, venue as [entity.ListedVenueKey] gives it, start_time) keeping the
-// first, groups events under their originating series entry, and classifies
-// each series by its venues ([entity.DiscoveredSeries.ClassifyType]).
-//
-// start_time is part of the repeat key so that two shows on the same date at
-// the same venue (e.g. Billboard Live 1st stage / 2nd stage) survive as
-// distinct events. Two events that share (local_date, venue) AND both lack a
-// published start_time collapse to one: we prefer to dedup conservatively
-// when the disambiguator is missing. The trade-off is recall loss for the
-// rare case of two genuinely distinct shows announced before their start
-// times are published.
+// before the current date at their Venue at from, keeps the first of events
+// that repeat one another ([entity.RepeatedEvents]), groups events under their
+// originating series entry, and classifies each series by its venues
+// ([entity.DiscoveredSeries.ClassifyType]).
 func (s *ConcertSearcher) mergeDrafts(
 	ctx context.Context,
 	drafts []EventDraft,
@@ -980,7 +972,7 @@ func (s *ConcertSearcher) mergeDrafts(
 	md *SearchMetadata,
 	attrs []slog.Attr,
 ) []*entity.DiscoveredSeries {
-	seen := make(map[entity.DiscoveredEventKey]struct{}, len(drafts))
+	var repeated entity.RepeatedEvents
 	buckets := make(map[int]*entity.DiscoveredSeries, len(drafts))
 	var order []int
 	for _, draft := range drafts {
@@ -990,8 +982,8 @@ func (s *ConcertSearcher) mergeDrafts(
 		}
 		// The normalized venue only forms the key; the returned event keeps
 		// the venue as written.
-		key := ev.RepeatKey()
-		if _, dup := seen[key]; dup {
+		if repeated.IsRepeat(ev) {
+			key := ev.RepeatKey()
 			s.logger.Warn(ctx, "duplicate event dropped by (local_date, normalized_venue, start_time) dedup",
 				append(attrs,
 					slog.String("title", draft.Title),
@@ -1002,7 +994,6 @@ func (s *ConcertSearcher) mergeDrafts(
 				)...)
 			continue
 		}
-		seen[key] = struct{}{}
 
 		series, ok := buckets[draft.Group]
 		if !ok {
@@ -1104,8 +1095,8 @@ func (s *ConcertSearcher) wallClockTime(ctx context.Context, field, text string,
 }
 
 // resolveArea turns the model's admin area into the code of the first-level
-// Area it resolves to without a country, and picks the event's time zone: the
-// Area's own, else the model's when it is one of the country's zones. An area
+// Area it resolves to without a country, and picks the event's time zone by
+// the DiscoveredSeries rule ([entity.DiscoveredEventTimeZone]). An area
 // that does not resolve gives neither; so does a failure to read the
 // reference data, which is logged, so the event is staged for review rather
 // than lost.
@@ -1122,25 +1113,19 @@ func (s *ConcertSearcher) resolveArea(ctx context.Context, draft EventDraft, att
 		return nil, nil
 	}
 	code := area.Code
-	if area.TimeZone != nil {
-		return &code, area.TimeZone
-	}
-	if draft.TimeZone == "" {
-		return &code, nil
-	}
-	zones, err := s.areas.ListByCountry(ctx, area.CountryCode)
+	zone, err := entity.DiscoveredEventTimeZone(area, draft.TimeZone, func() ([]*entity.AreaTimeZone, error) {
+		zones, err := s.areas.ListByCountry(ctx, area.CountryCode)
+		if err != nil {
+			return nil, err
+		}
+		return zones.TimeZones, nil
+	})
 	if err != nil {
 		s.logger.Warn(ctx, "failed to read the time zones of the event's country",
 			append(attrs, slog.String("country", area.CountryCode), slog.String("error", err.Error()))...)
 		return &code, nil
 	}
-	for _, z := range zones.TimeZones {
-		if z.Name == draft.TimeZone {
-			zone := z.Name
-			return &code, &zone
-		}
-	}
-	return &code, nil
+	return &code, zone
 }
 
 // searchQueriesOf extracts the "queries" argument of a Google Search

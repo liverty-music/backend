@@ -72,14 +72,44 @@ func natsURL(port int) string {
 	return "nats://127.0.0.1:" + strconv.Itoa(port)
 }
 
-// newNATS returns an embedded NATS server for port, not yet started. The
-// caller starts it with Start and stops it with Shutdown.
-func newNATS(t *testing.T, port int) *natsserver.Server {
+// startNATSAfter starts an embedded NATS server on port once delay has passed,
+// and stops it when the test ends. While the client retries, one of its dials
+// can hold the port when the server binds it (its ephemeral source port can be
+// the very port it dials, connecting the socket to itself), and a server that
+// fails to bind never listens. So it starts a new server until one is ready.
+func startNATSAfter(t *testing.T, port int, delay time.Duration) {
 	t.Helper()
-	s, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: port, NoLog: true, NoSigs: true})
-	require.NoError(t, err)
-	t.Cleanup(s.Shutdown)
-	return s
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		close(done)
+		wg.Wait()
+	})
+	wg.Go(func() {
+		select {
+		case <-time.After(delay):
+		case <-done:
+			return
+		}
+		for {
+			s, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: port, NoLog: true, NoSigs: true})
+			if err != nil {
+				return
+			}
+			go s.Start()
+			if s.ReadyForConnections(time.Second) {
+				<-done
+				s.Shutdown()
+				return
+			}
+			s.Shutdown()
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-done:
+				return
+			}
+		}
+	})
 }
 
 // The API server's only startup step that touches the broker is creating the
@@ -109,8 +139,7 @@ func TestConnectWithRetry_BrokerBackWithinWait(t *testing.T) {
 	logger, buf := newJSONLogger(t)
 	port := freePort(t)
 
-	srv := newNATS(t, port)
-	time.AfterFunc(2*time.Second, srv.Start)
+	startNATSAfter(t, port, 2*time.Second)
 
 	nc, err := messaging.ConnectWithRetry(context.Background(), natsURL(port), 30*time.Second, logger)
 

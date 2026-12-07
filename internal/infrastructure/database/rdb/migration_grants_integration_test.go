@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,10 @@ var (
 	// media-consumer worker. Its grants were revoked so Cloud SQL can drop it.
 	grantsRetiredMediaConsumerRole = "media-consumer@" + grantsRoleProject
 
+	// grantsHumanRole is a person's Cloud SQL IAM user: its name has no
+	// `.iam` suffix, unlike a service account's.
+	grantsHumanRole = "developer@" + strings.TrimSuffix(grantsRoleProject, ".iam") + ".example"
+
 	// grantsAdminRole, grantsBackendRole and grantsFanRole keep full CRUD on
 	// the app schema and reach the workflow tables.
 	grantsAdminRole   = "admin-console-api@" + grantsRoleProject
@@ -47,6 +52,9 @@ const (
 	// grantsProbeTable is created after every migration has run, to check the
 	// default privileges a future table inherits.
 	grantsProbeTable = "grants_probe"
+	// grantsRevisionTable is Atlas's migration history, which only the
+	// owner of the schema may write.
+	grantsRevisionTable = "atlas_schema_revisions"
 )
 
 // grantsReadWriteRoles keep full CRUD on the app schema.
@@ -176,6 +184,15 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsOrganizerRole), "sequence privilege")
 	})
 
+	t.Run("no IAM role or app_writer changes the Atlas migration history", func(t *testing.T) {
+		require.Contains(t, tables, grantsRevisionTable)
+		for _, role := range append([]string{"app_writer", grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...) {
+			for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+				assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsRevisionTable, privilege), "%s on the revision table by %s", privilege, role)
+			}
+		}
+	})
+
 	t.Run("organizer-console-api cannot alter evidence or fan records", func(t *testing.T) {
 		for _, table := range []string{"admissions", "rejected_scans", "orders", "users", "identity_verifications"} {
 			assert.False(t, hasAnyColumnPrivilege(t, ctx, conn, grantsOrganizerRole, table, "UPDATE"), "UPDATE on %s", table)
@@ -206,6 +223,63 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 			}
 		}
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsReceptionRole), "sequence privilege")
+	})
+
+	// 20261205081444_grant_human_iam_users_readonly_all_schemas.sql
+	t.Run("a human IAM user reads every table of every schema and writes none", func(t *testing.T) {
+		role := grantsHumanRole
+		for _, schema := range []string{"app", "dbos", "musicbrainz"} {
+			assert.True(t, hasSchemaPrivilege(t, ctx, conn, role, schema, "USAGE"), "USAGE on schema %s", schema)
+			tables := listTables(t, ctx, conn, schema)
+			require.NotEmpty(t, tables, "no table in schema %s", schema)
+			for _, table := range tables {
+				assert.True(t, hasTablePrivilegeIn(t, ctx, conn, role, schema, table, "SELECT"), "SELECT on %s.%s", schema, table)
+				for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
+					assert.False(t, hasTablePrivilegeIn(t, ctx, conn, role, schema, table, privilege), "%s on %s.%s", privilege, schema, table)
+				}
+			}
+		}
+		assert.True(t, hasTablePrivilege(t, ctx, conn, role, grantsProbeTable, "SELECT"), "default privileges reach a table created later")
+	})
+
+	// 20261205094039_create_app_writer_role.sql
+	t.Run("a human IAM user writes app only after SET ROLE app_writer", func(t *testing.T) {
+		const writer = "app_writer"
+		for _, table := range listTables(t, ctx, conn, "app") {
+			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+				want := privilege == "SELECT" || table != grantsRevisionTable
+				assert.Equal(t, want, hasTablePrivilege(t, ctx, conn, writer, table, privilege), "%s on app.%s", privilege, table)
+			}
+			assert.False(t, hasTablePrivilege(t, ctx, conn, writer, table, "TRUNCATE"), "TRUNCATE on app.%s", table)
+		}
+		assert.False(t, hasSchemaPrivilege(t, ctx, conn, writer, "app", "CREATE"), "CREATE on schema app")
+		assert.False(t, hasSchemaPrivilege(t, ctx, conn, writer, "dbos", "USAGE"), "USAGE on schema dbos")
+
+		tx, err := conn.Begin(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{grantsHumanRole}.Sanitize())
+		require.NoError(t, err)
+		insert := "INSERT INTO app." + grantsProbeTable + " (id) VALUES ('0192f6a0-0000-7000-8000-0000000000bb')"
+		_, err = tx.Exec(ctx, "SAVEPOINT s")
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, insert)
+		require.ErrorContains(t, err, "permission denied", "the user's own privileges only read")
+		_, err = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT s")
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+writer)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, insert)
+		require.NoError(t, err)
+		require.NoError(t, tx.Rollback(ctx))
+
+		var options struct{ inherit, set bool }
+		require.NoError(t, conn.QueryRow(ctx, `
+			SELECT m.inherit_option, m.set_option FROM pg_auth_members m
+			JOIN pg_roles r ON r.oid = m.roleid JOIN pg_roles u ON u.oid = m.member
+			WHERE r.rolname = $1 AND u.rolname = $2`, writer, grantsHumanRole).Scan(&options.inherit, &options.set))
+		assert.False(t, options.inherit, "the membership must not be inherited")
+		assert.True(t, options.set, "the user can assume the role")
 	})
 
 	// 20261201150000_grant_artist_hero_mirror_app_schema.sql
@@ -278,6 +352,23 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsZitadelRole), "sequence privilege")
 	})
 
+	t.Run("every IAM role reads the musicbrainz copy and only backend-app writes it", func(t *testing.T) {
+		table := "musicbrainz.artists"
+		hasPrivilege := func(role, privilege string) bool {
+			var ok bool
+			require.NoError(t, conn.QueryRow(ctx, `SELECT has_table_privilege($1, $2, $3)`, role, table, privilege).Scan(&ok))
+			return ok
+		}
+		for _, role := range []string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsArtistHeroMirrorRole, grantsAdminRole, grantsBackendRole, grantsFanRole} {
+			assert.True(t, hasPrivilege(role, "SELECT"), "SELECT for %s", role)
+		}
+		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE"} {
+			assert.True(t, hasPrivilege(grantsBackendRole, privilege), "%s for backend-app", privilege)
+			assert.False(t, hasPrivilege(grantsFanRole, privilege), "%s for fan-api", privilege)
+		}
+		assert.False(t, hasPrivilege(grantsRetiredMediaConsumerRole, "SELECT"), "SELECT for the retired media-consumer")
+	})
+
 	t.Run("retired media-consumer holds nothing that blocks dropping it", func(t *testing.T) {
 		role := grantsRetiredMediaConsumerRole
 		assert.False(t, hasSchemaUsage(t, ctx, conn, role), "USAGE on schema app")
@@ -302,7 +393,8 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		for _, role := range grantsReadWriteRoles {
 			for _, table := range tables {
 				for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-					assert.True(t, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s: %s on %s", role, privilege, table)
+					want := privilege == "SELECT" || table != grantsRevisionTable
+					assert.Equal(t, want, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s: %s on %s", role, privilege, table)
 				}
 			}
 		}
@@ -340,7 +432,7 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 
 	// Released after the roles are dropped: cleanups run last first.
 	testutil.LockMigrations(t)
-	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...)
+	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...)
 	// Registered before the database, so it runs after the database is
 	// dropped: dropping the database removes the privileges the roles hold.
 	t.Cleanup(func() {
@@ -372,6 +464,15 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 func listAppTables(t *testing.T, ctx context.Context, conn *pgx.Conn) []string {
 	t.Helper()
 	rows, err := conn.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'app' ORDER BY tablename`)
+	require.NoError(t, err)
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return tables
+}
+
+func listTables(t *testing.T, ctx context.Context, conn *pgx.Conn, schema string) []string {
+	t.Helper()
+	rows, err := conn.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = $1 ORDER BY tablename`, schema)
 	require.NoError(t, err)
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)

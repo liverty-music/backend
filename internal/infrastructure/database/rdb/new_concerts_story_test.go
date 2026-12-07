@@ -133,8 +133,8 @@ func TestStory_GetNotifiedOfNewConcerts(t *testing.T) {
 
 		pushes := s.d.push.to(fan)
 		require.Len(t, pushes, 1)
-		assert.Equal(t, "[Vaundy] 新着ライブ発表!!", pushes[0].Title)
-		assert.Equal(t, "新しいライブが1件見つかりました\nROADSIDE", pushes[0].Body)
+		assert.Equal(t, "Vaundy", pushes[0].Title)
+		assert.Equal(t, "新着ライブが1件発表されたよ!!\nROADSIDE", pushes[0].Body)
 		assert.Equal(t, "/timetable?concert="+ids[0], pushes[0].Data[entity.NotificationDataKeyURL])
 		records := s.newConcertsOf(fan)
 		require.Len(t, records, 1)
@@ -160,7 +160,7 @@ func TestStory_GetNotifiedOfNewConcerts(t *testing.T) {
 		require.Len(t, listed, 1, "the notification center lists it")
 		assert.Equal(t, entity.NotificationTypeNewConcerts, listed[0].Notification.Type)
 		assert.Equal(t, entity.NotificationSubject{ArtistID: artistID, EventIDs: ids}, listed[0].Notification.Subject)
-		assert.Equal(t, "[Vaundy] 新着ライブ発表!!", listed[0].Message.Title)
+		assert.Equal(t, "Vaundy", listed[0].Message.Title)
 	})
 
 	// @spec stories/get-notified-of-new-concerts "Watch follower"
@@ -225,10 +225,10 @@ func TestStory_GetNotifiedOfNewConcerts(t *testing.T) {
 
 		pushes := s.d.push.to(fan)
 		require.Len(t, pushes, 2)
-		assert.ElementsMatch(t, []string{"[Story Band] 新着ライブ発表!!", "[Second Band] 新着ライブ発表!!"},
+		assert.ElementsMatch(t, []string{"Story Band", "Second Band"},
 			[]string{pushes[0].Title, pushes[1].Title})
 		for _, push := range pushes {
-			assert.Equal(t, "新しいライブが1件見つかりました\nStory Tour", push.Body)
+			assert.Equal(t, "新着ライブが1件発表されたよ!!\nStory Tour", push.Body)
 			assert.Equal(t, "/concerts/"+events[0].ID, push.Data[entity.NotificationDataKeyURL])
 		}
 		records := s.newConcertsOf(fan)
@@ -284,8 +284,8 @@ func TestStory_GetNotifiedOfNewConcerts(t *testing.T) {
 
 		pushes := s.d.push.to(fan)
 		require.Len(t, pushes, 1, "one message for the concerts added together")
-		assert.Equal(t, "[Vaundy] 新着ライブ発表!!", pushes[0].Title)
-		assert.Equal(t, "新しいライブが3件見つかりました\nROADSIDE", pushes[0].Body)
+		assert.Equal(t, "Vaundy", pushes[0].Title)
+		assert.Equal(t, "新着ライブが3件発表されたよ!!\nROADSIDE", pushes[0].Body)
 		assert.Equal(t, "/timetable?concert="+ids[0], pushes[0].Data[entity.NotificationDataKeyURL], "it links to the earliest concert")
 		records := s.newConcertsOf(fan)
 		require.Len(t, records, 1)

@@ -14,7 +14,6 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/internal/infrastructure/music/fanarttv"
-	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainz"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
@@ -78,7 +77,7 @@ func newConsumerBuilder(ctx context.Context, cfg *config.ConsumerConfig, db *rdb
 }
 
 // musicCatalog is what the consumer reads from the music catalog: an artist
-// and its namesakes (the MusicBrainz client).
+// and its namesakes (the copy of the catalog in the database).
 type musicCatalog interface {
 	entity.ArtistIdentityManager
 	entity.NamesakeCatalog
@@ -99,9 +98,10 @@ type consumerUseCases struct {
 // It also returns the external clients to close in the external phase of the
 // shutdown.
 func (b *consumerBuilder) behaviors() ([]behaviorEntry, []io.Closer, error) {
-	// Infrastructure - MusicBrainz (for artist name resolution)
+	// Infrastructure - the music catalog, read from its copy in the database
+	// (for artist name resolution)
+	catalog := rdb.NewCatalogArtistRepository(b.db)
 	extHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
-	musicbrainzClient := musicbrainz.NewClient(extHTTPClient, b.logger)
 
 	// Infrastructure - fanart.tv (for artist image resolution)
 	fanarttvClient := fanarttv.NewClient(b.cfg.FanartTVAPIKey, extHTTPClient, b.logger)
@@ -109,11 +109,11 @@ func (b *consumerBuilder) behaviors() ([]behaviorEntry, []io.Closer, error) {
 	// Infrastructure - Wikidata (which namesakes are well known)
 	wikidataClient := wikidata.NewClient(extHTTPClient, b.logger)
 
-	uc, err := b.useCases(musicbrainzClient, wikidataClient, fanarttvClient)
+	uc, err := b.useCases(catalog, wikidataClient, fanarttvClient)
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.table(uc), []io.Closer{musicbrainzClient, fanarttvClient}, nil
+	return b.table(uc), []io.Closer{fanarttvClient}, nil
 }
 
 // useCases builds the usecases of the consumer.

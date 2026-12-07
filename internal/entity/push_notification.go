@@ -6,7 +6,7 @@ import (
 
 // NotificationPayload is the JSON structure delivered as the Web Push message body.
 type NotificationPayload struct {
-	// Title is the notification title: "[<artist>] <headline>".
+	// Title is the notification title: the artist's name alone.
 	Title string `json:"title"`
 	// Body is the human-readable notification text.
 	Body string `json:"body"`

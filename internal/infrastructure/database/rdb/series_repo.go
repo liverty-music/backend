@@ -445,7 +445,7 @@ func (r *SeriesRepository) ListUpcomingToursByArtist(ctx context.Context, artist
 		if err := rows.Scan(&s.ID, &s.Title, &date, &timeZone); err != nil {
 			return nil, toAppErr(err, "failed to scan upcoming tour")
 		}
-		if date.Before(entity.CurrentDateAtVenue(now, &entity.Venue{TimeZone: timeZone})) {
+		if event := (entity.Event{LocalDate: date, Venue: &entity.Venue{TimeZone: timeZone}}); !event.UpcomingAt(now) {
 			continue
 		}
 		if n := len(tours); n > 0 && tours[n-1].ID == s.ID {

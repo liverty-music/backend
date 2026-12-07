@@ -171,13 +171,8 @@ func settleDispute(ctx context.Context, tx pgx.Tx, commit entity.RefundCommit) e
 	if err != nil {
 		return toAppErr(err, "failed to read the dispute in refund tx", attrs)
 	}
-	switch {
-	case d.OrderID != commit.OrderID:
-		return apperr.New(codes.NotFound, "the order has no such dispute", attrs)
-	case d.IsSettled():
-		return nil
-	case !d.IsUnsettled():
-		return apperr.New(codes.FailedPrecondition, "only a lost or accepted dispute is settled", attrs)
+	if repeat, err := d.CheckSettleBy(commit.OrderID); err != nil || repeat {
+		return err
 	}
 	if _, err := tx.Exec(ctx, disputeSettleQuery, string(commit.DisputeID), commit.RefundTime, []string{}); err != nil {
 		return toAppErr(err, "failed to settle the dispute in refund tx", attrs)
@@ -225,7 +220,7 @@ func (r *RefundRepository) refundOrder(ctx context.Context, tx pgx.Tx, commit en
 // only step 5 runs, once the given settlement is checked to be unmoved.
 func (r *RefundRepository) CommitRefund(ctx context.Context, commit entity.RefundCommit) error {
 	attrs := slog.String("order_id", string(commit.OrderID))
-	if err := checkRefundCommit(commit, attrs); err != nil {
+	if err := commit.Validate(); err != nil {
 		return err
 	}
 
@@ -258,62 +253,39 @@ func (r *RefundRepository) CommitRefund(ctx context.Context, commit entity.Refun
 	return nil
 }
 
-// checkUndisputed fails with FailedPrecondition when a cancellation that
-// returned no money is for a disputed Order. The caller holds the Order row,
-// which a Dispute's Sync also takes, so no Dispute appears before the commit.
-// A refund whose money already moved is recorded whatever the disputes are.
-func checkUndisputed(ctx context.Context, tx pgx.Tx, commit entity.RefundCommit, attrs slog.Attr) error {
-	if commit.Reason != entity.RefundReasonCancellation || commit.ProviderRefundID != "" {
-		return nil
-	}
+// orderDisputed reports whether the Order has an open or unsettled Dispute,
+// the store fact of [entity.RefundCommit.OutcomeOn]. The caller holds the
+// Order row, which a Dispute's Sync also takes, so no Dispute appears before
+// the commit.
+func orderDisputed(ctx context.Context, tx pgx.Tx, orderID entity.OrderID, attrs slog.Attr) (bool, error) {
 	var disputed bool
-	if err := tx.QueryRow(ctx, `SELECT `+disputedOrderCondition("$1"), string(commit.OrderID)).Scan(&disputed); err != nil {
-		return toAppErr(err, "failed to check the order's disputes in refund tx", attrs)
+	if err := tx.QueryRow(ctx, `SELECT `+disputedOrderCondition("$1"), string(orderID)).Scan(&disputed); err != nil {
+		return false, toAppErr(err, "failed to check the order's disputes in refund tx", attrs)
 	}
-	if disputed {
-		return apperr.New(codes.FailedPrecondition, "the order is disputed; the dispute decides the money", attrs)
-	}
-	return nil
+	return disputed, nil
 }
 
-// checkRefundCommit fails with InvalidArgument when the commit lacks what a
-// refund records.
-func checkRefundCommit(commit entity.RefundCommit, attrs slog.Attr) error {
-	if !commit.Reason.IsValid() {
-		return apperr.New(codes.InvalidArgument, "the refund reason must be given", attrs)
-	}
-	if commit.Amount < 0 {
-		return apperr.New(codes.InvalidArgument, "the refund amount must not be below 0", attrs)
-	}
-	if commit.SettlementID != "" && commit.SettlementStatus != entity.SettlementStatusHeld && commit.SettlementStatus != entity.SettlementStatusReleased {
-		return apperr.New(codes.InvalidArgument, "a settlement is given as Held or Released", attrs)
-	}
-	return nil
-}
-
-// applyRefund applies the refund to the Order of status, whose row is locked.
+// applyRefund applies the refund to the Order of status, whose row is locked,
+// as the Order rule decides.
 func (r *RefundRepository) applyRefund(ctx context.Context, tx pgx.Tx, status entity.OrderStatus, commit entity.RefundCommit, attrs slog.Attr) error {
-	switch status {
-	case entity.OrderStatusPaid:
-		if err := checkUndisputed(ctx, tx, commit, attrs); err != nil {
-			return err
-		}
-		// The entity decides what a refund changes; the statements below apply
-		// each change only to rows in the states it names.
-		plan := (&entity.Order{ID: commit.OrderID}).RefundPlan()
-		if err := voidTicketsAndCancelListings(ctx, tx, commit.OrderID, plan, attrs); err != nil {
-			return err
-		}
-		if err := reverseSettlement(ctx, tx, commit); err != nil {
-			return err
-		}
-		return r.refundOrder(ctx, tx, commit, plan, attrs)
-	case entity.OrderStatusRefunded:
+	outcome, err := commit.OutcomeOn(status, func() (bool, error) {
+		return orderDisputed(ctx, tx, commit.OrderID, attrs)
+	})
+	if err != nil {
+		return err
+	}
+	if outcome == entity.RefundRepeated {
 		r.db.logger.Info(ctx, "refund not committed: the order is already refunded", attrs)
 		return checkSettlementUnmoved(ctx, tx, commit)
-	default:
-		// Pending or Void: the order was never paid, so a refund recorded
-		// against it is an error, not a repeat.
-		return apperr.New(codes.FailedPrecondition, "the order was never paid; no refund is recorded", attrs)
 	}
+	// The entity decides what a refund changes; the statements below apply
+	// each change only to rows in the states it names.
+	plan := (&entity.Order{ID: commit.OrderID}).RefundPlan()
+	if err := voidTicketsAndCancelListings(ctx, tx, commit.OrderID, plan, attrs); err != nil {
+		return err
+	}
+	if err := reverseSettlement(ctx, tx, commit); err != nil {
+		return err
+	}
+	return r.refundOrder(ctx, tx, commit, plan, attrs)
 }

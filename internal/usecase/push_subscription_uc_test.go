@@ -637,14 +637,14 @@ func TestNotifyNewConcerts_LocalizesBodyPerRecipient(t *testing.T) {
 		usecase.ConcertCreatedData{ArtistID: "artist-1", ConcertIDs: []string{"c1"}})
 
 	require.Len(t, messages, 3)
-	assert.Equal(t, "新しいライブが1件見つかりました\nTour", messages["user-ja"].Body)
+	assert.Equal(t, "新着ライブが1件発表されたよ!!\nTour", messages["user-ja"].Body)
 	assert.Equal(t, "1 new concert found\nTour", messages["user-en"].Body)
 	assert.Equal(t, "1 new concert found\nTour", messages["user-fr"].Body)
-	assert.Equal(t, "[Vaundy] New Concerts", messages["user-fr"].Title)
+	assert.Equal(t, "Vaundy", messages["user-fr"].Title)
 }
 
-// TestNotifyNewConcerts_Japanese verifies the Japanese title and the count of
-// three matched concerts.
+// TestNotifyNewConcerts_Japanese verifies the title, the artist alone, and the
+// Japanese text counting three matched concerts.
 //
 // @spec components/usecase/notification/notify-new-concerts "Japanese"
 func TestNotifyNewConcerts_Japanese(t *testing.T) {
@@ -656,8 +656,8 @@ func TestNotifyNewConcerts_Japanese(t *testing.T) {
 		usecase.ConcertCreatedData{ArtistID: "artist-1", ConcertIDs: []string{"c1", "c2", "c3"}})
 
 	require.Contains(t, messages, "user-ja")
-	assert.Equal(t, "[Vaundy] 新着ライブ発表!!", messages["user-ja"].Title)
-	assert.True(t, strings.HasPrefix(messages["user-ja"].Body, "新しいライブが3件見つかりました"), messages["user-ja"].Body)
+	assert.Equal(t, "Vaundy", messages["user-ja"].Title)
+	assert.True(t, strings.HasPrefix(messages["user-ja"].Body, "新着ライブが3件発表されたよ!!"), messages["user-ja"].Body)
 }
 
 // newPushNotificationUCWithLogger builds the use case with a capture logger so a

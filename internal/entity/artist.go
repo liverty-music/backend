@@ -217,14 +217,20 @@ func NewArtist(name, mbid string) *Artist {
 // artist's recorded namesakes, with an auto-generated UUIDv7 ID: the
 // namesake's name, its MBID, no listening MBID (the listening service files
 // the namesake under another artist's name page), its MBID Verified (the fan
-// named it among well-known namesakes) and the recorded activity status.
+// named it among well-known namesakes), the recorded activity status and the
+// namesake's name and aliases as known names.
 func NewArtistFromNamesake(namesake *CatalogArtist) *Artist {
+	names := []string{namesake.Name}
+	for _, alias := range namesake.Aliases {
+		names = append(names, alias.Name)
+	}
 	return &Artist{
 		ID:            NewID(),
 		Name:          namesake.Name,
 		MBID:          namesake.MBID,
 		MBIDStatus:    MBIDStatusVerified,
 		ActivityEnded: namesake.ActivityEnded,
+		KnownNames:    NewKnownNames(names...),
 	}
 }
 
@@ -714,12 +720,12 @@ type ArtistIdentityManager interface {
 
 // NamesakeCatalog finds the music catalog's artists of one name.
 type NamesakeCatalog interface {
-	// ListNamesakes returns the catalog's artists whose name, or one of whose
-	// aliases, equals name, ignoring letter case: first those found by name,
-	// in the catalog's order, then those found only by an alias, in the
-	// catalog's order, each once and without OfficialSiteURL. An artist whose
-	// name and aliases only resemble name is left out. It is empty when the
-	// catalog has no such artist.
+	// ListNamesakes returns the catalog's artists that are namesakes of name
+	// ([CatalogArtist.NamesakeOf]), each once and without OfficialSiteURL, in
+	// the order [OrderNamesakes] gives: those by their name first, then those
+	// only by an alias, each group in the catalog's order (artists relevant to
+	// a market, then those with a knowledge-base entry, then the rest, each by
+	// name and MBID). It is empty when the catalog has no such artist.
 	//
 	// # Possible errors:
 	//

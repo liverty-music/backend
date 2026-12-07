@@ -6,11 +6,12 @@ name: Deploy Backend
 #                         One job (`build-dev-images`) decides "build vs
 #                         inherit" over the pushed range (event.before..sha):
 #                           * build:   one Bake run (docker-bake.hcl) builds
-#                                      all 13 images (api, consumer, identity,
+#                                      all 14 images (api, consumer, identity,
 #                                      worker, concert-discovery, artist-image-sync,
 #                                      official-site-refresh, artist-refresh,
 #                                      sales-phase-discovery, sales-reminders,
 #                                      venue-coordinates-refresh,
+#                                      musicbrainz-import,
 #                                      series-image-consumer,
 #                                      artist-hero-mirror), pushing
 #                                      :latest, :main, :<sha>.
@@ -78,7 +79,7 @@ jobs:
       SERVICE_ACCOUNT: ${{ vars.SERVICE_ACCOUNT }}
       # The images of docker-bake.hcl, and of the release matrix below. The
       # inherit path copies exactly these.
-      IMAGES: api consumer identity worker concert-discovery artist-image-sync official-site-refresh artist-refresh sales-phase-discovery sales-reminders venue-coordinates-refresh series-image-consumer artist-hero-mirror
+      IMAGES: api consumer identity worker concert-discovery artist-image-sync official-site-refresh artist-refresh sales-phase-discovery sales-reminders venue-coordinates-refresh musicbrainz-import series-image-consumer artist-hero-mirror
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -323,6 +324,8 @@ jobs:
             target: sales-reminders
           - name: venue-coordinates-refresh
             target: venue-coordinates-refresh
+          - name: musicbrainz-import
+            target: musicbrainz-import
           # series-image-consumer: the KEDA scale-to-zero JetStream worker. Its Dockerfile
           # target links libvips (CGO, `-tags vips`) and runs on Alpine, unlike the
           # CGO-off distroless targets, but the build/push/retag path is

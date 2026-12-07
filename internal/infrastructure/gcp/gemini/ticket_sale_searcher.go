@@ -501,7 +501,8 @@ func (s *TicketSaleSearcher) readResponse(
 
 // publishedSalesCallErr maps a failed Gemini call to an apperr code (design D4):
 // a context deadline is DeadlineExceeded, a 5xx or a transport error is
-// Unavailable, and a 4xx (including the 429 spend cap) maps by status.
+// Unavailable, and a 4xx maps by status: a rate or spending limit answers 429,
+// the Cloud Billing spend cap 403.
 func publishedSalesCallErr(err error, attrs ...slog.Attr) error {
 	const msg = "TicketSaleSearcher: Gemini call failed"
 	switch {
@@ -545,12 +546,8 @@ func validatePublishedSale(
 
 	// The page's wall-clock times are read in the zone the page implies, else
 	// the zone the series' venues share; with neither the sale is dropped.
-	zone := strings.TrimSpace(p.TimeZone)
-	if zone == "" {
-		zone = sr.TimeZone
-	}
-	loc, err := entity.LoadZone(zone)
-	if err != nil {
+	zone, loc, ok := entity.DiscoveredSaleTimeZone(p.TimeZone, sr.TimeZone)
+	if !ok {
 		return nil, "no time zone", ""
 	}
 	start, reason := publishedSaleTime(p.ApplyStartTime, loc)
@@ -575,7 +572,7 @@ func validatePublishedSale(
 	if reason := c.FoundReason(now, sr); reason != "" {
 		return nil, reason, ""
 	}
-	c.ResultDate, resultDateReason = publishedResultDate(p.ResultDate, method, end, loc)
+	c.ResultDate, resultDateReason = publishedResultDate(p.ResultDate, c)
 	return c, "", resultDateReason
 }
 
@@ -601,22 +598,19 @@ func publishedSaleTime(raw string, loc *time.Location) (instant time.Time, reaso
 
 // publishedResultDate parses a sale's result_date. It returns nil and no
 // reason when the page states none, and nil with the reason when the date is
-// stated but cannot be kept: on a first-come sale, unparsable, or before the
-// day of the end time in the sale's zone.
-func publishedResultDate(raw string, method entity.TicketSaleMethod, end time.Time, loc *time.Location) (*time.Time, string) {
+// stated but cannot be kept: unparsable, or dropped by the TicketSale rule
+// ([entity.DiscoveredTicketSale.ResultDateDropReason]).
+func publishedResultDate(raw string, sale *entity.DiscoveredTicketSale) (*time.Time, string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return nil, ""
-	}
-	if method != entity.TicketSaleMethodLottery {
-		return nil, "result_date on a first-come sale"
 	}
 	d, err := time.Parse(time.DateOnly, raw)
 	if err != nil {
 		return nil, "unparseable result_date"
 	}
-	if !entity.IsResultDateOnOrAfterEnd(d, end, loc) {
-		return nil, "result_date before the end date"
+	if reason := sale.ResultDateDropReason(d); reason != "" {
+		return nil, reason
 	}
 	return &d, ""
 }

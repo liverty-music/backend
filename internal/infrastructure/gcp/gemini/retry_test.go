@@ -131,6 +131,32 @@ func TestSearch_SpendingCapIsNotTransient(t *testing.T) {
 	assert.Equal(t, "permanent", reported[0].gen.ErrorKind)
 }
 
+// A 429 that names the spending cap but says the project is only temporarily
+// rate-limited passes by itself: in prod on 2026-11-27 each search it refused
+// got an answer on a later attempt. Search therefore fails with Unavailable,
+// so the workflow tries the search again.
+func TestSearch_TemporarySpendLimitIsTransient(t *testing.T) {
+	t.Parallel()
+
+	// The text returned in prod on 2026-11-27.
+	const limitBody = `{"error":{"code":429,"message":"Your project is temporarily rate-limited to prevent exceeding its monthly spending cap. Please raise your project spend cap or wait before retrying.","status":"RESOURCE_EXHAUSTED"}}`
+	reporter := &recordingReporter{}
+	s, calls := newTestSearcher(t, gemini.Config{Reporter: reporter}, nil, func(int32, map[string]any) (int, string) {
+		return http.StatusTooManyRequests, limitBody
+	})
+
+	got, md, err := s.SearchExt(context.Background(), &entity.Artist{Name: "Test Artist"}, &entity.OfficialSite{URL: "https://example.com"}, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	assert.Empty(t, got)
+	assert.Equal(t, int32(1), calls.Load())
+	require.NotNil(t, md.Grounded)
+	assert.True(t, md.Grounded.Transient)
+	reported := reporter.reported()
+	require.Len(t, reported, 1)
+	assert.Equal(t, "transient", reported[0].gen.ErrorKind)
+}
+
 func TestSearch_NonRetryableErrorStopsImmediately(t *testing.T) {
 	t.Parallel()
 

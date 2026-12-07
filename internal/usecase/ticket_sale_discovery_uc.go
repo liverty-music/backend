@@ -187,11 +187,12 @@ func (uc *ticketSaleDiscoveryUseCase) groundingSeed(ctx context.Context, artistI
 // is logged and skipped; storing stops when ctx ends.
 func (uc *ticketSaleDiscoveryUseCase) storeFound(ctx context.Context, found []*entity.DiscoveredTicketSale, attrs []slog.Attr) int {
 	var totalNew int
+	now := uc.clock()
 	for _, sale := range found {
 		if ctx.Err() != nil {
 			break
 		}
-		_, outcome, err := uc.ticketSaleRepo.UpsertDiscovered(ctx, sale)
+		_, outcome, err := uc.ticketSaleRepo.UpsertDiscovered(ctx, sale, now)
 		if err != nil {
 			uc.logger.Error(ctx, "ticket_sale_discovery: upsert failed", err,
 				append(attrs, slog.String("series_id", sale.SeriesID),
