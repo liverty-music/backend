@@ -169,7 +169,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:18@sha256:3a4264520e121176619f54ff867d12774bc81e95e7b84db58d63bccdb6144b81
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         # Throwaway test database: durability is traded for speed (PostgreSQL
         # docs, "Non-Durable Settings"), and max_connections is raised for the
         # tests that each connect to a database of their own. Same settings as
@@ -350,7 +350,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:18@sha256:3a4264520e121176619f54ff867d12774bc81e95e7b84db58d63bccdb6144b81
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_USER: test-user
           POSTGRES_DB: test-db
@@ -404,7 +404,7 @@ jobs:
       DATABASE_URL: "postgres://postgres:password@localhost:15432/postgres?sslmode=disable"
     services:
       postgres:
-        image: postgres:18@sha256:3a4264520e121176619f54ff867d12774bc81e95e7b84db58d63bccdb6144b81
+        image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: password
           POSTGRES_DB: postgres
