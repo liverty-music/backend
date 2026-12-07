@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/liverty-music/backend/pkg/config"
@@ -23,15 +24,9 @@ import (
 // a closer that shuts down both providers. When the OTLP endpoint is empty,
 // providers are created without exporters (local development).
 func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environment string, shutdownTimeout time.Duration) (io.Closer, error) {
-	res, err := resource.New(ctx,
-		resource.WithAttributes(
-			semconv.ServiceNameKey.String(telCfg.ServiceName),
-			semconv.ServiceVersionKey.String(telCfg.ServiceVersion),
-			semconv.DeploymentEnvironmentKey.String(environment),
-		),
-	)
+	res, err := newResource(ctx, telCfg, environment)
 	if err != nil {
-		return nil, fmt.Errorf("create telemetry resource: %w", err)
+		return nil, err
 	}
 
 	// Propagator — explicit W3C TraceContext.
@@ -56,6 +51,33 @@ func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environm
 		meterProvider:   mp,
 		shutdownTimeout: shutdownTimeout,
 	}, nil
+}
+
+// newResource describes this process to the telemetry backend.
+//
+// The instance id is the host name, which in Kubernetes is the Pod name.
+// Several processes report one service name (the API servers, and the replicas
+// of a Deployment), and without an id of their own they write to one time
+// series, whose points Cloud Monitoring then rejects.
+func newResource(ctx context.Context, telCfg config.TelemetryConfig, environment string) (*resource.Resource, error) {
+	instance, err := os.Hostname()
+	if err != nil {
+		return nil, fmt.Errorf("read host name for the telemetry instance id: %w", err)
+	}
+
+	res, err := resource.New(ctx,
+		resource.WithAttributes(
+			semconv.ServiceNameKey.String(telCfg.ServiceName),
+			semconv.ServiceInstanceIDKey.String(instance),
+			semconv.ServiceVersionKey.String(telCfg.ServiceVersion),
+			semconv.DeploymentEnvironmentKey.String(environment),
+		),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create telemetry resource: %w", err)
+	}
+
+	return res, nil
 }
 
 func setupTracerProvider(ctx context.Context, telCfg config.TelemetryConfig, res *resource.Resource) (*sdktrace.TracerProvider, error) {
