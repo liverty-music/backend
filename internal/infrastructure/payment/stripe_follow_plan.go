@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -48,10 +48,10 @@ type StripeFollowPlanSubscriptions struct {
 	tierByPrice                  map[string]entity.FollowPlanTier
 	billingPortalConfigurationID string
 
-	// pricesMu guards pricesChecked, which turns true once both Prices were
-	// read and match the tier table.
-	pricesMu      sync.Mutex
-	pricesChecked bool
+	// pricesChecked turns true once both Prices were read and match the tier
+	// table. Until then each charging call reads them itself, with its own
+	// context; the reads are idempotent, so concurrent checks are harmless.
+	pricesChecked atomic.Bool
 }
 
 // NewStripeFollowPlanSubscriptions creates the Stripe side of FollowPlan and
@@ -97,14 +97,12 @@ func newStripeFollowPlanSubscriptions(ctx context.Context, secretKey, apiURL str
 	return s, nil
 }
 
-// ensurePricesChecked runs the Price check unless it has passed, so nothing is
-// charged on a Price that differs from the tier table. It fails with
-// Unavailable while Stripe cannot be reached and with Internal when a Price
-// differs.
+// ensurePricesChecked runs the Price check unless it has passed, so no tier
+// is charged or scheduled on a Price that differs from the tier table. It
+// fails with Unavailable while Stripe cannot be reached and with Internal when
+// a Price differs.
 func (s *StripeFollowPlanSubscriptions) ensurePricesChecked(ctx context.Context) error {
-	s.pricesMu.Lock()
-	defer s.pricesMu.Unlock()
-	if s.pricesChecked {
+	if s.pricesChecked.Load() {
 		return nil
 	}
 	if err := s.checkPrices(ctx); err != nil {
@@ -124,7 +122,7 @@ func (s *StripeFollowPlanSubscriptions) checkPrices(ctx context.Context) error {
 			return err
 		}
 	}
-	s.pricesChecked = true
+	s.pricesChecked.Store(true)
 	return nil
 }
 
@@ -242,8 +240,13 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 	if !to.IsValid() {
 		return apperr.New(codes.InvalidArgument, "unknown tier", slog.String("tier", string(to)))
 	}
-	if err := s.ensurePricesChecked(ctx); err != nil {
-		return err
+	// A move to a paid tier charges its Price, now or at renewal; a move to
+	// LiveHouse or back to the current tier charges nothing new, so a fan can
+	// stop paying even while the Prices cannot be checked.
+	if to.IsPaid() && to != from {
+		if err := s.ensurePricesChecked(ctx); err != nil {
+			return err
+		}
 	}
 	sub, err := s.retrieveSubscription(ctx, providerSubscriptionID)
 	if err != nil {
@@ -286,7 +289,9 @@ func (s *StripeFollowPlanSubscriptions) scheduleEnd(ctx context.Context, sub *st
 	}
 	err := s.setCancelAtPeriodEnd(ctx, sub.ID, true)
 	if err != nil && scheduledPrice != "" {
-		if restoreErr := s.scheduleNextPhase(ctx, sub, nil, scheduledPrice); restoreErr != nil {
+		restoreCtx, cancel := restoreContext(ctx)
+		defer cancel()
+		if restoreErr := s.scheduleNextPhase(restoreCtx, sub, nil, scheduledPrice); restoreErr != nil {
 			s.logger.Error(ctx, "failed to put back the scheduled smaller tier after a failed end", restoreErr,
 				slog.String("subscription_id", sub.ID), slog.String("price_id", scheduledPrice))
 		}
@@ -306,12 +311,21 @@ func (s *StripeFollowPlanSubscriptions) scheduleSmallerTier(ctx context.Context,
 	}
 	err := s.scheduleNextPhase(ctx, sub, schedule, priceID)
 	if err != nil && sub.CancelAtPeriodEnd {
-		if restoreErr := s.setCancelAtPeriodEnd(ctx, sub.ID, true); restoreErr != nil {
+		restoreCtx, cancel := restoreContext(ctx)
+		defer cancel()
+		if restoreErr := s.setCancelAtPeriodEnd(restoreCtx, sub.ID, true); restoreErr != nil {
 			s.logger.Error(ctx, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
 				slog.String("subscription_id", sub.ID))
 		}
 	}
 	return err
+}
+
+// restoreContext is the context of a call that puts back an earlier scheduled
+// change: it survives the end of the request's context, which may be why the
+// call before it failed, and is bounded by one Stripe call's timeout.
+func restoreContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), stripeHTTPTimeout)
 }
 
 // upgrade moves the Subscription to the bigger tier at once and charges the
@@ -360,17 +374,33 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe
 
 // scheduleNextPhase makes the Subscription move to priceID when its current
 // period ends: it replaces the attached Schedule's phases, or creates a
-// Schedule from the Subscription first.
+// Schedule from the Subscription first. A Schedule it created and could not
+// fill is released again, since it would only block a later cancel.
 func (s *StripeFollowPlanSubscriptions) scheduleNextPhase(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, priceID string) error {
-	if schedule == nil {
-		created, err := s.client.V1SubscriptionSchedules.Create(ctx, &stripe.SubscriptionScheduleCreateParams{
-			FromSubscription: stripe.String(sub.ID),
-		})
-		if err != nil {
-			return s.appErr(ctx, err, "failed to create the Subscription Schedule")
-		}
-		schedule = created
+	if schedule != nil {
+		return s.fillSchedule(ctx, sub, schedule, priceID)
 	}
+	created, err := s.client.V1SubscriptionSchedules.Create(ctx, &stripe.SubscriptionScheduleCreateParams{
+		FromSubscription: stripe.String(sub.ID),
+	})
+	if err != nil {
+		return s.appErr(ctx, err, "failed to create the Subscription Schedule")
+	}
+	if err := s.fillSchedule(ctx, sub, created, priceID); err != nil {
+		releaseCtx, cancel := restoreContext(ctx)
+		defer cancel()
+		if releaseErr := s.releaseSchedule(releaseCtx, created); releaseErr != nil {
+			s.logger.Error(ctx, "failed to release an unfilled Subscription Schedule", releaseErr,
+				slog.String("subscription_id", sub.ID), slog.String("schedule_id", created.ID))
+		}
+		return err
+	}
+	return nil
+}
+
+// fillSchedule sets the Schedule's phases: the current Price until the period
+// ends, then priceID, after which the Schedule releases the Subscription.
+func (s *StripeFollowPlanSubscriptions) fillSchedule(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, priceID string) error {
 	if schedule.CurrentPhase == nil {
 		return apperr.New(codes.Internal, "the Subscription Schedule has no current phase", slog.String("schedule_id", schedule.ID))
 	}

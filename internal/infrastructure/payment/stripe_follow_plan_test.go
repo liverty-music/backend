@@ -41,6 +41,8 @@ type followPlanStub struct {
 	mu     sync.Mutex
 	routes map[string]*stubResponse
 	calls  []followPlanCall
+	// hooks run before a route answers.
+	hooks map[string]func()
 }
 
 func newFollowPlanStub(routes map[string]*stubResponse) *followPlanStub {
@@ -63,6 +65,9 @@ func (s *followPlanStub) handler(w http.ResponseWriter, r *http.Request) {
 		form[k] = v
 	}
 	s.calls = append(s.calls, followPlanCall{method: r.Method, path: r.URL.Path, form: form})
+	if hook := s.hooks[r.Method+" "+r.URL.Path]; hook != nil {
+		hook()
+	}
 	resp, found := s.routes[r.Method+" "+r.URL.Path]
 	if !found {
 		resp = &stubResponse{status: http.StatusNotFound, body: stripeErrorBody("invalid_request_error", "resource_missing")}
@@ -80,6 +85,16 @@ func (s *followPlanStub) setRoute(route string, resp *stubResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.routes[route] = resp
+}
+
+// beforeAnswer runs hook before the route answers.
+func (s *followPlanStub) beforeAnswer(route string, hook func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hooks == nil {
+		s.hooks = map[string]func(){}
+	}
+	s.hooks[route] = hook
 }
 
 // writes returns the requests other than reads, in order, as "METHOD /path".
@@ -502,6 +517,57 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes())
 		assert.Equal(t, "false", stub.form(t, updateSub, 0).Get("cancel_at_period_end"))
 		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"), "the fan still stops paying Arena")
+	})
+
+	t.Run("a failed Schedule update releases the new Schedule before putting the end back", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:       ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+			updateSub:    ok(subscriptionBody("active", arenaPrice, nil)),
+			createSched:  ok(scheduleBody(arenaPrice, "")),
+			updateSched:  serverError,
+			releaseSched: ok(scheduleBody(arenaPrice, "")),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall)
+
+		require.Error(t, err)
+		assert.Equal(t, []string{updateSub, createSched, updateSched, releaseSched, updateSub}, stub.writes())
+		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"))
+	})
+
+	t.Run("the put-back outlives the request's context", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:       ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": scheduleBody(arenaPrice, hallPrice)})),
+			releaseSched: ok(scheduleBody(arenaPrice, hallPrice)),
+			createSched:  ok(scheduleBody(arenaPrice, "")),
+			updateSched:  ok(scheduleBody(arenaPrice, hallPrice)),
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		// The cancel fails because the request's context ends during it.
+		stub.beforeAnswer(updateSub, cancel)
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse)
+
+		require.Error(t, err)
+		assert.Equal(t, []string{releaseSched, updateSub, createSched, updateSched}, stub.writes(), "the move to Hall is scheduled again")
+	})
+
+	t.Run("moving to LiveHouse needs no Price check", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			"GET /v1/prices/" + hallPrice: serverError,
+			getSub:                        ok(subscriptionBody("active", hallPrice, nil)),
+			updateSub:                     ok(subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true})),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse)
+
+		require.NoError(t, err, "a fan can stop paying while the Prices cannot be checked")
 	})
 
 	t.Run("a failed end puts the scheduled smaller tier back", func(t *testing.T) {
