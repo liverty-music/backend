@@ -395,14 +395,23 @@ func (f *storyFan) advanceClock(sc *stripe.Client, clockID string, to time.Time)
 		FrozenTime: new(to.Unix()),
 	})
 	require.NoError(f.t, err)
-	require.EventuallyWithT(f.t, func(c *assert.CollectT) {
+	// A plain loop, not EventuallyWithT: a clock that failed must stop the
+	// test here, and FailNow inside EventuallyWithT's condition ends only the
+	// condition's goroutine.
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
 		clock, err := sc.V1TestHelpersTestClocks.Retrieve(ctx, clockID, nil)
-		if !assert.NoError(c, err) {
+		require.NoError(f.t, err)
+		switch {
+		case clock.Status == stripe.TestHelpersTestClockStatusReady:
 			return
+		case clock.Status == stripe.TestHelpersTestClockStatusInternalFailure:
+			f.t.Fatalf("the test clock %s failed to advance", clockID)
+		case time.Now().After(deadline):
+			f.t.Fatalf("the test clock %s is still %s after 5 minutes", clockID, clock.Status)
 		}
-		require.NotEqual(f.t, stripe.TestHelpersTestClockStatusInternalFailure, clock.Status, "the test clock failed to advance")
-		assert.Equal(c, stripe.TestHelpersTestClockStatusReady, clock.Status)
-	}, 5*time.Minute, 3*time.Second, "the test clock advances")
+		time.Sleep(3 * time.Second)
+	}
 }
 
 func subscriptionEnded(t *testing.T, sc *stripe.Client, id string) bool {
