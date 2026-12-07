@@ -130,6 +130,7 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		ProviderPaymentID: providerPaymentID,
 	}
 	h.extractDispute(ctx, event, &parsed)
+	h.extractSubscription(ctx, event, &parsed)
 
 	dispatchErr := h.webhookSvc.HandleEvent(ctx, parsed)
 	if err := dispatchErr; err != nil {
@@ -271,4 +272,25 @@ func (h *StripeWebhookHandler) extractDispute(ctx context.Context, event stripe.
 	if due := dispute.EvidenceDetails.DueBy; due > 0 {
 		parsed.EvidenceDueTime = new(time.Unix(due, 0).UTC())
 	}
+}
+
+// extractSubscription fills the Subscription id of a customer.subscription.*
+// event, whose data.object is the Subscription.
+func (h *StripeWebhookHandler) extractSubscription(ctx context.Context, event stripe.Event, parsed *usecase.StripeWebhookEvent) {
+	switch parsed.Type {
+	case usecase.StripeEventCustomerSubscriptionCreated,
+		usecase.StripeEventCustomerSubscriptionUpdated,
+		usecase.StripeEventCustomerSubscriptionDeleted:
+	default:
+		return
+	}
+	var sub struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(event.Data.Raw, &sub); err != nil || sub.ID == "" {
+		h.logger.Warn(ctx, "stripe webhook: could not extract the Subscription id",
+			slog.String("event_id", event.ID))
+		return
+	}
+	parsed.ProviderSubscriptionID = sub.ID
 }

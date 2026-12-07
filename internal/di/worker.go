@@ -167,8 +167,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		workflows,
 		infratelemetry.NewBusinessMetrics(),
 		analyticsClient,
-		cfg.GCP.SearchCacheTTL(),
-		cfg.GCP.SearchDiscoveryWindow(), time.Now,
+		searchFreshness(&cfg.GCP), time.Now,
 		logger,
 	)
 	if err := rt.RegisterQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueConcurrency); err != nil {
@@ -308,12 +307,18 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,
 	}
+	// The removal ends a fan's plan subscriptions, which needs the Stripe key
+	// only; without one (local) the no-op answers Unavailable.
+	var followPlanEnder usecase.FollowPlanSubscriptionEnder = infrapayment.NewNoopFollowPlanSubscriptions(logger)
+	if cfg.StripeSecretKey != "" {
+		followPlanEnder = infrapayment.NewStripeFollowPlanEnder(cfg.StripeSecretKey, logger)
+	}
 	users := usecase.NewUserUseCase(rdb.NewUserRepository(db, outbox), rdb.NewAreaRepository(db), deletionReads, nil, emailVerifier, nil,
 		newIdentityRemover(&cfg.AccountEmailConfig),
 		usecase.PasskeyMailers{
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
 			ChangeEmails:      changeEmails,
-		}, time.Now, logger)
+		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlanEnder}, time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowReissueEmailVerification, users.RunReissueEmailVerification)
 	workflow.Register(rt, usecase.WorkflowSendPasskeyRecoveryLink, users.RunSendPasskeyRecoveryLink)
 	workflow.Register(rt, usecase.WorkflowNotifyPasskeyChange, users.RunNotifyPasskeyChange)

@@ -46,7 +46,7 @@ func provideJobConcertUseCase(ctx context.Context, cfg *config.JobConfig, db *rd
 		return nil, err
 	}
 
-	return usecase.NewConcertUseCase(artistRepo, concertRepo, venueRepo, seriesRepo, organizerRepo, concertSearchRepo, concertCandidateRepo, rejectedConcertRepo, nil, rdb.NewAreaRepository(db), workflows, infratelemetry.NewBusinessMetrics(), nil, cfg.GCP.SearchCacheTTL(), cfg.GCP.SearchDiscoveryWindow(), time.Now, logger), nil
+	return usecase.NewConcertUseCase(artistRepo, concertRepo, venueRepo, seriesRepo, organizerRepo, concertSearchRepo, concertCandidateRepo, rejectedConcertRepo, nil, rdb.NewAreaRepository(db), workflows, infratelemetry.NewBusinessMetrics(), nil, searchFreshness(&cfg.GCP), time.Now, logger), nil
 }
 
 // InitializeJobApp creates a JobApp with only the dependencies needed for batch processing.

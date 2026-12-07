@@ -102,9 +102,9 @@ func newApprovalTestDeps(t *testing.T, artist *entity.Artist) *approvalTestDeps 
 		d.areas,
 		ucmocks.NewMockWorkflows(t),
 		anyConcertMetrics(t),
-		nil,         // analytics — not used by admin methods
-		0,           // searchCacheTTL — not used by admin methods
-		0, time.Now, // discoveryWindow — not used by admin methods
+		nil,                       // analytics — not used by admin methods
+		usecase.SearchFreshness{}, // not used by admin methods
+		time.Now,
 		newTestLogger(t),
 	)
 	d.uc = usecase.NewConcertCandidateUseCase(concerts, d.places)

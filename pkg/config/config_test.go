@@ -524,6 +524,27 @@ func TestGCPConfig_SearchDiscoveryWindowResolution(t *testing.T) {
 	})
 }
 
+func TestGCPConfig_SearchQuietResolution(t *testing.T) {
+	t.Run("env override takes precedence", func(t *testing.T) {
+		c := GCPConfig{GeminiSearchQuietAfter: 240 * time.Hour, GeminiSearchQuietTTL: 48 * time.Hour}
+		assert.Equal(t, 240*time.Hour, c.SearchQuietAfter())
+		assert.Equal(t, 48*time.Hour, c.SearchQuietTTL())
+	})
+	t.Run("defaults applied when unset", func(t *testing.T) {
+		c := GCPConfig{}
+		assert.Equal(t, 720*time.Hour, c.SearchQuietAfter())
+		assert.Equal(t, 168*time.Hour, c.SearchQuietTTL())
+	})
+	t.Run("rejects negative quiet windows", func(t *testing.T) {
+		err := (&GCPConfig{GeminiSearchQuietAfter: -time.Hour}).Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GCP_GEMINI_SEARCH_QUIET_AFTER")
+		err = (&GCPConfig{GeminiSearchQuietTTL: -time.Hour}).Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "GCP_GEMINI_SEARCH_QUIET_TTL")
+	})
+}
+
 func TestGCPConfig_Validate_SearchDurations(t *testing.T) {
 	t.Run("accepts zero (falls back to default)", func(t *testing.T) {
 		c := GCPConfig{}
@@ -759,11 +780,22 @@ func TestStripeConfig_Validate(t *testing.T) {
 			cfg:  StripeConfig{},
 		},
 		{
-			name: "both keys set is valid",
+			name: "both keys and the follow plan set is valid",
 			cfg: StripeConfig{
 				SecretKey:            "sk_test_x",
 				WebhookSigningSecret: "whsec_x",
+				FollowPlan:           validFollowPlanConfig(),
 			},
+		},
+		{
+			// A fan could be shown a plan the backend cannot charge for.
+			name: "secret key without the follow plan is refused",
+			cfg: StripeConfig{
+				SecretKey:            "sk_test_x",
+				WebhookSigningSecret: "whsec_x",
+				FollowPlan:           StripeFollowPlanConfig{HallPriceID: "price_hall"},
+			},
+			wantErr: "STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID",
 		},
 		{
 			// The case that went wrong in prod: Stripe live enough to move
@@ -926,6 +958,7 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 			SecretKey:            "sk_test_x",
 			WebhookSigningSecret: "whsec_x",
 			OnboardingReturnURL:  "https://organizer.dev.liverty-music.app/",
+			FollowPlan:           validFollowPlanConfig(),
 		},
 	}
 	switch workload {
@@ -982,8 +1015,8 @@ func TestServerConfig_Validate_RequiresWorkloadSettingsOutsideLocal(t *testing.T
 			// The gap that blocked admin refunds: the server started without a
 			// Stripe key and every payment call returned Unavailable.
 			name:    "reject a missing Stripe key",
-			mutate:  func(c *ServerConfig) { c.Stripe = StripeConfig{OnboardingReturnURL: c.Stripe.OnboardingReturnURL} },
-			wantErr: "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SIGNING_SECRET",
+			mutate:  func(c *ServerConfig) { c.Stripe = StripeConfig{} },
+			wantErr: "STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID, STRIPE_ONBOARDING_RETURN_URL, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SIGNING_SECRET",
 		},
 		{
 			name: "name every missing variable at once",
@@ -1413,4 +1446,13 @@ func TestLoad_MusicCatalogImportConfig(t *testing.T) {
 		assert.Equal(t, "https://data.metabrainz.org/pub/musicbrainz/data/fullexport/", cfg.DumpBaseURL)
 		assert.NoError(t, cfg.Validate())
 	})
+}
+
+// validFollowPlanConfig is a complete follow plan configuration.
+func validFollowPlanConfig() StripeFollowPlanConfig {
+	return StripeFollowPlanConfig{
+		HallPriceID:                  "price_hall",
+		ArenaPriceID:                 "price_arena",
+		BillingPortalConfigurationID: "bpc_follow_plan",
+	}
 }

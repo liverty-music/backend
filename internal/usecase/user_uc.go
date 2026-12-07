@@ -101,8 +101,11 @@ type UserUseCase interface {
 	//  - Any failure the removal ends with within the wait, with its own code.
 	Delete(ctx context.Context, id string) error
 
-	// RunDeleteUser is the delete-user workflow Delete starts: it removes the
-	// User (User.Delete) and then its sign-in identity (User.DeleteIdentity),
+	// RunDeleteUser is the delete-user workflow Delete starts: it ends at once,
+	// with no refund, every subscription of the customer on the User's
+	// FollowPlan (FollowPlan.EndSubscriptions; nothing when the User never
+	// started paying), then removes the User (User.Delete) and then its
+	// sign-in identity (User.DeleteIdentity),
 	// and starts the forget-removed-identity workflow to run 90 seconds after
 	// the identity is gone;
 	// the User's Orders, Tickets, Checkouts, lottery entries and resale
@@ -114,7 +117,7 @@ type UserUseCase interface {
 	// # Possible errors
 	//
 	//  - FailedPrecondition: the User has a deletion blocker.
-	//  - Internal: identity removal is not configured.
+	//  - Internal: identity removal or ending a follow plan is not configured.
 	//  - Any other failure of the reads or the removals, with its own code.
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunDeleteUser(ctx context.Context, f Flow, in UserDeletion) (struct{}, error)
@@ -354,6 +357,23 @@ const (
 	verifyEmailWindow = 60 * time.Minute
 )
 
+// FollowPlanEnding are the FollowPlan behaviors the removal of a User uses
+// to end the fan's paid plan before the User is removed. The process that
+// runs the delete-user workflow (the worker) needs both; elsewhere they may
+// be empty.
+type FollowPlanEnding struct {
+	Plans         entity.FollowPlanRepository
+	Subscriptions FollowPlanSubscriptionEnder
+}
+
+// FollowPlanSubscriptionEnder is the one FollowPlan subscription behavior the
+// removal of a User needs (FollowPlan.EndSubscriptions);
+// entity.FollowPlanSubscriptions satisfies it.
+type FollowPlanSubscriptionEnder interface {
+	// EndSubscriptions is [entity.FollowPlanSubscriptions.EndSubscriptions].
+	EndSubscriptions(ctx context.Context, providerCustomerID string) error
+}
+
 // DeletionBlockerReads are the reads that tell whether a user can be deleted
 // (UserUseCase.ListDeletionBlockers). The API processes that delete users and
 // the workflow worker set them; elsewhere they are empty.
@@ -370,6 +390,7 @@ type DeletionBlockerReads struct {
 
 // userUseCase implements the UserUseCase interface.
 type userUseCase struct {
+	followPlans     FollowPlanEnding
 	userRepo        entity.UserRepository
 	areas           entity.AreaRepository
 	deletionReads   DeletionBlockerReads
@@ -420,10 +441,12 @@ func NewUserUseCase(
 	emailCodes entity.EmailCodeVerifier,
 	identityRemover entity.IdentityRemover,
 	passkeyMailers PasskeyMailers,
+	followPlans FollowPlanEnding,
 	clock Clock,
 	logger *logging.Logger,
 ) UserUseCase {
 	return &userUseCase{
+		followPlans:            followPlans,
 		userRepo:               userRepo,
 		areas:                  areas,
 		deletionReads:          deletionReads,

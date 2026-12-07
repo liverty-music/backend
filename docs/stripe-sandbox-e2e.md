@@ -17,6 +17,7 @@ fully isolated. A `test`-mode key can never touch livemode.
 | `TestStripePayoutAccounts_Create_Integration` | create a recipient account | the account request the production adapter sends is accepted |
 | `TestStripeSettlementPayouts_MoneyOut_Integration` | capture → transfer → refund → reversal | the production settlement adapter; skips when the sandbox has no account that can receive transfers |
 | `TestWorker_StripeDisputes_Integration` (`cmd/worker`) | the workflow worker with its database → dispute test cards → the workflows the webhook starts | each dispute's status, the Order and the Settlement: contested, won and paid out, accepted, reviewed by an admin, inquiry, escalation, an inquiry refunded outside the platform, two disputes on one payment. It fails without a connected account that can receive transfers (the suites above provision one) and waits for the 5-minute release sweep. A fraud claim on a 3D-Secure-authenticated payment is not covered: no server call completes the authentication |
+| `TestFollowPlanStory_Integration` | the story `stories/choose-a-follow-plan` with the follow plan usecase and the test PostgreSQL: a follow at the limit, paying for HALL (`pm_card_visa`), returning to LIVE HOUSE at the period end, a renewal that fails until Stripe ends the plan (`pm_card_chargeCustomerFail`), the daily cap of new follows | the tier and follows after each Stripe notice (the test calls `Sync` where the webhook would), the picks or the hype levels deciding which 30 follows remain, no second charge. Each paying fan's Customer sits on a test clock of its own, advanced past the period end and through Stripe's retries, and deleted at the end. It creates once, and finds again, a Product, two Prices (lookup keys `e2e_follow_plan_hall` and `e2e_follow_plan_arena`) and a billing portal configuration (metadata `e2e: follow-plan`). The ending of a plan needs the sandbox's failed-payment setting (Billing, Subscriptions and emails, "Manage failed payments") to cancel the subscription after the retries, as production does. The follow-limit sheet and the guest's sign-up are the frontend's tests |
 | `TestStripeConnect_Settlement_PoC` (money-out) | self-provision JP recipient account → platform charge → transfer (`source_transaction`) → payout | separate charges & transfers; platform fee kept as the non-transferred remainder (no `application_fee_amount`); payout best-effort in test mode |
 
 The ⑤ issuance logic (the `Issue` workflow → Order + N tickets → ticket-journey
@@ -58,7 +59,10 @@ Each context has its own Stripe sandbox. Keys live in env/secret vaults,
 In the sandbox's API keys page (`dashboard.stripe.com/<acct>/test/apikeys`), create a
 **restricted key** with **Write** on: PaymentIntents, Charges and Refunds, Payment
 Disputes, Transfers, Payouts, and the **Connect** section (covers connected-account
-create + Persons + External Accounts); **Read** on Balance. A key without Payment
+create + Persons + External Accounts); **Read** on Balance. The follow plan story
+also needs **Write** on Products, Prices, Customers, PaymentMethods, Subscriptions,
+Subscription Schedules, Invoices, Customer portal and Test clocks; it first reads each
+and fails naming every one the key lacks. A key without Payment
 Disputes fails the dispute suite with 403, and one without Accounts v2 fails the
 payout account suite. Copy the `rk_test_…` once (shown only at creation).
 

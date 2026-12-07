@@ -348,6 +348,7 @@ CREATE TABLE IF NOT EXISTS followed_artists (
     artist_id UUID NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
     hype TEXT NOT NULL DEFAULT 'nearby',
     hype_set_by TEXT NOT NULL DEFAULT 'default',
+    create_time TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (user_id, artist_id),
     CONSTRAINT chk_followed_artists_hype CHECK (hype IN ('watch', 'home', 'nearby', 'away')),
     CONSTRAINT chk_followed_artists_hype_set_by CHECK (hype_set_by IN ('default', 'fan', 'inference'))
@@ -358,6 +359,49 @@ COMMENT ON COLUMN followed_artists.user_id IS 'Reference to the user who is foll
 COMMENT ON COLUMN followed_artists.artist_id IS 'Reference to the artist being followed';
 COMMENT ON COLUMN followed_artists.hype IS 'User enthusiasm tier: watch (no notifications), home (home area only), nearby (within ~200km of home, default), or away (all concerts)';
 COMMENT ON COLUMN followed_artists.hype_set_by IS 'Who set the hype level: default (the level a new follow starts at), fan (chosen by the fan; never changed by the app), or inference (raised by the app to match a concert the fan''s journey showed interest in)';
+COMMENT ON COLUMN followed_artists.create_time IS 'When the user followed the artist; orders follows of the same hype level when a lower follow limit removes some (follows that existed before the column have the time of its migration)';
+
+-- New follows per day (the daily cap on new follows)
+CREATE TABLE IF NOT EXISTS follow_creations (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    create_time TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE follow_creations IS 'One row per follow a user stored, kept when the follow is removed, so following and unfollowing the same artists still counts toward the daily cap of 50 new follows; rows older than 2 days are deleted by the next follow';
+COMMENT ON COLUMN follow_creations.user_id IS 'The user who followed an artist';
+COMMENT ON COLUMN follow_creations.create_time IS 'When the follow was stored';
+
+CREATE INDEX IF NOT EXISTS idx_follow_creations_user_id_create_time ON follow_creations(user_id, create_time);
+COMMENT ON INDEX idx_follow_creations_user_id_create_time IS 'Counts a user''s new follows since the start of the day and prunes the old ones';
+
+-- Follow plans (how many artists a fan may follow, and the paid subscription behind it)
+CREATE TABLE IF NOT EXISTS follow_plans (
+    user_id UUID NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    tier TEXT NOT NULL,
+    status TEXT NOT NULL,
+    next_tier TEXT,
+    period_end_time TIMESTAMPTZ,
+    provider_customer_id TEXT,
+    provider_subscription_id TEXT,
+    kept_artist_ids UUID[] NOT NULL DEFAULT '{}',
+    CONSTRAINT chk_follow_plans_tier CHECK (tier IN ('live_house', 'hall', 'arena')),
+    CONSTRAINT chk_follow_plans_status CHECK (status IN ('active', 'payment_failed')),
+    CONSTRAINT chk_follow_plans_next_tier CHECK (next_tier IN ('live_house', 'hall')),
+    CONSTRAINT chk_follow_plans_kept_artist_ids CHECK (cardinality(kept_artist_ids) <= 100),
+    CONSTRAINT chk_follow_plans_provider_customer_id CHECK (char_length(provider_customer_id) BETWEEN 1 AND 255),
+    CONSTRAINT chk_follow_plans_provider_subscription_id CHECK (char_length(provider_subscription_id) BETWEEN 1 AND 255),
+    CONSTRAINT uq_follow_plans_provider_subscription_id UNIQUE (provider_subscription_id)
+);
+
+COMMENT ON TABLE follow_plans IS 'The follow plan a user holds, mirroring the payment provider''s subscription; a user with no row is on live_house';
+COMMENT ON COLUMN follow_plans.user_id IS 'The user who holds the plan';
+COMMENT ON COLUMN follow_plans.tier IS 'The plan in effect now: live_house (30 artists, free), hall (50, 300 JPY a month) or arena (100, 700 JPY a month)';
+COMMENT ON COLUMN follow_plans.status IS 'active, or payment_failed while the payment provider retries a failed renewal';
+COMMENT ON COLUMN follow_plans.next_tier IS 'The smaller tier the plan moves to when the current period ends; NULL when no change is scheduled';
+COMMENT ON COLUMN follow_plans.period_end_time IS 'When the current paid period ends; NULL at live_house';
+COMMENT ON COLUMN follow_plans.provider_customer_id IS 'The payment provider''s customer record of the user, kept after a plan ends so a later payment reuses it';
+COMMENT ON COLUMN follow_plans.provider_subscription_id IS 'The payment provider''s subscription of the paid tier; NULL at live_house';
+COMMENT ON COLUMN follow_plans.kept_artist_ids IS 'Artists the user chose to keep when the follow limit drops; cleared when the limit drops';
 
 -- Concert searches table (the latest search per artist)
 CREATE TABLE IF NOT EXISTS concert_searches (

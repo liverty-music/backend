@@ -1,6 +1,9 @@
 package entity
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Hype represents the user's enthusiasm tier for a followed artist.
 // Values are ordered by ascending enthusiasm: Watch (lowest) to Away (highest).
@@ -17,6 +20,10 @@ const (
 	// HypeAway indicates notifications for all concerts nationwide.
 	HypeAway Hype = "away"
 )
+
+// MaxNewFollowsPerDay is how many artists a fan may newly follow from 00:00
+// JST of one day to the next, counting artists unfollowed again.
+const MaxNewFollowsPerDay = 50
 
 // DefaultHype is the tier assigned to a fan when they follow an artist without
 // specifying enthusiasm. This expresses the product decision that following an
@@ -180,6 +187,9 @@ type FollowedArtist struct {
 	Hype Hype
 	// HypeSetBy says who set Hype.
 	HypeSetBy HypeSetBy
+	// CreateTime is when the fan followed the artist. It orders Follows of the
+	// same hype level when a lower follow limit removes some ([KeptFollows]).
+	CreateTime time.Time
 }
 
 // Follower is the artist-perspective read model for a user following an artist.
@@ -196,15 +206,27 @@ type Follower struct {
 // FollowRepository defines the persistence layer operations for follow relationships.
 type FollowRepository interface {
 	// Follow records a user's interest in an artist for notification purposes.
+	// It locks the fan's users row ([FollowPlanRepository.Serialize]) and, in
+	// that order, refuses a repeat follow, then a follow beyond the follow
+	// limit of the fan's FollowPlan tier read under the lock (no FollowPlan is
+	// LiveHouse), then a follow after [MaxNewFollowsPerDay] new follows since
+	// 00:00 JST today. Every stored Follow counts toward the day, also one
+	// unfollowed since.
 	//
 	// # Possible errors:
 	//
 	//   - AlreadyExists: the user is already following this artist.
+	//   - NotFound: the user or the artist does not exist; nothing is stored.
+	//   - FailedPrecondition: the user follows as many artists as the tier's
+	//     limit or more; nothing is stored.
+	//   - ResourceExhausted: the user newly followed [MaxNewFollowsPerDay]
+	//     artists today; nothing is stored.
 	//   - Unavailable: the announcement could not be recorded; nothing is
 	//     stored.
 	//   - Internal: database execution failure.
 	//
-	// The new Follow is at [DefaultHype], set by default.
+	// The new Follow is at [DefaultHype], set by default, with the current time
+	// as its create time.
 	//
 	// # Announces
 	//
@@ -262,7 +284,8 @@ type FollowRepository interface {
 	RaiseHype(ctx context.Context, userID, artistID string, hype Hype) (bool, error)
 
 	// ListByUser retrieves all artists followed by a specific user,
-	// enriched with per-user hype metadata: the level and who set it.
+	// enriched with per-user hype metadata: the level, who set it and when the
+	// user followed the artist. The entries are in no particular order.
 	//
 	// # Possible errors:
 	//

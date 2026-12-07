@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
+	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
@@ -92,12 +93,15 @@ func newDeletionStory(t *testing.T, apiClock usecase.Clock) *deletionStory {
 	identities := &failingIdentities{}
 	identities.failing.Store(true)
 
-	worker := usecase.NewUserUseCase(users, nil, reads, nil, nil, nil, identities, usecase.PasskeyMailers{}, time.Now, logger)
+	// The story's fan never paid: the removal reads no FollowPlan and calls
+	// no payment provider (the strict mock fails on a call).
+	followPlans := usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t)}
+	worker := usecase.NewUserUseCase(users, nil, reads, nil, nil, nil, identities, usecase.PasskeyMailers{}, followPlans, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		workflow.Register(rt, usecase.WorkflowDeleteUser, worker.RunDeleteUser)
 		workflow.Register(rt, usecase.WorkflowForgetRemovedIdentity, worker.RunForgetRemovedIdentity)
 	})
-	api := usecase.NewUserUseCase(users, nil, reads, newClient(t, dsn), nil, nil, nil, usecase.PasskeyMailers{}, apiClock, logger)
+	api := usecase.NewUserUseCase(users, nil, reads, newClient(t, dsn), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, apiClock, logger)
 	return &deletionStory{dsn: dsn, db: db, users: users, identities: identities, fan: fan, api: api}
 }
 

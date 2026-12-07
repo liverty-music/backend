@@ -46,7 +46,23 @@ const (
 	// HandleEvent finds the card authorization and routes it to the Confirm of
 	// the entry it pays for, with no calling fan.
 	StripeEventPaymentIntentAmountCapturableUpdated StripeEventType = "payment_intent.amount_capturable_updated"
+	// StripeEventCustomerSubscriptionCreated fires when a Subscription is
+	// created. HandleEvent runs FollowPlanUseCase.Sync for it, as for the two
+	// below.
+	StripeEventCustomerSubscriptionCreated StripeEventType = "customer.subscription.created"
+	// StripeEventCustomerSubscriptionUpdated fires when a Subscription changes:
+	// paid, renewal failed, a change scheduled or withdrawn.
+	StripeEventCustomerSubscriptionUpdated StripeEventType = "customer.subscription.updated"
+	// StripeEventCustomerSubscriptionDeleted fires when a Subscription ends.
+	StripeEventCustomerSubscriptionDeleted StripeEventType = "customer.subscription.deleted"
 )
+
+// FollowPlanSyncer brings a fan's FollowPlan in line with a plan
+// subscription. FollowPlanUseCase satisfies it.
+type FollowPlanSyncer interface {
+	// Sync is [FollowPlanUseCase.Sync].
+	Sync(ctx context.Context, providerSubscriptionID string) error
+}
 
 // DisputeStarter starts the workflows that answer and settle a dispute.
 // DisputeUseCase satisfies it. Interfaces are defined where consumed
@@ -86,6 +102,9 @@ type StripeWebhookEvent struct {
 	// EvidenceDueTime is the evidence due time the dispute notice carries; nil
 	// when it carries none.
 	EvidenceDueTime *time.Time
+	// ProviderSubscriptionID is the Subscription ("sub_...") of a
+	// customer.subscription.* event; empty otherwise.
+	ProviderSubscriptionID string
 }
 
 // StripeWebhookService processes incoming Stripe webhook events idempotently.
@@ -112,6 +131,11 @@ type StripeWebhookService interface {
 	// InvalidArgument, AlreadyExists; Confirm has already released what it
 	// rejected) are acknowledged without effect.
 	//
+	// A Subscription that was created, changed or ended
+	// (customer.subscription.*) is synced to the fan's FollowPlan with
+	// FollowPlanUseCase.Sync; one that is not a follow plan subscription
+	// (NotFound) is acknowledged without effect.
+	//
 	// # Possible errors
 	//
 	//  - Internal: database or payment-provider failure during dispatch.
@@ -127,6 +151,7 @@ type stripeWebhookService struct {
 	cardAuthorizations entity.CardAuthorizationRepository
 	lotteryEntries     LotteryEntryUseCase
 	resaleEntries      ResaleEntryUseCase
+	followPlans        FollowPlanSyncer
 	logger             *logging.Logger
 }
 
@@ -142,6 +167,7 @@ func NewStripeWebhookService(
 	cardAuthorizations entity.CardAuthorizationRepository,
 	lotteryEntries LotteryEntryUseCase,
 	resaleEntries ResaleEntryUseCase,
+	followPlans FollowPlanSyncer,
 	logger *logging.Logger,
 ) StripeWebhookService {
 	return &stripeWebhookService{
@@ -151,6 +177,7 @@ func NewStripeWebhookService(
 		cardAuthorizations: cardAuthorizations,
 		lotteryEntries:     lotteryEntries,
 		resaleEntries:      resaleEntries,
+		followPlans:        followPlans,
 		logger:             logger,
 	}
 }
@@ -218,6 +245,8 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 		return s.startSettle(ctx, event)
 	case StripeEventPaymentIntentAmountCapturableUpdated:
 		return s.confirmEntry(ctx, event)
+	case StripeEventCustomerSubscriptionCreated, StripeEventCustomerSubscriptionUpdated, StripeEventCustomerSubscriptionDeleted:
+		return s.syncFollowPlan(ctx, event)
 	case StripeEventPaymentIntentSucceeded:
 		// The capture is the response to the platform's own call, made inside
 		// OrderUseCase.Issue, and Order.Issue announced the Order when Issue
@@ -250,6 +279,30 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 		)
 		return nil
 	}
+}
+
+// syncFollowPlan runs FollowPlanUseCase.Sync for the Subscription of a
+// customer.subscription.* notice. A Subscription that is not a follow plan
+// subscription (NotFound) is acknowledged; any other failure is Internal, so
+// the notice is not recorded and Stripe delivers it again.
+func (s *stripeWebhookService) syncFollowPlan(ctx context.Context, event StripeWebhookEvent) error {
+	attrs := []slog.Attr{
+		slog.String("event_id", event.ProviderEventID),
+		slog.String("event_type", string(event.Type)),
+		slog.String("provider_subscription_id", event.ProviderSubscriptionID),
+	}
+	if event.ProviderSubscriptionID == "" {
+		return apperr.New(codes.Internal, "stripe webhook: subscription notice without a subscription id", attrs...)
+	}
+	err := s.followPlans.Sync(ctx, event.ProviderSubscriptionID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		s.logger.Info(ctx, "stripe webhook: not a follow plan subscription; acknowledged", attrs...)
+		return nil
+	}
+	if err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to sync the follow plan", attrs...)
+	}
+	return nil
 }
 
 // startRespond starts the answer to a dispute opened against an Order's
