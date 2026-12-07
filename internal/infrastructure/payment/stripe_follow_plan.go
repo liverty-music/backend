@@ -282,7 +282,7 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 func (s *StripeFollowPlanSubscriptions) scheduleEnd(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule) error {
 	scheduledPrice := ""
 	if schedule != nil {
-		scheduledPrice = nextPhasePrice(schedule)
+		scheduledPrice = nextPhasePriceID(schedule)
 		if err := s.releaseSchedule(ctx, schedule); err != nil {
 			return err
 		}
@@ -344,7 +344,7 @@ func (s *StripeFollowPlanSubscriptions) putBackEnd(ctx context.Context, id, pric
 	if schedule == nil {
 		return false, s.setCancelAtPeriodEnd(ctx, id, true)
 	}
-	if nextPhasePrice(schedule) == priceID {
+	if nextPhasePriceID(schedule) == priceID {
 		return true, nil
 	}
 	if err := s.releaseSchedule(ctx, schedule); err != nil {
@@ -378,7 +378,7 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe
 		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
 	}
 	if schedule != nil {
-		if price := nextPhasePrice(schedule); price != "" {
+		if price := nextPhasePriceID(schedule); price != "" {
 			return apperr.New(codes.Internal, "an upgrade while a move to a smaller tier is scheduled is not supported",
 				slog.String("subscription_id", sub.ID), slog.String("schedule_id", schedule.ID), slog.String("price_id", price))
 		}
@@ -586,8 +586,8 @@ func (s *StripeFollowPlanSubscriptions) nextTier(sub *stripe.Subscription, tier 
 	if schedule == nil {
 		return nil
 	}
-	if price := nextPhasePrice(schedule); price != "" {
-		if next, ok := s.tierByPrice[price]; ok && next.IsSmallerThan(tier) {
+	if price := nextPhasePrice(schedule); price != nil {
+		if next, ok := s.tierOfPrice(price); ok && next.IsSmallerThan(tier) {
 			return &next
 		}
 		return nil
@@ -613,10 +613,13 @@ func (s *StripeFollowPlanSubscriptions) CreateBillingPageLink(ctx context.Contex
 	return session.URL, nil
 }
 
-// retrieveSubscription reads the Subscription with its Schedule expanded.
+// retrieveSubscription reads the Subscription with its Schedule and the
+// Prices of the Schedule's phases expanded, so a scheduled move to a Price
+// that a price change replaced is read by its follow_plan_tier metadata.
 func (s *StripeFollowPlanSubscriptions) retrieveSubscription(ctx context.Context, id string) (*stripe.Subscription, error) {
 	params := &stripe.SubscriptionRetrieveParams{}
 	params.AddExpand("schedule")
+	params.AddExpand("schedule.phases.items.price")
 	sub, err := s.client.V1Subscriptions.Retrieve(ctx, id, params)
 	if err != nil {
 		return nil, s.appErr(ctx, err, "failed to retrieve the subscription")
@@ -699,16 +702,24 @@ func attachedSchedule(sub *stripe.Subscription) *stripe.SubscriptionSchedule {
 }
 
 // nextPhasePrice returns the Price of the Schedule's first phase that starts
-// after the current one, or "".
-func nextPhasePrice(schedule *stripe.SubscriptionSchedule) string {
+// after the current one, or nil.
+func nextPhasePrice(schedule *stripe.SubscriptionSchedule) *stripe.Price {
 	if schedule.CurrentPhase == nil {
-		return ""
+		return nil
 	}
 	for _, phase := range schedule.Phases {
 		if phase.StartDate < schedule.CurrentPhase.EndDate || len(phase.Items) == 0 || phase.Items[0].Price == nil {
 			continue
 		}
-		return phase.Items[0].Price.ID
+		return phase.Items[0].Price
+	}
+	return nil
+}
+
+// nextPhasePriceID returns the id of [nextPhasePrice], or "".
+func nextPhasePriceID(schedule *stripe.SubscriptionSchedule) string {
+	if price := nextPhasePrice(schedule); price != nil {
+		return price.ID
 	}
 	return ""
 }

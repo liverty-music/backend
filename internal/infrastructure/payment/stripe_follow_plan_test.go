@@ -898,6 +898,25 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
 	})
 
+	t.Run("a scheduled move to a replaced Price keeps its tier", func(t *testing.T) {
+		t.Parallel()
+		schedule := scheduleBody(arenaPrice, "price_old_hall")
+		phases := schedule["phases"].([]any)
+		next := phases[1].(map[string]any)["items"].([]any)[0].(map[string]any)
+		next["price"] = map[string]any{"id": "price_old_hall", "object": "price", "metadata": map[string]any{"follow_plan_tier": "hall"}}
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub: ok(subscriptionBody("active", arenaPrice, map[string]any{"schedule": schedule})),
+		})
+		plans := newFollowPlans(t, stub)
+
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		require.NoError(t, err)
+		require.NotNil(t, got.NextTier)
+		assert.Equal(t, entity.FollowPlanTierHall, *got.NextTier)
+		assert.Equal(t, "schedule.phases.items.price", stub.form(t, getSub, 0).Get("expand[1]"))
+	})
+
 	notPlan := []struct {
 		name string
 		body map[string]any
