@@ -39,9 +39,9 @@ type FollowPlanUseCase interface {
 
 	// SetTier moves a paying fan's subscription to tier under the lock on the
 	// fan's users row, from the tier the payment provider holds, runs Sync for
-	// it, and returns the stored FollowPlan. A Sync failure after the change is
-	// logged and not returned, because the payment provider's notice runs Sync
-	// again.
+	// it, and returns the stored FollowPlan. A failure after the change (ending
+	// the lock's transaction, or Sync) is logged and not returned, because the
+	// change was made and the payment provider's notice runs Sync again.
 	//
 	// # Possible errors
 	//
@@ -196,6 +196,7 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 	// the previous change's result, which the stored plan may not hold yet.
 	var plan *entity.FollowPlan
 	var subscriptionID string
+	changed := false
 	err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
 		var err error
 		plan, err = uc.paidPlan(ctx, userID)
@@ -219,10 +220,20 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 			return apperr.New(codes.FailedPrecondition, "the follow plan subscription is not paid yet",
 				slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID))
 		}
-		return uc.subscriptions.ChangeSubscription(ctx, subscriptionID, sub.Tier, tier)
+		if err := uc.subscriptions.ChangeSubscription(ctx, subscriptionID, sub.Tier, tier); err != nil {
+			return err
+		}
+		changed = true
+		return nil
 	})
-	if err != nil {
+	switch {
+	case err != nil && !changed:
 		return nil, err
+	case err != nil:
+		// The change was made at the payment provider; only ending the
+		// transaction, which wrote nothing, failed.
+		uc.logger.Warn(ctx, "follow plan lock release after a tier change failed",
+			slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID), slog.Any("error", err))
 	}
 	if err := uc.Sync(ctx, subscriptionID); err != nil {
 		// The change was made; the payment provider's notice runs Sync again.

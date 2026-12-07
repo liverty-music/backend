@@ -319,6 +319,25 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("a failed commit after the change still succeeds", func(t *testing.T) {
+		t.Parallel()
+		d := newFollowPlanTestDeps(t)
+		d.plans.EXPECT().Serialize(mock.Anything, "user-1", mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error {
+				require.NoError(t, fn(ctx))
+				return apperr.New(codes.Unavailable, "connection lost at commit")
+			}).Once()
+		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
+		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
+		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil).Once()
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).Return(nil)
+		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(nil, apperr.New(codes.Unavailable, "down")).Once()
+
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena)
+
+		require.NoError(t, err, "the fan is not told a charged change failed")
+	})
+
 	t.Run("subscription ended at the provider", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)
