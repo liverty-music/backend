@@ -298,7 +298,9 @@ type FollowPlanSubscriptions interface {
 	//
 	// # Possible errors
 	//
-	//   - NotFound: unknown subscription.
+	//   - NotFound: unknown subscription, or a subscription that is not a
+	//     follow plan subscription (it names no fan, or while paid its price
+	//     is not a paid tier's).
 	//   - Unavailable: the payment provider cannot be reached.
 	GetSubscription(ctx context.Context, providerSubscriptionID string) (*FollowPlanSubscription, error)
 

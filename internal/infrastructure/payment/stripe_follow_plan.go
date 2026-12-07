@@ -479,11 +479,18 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 	return nil
 }
 
-// GetSubscription implements [entity.FollowPlanSubscriptions].
+// GetSubscription implements [entity.FollowPlanSubscriptions]. A Subscription
+// that is not a follow plan subscription (no user_id metadata, or a paid one
+// whose Price is not a tier's) is NotFound, like one Stripe does not know, so
+// a notice about it is acknowledged without effect.
 func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, providerSubscriptionID string) (*entity.FollowPlanSubscription, error) {
 	sub, err := s.retrieveSubscription(ctx, providerSubscriptionID)
 	if err != nil {
 		return nil, err
+	}
+	if sub.Metadata[followPlanMetadataUserID] == "" {
+		return nil, apperr.New(codes.NotFound, "the subscription is not a follow plan subscription: it names no fan",
+			slog.String("subscription_id", sub.ID))
 	}
 	out := &entity.FollowPlanSubscription{
 		ProviderSubscriptionID: sub.ID,
@@ -498,11 +505,12 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 	}
 	item := firstItem(sub)
 	if item == nil || item.Price == nil {
-		return nil, apperr.New(codes.Internal, "the subscription has no Price", slog.String("subscription_id", sub.ID))
+		return nil, apperr.New(codes.NotFound, "the subscription is not a follow plan subscription: it has no Price",
+			slog.String("subscription_id", sub.ID))
 	}
 	tier, ok := s.tierByPrice[item.Price.ID]
 	if !ok {
-		return nil, apperr.New(codes.Internal, "the subscription's Price is not a follow plan tier",
+		return nil, apperr.New(codes.NotFound, "the subscription is not a follow plan subscription: its Price is no tier's",
 			slog.String("subscription_id", sub.ID), slog.String("price_id", item.Price.ID))
 	}
 	out.Tier = tier

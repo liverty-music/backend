@@ -799,21 +799,34 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 
 	t.Run("unknown subscription", func(t *testing.T) {
 		t.Parallel()
-		plans := newFollowPlans(t, newFollowPlanStub(nil))
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{
+			getSub: {status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "resource_missing")},
+		}))
 
 		_, err := plans.GetSubscription(context.Background(), "sub_1")
 
 		assertCode(t, apperr.ErrNotFound, err)
 	})
 
-	t.Run("a Price that is no tier is Internal", func(t *testing.T) {
-		t.Parallel()
-		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(subscriptionBody("active", "price_other", nil))}))
+	notPlan := []struct {
+		name string
+		body map[string]any
+	}{
+		{name: "a subscription that names no fan is NotFound", body: subscriptionBody("active", hallPrice, map[string]any{"metadata": map[string]any{}})},
+		{name: "a pending subscription that names no fan is NotFound", body: subscriptionBody("incomplete", hallPrice, map[string]any{"metadata": map[string]any{"user_id": ""}})},
+		{name: "a paid subscription whose Price is no tier's is NotFound", body: subscriptionBody("active", "price_other", nil)},
+		{name: "a failing subscription whose Price is no tier's is NotFound", body: subscriptionBody("past_due", "price_other", nil)},
+	}
+	for _, tt := range notPlan {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(tt.body)}))
 
-		_, err := plans.GetSubscription(context.Background(), "sub_1")
+			_, err := plans.GetSubscription(context.Background(), "sub_1")
 
-		assertCode(t, apperr.ErrInternal, err)
-	})
+			assertCode(t, apperr.ErrNotFound, err)
+		})
+	}
 }
 
 func TestStripeFollowPlanSubscriptions_CreateBillingPageLink(t *testing.T) {
