@@ -328,7 +328,7 @@ func (f *storyFan) pay(sc *stripe.Client, tier entity.FollowPlanTier) paidSubscr
 	f.t.Helper()
 	ctx := context.Background()
 	clock, err := sc.V1TestHelpersTestClocks.Create(ctx, &stripe.TestHelpersTestClockCreateParams{
-		FrozenTime: stripe.Int64(time.Now().Unix()),
+		FrozenTime: new(time.Now().Unix()),
 		Name:       stripe.String("E2E follow plan " + f.t.Name()),
 	})
 	require.NoError(f.t, err, "create a test clock (needs Test clocks: Write)")
@@ -392,7 +392,7 @@ func (f *storyFan) advanceClock(sc *stripe.Client, clockID string, to time.Time)
 	f.t.Helper()
 	ctx := context.Background()
 	_, err := sc.V1TestHelpersTestClocks.Advance(ctx, clockID, &stripe.TestHelpersTestClockAdvanceParams{
-		FrozenTime: stripe.Int64(to.Unix()),
+		FrozenTime: new(to.Unix()),
 	})
 	require.NoError(f.t, err)
 	require.EventuallyWithT(f.t, func(c *assert.CollectT) {
@@ -554,7 +554,7 @@ func provisionFollowPlan(t *testing.T, sc *stripe.Client) (payment.FollowPlanPri
 		params := &stripe.PriceCreateParams{
 			Product:     stripe.String(productID),
 			Currency:    stripe.String(string(stripe.CurrencyJPY)),
-			UnitAmount:  stripe.Int64(tier.MonthlyPrice()),
+			UnitAmount:  new(tier.MonthlyPrice()),
 			TaxBehavior: stripe.String(string(stripe.PriceTaxBehaviorInclusive)),
 			Recurring:   &stripe.PriceCreateRecurringParams{Interval: stripe.String(string(stripe.PriceRecurringIntervalMonth))},
 			LookupKey:   stripe.String(lookupKey),
@@ -571,7 +571,7 @@ func provisionFollowPlan(t *testing.T, sc *stripe.Client) (payment.FollowPlanPri
 	}
 
 	for c, err := range sc.V1BillingPortalConfigurations.List(ctx, &stripe.BillingPortalConfigurationListParams{
-		Active: stripe.Bool(true),
+		Active: new(true),
 	}).All(ctx) {
 		require.NoError(t, err)
 		if c.Metadata[e2eMetadataKey] == e2eMetadataValue {
@@ -581,10 +581,10 @@ func provisionFollowPlan(t *testing.T, sc *stripe.Client) (payment.FollowPlanPri
 	params := &stripe.BillingPortalConfigurationCreateParams{
 		Name: stripe.String(e2ePortalNameValue),
 		Features: &stripe.BillingPortalConfigurationCreateFeaturesParams{
-			PaymentMethodUpdate: &stripe.BillingPortalConfigurationCreateFeaturesPaymentMethodUpdateParams{Enabled: stripe.Bool(true)},
-			InvoiceHistory:      &stripe.BillingPortalConfigurationCreateFeaturesInvoiceHistoryParams{Enabled: stripe.Bool(true)},
-			CustomerUpdate:      &stripe.BillingPortalConfigurationCreateFeaturesCustomerUpdateParams{Enabled: stripe.Bool(false)},
-			SubscriptionCancel:  &stripe.BillingPortalConfigurationCreateFeaturesSubscriptionCancelParams{Enabled: stripe.Bool(false)},
+			PaymentMethodUpdate: &stripe.BillingPortalConfigurationCreateFeaturesPaymentMethodUpdateParams{Enabled: new(true)},
+			InvoiceHistory:      &stripe.BillingPortalConfigurationCreateFeaturesInvoiceHistoryParams{Enabled: new(true)},
+			CustomerUpdate:      &stripe.BillingPortalConfigurationCreateFeaturesCustomerUpdateParams{Enabled: new(false)},
+			SubscriptionCancel:  &stripe.BillingPortalConfigurationCreateFeaturesSubscriptionCancelParams{Enabled: new(false)},
 		},
 	}
 	params.AddMetadata(e2eMetadataKey, e2eMetadataValue)
