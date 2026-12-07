@@ -16,17 +16,20 @@ import (
 // resoldSeller is a fan's Paid Order of 2 Tickets with a Held split of 9500
 // yen, one Ticket of which is listed.
 type resoldSeller struct {
+	userID       entity.UserID
 	orderID      entity.OrderID
 	settlementID string
 	listedTicket string
 	listing      entity.ResaleListingID
+	// otherTicket is the Order's Ticket that is not listed.
+	otherTicket string
 }
 
 func seedResoldSeller(t *testing.T, db *rdb.Database, f *stockFixture) resoldSeller {
 	t.Helper()
 	ctx := context.Background()
 	seller := newUserID(t, db)
-	s := resoldSeller{orderID: seedPaidOrder(t, db, f, string(seller), 2, issuedTicketsTime)}
+	s := resoldSeller{userID: seller, orderID: seedPaidOrder(t, db, f, string(seller), 2, issuedTicketsTime)}
 	exec := func(q string, args ...any) {
 		t.Helper()
 		_, err := db.Pool.Exec(ctx, q, args...)
@@ -37,7 +40,7 @@ func seedResoldSeller(t *testing.T, db *rdb.Database, f *stockFixture) resoldSel
 		exec(`INSERT INTO tickets (id, order_id, user_id, event_id, status, issue_time) VALUES ($1, $2, $3, $4, 1, $5)`,
 			id, string(s.orderID), string(seller), f.EventID, issuedTicketsTime)
 	}
-	s.listedTicket = tickets[0]
+	s.listedTicket, s.otherTicket = tickets[0], tickets[1]
 	organizerID := seedOrganizer(t, db)
 	s.settlementID = entity.NewID()
 	exec(`INSERT INTO settlements (id, order_id, organizer_id, event_id, status, create_time) VALUES ($1, $2, $3, $4, 1, $5)`,

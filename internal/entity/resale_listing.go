@@ -247,7 +247,11 @@ type ResaleListingRepository interface {
 	// are one indivisible step: the Ticket must be Issued without an admit
 	// time, its Order must not be disputed ([IsDisputed]), and it must have no
 	// Listed listing at that moment. A Ticket whose earlier
-	// listing was Withdrawn, Cancelled or expired can be listed again.
+	// listing was Withdrawn, Cancelled or expired can be listed again. It
+	// takes the listing's TicketStock row lock right after the user's and
+	// before the Order and the Ticket, as every purchase path does, so it
+	// waits for a concurrent checkout, draw, issuance or listing cancellation
+	// of the same stock instead of deadlocking with it.
 	//
 	// # Possible errors
 	//

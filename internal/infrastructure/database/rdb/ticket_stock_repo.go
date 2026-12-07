@@ -64,7 +64,22 @@ const (
 		SELECT EXISTS (SELECT 1 FROM events WHERE id = $1), EXISTS (SELECT 1 FROM seat_types WHERE id = $2)
 	`
 	// ticketStockLockQuery takes the stock's row lock, which every change of
-	// its sold or held count takes first (design D5).
+	// its sold or held count takes first (design D5), right after the user's
+	// locks and before any Order, Ticket or listing of the stock.
+	//
+	// Every INSERT of a row that references the stock (whose foreign-key
+	// check takes the stock row FOR KEY SHARE) runs with no Order, Ticket or
+	// listing lock that it does not take after the stock (fix-db-lock-races
+	// task 3.1):
+	//   - Checkout.GetOrCreateHeld inserts its Order after the user and this
+	//     lock;
+	//   - LotteryEntry.Create and ResaleEntry.Create insert their Order
+	//     holding only the user's locks and an advisory lock on the card
+	//     authorization, which no stock holder takes;
+	//   - ResaleListing.Create inserts its listing after the user, this lock,
+	//     the Order (FOR SHARE) and the Ticket.
+	// It stays FOR UPDATE: EndEnteredByEvent and the draws rely on it waiting
+	// for an entry creation's in-flight Order insert (design D3).
 	ticketStockLockQuery = `SELECT 1 FROM ticket_stocks WHERE id = $1 FOR UPDATE`
 	// databaseTimeQuery reads the database's time at the start of its own
 	// statement; lockTicketStock runs it after the lock is granted.
