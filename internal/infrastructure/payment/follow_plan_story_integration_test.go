@@ -136,13 +136,19 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		// period are left.
 		assert.InDelta(t, 200, difference, 30, "the difference for the rest of the period is charged at once")
 
-		// The next period renews at the ARENA price.
-		f.advanceClock(sc, paid.clockID, plan.PeriodEndTime.Add(time.Hour))
+		// The next period renews at the ARENA price. Stripe leaves a renewal
+		// invoice in draft for about an hour before it charges it, so the clock
+		// goes past that (as in "Card expired") and the test waits for the
+		// payment.
+		f.advanceClock(sc, paid.clockID, plan.PeriodEndTime.Add(3*time.Hour))
 		f.syncUntil(paid.subscriptionID, func(c *assert.CollectT, plan *entity.FollowPlan) {
 			assert.Equal(c, entity.FollowPlanTierArena, plan.Tier)
 			assert.Equal(c, entity.FollowPlanStatusActive, plan.Status)
 		})
-		assert.Equal(t, hallPrice+difference+entity.FollowPlanTierArena.MonthlyPrice(), paidTotal(t, sc, paid.subscriptionID))
+		renewed := hallPrice + difference + entity.FollowPlanTierArena.MonthlyPrice()
+		require.Eventually(t, func() bool {
+			return paidTotal(t, sc, paid.subscriptionID) == renewed
+		}, 2*time.Minute, 3*time.Second, "the renewal charges the ARENA price")
 	})
 
 	// @spec stories/choose-a-follow-plan "Card expired"
