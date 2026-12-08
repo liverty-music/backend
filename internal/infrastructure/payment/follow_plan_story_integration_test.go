@@ -111,6 +111,49 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		assert.Equal(t, entity.FollowPlanTierHall.MonthlyPrice(), paidTotal(t, sc, paid.subscriptionID), "the fan was not charged again")
 	})
 
+	// @spec components/entity/follow-plan/change-subscription "Hall to Arena"
+	// @spec components/usecase/follow-plan/set-tier "Upgrade"
+	t.Run("HALL fan moves to ARENA halfway through the period", func(t *testing.T) {
+		t.Parallel()
+		f := newStoryFan(t, subscriptions, logger)
+		paid := f.pay(sc, entity.FollowPlanTierHall)
+		hall, err := f.plans.Get(ctx, f.userID)
+		require.NoError(t, err)
+		require.NotNil(t, hall.PeriodEndTime)
+		f.advanceClock(sc, paid.clockID, time.Now().Add(15*24*time.Hour))
+
+		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierArena)
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanTierArena, plan.Tier, "ARENA at once, as SetTier answers")
+		assert.Nil(t, plan.NextTier)
+		assert.Equal(t, 100, plan.Tier.FollowLimit(), "the Plan screen shows / 100組")
+		require.NotNil(t, plan.PeriodEndTime)
+		assert.Equal(t, *hall.PeriodEndTime, *plan.PeriodEndTime, "the period does not restart")
+		hallPrice := entity.FollowPlanTierHall.MonthlyPrice()
+		difference := paidTotal(t, sc, paid.subscriptionID) - hallPrice
+		// About half of the 400 JPY monthly difference: 15 of a 30 or 31 day
+		// period are left.
+		assert.InDelta(t, 200, difference, 30, "the difference for the rest of the period is charged at once")
+
+		// The next period renews at the ARENA price. Stripe leaves a renewal
+		// invoice in draft for about an hour before it charges it, so the clock
+		// goes past that (as in "Card expired") and the test waits for the
+		// payment.
+		f.advanceClock(sc, paid.clockID, plan.PeriodEndTime.Add(3*time.Hour))
+		f.syncUntil(paid.subscriptionID, func(c *assert.CollectT, plan *entity.FollowPlan) {
+			assert.Equal(c, entity.FollowPlanTierArena, plan.Tier)
+			assert.Equal(c, entity.FollowPlanStatusActive, plan.Status)
+		})
+		renewed := hallPrice + difference + entity.FollowPlanTierArena.MonthlyPrice()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			total, err := readPaidTotal(sc, paid.subscriptionID)
+			if assert.NoError(c, err) {
+				assert.Equal(c, renewed, total, "the renewal charges the ARENA price")
+			}
+		}, 2*time.Minute, 3*time.Second)
+	})
+
 	// @spec stories/choose-a-follow-plan "Card expired"
 	t.Run("Card expired", func(t *testing.T) {
 		t.Parallel()
@@ -429,13 +472,23 @@ func subscriptionEnded(t *testing.T, sc *stripe.Client, id string) bool {
 // paidTotal sums what the subscription's invoices collected.
 func paidTotal(t *testing.T, sc *stripe.Client, subscriptionID string) int64 {
 	t.Helper()
+	total, err := readPaidTotal(sc, subscriptionID)
+	require.NoError(t, err, "list the invoices (needs Invoices: Read)")
+	return total
+}
+
+// readPaidTotal is paidTotal for a wait: a failed read is returned, not fatal,
+// so the next poll tries again.
+func readPaidTotal(sc *stripe.Client, subscriptionID string) (int64, error) {
 	ctx := context.Background()
 	var total int64
 	for inv, err := range sc.V1Invoices.List(ctx, &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID)}).All(ctx) {
-		require.NoError(t, err, "list the invoices (needs Invoices: Read)")
+		if err != nil {
+			return 0, err
+		}
 		total += inv.AmountPaid
 	}
-	return total
+	return total, nil
 }
 
 // interleave lists each hype level count times, taking one of each remaining
