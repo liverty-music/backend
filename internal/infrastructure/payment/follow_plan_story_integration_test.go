@@ -111,6 +111,40 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		assert.Equal(t, entity.FollowPlanTierHall.MonthlyPrice(), paidTotal(t, sc, paid.subscriptionID), "the fan was not charged again")
 	})
 
+	// @spec components/entity/follow-plan/change-subscription "Hall to Arena"
+	// @spec components/usecase/follow-plan/set-tier "Upgrade"
+	t.Run("HALL fan moves to ARENA halfway through the period", func(t *testing.T) {
+		t.Parallel()
+		f := newStoryFan(t, subscriptions, logger)
+		paid := f.pay(sc, entity.FollowPlanTierHall)
+		hall, err := f.plans.Get(ctx, f.userID)
+		require.NoError(t, err)
+		require.NotNil(t, hall.PeriodEndTime)
+		f.advanceClock(sc, paid.clockID, time.Now().Add(15*24*time.Hour))
+
+		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierArena)
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanTierArena, plan.Tier, "ARENA at once, as SetTier answers")
+		assert.Nil(t, plan.NextTier)
+		assert.Equal(t, 100, plan.Tier.FollowLimit(), "the Plan screen shows / 100組")
+		require.NotNil(t, plan.PeriodEndTime)
+		assert.Equal(t, *hall.PeriodEndTime, *plan.PeriodEndTime, "the period does not restart")
+		hallPrice := entity.FollowPlanTierHall.MonthlyPrice()
+		difference := paidTotal(t, sc, paid.subscriptionID) - hallPrice
+		// About half of the 400 JPY monthly difference: 15 of a 30 or 31 day
+		// period are left.
+		assert.InDelta(t, 200, difference, 30, "the difference for the rest of the period is charged at once")
+
+		// The next period renews at the ARENA price.
+		f.advanceClock(sc, paid.clockID, plan.PeriodEndTime.Add(time.Hour))
+		f.syncUntil(paid.subscriptionID, func(c *assert.CollectT, plan *entity.FollowPlan) {
+			assert.Equal(c, entity.FollowPlanTierArena, plan.Tier)
+			assert.Equal(c, entity.FollowPlanStatusActive, plan.Status)
+		})
+		assert.Equal(t, hallPrice+difference+entity.FollowPlanTierArena.MonthlyPrice(), paidTotal(t, sc, paid.subscriptionID))
+	})
+
 	// @spec stories/choose-a-follow-plan "Card expired"
 	t.Run("Card expired", func(t *testing.T) {
 		t.Parallel()
