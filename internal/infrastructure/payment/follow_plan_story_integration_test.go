@@ -146,9 +146,12 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 			assert.Equal(c, entity.FollowPlanStatusActive, plan.Status)
 		})
 		renewed := hallPrice + difference + entity.FollowPlanTierArena.MonthlyPrice()
-		require.Eventually(t, func() bool {
-			return paidTotal(t, sc, paid.subscriptionID) == renewed
-		}, 2*time.Minute, 3*time.Second, "the renewal charges the ARENA price")
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			total, err := readPaidTotal(sc, paid.subscriptionID)
+			if assert.NoError(c, err) {
+				assert.Equal(c, renewed, total, "the renewal charges the ARENA price")
+			}
+		}, 2*time.Minute, 3*time.Second)
 	})
 
 	// @spec stories/choose-a-follow-plan "Card expired"
@@ -469,13 +472,23 @@ func subscriptionEnded(t *testing.T, sc *stripe.Client, id string) bool {
 // paidTotal sums what the subscription's invoices collected.
 func paidTotal(t *testing.T, sc *stripe.Client, subscriptionID string) int64 {
 	t.Helper()
+	total, err := readPaidTotal(sc, subscriptionID)
+	require.NoError(t, err, "list the invoices (needs Invoices: Read)")
+	return total
+}
+
+// readPaidTotal is paidTotal for a wait: a failed read is returned, not fatal,
+// so the next poll tries again.
+func readPaidTotal(sc *stripe.Client, subscriptionID string) (int64, error) {
 	ctx := context.Background()
 	var total int64
 	for inv, err := range sc.V1Invoices.List(ctx, &stripe.InvoiceListParams{Subscription: stripe.String(subscriptionID)}).All(ctx) {
-		require.NoError(t, err, "list the invoices (needs Invoices: Read)")
+		if err != nil {
+			return 0, err
+		}
 		total += inv.AmountPaid
 	}
-	return total
+	return total, nil
 }
 
 // interleave lists each hype level count times, taking one of each remaining
