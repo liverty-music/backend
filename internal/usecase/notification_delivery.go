@@ -107,7 +107,7 @@ func deliverNotification(ctx context.Context, d notificationDeliveryDeps, req De
 	if err != nil {
 		return DeliveryOutcome{}, fmt.Errorf("failed to read the notification's subject: %w", err)
 	}
-	payload := n.Message(user.PreferredLanguage, subject)
+	payload := n.Message(user.PreferredLanguage, subject).Payload()
 
 	if err := d.notificationRepo.Create(ctx, n); err != nil {
 		return DeliveryOutcome{}, fmt.Errorf("failed to create notification record: %w", err)

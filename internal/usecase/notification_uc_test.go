@@ -518,7 +518,7 @@ func TestNotificationUseCase_List(t *testing.T) {
 		require.Len(t, listed, 1)
 		assert.Equal(t, "notif-1", listed[0].Notification.ID)
 		assert.Equal(t, "Vaundy", listed[0].Message.Title)
-		assert.Equal(t, "抽選は落選となりました。【11/20】Zepp Shinjuku\nLiverty Live 2026", listed[0].Message.Body)
+		assert.Equal(t, "抽選は落選となりました。【11/20】Zepp Shinjuku\nLiverty Live 2026", listed[0].Message.Body.Text())
 	})
 
 	t.Run("language changed since the push", func(t *testing.T) {
@@ -535,7 +535,7 @@ func TestNotificationUseCase_List(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, listed, 1)
 		assert.Equal(t, "Vaundy", listed[0].Message.Title)
-		assert.Equal(t, "Your lottery entry was not drawn. Zepp Shinjuku, Nov 20.\nLiverty Live 2026", listed[0].Message.Body)
+		assert.Equal(t, "Your lottery entry was not drawn. Zepp Shinjuku, Nov 20.\nLiverty Live 2026", listed[0].Message.Body.Text())
 	})
 
 	t.Run("read and unread", func(t *testing.T) {

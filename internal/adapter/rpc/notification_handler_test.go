@@ -69,7 +69,12 @@ func TestNotificationHandler_ListAndMarkRead(t *testing.T) {
 		created := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 		uc.EXPECT().List(mock.Anything, mock.MatchedBy(func(u *entity.User) bool { return u.ID == userID })).Return([]*usecase.ListedNotification{{
 			Notification: &entity.Notification{ID: notifID, UserID: userID, Type: entity.NotificationTypeLotteryLoss, CreateTime: created},
-			Message:      entity.NewNotificationPayload("A", "抽選は落選となりました。【11/20】ぴあアリーナMM\n前世 2026", "/concerts/e-1", "tag"),
+			Message: &entity.NotificationMessage{
+				Title: "A",
+				Body:  entity.NotificationBody{Headline: "抽選は落選となりました。", Detail: "【11/20】ぴあアリーナMM", TourTitle: "前世 2026"},
+				Link:  "/concerts/e-1",
+				Tag:   "tag",
+			},
 		}}, nil).Once()
 
 		resp, err := h.List(notificationAuthedCtx(extID), &notificationv1.ListRequest{})
@@ -79,8 +84,11 @@ func TestNotificationHandler_ListAndMarkRead(t *testing.T) {
 		got := resp.GetNotifications()[0]
 		assert.Equal(t, notifID, got.GetId().GetValue())
 		assert.Equal(t, entityv1.NotificationType_NOTIFICATION_TYPE_LOTTERY_LOSS, got.GetType())
-		assert.Equal(t, "A", got.GetMessage().GetTitle())
-		assert.Equal(t, "/concerts/e-1", got.GetMessage().GetData()[entity.NotificationDataKeyURL])
+		assert.Equal(t, "A", got.GetTitle())
+		assert.Equal(t, "抽選は落選となりました。", got.GetBody().GetHeadline())
+		assert.Equal(t, "【11/20】ぴあアリーナMM", got.GetBody().GetDetail())
+		assert.Equal(t, "前世 2026", got.GetBody().GetTourTitle())
+		assert.Equal(t, "/concerts/e-1", got.GetLink())
 		assert.True(t, created.Equal(got.GetCreateTime().AsTime()))
 		assert.Nil(t, got.GetReadTime())
 	})
