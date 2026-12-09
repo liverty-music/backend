@@ -53,7 +53,7 @@ func holdingAtDatabaseNow(t *testing.T, db *rdb.Database, id entity.CheckoutID) 
 	return holding
 }
 
-// A fan holds the last 2 tickets until 50 ms from now. Their commit is called
+// A fan holds the last 2 tickets until 500 ms from now. Their commit is called
 // before that, but waits for the stock's lock, which is held past the expiry
 // while another fan's start for the same 2 tickets is queued before the
 // commit. The start counts the hold as lapsed and holds the tickets, so the
@@ -79,7 +79,8 @@ func TestCheckoutRepository_HoldLapsesWhileAnotherFanStarts(t *testing.T) {
 	wg.Go(func() { started, startErr = repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, second, 2, nil) })
 	waitForLockWaiters(t, db, 1)
 
-	setHoldExpiry(t, db, first.ID, 50*time.Millisecond)
+	// Long enough for the commit to queue for the lock on a loaded machine.
+	setHoldExpiry(t, db, first.ID, 500*time.Millisecond)
 	wg.Go(func() { outcome, commitErr = repo.Commit(ctx, first.ID) })
 	waitForLockWaiters(t, db, 2)
 	require.True(t, holdingAtDatabaseNow(t, db, first.ID), "the commit is called before the expiry")
