@@ -66,13 +66,19 @@ func TestFromNotification_MessageAndTimes(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	read := created.Add(time.Hour)
-	message := entity.NewNotificationPayload("A", "body", "/tickets", "tag-1")
+	message := &entity.NotificationMessage{
+		Title: "A",
+		Body:  entity.NotificationBody{Headline: "headline", Detail: "detail", TourTitle: "tour"},
+		Link:  "/tickets",
+		Tag:   "tag-1",
+	}
 
 	unread := pb.FromNotification(&entity.Notification{ID: "n-1", UserID: "u-1", Type: entity.NotificationTypeLotteryWin, CreateTime: created}, message)
-	assert.Equal(t, "A", unread.GetMessage().GetTitle())
-	assert.Equal(t, "body", unread.GetMessage().GetBody())
-	assert.Equal(t, "tag-1", unread.GetMessage().GetTag())
-	assert.Equal(t, "/tickets", unread.GetMessage().GetData()[entity.NotificationDataKeyURL])
+	assert.Equal(t, "A", unread.GetTitle())
+	assert.Equal(t, "headline", unread.GetBody().GetHeadline())
+	assert.Equal(t, "detail", unread.GetBody().GetDetail())
+	assert.Equal(t, "tour", unread.GetBody().GetTourTitle())
+	assert.Equal(t, "/tickets", unread.GetLink())
 	assert.True(t, created.Equal(unread.GetCreateTime().AsTime()))
 	assert.Nil(t, unread.GetReadTime())
 

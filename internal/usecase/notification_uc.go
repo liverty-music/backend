@@ -248,7 +248,7 @@ type ListedNotification struct {
 	// Notification is the stored record.
 	Notification *entity.Notification
 	// Message is rendered in the fan's current language.
-	Message *entity.NotificationPayload
+	Message *entity.NotificationMessage
 }
 
 // List implements [NotificationUseCase].

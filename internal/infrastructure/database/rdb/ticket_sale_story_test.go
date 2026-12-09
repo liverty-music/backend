@@ -371,7 +371,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	require.Len(t, listed, 1)
 	assert.Equal(t, entity.NotificationTypeTicketSaleAnnouncement, listed[0].Notification.Type)
 	assert.Equal(t, "tuki.", listed[0].Message.Title)
-	assert.Equal(t, "/timetable?concert="+banquetEvent, listed[0].Message.Data[entity.NotificationDataKeyURL])
+	assert.Equal(t, "/timetable?concert="+banquetEvent, listed[0].Message.Link)
 
 	// The next day the same presale is found again (the search log is cleared
 	// so the series is searched): it is not announced again.

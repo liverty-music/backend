@@ -21,8 +21,9 @@ var notificationTypeToProto = map[entity.NotificationType]entityv1.NotificationT
 }
 
 // FromNotification maps a Notification with its rendered message to Protobuf:
-// its id, fan, type, message and create time, and its read time when read.
-func FromNotification(n *entity.Notification, message *entity.NotificationPayload) *entityv1.Notification {
+// its id, fan, type, create time, the message's title, body and link, and its
+// read time when read.
+func FromNotification(n *entity.Notification, message *entity.NotificationMessage) *entityv1.Notification {
 	if n == nil {
 		return nil
 	}
@@ -33,12 +34,13 @@ func FromNotification(n *entity.Notification, message *entity.NotificationPayloa
 		CreateTime: timestamppb.New(n.CreateTime),
 	}
 	if message != nil {
-		out.Message = &entityv1.NotificationMessage{
-			Title: message.Title,
-			Body:  message.Body,
-			Tag:   message.Tag,
-			Data:  message.Data,
+		out.Title = message.Title
+		out.Body = &entityv1.NotificationBody{
+			Headline:  message.Body.Headline,
+			Detail:    message.Body.Detail,
+			TourTitle: message.Body.TourTitle,
 		}
+		out.Link = message.Link
 	}
 	if n.ReadTime != nil {
 		out.ReadTime = timestamppb.New(*n.ReadTime)
