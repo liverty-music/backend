@@ -1,6 +1,8 @@
-// Package linkpreview renders the Open Graph and X card tags that the fan web
-// serves with a concert page (/concerts/:id), so social networks and messengers
-// can show a preview card without running the app's scripts.
+// Package linkpreview renders the head tags that the fan web serves with a
+// concert page (/concerts/:id), so that what the page is about is known without
+// running the app's scripts: the title, description and music event structured
+// data that search engines read, and the Open Graph and X card tags that social
+// networks and messengers show as a preview card.
 //
 // It mirrors internal/adapter/rpc with its pb conversions: the handler only calls
 // usecases and maps entities to an output format, which is an HTML tag block
@@ -40,16 +42,19 @@ var tagsTemplateText string
 // markup into the served HTML.
 var tagsTemplate = template.Must(template.New("tags").Parse(tagsTemplateText))
 
-// Tags holds the values of one concert page's preview.
+// Tags holds the values of one concert page's head tags.
 type Tags struct {
-	// Title is og:title.
+	// Title is the <title> and og:title.
 	Title string
-	// Description is og:description, at most maxDescriptionRunes characters.
+	// Description is the meta description and og:description, at most
+	// maxDescriptionRunes characters.
 	Description string
 	// Image is the absolute og:image URL.
 	Image string
 	// URL is the canonical og:url, without any query parameter.
 	URL string
+	// Event is the page's structured data, written as JSON-LD.
+	Event MusicEvent
 }
 
 // TagBuilder turns a Concert and its Series' Concerts into preview Tags.
@@ -67,15 +72,22 @@ func NewTagBuilder(siteBaseURL string, imageURLs pb.SeriesImageURLs) *TagBuilder
 	}
 }
 
-// Build returns the preview Tags of concert. seriesConcerts are all Concerts
+// Build returns the Tags of concert. seriesConcerts are all Concerts
 // of its Series in date order, including concert itself; more than one adds
 // "全N公演" and the dates to the description.
 func (b *TagBuilder) Build(concert *entity.Concert, seriesConcerts []*entity.Concert, zoneName string) Tags {
+	url := b.siteBaseURL + "/concerts/" + concert.ID
+	cover := b.coverURL(concert.Series)
+	image := cover
+	if image == "" {
+		image = b.siteBaseURL + defaultImagePath
+	}
 	return Tags{
 		Title:       title(concert),
 		Description: description(concert, seriesConcerts, zoneName),
-		Image:       b.image(concert.Series),
-		URL:         b.siteBaseURL + "/concerts/" + concert.ID,
+		Image:       image,
+		URL:         url,
+		Event:       musicEvent(concert, url, cover),
 	}
 }
 
@@ -180,12 +192,11 @@ func truncate(s string, limit int) string {
 	return string(runes[:limit-1]) + "…"
 }
 
-// image is the cover's large variant URL, or the brand default image.
-func (b *TagBuilder) image(s *entity.Series) string {
-	if s.CoverImage != nil {
-		if u := b.imageURLs.VariantURL(s.CoverImage.OrganizerID, s.CoverImage.ID, "large"); u != "" {
-			return u
-		}
+// coverURL is the large variant URL of the Series' cover image, or "" when it
+// has none.
+func (b *TagBuilder) coverURL(s *entity.Series) string {
+	if s.CoverImage == nil {
+		return ""
 	}
-	return b.siteBaseURL + defaultImagePath
+	return b.imageURLs.VariantURL(s.CoverImage.OrganizerID, s.CoverImage.ID, "large")
 }

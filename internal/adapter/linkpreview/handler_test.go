@@ -2,6 +2,7 @@ package linkpreview_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,6 +156,104 @@ func metaContent(t *testing.T, body, key string) string {
 	return ""
 }
 
+// structuredData returns the JSON-LD of the tag block, decoded.
+func structuredData(t *testing.T, body string) map[string]any {
+	t.Helper()
+	_, after, ok := strings.Cut(body, `<script type="application/ld+json">`)
+	require.True(t, ok, "no JSON-LD in %q", body)
+	raw, _, ok := strings.Cut(after, "</script>")
+	require.True(t, ok)
+	var data map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &data))
+	return data
+}
+
+// element returns the text of the one <name> element of the tag block.
+func element(t *testing.T, body, name string) string {
+	t.Helper()
+	require.Equal(t, 1, strings.Count(body, "<"+name+">"))
+	_, after, _ := strings.Cut(body, "<"+name+">")
+	text, _, ok := strings.Cut(after, "</"+name+">")
+	require.True(t, ok)
+	return text
+}
+
+func TestHandler_PublishedEvent(t *testing.T) {
+	// @spec components/infrastructure/fan/web/global/link-preview "Published event"
+	t.Parallel()
+	f := newFixture(t)
+	c := newConcert(eventID, nov20, concertOpts{cover: true})
+	c.Artists = append(c.Artists, &entity.Artist{Name: "Guest Singer"})
+	f.uc.EXPECT().Get(mock.Anything, eventID).Return(c, nil).Once()
+	f.uc.EXPECT().ListBySeries(mock.Anything, seriesID).Return([]*entity.Concert{c}, nil).Once()
+
+	_, body := f.get(t, "/link-preview/concerts/"+eventID)
+
+	assert.Equal(t, "ONE MAN LIVE | The Band、Guest Singer", element(t, body, "title"))
+	assert.Equal(t, metaContent(t, body, "og:title"), element(t, body, "title"))
+	assert.Equal(t, 1, strings.Count(body, `name="description"`))
+	assert.Equal(t, metaContent(t, body, "og:description"), metaContent(t, body, "description"))
+	// Caddy writes the canonical link, so the block carries none.
+	assert.NotContains(t, body, "canonical")
+	assert.Equal(t, map[string]any{
+		"@context":    "https://schema.org",
+		"@type":       "MusicEvent",
+		"name":        "ONE MAN LIVE",
+		"startDate":   "2026-11-20T19:00:00+09:00",
+		"eventStatus": "https://schema.org/EventScheduled",
+		"location": map[string]any{
+			"@type": "Place",
+			"name":  "Shibuya WWW",
+			"address": map[string]any{
+				"@type": "PostalAddress", "addressRegion": "東京都", "addressCountry": "JP",
+			},
+		},
+		"performer": []any{
+			map[string]any{"@type": "MusicGroup", "name": "The Band"},
+			map[string]any{"@type": "MusicGroup", "name": "Guest Singer"},
+		},
+		"image": cdnBaseURL + "/" + organizerID + "/" + seriesImageID + "/large",
+		"url":   siteBaseURL + "/concerts/" + eventID,
+	}, structuredData(t, body))
+}
+
+func TestHandler_StructuredDataOfAnEventAbroad(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := newConcert(eventID, time.Date(2027, 7, 20, 0, 0, 0, 0, time.UTC), concertOpts{})
+	c.StartTime = wallTime(19, 30)
+	c.Venue = &entity.Venue{Name: "The Roundhouse", AdminArea: new("GB-ENG"), TimeZone: new("Europe/London")}
+	f.uc.EXPECT().Get(mock.Anything, eventID).Return(c, nil).Once()
+	f.uc.EXPECT().ListBySeries(mock.Anything, seriesID).Return([]*entity.Concert{c}, nil).Once()
+
+	_, body := f.get(t, "/link-preview/concerts/"+eventID)
+
+	data := structuredData(t, body)
+	// British Summer Time.
+	assert.Equal(t, "2027-07-20T19:30:00+01:00", data["startDate"])
+	assert.Equal(t, map[string]any{"@type": "PostalAddress", "addressRegion": "ENG", "addressCountry": "GB"},
+		data["location"].(map[string]any)["address"])
+	// Without a cover the brand default image is a preview only.
+	assert.NotContains(t, data, "image")
+}
+
+func TestHandler_StructuredDataWithoutStartTime(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	c := newConcert(eventID, nov20, concertOpts{})
+	c.OpenTime, c.StartTime = nil, nil
+	c.Venue = &entity.Venue{Name: "Hall", AdminArea: new("HK"), TimeZone: new("Asia/Hong_Kong")}
+	f.uc.EXPECT().Get(mock.Anything, eventID).Return(c, nil).Once()
+	f.uc.EXPECT().ListBySeries(mock.Anything, seriesID).Return([]*entity.Concert{c}, nil).Once()
+
+	_, body := f.get(t, "/link-preview/concerts/"+eventID)
+
+	data := structuredData(t, body)
+	assert.Equal(t, "2026-11-20", data["startDate"])
+	assert.Equal(t, map[string]any{"@type": "PostalAddress", "addressCountry": "HK"},
+		data["location"].(map[string]any)["address"])
+}
+
 func TestHandler_SharedOnX(t *testing.T) {
 	// @spec components/infrastructure/fan/web/global/link-preview "Shared on X"
 	t.Parallel()
@@ -251,6 +350,13 @@ func TestHandler_CancelledEvent(t *testing.T) {
 	_, body := f.get(t, "/link-preview/concerts/"+eventID)
 
 	assert.Equal(t, "【公演中止】ONE MAN LIVE | The Band", metaContent(t, body, "og:title"))
+	assert.Equal(t, "【公演中止】ONE MAN LIVE | The Band", element(t, body, "title"))
+	// The structured data states the cancellation by its status and keeps
+	// what identifies the event.
+	data := structuredData(t, body)
+	assert.Equal(t, "https://schema.org/EventCancelled", data["eventStatus"])
+	assert.Equal(t, "ONE MAN LIVE", data["name"])
+	assert.Equal(t, "2026-11-20T19:00:00+09:00", data["startDate"])
 }
 
 func TestHandler_SiteDefaults(t *testing.T) {
@@ -341,7 +447,7 @@ func TestHandler_EscapesOrganizerText(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	c := newConcert(eventID, nov20, concertOpts{
-		title: `LIVE"><script>alert(1)</script>`,
+		title: `LIVE"></title></script><script>alert(1)</script><!--{{env "HOME"}}-->`,
 		desc:  `<img src=x onerror=alert(1)> & more`,
 	})
 	f.uc.EXPECT().Get(mock.Anything, eventID).Return(c, nil).Once()
@@ -353,7 +459,13 @@ func TestHandler_EscapesOrganizerText(t *testing.T) {
 	assert.NotContains(t, body, "<img")
 	assert.Contains(t, body, "&lt;script&gt;")
 	assert.Contains(t, body, "&amp; more")
-	assert.Equal(t, 12, strings.Count(body, "<meta "), "no extra elements are injected")
+	assert.Equal(t, 13, strings.Count(body, "<meta "), "no extra elements are injected")
+	assert.Equal(t, 1, strings.Count(body, "<script"), "only the structured data is a script")
+	assert.Equal(t, 1, strings.Count(body, "</script>"), "the title cannot close the script")
+	// Caddy evaluates the block it includes as a template, whose actions open
+	// with "<!--{{".
+	assert.NotContains(t, body, "<!--")
+	assert.Equal(t, c.Series.Title, structuredData(t, body)["name"])
 }
 
 func TestHandler_DescriptionIsTruncated(t *testing.T) {
