@@ -69,6 +69,7 @@ func TestLimiter_RefillsByItsClock(t *testing.T) {
 func TestLimiter_Allow(t *testing.T) {
 	t.Parallel()
 
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Authenticated user within rate limit"
 	t.Run("authenticated user within burst", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
@@ -91,6 +92,7 @@ func TestLimiter_Allow(t *testing.T) {
 		assert.False(t, l.Allow("user:bob", true))
 	})
 
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Anonymous client within rate limit"
 	t.Run("unauthenticated client within burst", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
@@ -111,6 +113,7 @@ func TestLimiter_Allow(t *testing.T) {
 		assert.False(t, l.Allow("ip:5.6.7.8", false))
 	})
 
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Different users have independent rate limits"
 	t.Run("different users have independent limits", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
@@ -143,6 +146,7 @@ func TestLimiter_NewKeyGetsFullBurst(t *testing.T) {
 	assert.False(t, l.Allow("user:fresh", true))
 }
 
+// @spec components/infrastructure/fan/api/server/rate-limiting "IP extraction from X-Forwarded-For"
 func TestClientIP(t *testing.T) {
 	t.Parallel()
 
@@ -215,6 +219,7 @@ func TestClientIPFromAddr(t *testing.T) {
 func TestInterceptor(t *testing.T) {
 	t.Parallel()
 
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Anonymous client exceeds rate limit"
 	t.Run("reject an anonymous unary call over the burst with ResourceExhausted and Retry-After", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
@@ -243,6 +248,7 @@ func TestInterceptor(t *testing.T) {
 		assert.NoError(t, err, "another IP has its own bucket")
 	})
 
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Authenticated user exceeds rate limit"
 	t.Run("key authenticated callers by subject with the authenticated burst", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
@@ -255,8 +261,9 @@ func TestInterceptor(t *testing.T) {
 			_, err := srv.callUnary(t, opts)
 			require.NoError(t, err, "call %d", i+1)
 		}
-		_, err := srv.callUnary(t, opts)
+		header, err := srv.callUnary(t, opts)
 		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+		assert.Equal(t, "1", header.Get("Retry-After"))
 
 		_, err = srv.callUnary(t, callOptions{forwardedFor: "203.0.113.1", subject: "user-2"})
 		assert.NoError(t, err, "another subject has its own bucket")
@@ -275,4 +282,45 @@ func TestInterceptor(t *testing.T) {
 		_, err := srv.callUnary(t, opts)
 		assert.NoError(t, err, "streams did not use the unary burst")
 	})
+}
+
+// Each instance of the fan API has a Limiter of its own.
+func TestInterceptor_TwoInstances(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		opts  callOptions
+		burst int
+	}{
+		// @spec components/infrastructure/fan/api/server/rate-limiting "Requests spread over two instances"
+		{name: "one user", opts: callOptions{forwardedFor: "203.0.113.1", subject: "user-1"}, burst: 2},
+		// @spec components/infrastructure/fan/api/server/rate-limiting "Anonymous requests spread over two instances"
+		{name: "one anonymous address", opts: callOptions{forwardedFor: "203.0.113.1"}, burst: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run("limit "+tt.name+" separately on each instance", func(t *testing.T) {
+			t.Parallel()
+			var instances []*testRPCServer
+			for range 2 {
+				l := newTestLimiter()
+				t.Cleanup(func() { _ = l.Close() })
+				instances = append(instances, newTestRPCServer(t, nil, ratelimit.NewInterceptor(l)))
+			}
+
+			// Alternating between the instances, the caller gets a whole
+			// burst from each before either refuses.
+			for i := range tt.burst {
+				for n, srv := range instances {
+					_, err := srv.callUnary(t, tt.opts)
+					require.NoError(t, err, "call %d to instance %d", i+1, n+1)
+				}
+			}
+			for n, srv := range instances {
+				_, err := srv.callUnary(t, tt.opts)
+				assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "instance %d", n+1)
+			}
+		})
+	}
 }
