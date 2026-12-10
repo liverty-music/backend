@@ -1,6 +1,11 @@
 // Package ratelimit provides a Connect-RPC interceptor that enforces per-key
 // token bucket rate limiting. Authenticated requests are keyed by JWT subject
 // claim; unauthenticated requests are keyed by client IP address.
+//
+// The buckets live in the memory of one process. With several instances, each
+// limits only the requests it serves, so a user or an address can send up to
+// the configured rate to every instance. The total per client address is
+// bounded in front of the instances, by the load balancer's edge limit.
 package ratelimit
 
 import (
@@ -33,7 +38,8 @@ type entry struct {
 	lastAccess time.Time
 }
 
-// Limiter manages per-key rate limiters with background eviction.
+// Limiter manages per-key rate limiters with background eviction. Its buckets
+// are its own: they are not shared with the Limiter of another instance.
 type Limiter struct {
 	mu      sync.Mutex
 	entries map[string]*entry
