@@ -13,7 +13,7 @@
 
 This repository carries no planning of its own: `openspec/config.yaml` declares `store: openspec-store` (the `liverty-music/specification` repository), so every `openspec` command run here resolves to that store, as the `Using OpenSpec root: openspec-store` banner confirms. The procedure for a change, local and cloud, is the `specification` README "Development workflow"; what binds a session here:
 
-- **Before implementing**, read the change and the affected specs in the store (`openspec show <change>`, `openspec instructions apply --change <change>`, `openspec show <spec-id> --type spec`) and implement against the spec, not against memory.
+- **Before implementing**, read the change and the affected specs inside the change's `specification` worktree (see below; `openspec show <change>`, `openspec instructions apply --change <change>`, `openspec show <spec-id> --type spec`) and implement against the spec, not against memory.
 - **The store must resolve.** Run `openspec doctor` on a fresh machine and at the start of every cloud thread; when the store is not registered, register a `specification` checkout as the README says ("Local setup", "Cloud").
 - **A change lives in its own `specification` worktree** (`specification/.claude/worktrees/<change>`). Run its `openspec` commands there without `--store`, and check off `tasks.md` and update `design.md` there, committed. Run from this repository, `openspec` reads the store checkout on `main`, which does not hold the progress of a change in flight; write nothing there.
 - **Every PR cites its change**: the `OpenSpec-Change` (or `OpenSpec-Spec`) field and the store commit in the template's OpenSpec Traceability section.
