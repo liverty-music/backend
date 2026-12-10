@@ -13,11 +13,11 @@
 
 This repository carries no planning of its own: `openspec/config.yaml` declares `store: openspec-store` (the `liverty-music/specification` repository), so every `openspec` command run here resolves to that store, as the `Using OpenSpec root: openspec-store` banner confirms. The procedure for a change, local and cloud, is the `specification` README "Development workflow"; what binds a session here:
 
-- **Before implementing**, read the change and the affected specs in the store (`openspec show <change>`, `openspec instructions apply --change <change>`, `openspec show <spec-id> --type spec`) and implement against the spec, not against memory.
+- **Before implementing**, read the change and the affected specs inside the change's `specification` worktree (see below; `openspec show <change>`, `openspec instructions apply --change <change>`, `openspec show <spec-id> --type spec`) and implement against the spec, not against memory.
 - **The store must resolve.** Run `openspec doctor` on a fresh machine and at the start of every cloud thread; when the store is not registered, register a `specification` checkout as the README says ("Local setup", "Cloud").
-- **Progress goes to the store, uncommitted.** `/opsx:apply` checks off `tasks.md` and updates `design.md` in the `specification` checkout on `main`; the guidance it prints lists what never to run in that shared working tree.
+- **A change lives in its own `specification` worktree** (`specification/.claude/worktrees/<change>`). Run its `openspec` commands there without `--store`, and check off `tasks.md` and update `design.md` there, committed. Run from this repository, `openspec` reads the store checkout on `main`, which does not hold the progress of a change in flight; write nothing there. This overrides the `openspec-*` skills and `/opsx` commands, which tell you to keep `--store` on every command.
 - **Every PR cites its change**: the `OpenSpec-Change` (or `OpenSpec-Spec`) field and the store commit in the template's OpenSpec Traceability section.
-- **The close-out is not run from this repository.** The session that implements the change closes it out in `specification` once every implementing PR has merged and the release is confirmed in production (README "Lifecycle of a change", step 5). Never run `openspec archive` here: through the store pointer it would rewrite the store's shared working tree on `main` instead of a reviewed branch.
+- **The close-out is not run from this repository.** The change's `specification` session closes it out once every implementing PR has merged and the release is confirmed in production (`specification` README "Lifecycle of a change", step 5). Never run `openspec archive` here: through the store pointer it would rewrite the store checkout instead of the change's branch.
 - **Checks before a commit**: in a local session the commit hook runs `make pre-commit` (lint and tests of the changed packages, `scripts/pre-commit.sh`) and the push hook runs `make pre-push` (`make check`); do not run them yourself just before committing or pushing. Cloud threads run no repository hooks: there, run `make check` before committing. CI is the gate.
 
 ## Cross-repo workflow (poly-repo)
@@ -25,8 +25,7 @@ This repository carries no planning of its own: `openspec/config.yaml` declares 
 This repo is one of four under `liverty-music/`: `specification` (proto schema + OpenSpec store), `backend`, `frontend`, `cloud-provisioning`. The full release process lives in the specification repo's AGENTS.md; the rules that bind work here are:
 
 - **Dependency order**: specification PR merge → GitHub Release (`vX.Y.Z`) → BSR remote generation → this repo can build with the new types. Never generate protobuf code locally; consume it from BSR (see the `consume-proto-release` skill).
-- **Do not open a PR, even a draft, before BSR gen completes.** CI fails on the missing types and creates review noise. Prepare the branch locally and push only after the generated package is upgraded and placeholder types are swapped. Exception: the user explicitly asks for parallel review; then annotate the PR with "Depends on BSR gen for vX.Y.Z".
-- **Start downstream work early.** As soon as the proto surface is agreed (approved OpenSpec change or open specification PR), write handlers, use cases, repositories and tests against the planned type shape, with local placeholders marked `TODO: swap to generated type after BSR gen`.
+- **Do not open a PR, even a draft, before BSR gen completes.** CI fails on the missing types and creates review noise. Start the code that needs the new types once the generated package is available. Exception: the user explicitly asks for parallel review; then annotate the PR with "Depends on BSR gen for vX.Y.Z".
 - Monitor BSR gen with `gh run list --repo liverty-music/specification --workflow buf-release.yml --limit 3`.
 
 ## Entity Tags
@@ -72,7 +71,7 @@ General Go guidance comes from the `go` plugin skills (go-errors, go-doc-comment
 
 ### Consuming New Proto Types (after BSR gen)
 
-Upgrade and placeholder-swap procedure: see the `consume-proto-release` skill.
+Upgrade procedure: see the `consume-proto-release` skill.
 
 ### Database Migrations
 
