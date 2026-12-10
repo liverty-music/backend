@@ -131,7 +131,32 @@ func TestHandler_ConcertsUnreadable(t *testing.T) {
 
 	assert.Equal(t, staticURLs, f.locations(t))
 
-	// The failure is not cached: the next request reads the concerts again.
+	// For a minute the answer is reused, so a failing database is not read
+	// once per request.
+	f.advance(time.Minute - time.Second)
+	assert.Equal(t, staticURLs, f.locations(t))
+
+	// Then the next request reads the concerts again.
+	f.advance(time.Second)
 	f.uc.EXPECT().ListPublished(mock.Anything).Return([]*entity.Concert{publishedConcert()}, nil).Once()
 	assert.Contains(t, f.locations(t), eventURL)
+}
+
+func TestHandler_ConcertsUnreadableAfterASuccessfulRead(t *testing.T) {
+	// @spec components/infrastructure/fan/web/global/search-indexing "Concerts unreadable"
+	t.Parallel()
+	f := newFixture(t)
+	f.uc.EXPECT().ListPublished(mock.Anything).Return([]*entity.Concert{publishedConcert()}, nil).Once()
+	assert.Contains(t, f.locations(t), eventURL)
+
+	// A crawler that comes during a short outage does not see every concert
+	// page disappear.
+	f.uc.EXPECT().ListPublished(mock.Anything).Return(nil, apperr.New(codes.Unavailable, "db down"))
+	f.advance(15 * time.Minute)
+	assert.Contains(t, f.locations(t), eventURL)
+
+	// A concert page that no longer exists must leave within an hour, so the
+	// last read is not served beyond that.
+	f.advance(45 * time.Minute)
+	assert.Equal(t, staticURLs, f.locations(t))
 }

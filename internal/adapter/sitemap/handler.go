@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -28,6 +29,15 @@ const Pattern = "GET /sitemap.xml"
 // a newly served sitemap, and how often the public, unlimited endpoint reads
 // the catalog. The spec allows 1 hour.
 const cacheTTL = 15 * time.Minute
+
+// staleLimit is how long after a read the concerts it found may still be
+// listed while the catalog cannot be read: the spec's 1 hour for a removed
+// concert page to leave the sitemap.
+const staleLimit = time.Hour
+
+// retryAfter is how long a sitemap served after a failed read is reused, so a
+// failing database is not read once per request.
+const retryAfter = time.Minute
 
 // staticPaths are the fan web's public pages other than the concert pages:
 // Welcome and the legal pages.
@@ -50,8 +60,10 @@ type page struct {
 	Loc string `xml:"loc"`
 }
 
-// Handler serves the sitemap. It always answers 200: when the concerts cannot
-// be read, the sitemap lists the static pages.
+// Handler serves the sitemap. It answers 200 even when the concerts cannot be
+// read: it then serves the last sitemap read within staleLimit, so that a
+// short outage does not tell search engines every concert page is gone, or
+// else the static pages alone.
 type Handler struct {
 	concerts    usecase.ConcertUseCase
 	siteBaseURL string
@@ -63,6 +75,10 @@ type Handler struct {
 	mu      sync.Mutex
 	body    []byte
 	expires time.Time
+	// lastRead is the sitemap of the last successful read, usable until
+	// staleUntil.
+	lastRead   []byte
+	staleUntil time.Time
 }
 
 // NewHandler creates the sitemap handler. siteBaseURL is the fan web origin
@@ -91,8 +107,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// sitemap returns the cached sitemap, or builds one. A sitemap built without
-// the concerts is not cached, so the next request reads them again.
+// sitemap returns the cached sitemap, or builds one.
 func (h *Handler) sitemap(ctx context.Context) ([]byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -102,27 +117,49 @@ func (h *Handler) sitemap(ctx context.Context) ([]byte, error) {
 		return h.body, nil
 	}
 
-	pages := make([]page, 0, len(staticPaths))
-	for _, p := range staticPaths {
-		pages = append(pages, page{Loc: h.siteBaseURL + p})
-	}
-
 	concerts, readErr := h.concerts.ListPublished(ctx)
 	if readErr != nil {
-		h.logger.Warn(ctx, "failed to list the concerts for the sitemap; serving the static pages",
+		h.logger.Warn(ctx, "failed to list the concerts for the sitemap",
 			slog.String("error", readErr.Error()))
+		if h.lastRead != nil && now.Before(h.staleUntil) {
+			h.body, h.expires = h.lastRead, earlier(now.Add(retryAfter), h.staleUntil)
+			return h.body, nil
+		}
+	}
+
+	body, err := h.encode(concerts)
+	if err != nil {
+		return nil, err
+	}
+	if readErr != nil {
+		h.body, h.expires = body, now.Add(retryAfter)
+		return body, nil
+	}
+	h.body, h.expires = body, now.Add(cacheTTL)
+	h.lastRead, h.staleUntil = body, now.Add(staleLimit)
+	return body, nil
+}
+
+// encode writes the sitemap of the static pages and the concerts' pages.
+func (h *Handler) encode(concerts []*entity.Concert) ([]byte, error) {
+	pages := make([]page, 0, len(staticPaths)+len(concerts))
+	for _, p := range staticPaths {
+		pages = append(pages, page{Loc: h.siteBaseURL + p})
 	}
 	for _, c := range concerts {
 		pages = append(pages, page{Loc: h.siteBaseURL + "/concerts/" + c.ID})
 	}
-
 	encoded, err := xml.Marshal(urlSet{URLs: pages})
 	if err != nil {
 		return nil, fmt.Errorf("encode sitemap: %w", err)
 	}
-	body := append([]byte(xml.Header), encoded...)
-	if readErr == nil {
-		h.body, h.expires = body, now.Add(cacheTTL)
+	return append([]byte(xml.Header), encoded...), nil
+}
+
+// earlier returns the earlier of two times.
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
 	}
-	return body, nil
+	return b
 }
