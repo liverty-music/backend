@@ -31,9 +31,7 @@ const (
 	EventUserSignedIn AnalyticsEventName = "user.signed_in"
 
 	// EventFollowCreated is recorded for each FOLLOW.created announcement: a
-	// Follow the backend stored. The frontend emits a paired
-	// artist.follow.requested event at the moment the user submits the
-	// action. Properties: artist_id.
+	// Follow the backend stored. Properties: artist_id.
 	EventFollowCreated AnalyticsEventName = "follow.created"
 
 	// EventFollowRemoved is recorded for each FOLLOW.removed announcement: a
@@ -108,15 +106,6 @@ const (
 	EventTicketAdmitted AnalyticsEventName = "ticket.admitted"
 )
 
-// Organizer events the backend records directly, not from a domain event.
-const (
-	// EventOrganizerConcertPublished is recorded after an organizer successfully
-	// publishes a first-party series. It is an admin-actor / group event keyed
-	// on organizer_id in PostHog; no fan distinct_id is present.
-	// Properties: organizer_id, series_id, new_event_count.
-	EventOrganizerConcertPublished AnalyticsEventName = "organizer.concert.published"
-)
-
 // Pipeline events without a fan, sent as personless AnalyticsClient.Capture events.
 const (
 	// EventConcertSearchCompleted is recorded once per concert search that
@@ -167,7 +156,6 @@ var knownBackendEvents = map[AnalyticsEventName]struct{}{
 	EventLotteryEntryLost:             {},
 	EventCheckoutExpired:              {},
 	EventTicketAdmitted:               {},
-	EventOrganizerConcertPublished:    {},
 	EventConcertSearchCompleted:       {},
 	EventConcertIngestCompleted:       {},
 	EventTicketSaleSearchCompleted:    {},
