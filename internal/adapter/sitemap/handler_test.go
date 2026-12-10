@@ -1,6 +1,7 @@
 package sitemap_test
 
 import (
+	"context"
 	"encoding/xml"
 	"io"
 	"net/http"
@@ -159,4 +160,25 @@ func TestHandler_ConcertsUnreadableAfterASuccessfulRead(t *testing.T) {
 	// last read is not served beyond that.
 	f.advance(45 * time.Minute)
 	assert.Equal(t, staticURLs, f.locations(t))
+}
+
+// A crawler that gives up while the concerts are read must not decide what the
+// next ones are served.
+func TestHandler_AbandonedRequestStillReadsTheConcerts(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.uc.EXPECT().ListPublished(mock.Anything).RunAndReturn(
+		func(ctx context.Context) ([]*entity.Concert, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return []*entity.Concert{publishedConcert()}, nil
+		}).Once()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/sitemap.xml", nil)
+	f.server.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	assert.Contains(t, f.locations(t), eventURL)
 }

@@ -39,6 +39,10 @@ const staleLimit = time.Hour
 // failing database is not read once per request.
 const retryAfter = time.Minute
 
+// readTimeout bounds the read of the catalog, which does not end with the
+// request that started it.
+const readTimeout = 10 * time.Second
+
 // staticPaths are the fan web's public pages other than the concert pages:
 // Welcome and the legal pages.
 var staticPaths = []string{
@@ -117,7 +121,11 @@ func (h *Handler) sitemap(ctx context.Context) ([]byte, error) {
 		return h.body, nil
 	}
 
-	concerts, readErr := h.concerts.ListPublished(ctx)
+	// What is read is cached for every caller, so a caller that disconnects
+	// must not turn it into a failed read.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+	defer cancel()
+	concerts, readErr := h.concerts.ListPublished(readCtx)
 	if readErr != nil {
 		h.logger.Warn(ctx, "failed to list the concerts for the sitemap",
 			slog.String("error", readErr.Error()))
