@@ -29,9 +29,9 @@ const (
 	maxCacheEntries = 10_000
 )
 
-// Handler serves the preview tag block of one concert page. It always answers
+// Handler serves the head tag block of one concert page. It always answers
 // 200: on NotFound or any error the body is empty, so the site-default tags
-// in the fan web's index.html stand.
+// of the fan web's page stand, without event structured data.
 type Handler struct {
 	concerts usecase.ConcertUseCase
 	zones    ZoneNames

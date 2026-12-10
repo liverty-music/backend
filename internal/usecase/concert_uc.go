@@ -24,6 +24,18 @@ type ConcertUseCase interface {
 	//  - Internal: database query failure.
 	List(ctx context.Context) ([]*entity.Concert, error)
 
+	// ListPublished returns every Concert that has a public concert page
+	// ([entity.Event.HasEventPage]: PUBLISHED or CANCELLED, of a PUBLIC
+	// first-party Series), past and upcoming, from Concert.List. A catalog
+	// with none gives an empty list.
+	//
+	// # Possible errors
+	//
+	// Those of Concert.List, returned unchanged:
+	//
+	//  - Internal: database query failure.
+	ListPublished(ctx context.Context) ([]*entity.Concert, error)
+
 	// ListCatalogByArtist returns every published concert the artist performs
 	// in (no audience filter: CANCELLED and UNLISTED included), for an admin
 	// to manage that artist's concerts.
@@ -600,6 +612,21 @@ func (uc *concertUseCase) List(ctx context.Context) ([]*entity.Concert, error) {
 		return nil, fmt.Errorf("list published concerts: %w", err)
 	}
 	return concerts, nil
+}
+
+// ListPublished implements [ConcertUseCase].
+func (uc *concertUseCase) ListPublished(ctx context.Context) ([]*entity.Concert, error) {
+	concerts, err := uc.concertRepo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	published := make([]*entity.Concert, 0, len(concerts))
+	for _, c := range concerts {
+		if c.Series != nil && c.HasEventPage(c.Series) {
+			published = append(published, c)
+		}
+	}
+	return published, nil
 }
 
 // ListCatalogByArtist implements [ConcertUseCase].

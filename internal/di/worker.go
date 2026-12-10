@@ -240,7 +240,7 @@ func registerNotificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfi
 	var orderMailer entity.OrderMailer = mail.NewNoopOrderMailer(logger)
 	orderRepo := repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger))
 	if pm := cfg.Postmark; pm.ServerToken != "" {
-		orderMailer = mail.NewPostmarkOrderMailer(pm.ServerToken, pm.FromAddress, pm.MessageStream, logger)
+		orderMailer = mail.NewPostmarkOrderMailer(pm, logger)
 	}
 	subjects := usecase.SubjectDeps{
 		Now:           time.Now,

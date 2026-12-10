@@ -9,6 +9,7 @@ import (
 	"github.com/pannpers/go-logging/logging"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 )
 
 // resaleEntryEndedTag tags resale entry ended emails in Postmark's activity
@@ -25,15 +26,15 @@ type PostmarkResaleEntryEndedSender struct {
 // Compile-time interface compliance check.
 var _ entity.ResaleEntryEndedEmailSender = (*PostmarkResaleEntryEndedSender)(nil)
 
-// NewPostmarkResaleEntryEndedSender creates a sender for the given server
-// token, From address and message stream.
-func NewPostmarkResaleEntryEndedSender(serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkResaleEntryEndedSender {
-	return newPostmarkResaleEntryEndedSender(postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// NewPostmarkResaleEntryEndedSender creates a sender with the given Postmark
+// settings.
+func NewPostmarkResaleEntryEndedSender(cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkResaleEntryEndedSender {
+	return newPostmarkResaleEntryEndedSender(postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkResaleEntryEndedSender(apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkResaleEntryEndedSender {
+func newPostmarkResaleEntryEndedSender(apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkResaleEntryEndedSender {
 	return &PostmarkResaleEntryEndedSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 	}
 }
 

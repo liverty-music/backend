@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -30,16 +31,15 @@ type PostmarkSignInLinkSender struct {
 // Compile-time interface compliance check.
 var _ entity.SignInLinkSender = (*PostmarkSignInLinkSender)(nil)
 
-// NewPostmarkSignInLinkSender creates a sender for the given server token,
-// From address and message stream whose links open the organizer console at
-// consoleBaseURL.
-func NewPostmarkSignInLinkSender(consoleBaseURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkSignInLinkSender {
-	return newPostmarkSignInLinkSender(consoleBaseURL, postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// NewPostmarkSignInLinkSender creates a sender with the given Postmark
+// settings whose links open the organizer console at consoleBaseURL.
+func NewPostmarkSignInLinkSender(consoleBaseURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkSignInLinkSender {
+	return newPostmarkSignInLinkSender(consoleBaseURL, postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkSignInLinkSender(consoleBaseURL, apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkSignInLinkSender {
+func newPostmarkSignInLinkSender(consoleBaseURL, apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkSignInLinkSender {
 	return &PostmarkSignInLinkSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 		consoleBaseURL: strings.TrimRight(consoleBaseURL, "/"),
 	}
 }

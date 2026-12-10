@@ -3,46 +3,57 @@ package mail
 import (
 	"time"
 
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-logging/logging"
 )
 
+// testConfig is the Postmark settings of the senders under test.
+func testConfig(serverToken string) config.PostmarkConfig {
+	return config.PostmarkConfig{
+		ServerToken:    serverToken,
+		FromAddress:    "noreply@mail.dev.liverty-music.app",
+		ReplyToAddress: "support@liverty-music.app",
+		MessageStream:  "outbound",
+	}
+}
+
 // NewPostmarkOrderMailerForTest points the sender at a stub Postmark API.
 func NewPostmarkOrderMailerForTest(apiURL, serverToken string, logger *logging.Logger) *PostmarkOrderMailer {
-	return newPostmarkOrderMailer(apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkOrderMailer(apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkSignInLinkSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkSignInLinkSenderForTest(consoleBaseURL, apiURL, serverToken string, logger *logging.Logger) *PostmarkSignInLinkSender {
-	return newPostmarkSignInLinkSender(consoleBaseURL, apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkSignInLinkSender(consoleBaseURL, apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkResaleSoldSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkResaleSoldSenderForTest(apiURL, serverToken string, logger *logging.Logger) *PostmarkResaleSoldSender {
-	return newPostmarkResaleSoldSender(apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkResaleSoldSender(apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkPasskeyRegistrationLinkSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkPasskeyRegistrationLinkSenderForTest(links PasskeyRegistrationLinkIssuer, apiURL, serverToken string, logger *logging.Logger) *PostmarkPasskeyRegistrationLinkSender {
-	return newPostmarkPasskeyRegistrationLinkSender(links, apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkPasskeyRegistrationLinkSender(links, apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkPasskeyChangeSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkPasskeyChangeSenderForTest(fanWebBaseURL string, japanTime *time.Location, apiURL, serverToken string, logger *logging.Logger) *PostmarkPasskeyChangeSender {
-	return newPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkEmailVerificationSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkEmailVerificationSenderForTest(codes EmailVerificationCodeIssuer, fanWebBaseURL, apiURL, serverToken string, logger *logging.Logger) *PostmarkEmailVerificationSender {
-	return newPostmarkEmailVerificationSender(codes, fanWebBaseURL, apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkEmailVerificationSender(codes, fanWebBaseURL, apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkLotteryLossSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkLotteryLossSenderForTest(apiURL, serverToken string, logger *logging.Logger) *PostmarkLotteryLossSender {
-	return newPostmarkLotteryLossSender(apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkLotteryLossSender(apiURL, testConfig(serverToken), logger)
 }
 
 // NewPostmarkResaleEntryEndedSenderForTest points the sender at a stub
 // Postmark API.
 func NewPostmarkResaleEntryEndedSenderForTest(apiURL, serverToken string, logger *logging.Logger) *PostmarkResaleEntryEndedSender {
-	return newPostmarkResaleEntryEndedSender(apiURL, serverToken, "noreply@mail.dev.liverty-music.app", "outbound", logger)
+	return newPostmarkResaleEntryEndedSender(apiURL, testConfig(serverToken), logger)
 }

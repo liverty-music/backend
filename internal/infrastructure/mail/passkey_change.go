@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -29,16 +30,16 @@ type PostmarkPasskeyChangeSender struct {
 // Compile-time interface compliance check.
 var _ entity.PasskeyChangeEmailSender = (*PostmarkPasskeyChangeSender)(nil)
 
-// NewPostmarkPasskeyChangeSender creates a sender for the given server token,
-// From address and message stream whose links open the fan web at
-// fanWebBaseURL and whose times are shown in japanTime.
-func NewPostmarkPasskeyChangeSender(fanWebBaseURL string, japanTime *time.Location, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkPasskeyChangeSender {
-	return newPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// NewPostmarkPasskeyChangeSender creates a sender with the given Postmark
+// settings whose links open the fan web at fanWebBaseURL and whose times are
+// shown in japanTime.
+func NewPostmarkPasskeyChangeSender(fanWebBaseURL string, japanTime *time.Location, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkPasskeyChangeSender {
+	return newPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkPasskeyChangeSender(fanWebBaseURL string, japanTime *time.Location, apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkPasskeyChangeSender {
+func newPostmarkPasskeyChangeSender(fanWebBaseURL string, japanTime *time.Location, apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkPasskeyChangeSender {
 	return &PostmarkPasskeyChangeSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 		fanWebBaseURL:  strings.TrimRight(fanWebBaseURL, "/"),
 		japanTime:      japanTime,
 	}

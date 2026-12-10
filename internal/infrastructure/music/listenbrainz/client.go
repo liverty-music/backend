@@ -36,7 +36,7 @@ const (
 	// the last 7500 days, at most 100 artists per seed. Checked on 2026-12-01
 	// to answer 85 to 100 artists for Japanese artists.
 	algorithm = "session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30"
-	userAgent = "LivertyMusic/1.0.0 ( contact: pannpers@gmail.com )"
+	userAgent = "LivertyMusic/1.0.0 ( contact: support@liverty-music.app )"
 	// rateLimitInterval keeps the client at one request per second, as the
 	// MusicBrainz web service asks; Labs states no limit of its own.
 	rateLimitInterval = 1 * time.Second

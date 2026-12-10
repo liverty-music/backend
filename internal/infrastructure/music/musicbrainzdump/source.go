@@ -37,7 +37,7 @@ const (
 	// file in each directory.
 	DefaultBaseURL = "https://data.metabrainz.org/pub/musicbrainz/data/fullexport/"
 
-	userAgent = "LivertyMusic/1.0.0 ( contact: pannpers@gmail.com )"
+	userAgent = "LivertyMusic/1.0.0 ( contact: support@liverty-music.app )"
 
 	// coreArchive is the one archive of a dump this package reads.
 	coreArchive = "mbdump.tar.bz2"

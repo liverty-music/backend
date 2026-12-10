@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -48,22 +49,24 @@ const orderRefundTag = "order-refund"
 // postmarkClient posts single emails to Postmark's transactional message
 // stream. The senders of this package share it.
 type postmarkClient struct {
-	httpClient    *http.Client
-	apiURL        string
-	serverToken   string
-	fromAddress   string
-	messageStream string
-	logger        *logging.Logger
+	httpClient     *http.Client
+	apiURL         string
+	serverToken    string
+	fromAddress    string
+	replyToAddress string
+	messageStream  string
+	logger         *logging.Logger
 }
 
-func newPostmarkClient(apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) postmarkClient {
+func newPostmarkClient(apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) postmarkClient {
 	return postmarkClient{
-		httpClient:    &http.Client{Timeout: postmarkHTTPTimeout},
-		apiURL:        apiURL,
-		serverToken:   serverToken,
-		fromAddress:   fromAddress,
-		messageStream: messageStream,
-		logger:        logger,
+		httpClient:     &http.Client{Timeout: postmarkHTTPTimeout},
+		apiURL:         apiURL,
+		serverToken:    cfg.ServerToken,
+		fromAddress:    cfg.FromAddress,
+		replyToAddress: cfg.ReplyToAddress,
+		messageStream:  cfg.MessageStream,
+		logger:         logger,
 	}
 }
 
@@ -76,15 +79,14 @@ type PostmarkOrderMailer struct {
 // Compile-time interface compliance check.
 var _ entity.OrderMailer = (*PostmarkOrderMailer)(nil)
 
-// NewPostmarkOrderMailer creates a sender for the given server token,
-// From address and message stream.
-func NewPostmarkOrderMailer(serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkOrderMailer {
-	return newPostmarkOrderMailer(postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// NewPostmarkOrderMailer creates a sender with the given Postmark settings.
+func NewPostmarkOrderMailer(cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkOrderMailer {
+	return newPostmarkOrderMailer(postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkOrderMailer(apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkOrderMailer {
+func newPostmarkOrderMailer(apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkOrderMailer {
 	return &PostmarkOrderMailer{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 	}
 }
 
@@ -116,6 +118,7 @@ func (s *PostmarkOrderMailer) sendOrderEmail(ctx context.Context, orderID entity
 // postmarkEmail is the request body of Postmark's single-email endpoint.
 type postmarkEmail struct {
 	From          string            `json:"From"`
+	ReplyTo       string            `json:"ReplyTo,omitempty"`
 	To            string            `json:"To"`
 	Subject       string            `json:"Subject"`
 	TextBody      string            `json:"TextBody"`
@@ -143,6 +146,7 @@ func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag st
 	}
 	body, err := json.Marshal(postmarkEmail{
 		From:          s.fromAddress,
+		ReplyTo:       s.replyToAddress,
 		To:            to,
 		Subject:       subject,
 		TextBody:      textBody,

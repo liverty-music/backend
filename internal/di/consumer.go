@@ -140,10 +140,10 @@ func provideNotificationMailers(pm config.PostmarkConfig, logger *logging.Logger
 	if pm.ServerToken == "" {
 		return m
 	}
-	m.confirmation = mail.NewPostmarkOrderMailer(pm.ServerToken, pm.FromAddress, pm.MessageStream, logger)
-	m.resaleSold = mail.NewPostmarkResaleSoldSender(pm.ServerToken, pm.FromAddress, pm.MessageStream, logger)
-	m.lotteryLoss = mail.NewPostmarkLotteryLossSender(pm.ServerToken, pm.FromAddress, pm.MessageStream, logger)
-	m.resaleEntryEnded = mail.NewPostmarkResaleEntryEndedSender(pm.ServerToken, pm.FromAddress, pm.MessageStream, logger)
+	m.confirmation = mail.NewPostmarkOrderMailer(pm, logger)
+	m.resaleSold = mail.NewPostmarkResaleSoldSender(pm, logger)
+	m.lotteryLoss = mail.NewPostmarkLotteryLossSender(pm, logger)
+	m.resaleEntryEnded = mail.NewPostmarkResaleEntryEndedSender(pm, logger)
 	return m
 }
 

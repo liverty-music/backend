@@ -2,14 +2,18 @@ package webpush_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/webpush"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // testSubscription returns a PushSubscription whose Endpoint points to the
@@ -140,4 +144,35 @@ func TestSender_Send_DeliveryHeaders(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "86400", gotTTL, "TTL header must be 24h, not the 0 default")
 	assert.Equal(t, "high", gotUrgency, "Urgency header must be high")
+}
+
+// TestSender_Send_VAPIDSubject asserts the subject of the VAPID token is the
+// configured contact URI as it is: the library adds "mailto:" to anything that
+// is not an https URL, which must not double the one of the contact.
+func TestSender_Send_VAPIDSubject(t *testing.T) {
+	for _, contact := range []string{"mailto:support@liverty-music.app", "https://liverty-music.app"} {
+		t.Run(contact, func(t *testing.T) {
+			var authorization string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				authorization = r.Header.Get("Authorization")
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer server.Close()
+
+			sender := webpush.NewSender("testPublic", "testKey", contact)
+			require.NoError(t, sender.Send(context.Background(), []byte("test payload"), testSubscription(t, server.URL)))
+
+			// "vapid t=<header>.<claims>.<signature>, k=<key>"
+			token, _, _ := strings.Cut(strings.TrimPrefix(authorization, "vapid t="), ",")
+			parts := strings.Split(token, ".")
+			require.Len(t, parts, 3, "authorization %q", authorization)
+			raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+			require.NoError(t, err)
+			var claims struct {
+				Subject string `json:"sub"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &claims))
+			assert.Equal(t, contact, claims.Subject)
+		})
+	}
 }

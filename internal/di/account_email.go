@@ -30,7 +30,7 @@ func newEmailVerifier(cfg *config.AccountEmailConfig, logger *logging.Logger) (e
 		return nil, fmt.Errorf("derive fan web base url: %w", err)
 	}
 	return mail.NewPostmarkEmailVerificationSender(identity.NewUserClient(cfg.IdentityServiceURL), fanWebBaseURL,
-		cfg.Postmark.ServerToken, cfg.Postmark.FromAddress, cfg.Postmark.MessageStream, logger), nil
+		cfg.Postmark, logger), nil
 }
 
 // newIdentityRemover returns the identity service's client that removes a
@@ -54,8 +54,7 @@ func newPasskeyRegistrationLinkSender(cfg *config.AccountEmailConfig, logger *lo
 	if cfg.Postmark.ServerToken == "" {
 		return mail.NewNoopPasskeyRegistrationLinkSender(logger)
 	}
-	return mail.NewPostmarkPasskeyRegistrationLinkSender(identity.NewUserClient(cfg.IdentityServiceURL), cfg.Postmark.ServerToken,
-		cfg.Postmark.FromAddress, cfg.Postmark.MessageStream, logger)
+	return mail.NewPostmarkPasskeyRegistrationLinkSender(identity.NewUserClient(cfg.IdentityServiceURL), cfg.Postmark, logger)
 }
 
 // newPasskeyChangeEmailSender returns the sender of the passkey change email:
@@ -70,6 +69,5 @@ func newPasskeyChangeEmailSender(cfg *config.AccountEmailConfig, japanTime *time
 	if err != nil {
 		return nil, fmt.Errorf("derive fan web base url: %w", err)
 	}
-	return mail.NewPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, cfg.Postmark.ServerToken,
-		cfg.Postmark.FromAddress, cfg.Postmark.MessageStream, logger), nil
+	return mail.NewPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, cfg.Postmark, logger), nil
 }

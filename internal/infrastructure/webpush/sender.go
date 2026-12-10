@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	wpush "github.com/SherClockHolmes/webpush-go"
@@ -35,7 +36,8 @@ type Sender struct {
 var _ entity.PushNotificationSender = (*Sender)(nil)
 
 // NewSender creates a new webpush Sender with VAPID credentials.
-// vapidContact must be a mailto: URI (e.g., "mailto:admin@example.com").
+// vapidContact must be a mailto: or https: URI (e.g.,
+// "mailto:admin@example.com"); it is the subject of the VAPID token.
 func NewSender(vapidPublicKey, vapidPrivateKey, vapidContact string) *Sender {
 	return &Sender{
 		httpClient:     &http.Client{Timeout: 10 * time.Second},
@@ -57,9 +59,11 @@ func (s *Sender) Send(_ context.Context, payload []byte, sub *entity.PushSubscri
 		HTTPClient:      s.httpClient,
 		VAPIDPublicKey:  s.vapidPublicKey,
 		VAPIDPrivateKey: s.vapidPrivate,
-		Subscriber:      s.vapidContact,
-		TTL:             pushTTLSeconds,
-		Urgency:         wpush.UrgencyHigh,
+		// The library adds "mailto:" to a subscriber that is not an https:
+		// URL, so an address is passed without it.
+		Subscriber: strings.TrimPrefix(s.vapidContact, "mailto:"),
+		TTL:        pushTTLSeconds,
+		Urgency:    wpush.UrgencyHigh,
 	})
 
 	if resp != nil {

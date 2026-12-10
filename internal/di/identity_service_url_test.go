@@ -33,6 +33,7 @@ func TestCallersRequireIdentityServiceURLOutsideLocal(t *testing.T) {
 		"GCP_GEMINI_SEARCH_API_KEY":         "gemini-key",
 		"VAPID_PUBLIC_KEY":                  "vapid-pub",
 		"VAPID_PRIVATE_KEY":                 "vapid-priv",
+		"POSTMARK_REPLY_TO_ADDRESS":         "support@liverty-music.app",
 	}
 
 	t.Run("the workflow worker", func(t *testing.T) {

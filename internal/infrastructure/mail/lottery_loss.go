@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -22,15 +23,15 @@ type PostmarkLotteryLossSender struct {
 // Compile-time interface compliance check.
 var _ entity.LotteryLossEmailSender = (*PostmarkLotteryLossSender)(nil)
 
-// NewPostmarkLotteryLossSender creates a sender for the given server token,
-// From address and message stream.
-func NewPostmarkLotteryLossSender(serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkLotteryLossSender {
-	return newPostmarkLotteryLossSender(postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// NewPostmarkLotteryLossSender creates a sender with the given Postmark
+// settings.
+func NewPostmarkLotteryLossSender(cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkLotteryLossSender {
+	return newPostmarkLotteryLossSender(postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkLotteryLossSender(apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkLotteryLossSender {
+func newPostmarkLotteryLossSender(apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkLotteryLossSender {
 	return &PostmarkLotteryLossSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 	}
 }
 

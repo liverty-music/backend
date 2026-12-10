@@ -674,6 +674,68 @@ func (_c *MockConcertUseCase_ListFollowed_Call) RunAndReturn(run func(ctx contex
 	return _c
 }
 
+// ListPublished provides a mock function for the type MockConcertUseCase
+func (_mock *MockConcertUseCase) ListPublished(ctx context.Context) ([]*entity.Concert, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListPublished")
+	}
+
+	var r0 []*entity.Concert
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*entity.Concert, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []*entity.Concert); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Concert)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockConcertUseCase_ListPublished_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListPublished'
+type MockConcertUseCase_ListPublished_Call struct {
+	*mock.Call
+}
+
+// ListPublished is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockConcertUseCase_Expecter) ListPublished(ctx any) *MockConcertUseCase_ListPublished_Call {
+	return &MockConcertUseCase_ListPublished_Call{Call: _e.mock.On("ListPublished", ctx)}
+}
+
+func (_c *MockConcertUseCase_ListPublished_Call) Run(run func(ctx context.Context)) *MockConcertUseCase_ListPublished_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListPublished_Call) Return(concerts []*entity.Concert, err error) *MockConcertUseCase_ListPublished_Call {
+	_c.Call.Return(concerts, err)
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListPublished_Call) RunAndReturn(run func(ctx context.Context) ([]*entity.Concert, error)) *MockConcertUseCase_ListPublished_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunSearch provides a mock function for the type MockConcertUseCase
 func (_mock *MockConcertUseCase) RunSearch(ctx context.Context, f usecase.Flow, in usecase.ConcertSearchAttempt) (struct{}, error) {
 	ret := _mock.Called(ctx, f, in)

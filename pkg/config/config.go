@@ -123,7 +123,8 @@ type WorkerConfig struct {
 
 // Validate checks the worker configuration: the base and GCP settings, and
 // outside local the NATS URL, the VAPID keys, the identity service, the
-// issuer, the GCP project, the Gemini key and the Stripe secret key.
+// issuer, the GCP project, the Gemini key, the Stripe secret key and the
+// emails' Reply-To address.
 func (c *WorkerConfig) Validate() error {
 	if err := c.BaseConfig.Validate(); err != nil {
 		return err
@@ -142,6 +143,7 @@ func (c *WorkerConfig) Validate() error {
 		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
 		envVar{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
 		envVar{"OIDC_ISSUER_URL", c.ZitadelDomain},
+		envVar{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},
 		envVar{"VAPID_PRIVATE_KEY", c.VAPID.PrivateKey},
 		envVar{"VAPID_PUBLIC_KEY", c.VAPID.PublicKey},
 		envVar{"STRIPE_SECRET_KEY", c.StripeSecretKey},
@@ -327,6 +329,11 @@ type PostmarkConfig struct {
 	// FromAddress is the sender address, on the domain verified in Postmark
 	// (noreply@mail.liverty-music.app in prod, mail.dev in dev).
 	FromAddress string `envconfig:"POSTMARK_FROM_ADDRESS" default:"Liverty Music <noreply@mail.liverty-music.app>"`
+	// ReplyToAddress is the Reply-To of every email: the support address
+	// (support@liverty-music.app), since the sender address receives no mail.
+	// Required outside local, with no default; empty in local development sends
+	// no Reply-To.
+	ReplyToAddress string `envconfig:"POSTMARK_REPLY_TO_ADDRESS"`
 	// MessageStream is the Postmark message stream; "outbound" is the
 	// default transactional stream.
 	MessageStream string `envconfig:"POSTMARK_MESSAGE_STREAM" default:"outbound"`
@@ -696,7 +703,7 @@ type VAPIDConfig struct {
 	PrivateKey string `envconfig:"VAPID_PRIVATE_KEY"`
 
 	// Contact is the mailto: URI sent to push services for administrative contact.
-	Contact string `envconfig:"VAPID_CONTACT" default:"mailto:pepperoni9@gmail.com"`
+	Contact string `envconfig:"VAPID_CONTACT" default:"mailto:support@liverty-music.app"`
 }
 
 // NATSConfig holds configuration for NATS JetStream event messaging.
@@ -1327,6 +1334,7 @@ func (c *ServerConfig) validateWorkloadSettings() error {
 		{"POCKET_SIGN_CALLBACK_URL", c.PocketSign.CallbackURL},
 		{"POCKET_SIGN_TENANT_ID", c.PocketSign.TenantID},
 		{"POCKET_SIGN_TOKEN", c.PocketSign.Token},
+		{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},
 		{"RECEPTION_CORS_ALLOWED_ORIGINS", strings.Join(c.Server.ReceptionAllowedOrigins, ",")},
 		{"STORAGE_BUCKET", c.StorageBucket},
 		{"STORAGE_INTERNAL_BUCKET", c.StorageInternalBucket},
@@ -1341,28 +1349,7 @@ func (c *ServerConfig) validateWorkloadSettings() error {
 		{"WEBHOOK_LOGIN_EVENT_SIGNING_KEY", c.Webhook.LoginEventSigningKey},
 		{"ZITADEL_INTERNAL_URL", c.JWT.ZitadelInternalURL},
 	}
-	keys := c.SignInCheck
-	switch c.Workload {
-	case WorkloadAdmin:
-		required = append(required,
-			envVar{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
-			envVar{"ORGANIZER_CONSOLE_PROJECT_ID", c.OrganizerConsoleProjectID},
-			envVar{"ZITADEL_ADMIN_CONSOLE_PROJECT_ID", keys.AdminConsoleProjectID},
-			envVar{"ZITADEL_INTROSPECTION_KEY_FOR_ADMIN_CONSOLE_API_PATH", keys.AdminConsoleAPIKeyPath},
-		)
-	case WorkloadFan:
-		required = append(required,
-			envVar{"FAN_OIDC_CLIENT_ID", c.FanClientID},
-			envVar{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
-			envVar{"ZITADEL_PRODUCT_PROJECT_ID", keys.ProductProjectID},
-			envVar{"ZITADEL_INTROSPECTION_KEY_FOR_FAN_API_PATH", keys.FanAPIKeyPath},
-		)
-	case WorkloadOrganizer:
-		required = append(required,
-			envVar{"ORGANIZER_CONSOLE_PROJECT_ID", c.OrganizerConsoleProjectID},
-			envVar{"ZITADEL_INTROSPECTION_KEY_FOR_ORGANIZER_CONSOLE_API_PATH", keys.OrganizerConsoleAPIKeyPath},
-		)
-	}
+	required = append(required, c.ownWorkloadSettings()...)
 	if err := requireSet(required...); err != nil {
 		return err
 	}
@@ -1375,6 +1362,34 @@ func (c *ServerConfig) validateWorkloadSettings() error {
 		return fmt.Errorf("invalid STRIPE_ONBOARDING_RETURN_URL: %q (must be an absolute https URL)", c.Stripe.OnboardingReturnURL)
 	}
 
+	return nil
+}
+
+// ownWorkloadSettings returns the settings this API workload needs beyond
+// those every one of them needs (see validateWorkloadSettings).
+func (c *ServerConfig) ownWorkloadSettings() []envVar {
+	keys := c.SignInCheck
+	switch c.Workload {
+	case WorkloadAdmin:
+		return []envVar{
+			{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
+			{"ORGANIZER_CONSOLE_PROJECT_ID", c.OrganizerConsoleProjectID},
+			{"ZITADEL_ADMIN_CONSOLE_PROJECT_ID", keys.AdminConsoleProjectID},
+			{"ZITADEL_INTROSPECTION_KEY_FOR_ADMIN_CONSOLE_API_PATH", keys.AdminConsoleAPIKeyPath},
+		}
+	case WorkloadFan:
+		return []envVar{
+			{"FAN_OIDC_CLIENT_ID", c.FanClientID},
+			{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
+			{"ZITADEL_PRODUCT_PROJECT_ID", keys.ProductProjectID},
+			{"ZITADEL_INTROSPECTION_KEY_FOR_FAN_API_PATH", keys.FanAPIKeyPath},
+		}
+	case WorkloadOrganizer:
+		return []envVar{
+			{"ORGANIZER_CONSOLE_PROJECT_ID", c.OrganizerConsoleProjectID},
+			{"ZITADEL_INTROSPECTION_KEY_FOR_ORGANIZER_CONSOLE_API_PATH", keys.OrganizerConsoleAPIKeyPath},
+		}
+	}
 	return nil
 }
 
@@ -1445,7 +1460,8 @@ func (c *JobConfig) Validate() error {
 }
 
 // Validate validates ConsumerConfig including base checks. Outside local the
-// NATS URL and every credential the consumers use are required.
+// NATS URL, every credential the consumers use and the emails' Reply-To address
+// are required.
 func (c *ConsumerConfig) Validate() error {
 	if err := c.BaseConfig.Validate(); err != nil {
 		return err
@@ -1466,6 +1482,7 @@ func (c *ConsumerConfig) Validate() error {
 		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
 		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
 		envVar{"POSTHOG_PROJECT_API_KEY", c.PostHog.ProjectAPIKey},
+		envVar{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},
 		envVar{"VAPID_PRIVATE_KEY", c.VAPID.PrivateKey},
 		envVar{"VAPID_PUBLIC_KEY", c.VAPID.PublicKey},
 	)
