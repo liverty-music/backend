@@ -1539,10 +1539,10 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 				Telemetry:          TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
 				NATS:               NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
 				GCP:                GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"},
-				AccountEmailConfig: AccountEmailConfig{IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app"}},
-				VAPID:              VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
-				StripeSecretKey:    key,
-				StripeMode:         mode,
+				IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app"},
+				VAPID:           VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
+				StripeSecretKey: key,
+				StripeMode:      mode,
 			}
 			return cfg.Validate()
 		},
