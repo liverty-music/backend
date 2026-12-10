@@ -57,6 +57,7 @@ import (
 	"connectrpc.com/grpchealth/v2"
 	"github.com/liverty-music/backend/internal/adapter/linkpreview"
 	"github.com/liverty-music/backend/internal/adapter/rpc"
+	"github.com/liverty-music/backend/internal/adapter/sitemap"
 	"github.com/liverty-music/backend/internal/adapter/webhook"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/auth"
@@ -773,6 +774,8 @@ func (w *apiWiring) consumerServer() *server.ConnectServer {
 	linkPreviewHandler := linkpreview.NewHandler(w.concertUC, w.areaRepo, linkpreview.NewTagBuilder(cfg.FanWebBaseURL, w.seriesImageURLBuilder), logger)
 	publicRoutes := []server.PublicHTTPRoute{
 		{Pattern: linkpreview.Pattern, Handler: linkPreviewHandler},
+		// The fan web's /sitemap.xml (proxied by Caddy).
+		{Pattern: sitemap.Pattern, Handler: sitemap.NewHandler(w.concertUC, cfg.FanWebBaseURL, logger)},
 	}
 
 	// The fan server's public writes are limited per client, each on its own
