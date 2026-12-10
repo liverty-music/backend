@@ -67,6 +67,7 @@ func TestCallersRequireIdentityServiceURLOutsideLocal(t *testing.T) {
 			"STRIPE_FOLLOW_PLAN_HALL_PRICE_ID":                     "price_hall",
 			"STRIPE_ONBOARDING_RETURN_URL":                         "https://organizer.liverty-music.app/",
 			"STRIPE_SECRET_KEY":                                    "sk_test_x",
+			"STRIPE_MODE":                                          "test",
 			"STRIPE_WEBHOOK_SIGNING_SECRET":                        "whsec_x",
 			"WEBHOOK_LOGIN_EVENT_SIGNING_KEY":                      "login-key",
 			"ORGANIZER_CONSOLE_PROJECT_ID":                         "organizer-console-project",
