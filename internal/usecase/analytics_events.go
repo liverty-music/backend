@@ -6,7 +6,8 @@ package usecase
 // Every event emitted from the backend MUST use a constant defined here.
 // Event names follow the convention domain.action[.outcome] in dot.case;
 // see specification/docs/analytics/event-catalog.md for the catalogue and
-// per-event property contracts.
+// per-event property contracts. CI fails on a constant the catalogue does not
+// list (`make check-event-catalog`), so the entry merges there first.
 //
 // Frontend-only events are NOT listed here; they live in
 // frontend/src/services/analytics-events.ts. Trust-critical events whose

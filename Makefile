@@ -1,4 +1,4 @@
-.PHONY: lint lint-schema modernize fix mocks refresh-aaguid-names test test-db-clean test-integration test-stripe-e2e check pre-commit pre-push
+.PHONY: lint lint-schema check-event-catalog modernize fix mocks refresh-aaguid-names test test-db-clean test-integration test-stripe-e2e check pre-commit pre-push
 
 # Every binary links both the Pocket Sign and the Zitadel SDKs, which register
 # the same protobuf extension number; protobuf panics at init unless this is
@@ -37,6 +37,12 @@ $(GOLANGCI_LINT):
 ## lint-schema: check schema.sql against design policies
 lint-schema:
 	bash scripts/lint-schema.sh
+
+## check-event-catalog: fail when an analytics event constant is missing from
+## the catalogue on specification's main (CI). EVENT_CATALOG=<URL or file>
+## reads another copy, e.g. a specification branch not yet merged.
+check-event-catalog:
+	go run ./scripts/check-event-catalog $(if $(EVENT_CATALOG),-catalog $(EVENT_CATALOG))
 
 ## modernize: check that code uses modern Go idioms (go fix)
 modernize:
