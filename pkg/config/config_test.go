@@ -957,6 +957,7 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 		},
 		Stripe: StripeConfig{
 			SecretKey:            "sk_test_x",
+			Mode:                 "test",
 			WebhookSigningSecret: "whsec_x",
 			OnboardingReturnURL:  "https://organizer.dev.liverty-music.app/",
 			FollowPlan:           validFollowPlanConfig(),
@@ -1279,6 +1280,7 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	cfg.ZitadelDomain = "https://auth.dev.liverty-music.app"
 	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
 	cfg.StripeSecretKey = "sk_test_x"
+	cfg.StripeMode = "test"
 	assert.EqualError(t, cfg.Validate(), "required outside local but not set: POSTMARK_REPLY_TO_ADDRESS")
 
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
@@ -1472,5 +1474,95 @@ func validFollowPlanConfig() StripeFollowPlanConfig {
 		HallPriceID:                  "price_hall",
 		ArenaPriceID:                 "price_arena",
 		BillingPortalConfigurationID: "bpc_follow_plan",
+	}
+}
+
+// Both processes that hold a Stripe key, the API servers and the workflow
+// worker, refuse one whose mode differs from the declared one.
+//
+// @spec components/infrastructure/backend/process/payment-mode "Test key where live is declared"
+// @spec components/infrastructure/backend/process/payment-mode "Live key where test is declared"
+// @spec components/infrastructure/backend/process/payment-mode "Matching key"
+// @spec components/infrastructure/backend/process/payment-mode "No declared mode"
+func TestConfig_Validate_StripeMode(t *testing.T) {
+	t.Parallel()
+
+	// The part of a key after its prefix, which no error may contain.
+	const secret = "51NsecretPART"
+
+	tests := []struct {
+		name    string
+		key     string
+		mode    string
+		wantErr string // empty means no error
+	}{
+		{name: "test key, test declared", key: "sk_test_" + secret, mode: "test"},
+		{name: "restricted test key, test declared", key: "rk_test_" + secret, mode: "test"},
+		{name: "live key, live declared", key: "sk_live_" + secret, mode: "live"},
+		{name: "restricted live key, live declared", key: "rk_live_" + secret, mode: "live"},
+		{
+			name: "test key, live declared", key: "sk_test_" + secret, mode: "live",
+			wantErr: "STRIPE_SECRET_KEY is a test-mode key but STRIPE_MODE declares live",
+		},
+		{
+			name: "live key, test declared", key: "rk_live_" + secret, mode: "test",
+			wantErr: "STRIPE_SECRET_KEY is a live-mode key but STRIPE_MODE declares test",
+		},
+		{
+			name: "no mode declared", key: "sk_test_" + secret,
+			wantErr: "STRIPE_MODE must be set to test or live",
+		},
+		{
+			name: "unknown mode", key: "sk_test_" + secret, mode: "sandbox",
+			wantErr: `invalid STRIPE_MODE: "sandbox"`,
+		},
+		{
+			name: "not a Stripe secret key", key: "pk_test_" + secret, mode: "test",
+			wantErr: "STRIPE_SECRET_KEY has the mode of no Stripe key",
+		},
+	}
+
+	processes := map[string]func(key, mode string) error{
+		"api server": func(key, mode string) error {
+			cfg := validNonLocalServerConfig(WorkloadFan)
+			cfg.Stripe.SecretKey, cfg.Stripe.Mode = key, mode
+			return cfg.Validate()
+		},
+		"workflow worker": func(key, mode string) error {
+			cfg := &WorkerConfig{
+				Environment: "production",
+				Database: DatabaseConfig{
+					Port:                   5432,
+					InstanceConnectionName: "project:region:instance",
+				},
+				Logging:            LoggingConfig{Level: "info", Format: "json"},
+				Telemetry:          TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
+				NATS:               NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
+				GCP:                GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"},
+				IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app"},
+				VAPID:           VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
+				StripeSecretKey: key,
+				StripeMode:      mode,
+			}
+			return cfg.Validate()
+		},
+	}
+
+	for process, validate := range processes {
+		for _, tt := range tests {
+			t.Run(process+": "+tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				err := validate(tt.key, tt.mode)
+
+				if tt.wantErr == "" {
+					assert.NoError(t, err)
+					return
+				}
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				assert.NotContains(t, err.Error(), secret)
+			})
+		}
 	}
 }

@@ -111,6 +111,10 @@ type WorkerConfig struct {
 	// fail with Unavailable and are tried again until the deadline.
 	StripeSecretKey string `envconfig:"STRIPE_SECRET_KEY"`
 
+	// StripeMode is the Stripe mode this environment declares, test or live.
+	// Required outside local; StripeSecretKey must be a key of that mode.
+	StripeMode string `envconfig:"STRIPE_MODE"`
+
 	// SettlementDisputeBufferDays is the minimum number of calendar days that
 	// must elapse after the event's start_time before the release-due-settlements
 	// schedule releases funds to the Organizer. This dispute-safety buffer
@@ -124,12 +128,16 @@ type WorkerConfig struct {
 // Validate checks the worker configuration: the base and GCP settings, and
 // outside local the NATS URL, the VAPID keys, the identity service, the
 // issuer, the GCP project, the Gemini key, the Stripe secret key and the
-// emails' Reply-To address.
+// emails' Reply-To address. The Stripe secret key must be of the mode
+// STRIPE_MODE declares.
 func (c *WorkerConfig) Validate() error {
 	if err := c.BaseConfig.Validate(); err != nil {
 		return err
 	}
 	if err := c.GCP.Validate(); err != nil {
+		return err
+	}
+	if err := validateStripeMode(c.StripeSecretKey, c.StripeMode, c.IsLocal()); err != nil {
 		return err
 	}
 	if c.IsLocal() {
@@ -1224,6 +1232,10 @@ func (c *ServerConfig) Validate() error {
 		return err
 	}
 
+	if err := validateStripeMode(c.Stripe.SecretKey, c.Stripe.Mode, c.IsLocal()); err != nil {
+		return err
+	}
+
 	if c.Workload != "" && !slices.Contains(apiWorkloads, c.Workload) {
 		return fmt.Errorf("invalid API_WORKLOAD: %q (allowed: %s)", c.Workload, strings.Join(apiWorkloads, ", "))
 	}
@@ -1637,10 +1649,14 @@ type PostHogConfig struct {
 // When SecretKey is empty the binary uses a no-op payment adapter.
 type StripeConfig struct {
 	// SecretKey is the Stripe secret API key used to authenticate server-side
-	// requests (PaymentIntent create/retrieve/cancel/capture). Must be the
-	// sk_live_* key in production and sk_test_* in dev/staging. Left empty in
-	// local development to disable payment processing.
+	// requests (PaymentIntent create/retrieve/cancel/capture). Its mode must be
+	// the one Mode declares. Left empty in local development to disable payment
+	// processing.
 	SecretKey string `envconfig:"STRIPE_SECRET_KEY"`
+
+	// Mode is the Stripe mode this environment declares, test or live.
+	// Required outside local whenever SecretKey is set.
+	Mode string `envconfig:"STRIPE_MODE"`
 
 	// OnboardingReturnURL is the URL the Stripe-hosted Connect onboarding flow
 	// redirects the Organizer to after completing (or abandoning) verification.
@@ -1740,6 +1756,44 @@ func (c StripeConfig) Validate() error {
 	}
 
 	return c.FollowPlan.Validate(c.SecretKey)
+}
+
+const (
+	stripeModeTest = "test"
+	stripeModeLive = "live"
+)
+
+// validateStripeMode refuses a Stripe secret key whose mode differs from the
+// one the environment declares, so that a deployment meant for the sandbox
+// never charges real money and a production deployment never silently takes
+// test payments. Outside local the mode must be declared. Without a key there
+// is nothing to check.
+//
+// The errors never contain any part of the key.
+func validateStripeMode(secretKey, declared string, isLocal bool) error {
+	if secretKey == "" {
+		return nil
+	}
+	switch declared {
+	case "":
+		if isLocal {
+			return nil
+		}
+		return fmt.Errorf("STRIPE_MODE must be set to %s or %s when STRIPE_SECRET_KEY is present", stripeModeTest, stripeModeLive)
+	case stripeModeTest, stripeModeLive:
+	default:
+		return fmt.Errorf("invalid STRIPE_MODE: %q (allowed: %s, %s)", declared, stripeModeTest, stripeModeLive)
+	}
+	for _, mode := range []string{stripeModeTest, stripeModeLive} {
+		// Secret keys and restricted keys.
+		if strings.HasPrefix(secretKey, "sk_"+mode+"_") || strings.HasPrefix(secretKey, "rk_"+mode+"_") {
+			if mode != declared {
+				return fmt.Errorf("STRIPE_SECRET_KEY is a %s-mode key but STRIPE_MODE declares %s", mode, declared)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("STRIPE_SECRET_KEY has the mode of no Stripe key: it starts with none of sk_test_, rk_test_, sk_live_, rk_live_")
 }
 
 // validateOrigin checks that raw is an absolute origin: https (or http when
