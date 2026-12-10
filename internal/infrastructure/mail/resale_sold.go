@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -22,15 +23,15 @@ type PostmarkResaleSoldSender struct {
 // Compile-time interface compliance check.
 var _ entity.ResaleListingSoldEmailSender = (*PostmarkResaleSoldSender)(nil)
 
-// NewPostmarkResaleSoldSender creates a sender for the given server token,
-// From address and message stream.
-func NewPostmarkResaleSoldSender(serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkResaleSoldSender {
-	return newPostmarkResaleSoldSender(postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// NewPostmarkResaleSoldSender creates a sender with the given Postmark
+// settings.
+func NewPostmarkResaleSoldSender(cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkResaleSoldSender {
+	return newPostmarkResaleSoldSender(postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkResaleSoldSender(apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkResaleSoldSender {
+func newPostmarkResaleSoldSender(apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkResaleSoldSender {
 	return &PostmarkResaleSoldSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 	}
 }
 

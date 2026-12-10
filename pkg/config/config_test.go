@@ -105,7 +105,7 @@ func TestLoad_ServerConfig(t *testing.T) {
 					JWKSRefreshInterval: 15 * time.Minute,
 				},
 				VAPID: VAPIDConfig{
-					Contact: "mailto:pepperoni9@gmail.com",
+					Contact: "mailto:support@liverty-music.app",
 				},
 				NATS:          NATSConfig{},
 				FanWebBaseURL: "http://localhost:9000",
@@ -206,7 +206,7 @@ func TestLoad_ServerConfig(t *testing.T) {
 					JWKSRefreshInterval: 30 * time.Minute,
 				},
 				VAPID: VAPIDConfig{
-					Contact: "mailto:pepperoni9@gmail.com",
+					Contact: "mailto:support@liverty-music.app",
 				},
 				NATS:          NATSConfig{},
 				FanWebBaseURL: "https://liverty-music.app",
@@ -948,6 +948,7 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 		StorageBucket:         "storage",
 		CDNBaseURL:            "https://cdn.dev.liverty-music.app",
 		FanWebBaseURL:         "https://dev.liverty-music.app",
+		Postmark:              PostmarkConfig{ReplyToAddress: "support@liverty-music.app"},
 		PocketSign: PocketSignConfig{
 			BaseURL:     "https://verify.mock.p8n.app",
 			Token:       "ps-token",
@@ -1049,6 +1050,11 @@ func TestServerConfig_Validate_RequiresWorkloadSettingsOutsideLocal(t *testing.T
 			name:    "reject a fan workload without the fan app's client id",
 			mutate:  func(c *ServerConfig) { c.FanClientID = "" },
 			wantErr: "FAN_OIDC_CLIENT_ID",
+		},
+		{
+			name:    "reject a missing Reply-To address",
+			mutate:  func(c *ServerConfig) { c.Postmark.ReplyToAddress = "" },
+			wantErr: "POSTMARK_REPLY_TO_ADDRESS",
 		},
 		{
 			name:    "reject a missing internal sign-in service URL",
@@ -1237,11 +1243,12 @@ func TestConsumerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	err := cfg.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "FANARTTV_API_KEY, GCP_PROJECT_ID, "+
-		"POSTHOG_PROJECT_API_KEY, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY")
+		"POSTHOG_PROJECT_API_KEY, POSTMARK_REPLY_TO_ADDRESS, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY")
 
 	cfg.FanartTVAPIKey = "fanart-key"
 	cfg.GCP = GCPConfig{ProjectID: "project"}
 	cfg.PostHog.ProjectAPIKey = "phc_x"
+	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
 	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
 	assert.NoError(t, cfg.Validate())
 }
@@ -1265,6 +1272,17 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "GCP_GEMINI_SEARCH_API_KEY")
+
+	// With everything else set, the missing Reply-To address alone stops it.
+	cfg.GCP = GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"}
+	cfg.IdentityServiceURL = "http://identity:9100"
+	cfg.ZitadelDomain = "https://auth.dev.liverty-music.app"
+	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
+	cfg.StripeSecretKey = "sk_test_x"
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: POSTMARK_REPLY_TO_ADDRESS")
+
+	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
+	assert.NoError(t, cfg.Validate())
 }
 
 // validIdentityConfig returns an IdentityConfig that passes Validate outside

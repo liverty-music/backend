@@ -65,8 +65,7 @@ func newSignInLinkSender(cfg *config.ServerConfig, logger *logging.Logger) (enti
 	if err != nil {
 		return nil, fmt.Errorf("derive organizer console base url: %w", err)
 	}
-	return mail.NewPostmarkSignInLinkSender(consoleBaseURL, cfg.Postmark.ServerToken,
-		cfg.Postmark.FromAddress, cfg.Postmark.MessageStream, logger), nil
+	return mail.NewPostmarkSignInLinkSender(consoleBaseURL, cfg.Postmark, logger), nil
 }
 
 // provideIdentityClients builds the identity-service client this workload

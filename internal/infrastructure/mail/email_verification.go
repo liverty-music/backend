@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -45,15 +46,15 @@ type PostmarkEmailVerificationSender struct {
 var _ entity.EmailVerifier = (*PostmarkEmailVerificationSender)(nil)
 
 // NewPostmarkEmailVerificationSender creates a sender for the given code
-// issuer whose links open the fan web at fanWebBaseURL, with the given server
-// token, From address and message stream.
-func NewPostmarkEmailVerificationSender(codes EmailVerificationCodeIssuer, fanWebBaseURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkEmailVerificationSender {
-	return newPostmarkEmailVerificationSender(codes, fanWebBaseURL, postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// issuer whose links open the fan web at fanWebBaseURL, with the given
+// Postmark settings.
+func NewPostmarkEmailVerificationSender(codes EmailVerificationCodeIssuer, fanWebBaseURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkEmailVerificationSender {
+	return newPostmarkEmailVerificationSender(codes, fanWebBaseURL, postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkEmailVerificationSender(codes EmailVerificationCodeIssuer, fanWebBaseURL, apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkEmailVerificationSender {
+func newPostmarkEmailVerificationSender(codes EmailVerificationCodeIssuer, fanWebBaseURL, apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkEmailVerificationSender {
 	return &PostmarkEmailVerificationSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 		codes:          codes,
 		fanWebBaseURL:  strings.TrimRight(fanWebBaseURL, "/"),
 	}

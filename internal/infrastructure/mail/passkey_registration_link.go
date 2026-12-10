@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -41,14 +42,14 @@ type PostmarkPasskeyRegistrationLinkSender struct {
 var _ entity.PasskeyRegistrationLinkSender = (*PostmarkPasskeyRegistrationLinkSender)(nil)
 
 // NewPostmarkPasskeyRegistrationLinkSender creates a sender for the given
-// link issuer, server token, From address and message stream.
-func NewPostmarkPasskeyRegistrationLinkSender(links PasskeyRegistrationLinkIssuer, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkPasskeyRegistrationLinkSender {
-	return newPostmarkPasskeyRegistrationLinkSender(links, postmarkAPIURL, serverToken, fromAddress, messageStream, logger)
+// link issuer and Postmark settings.
+func NewPostmarkPasskeyRegistrationLinkSender(links PasskeyRegistrationLinkIssuer, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkPasskeyRegistrationLinkSender {
+	return newPostmarkPasskeyRegistrationLinkSender(links, postmarkAPIURL, cfg, logger)
 }
 
-func newPostmarkPasskeyRegistrationLinkSender(links PasskeyRegistrationLinkIssuer, apiURL, serverToken, fromAddress, messageStream string, logger *logging.Logger) *PostmarkPasskeyRegistrationLinkSender {
+func newPostmarkPasskeyRegistrationLinkSender(links PasskeyRegistrationLinkIssuer, apiURL string, cfg config.PostmarkConfig, logger *logging.Logger) *PostmarkPasskeyRegistrationLinkSender {
 	return &PostmarkPasskeyRegistrationLinkSender{
-		postmarkClient: newPostmarkClient(apiURL, serverToken, fromAddress, messageStream, logger),
+		postmarkClient: newPostmarkClient(apiURL, cfg, logger),
 		links:          links,
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
+	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -70,6 +71,8 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		assert.Equal(t, "order-confirmation", stub.sent[0]["Tag"])
 		assert.Equal(t, map[string]any{"order_id": "order-1"}, stub.sent[0]["Metadata"])
 		assert.Equal(t, "outbound", stub.sent[0]["MessageStream"])
+		assert.Equal(t, "noreply@mail.dev.liverty-music.app", stub.sent[0]["From"])
+		assert.Equal(t, "support@liverty-music.app", stub.sent[0]["ReplyTo"], "a reply reaches support")
 		assert.Equal(t, "server-token", stub.tokens[0])
 	})
 
@@ -234,8 +237,12 @@ func TestPostmarkOrderMailer_TestServerToken(t *testing.T) {
 	}
 	logger, err := logging.New()
 	require.NoError(t, err)
-	sender := mail.NewPostmarkOrderMailer("POSTMARK_API_TEST",
-		"noreply@mail.dev.liverty-music.app", "outbound", logger)
+	sender := mail.NewPostmarkOrderMailer(config.PostmarkConfig{
+		ServerToken:    "POSTMARK_API_TEST",
+		FromAddress:    "noreply@mail.dev.liverty-music.app",
+		ReplyToAddress: "support@liverty-music.app",
+		MessageStream:  "outbound",
+	}, logger)
 
 	// Not a black hole address: the client skips those without a request.
 	// The test token delivers nothing whatever the address.
