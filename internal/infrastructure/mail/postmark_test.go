@@ -1,6 +1,7 @@
 package mail_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -84,6 +85,23 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		err := sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", msg)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	t.Run("a send that cannot reach Postmark is logged", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.NotFoundHandler())
+		srv.Close()
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithFormat(logging.FormatJSON), logging.WithWriter(&logs))
+		require.NoError(t, err)
+		sender := mail.NewPostmarkOrderMailerForTest(srv.URL, "server-token", logger)
+
+		err = sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", msg)
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		assert.Contains(t, logs.String(), `"msg":"email could not reach Postmark"`)
+		assert.NotContains(t, logs.String(), "server-token")
+		assert.NotContains(t, logs.String(), "fan@example.com")
 	})
 
 	t.Run("black hole address is not sent", func(t *testing.T) {

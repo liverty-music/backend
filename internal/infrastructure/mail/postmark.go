@@ -167,6 +167,13 @@ func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag st
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
+		// Every failed send is logged here or at the rejection below: the
+		// "Email Sending Failing" alert counts these two messages, and a
+		// caller that retries may log nothing.
+		s.logger.Warn(ctx, "email could not reach Postmark", append(attrs,
+			slog.String("tag", tag),
+			slog.String("cause", err.Error()),
+		)...)
 		return apperr.Wrap(err, codes.Unavailable, "email cannot be sent", attrs...)
 	}
 	defer func() { _ = resp.Body.Close() }()
