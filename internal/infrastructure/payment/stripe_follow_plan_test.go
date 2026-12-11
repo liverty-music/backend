@@ -210,6 +210,7 @@ func TestStripeFollowPlanSubscriptions_PriceCheck(t *testing.T) {
 		{name: "interval is not a month", price: priceBody(hallPrice, 300, "jpy", "year", "inclusive")},
 		{name: "tax is not included", price: priceBody(hallPrice, 300, "jpy", "month", "exclusive")},
 	}
+	// @spec components/entity/follow-plan "A price differs from the table"
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -249,6 +250,7 @@ func TestStripeFollowPlanSubscriptions_PriceCheck(t *testing.T) {
 		assert.Contains(t, err.Error(), arenaPrice)
 	})
 
+	// @spec components/entity/follow-plan "Provider unreachable at startup"
 	t.Run("Stripe unreachable at startup defers the check to the first charge", func(t *testing.T) {
 		t.Parallel()
 		stub := newFollowPlanStub(map[string]*stubResponse{
@@ -1115,6 +1117,7 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 		assertCode(t, apperr.ErrNotFound, err)
 	})
 
+	// @spec components/entity/follow-plan/get-subscription "Subscription on a replaced price"
 	t.Run("a subscription on a replaced Price keeps its tier", func(t *testing.T) {
 		t.Parallel()
 		body := subscriptionBody("active", "price_old_hall", nil)
@@ -1147,6 +1150,7 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 		assert.Equal(t, "schedule.phases.items.price", stub.form(t, getSub, 0).Get("expand[1]"))
 	})
 
+	// @spec components/entity/follow-plan/get-subscription "Not a follow plan subscription"
 	notPlan := []struct {
 		name string
 		body map[string]any
