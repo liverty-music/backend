@@ -369,7 +369,12 @@ func (s *StripeFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Co
 	if err != nil {
 		return nil, s.appErr(ctx, err, "failed to preview the move to a bigger tier")
 	}
-	quote := &entity.FollowPlanQuote{ChargeAmount: invoice.AmountDue, NextChargeAmount: to.MonthlyPrice(), QuoteTime: quoteTime}
+	quote := &entity.FollowPlanQuote{
+		ChargeAmount:     invoice.AmountDue,
+		NextChargeAmount: to.MonthlyPrice(),
+		NextChargeTime:   time.Unix(item.CurrentPeriodEnd, 0).UTC(),
+		QuoteTime:        quoteTime,
+	}
 	if invoice.AmountDue < stripeMinimumChargeJPY {
 		quote.ChargeAmount = 0
 		quote.NextChargeAmount += invoice.AmountDue

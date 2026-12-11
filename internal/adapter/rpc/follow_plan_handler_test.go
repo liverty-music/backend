@@ -169,14 +169,16 @@ func TestFollowPlanHandler(t *testing.T) {
 		planUC, userUC := ucmocks.NewMockFollowPlanUseCase(t), ucmocks.NewMockUserUseCase(t)
 		signedIn(userUC)
 		quoteTime := time.Date(2026, 12, 22, 3, 4, 5, 0, time.UTC)
+		nextChargeTime := time.Date(2027, 1, 7, 0, 0, 0, 0, time.UTC)
 		planUC.EXPECT().PreviewTier(mock.Anything, testCallerUserID, entity.FollowPlanTierArena).
-			Return(&entity.FollowPlanQuote{ChargeAmount: 200, NextChargeAmount: 700, QuoteTime: quoteTime}, nil).Once()
+			Return(&entity.FollowPlanQuote{ChargeAmount: 200, NextChargeAmount: 700, NextChargeTime: nextChargeTime, QuoteTime: quoteTime}, nil).Once()
 
 		resp, err := newClient(t, planUC, userUC).PreviewTier(withFanToken(&follow_planv1.PreviewTierRequest{Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_ARENA}))
 
 		require.NoError(t, err)
 		assert.Equal(t, int64(200), resp.GetQuote().GetChargeAmount())
 		assert.Equal(t, int64(700), resp.GetQuote().GetNextChargeAmount())
+		assert.Equal(t, nextChargeTime, resp.GetQuote().GetNextChargeTime().AsTime())
 		assert.Equal(t, quoteTime, resp.GetQuote().GetQuoteTime().AsTime())
 	})
 

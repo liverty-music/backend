@@ -274,6 +274,10 @@ type FollowPlanQuote struct {
 	// charges: the bigger tier's monthly price, plus the difference when it
 	// was too small to charge at once.
 	NextChargeAmount int64
+	// NextChargeTime is when that renewal happens: the end of the period
+	// current at QuoteTime, as the payment provider holds it. A stored
+	// FollowPlan's PeriodEndTime lags a renewal until Sync has run.
+	NextChargeTime time.Time
 	// QuoteTime is the moment the amounts are computed for. The upgrade made
 	// as of this time charges exactly these amounts.
 	QuoteTime time.Time
