@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -39,20 +40,36 @@ type FollowPlanUseCase interface {
 	//     be reached).
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
 
+	// PreviewTier quotes what SetTier would charge now to move a paying fan to
+	// the bigger tier, and changes nothing.
+	//
+	// # Possible errors
+	//
+	//   - FailedPrecondition: the fan has no FollowPlan or is on LiveHouse, the
+	//     subscription's first payment has not completed, or tier is not bigger
+	//     than the fan's.
+	//   - each step's own code (NotFound for an ended subscription,
+	//     Unavailable).
+	PreviewTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlanQuote, error)
+
 	// SetTier moves a paying fan's subscription to tier under the lock on the
 	// fan's users row, from the tier the payment provider holds, runs Sync for
 	// it, and returns the stored FollowPlan. A failure after the change (ending
 	// the lock's transaction, or Sync) is logged and not returned, because the
 	// change was made and the payment provider's notice runs Sync again.
+	// quoteTime, the time of the quote the fan confirmed, makes an upgrade
+	// charge what was quoted; it is ignored for any other change.
 	//
 	// # Possible errors
 	//
+	//   - Aborted: quoteTime of an upgrade is in the future, more than an hour
+	//     old, or before the current period began; nothing changes.
 	//   - FailedPrecondition: the fan has no FollowPlan or is on LiveHouse, the
 	//     subscription's first payment has not completed, or the charge for a
 	//     bigger tier was declined or needs confirming.
 	//   - each step's own code (NotFound for an ended subscription,
 	//     Unavailable).
-	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error)
+	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error)
 
 	// SetKeptArtists stores, among artistIDs, the ones the fan follows as the
 	// artists to keep when the limit drops, under the lock on the fan's users
@@ -91,19 +108,21 @@ type followPlanUseCase struct {
 	follows       entity.FollowRepository
 	users         entity.UserRepository
 	returnURL     string
+	now           func() time.Time
 	logger        *logging.Logger
 }
 
 var _ FollowPlanUseCase = (*followPlanUseCase)(nil)
 
 // NewFollowPlanUseCase creates the FollowPlan usecase. returnURL is the Plan
-// screen the billing page leads back to.
+// screen the billing page leads back to; now is the clock that times a quote.
 func NewFollowPlanUseCase(
 	plans entity.FollowPlanRepository,
 	subscriptions entity.FollowPlanSubscriptions,
 	follows entity.FollowRepository,
 	users entity.UserRepository,
 	returnURL string,
+	now func() time.Time,
 	logger *logging.Logger,
 ) FollowPlanUseCase {
 	return &followPlanUseCase{
@@ -112,6 +131,7 @@ func NewFollowPlanUseCase(
 		follows:       follows,
 		users:         users,
 		returnURL:     returnURL,
+		now:           now,
 		logger:        logger,
 	}
 }
@@ -185,8 +205,53 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	return started.PaymentConfirmationSecret, nil
 }
 
+// quoteLifetime is how long the time of a quote may be used to charge an
+// upgrade. The time decides the amount, and it comes back from the fan's app,
+// so it is accepted only from the recent past: a time near the end of the
+// period would make the upgrade almost free.
+const quoteLifetime = time.Hour
+
+// paidSubscription reads the fan's subscription at the payment provider,
+// failing unless it is one that has been paid and not ended.
+func (uc *followPlanUseCase) paidSubscription(ctx context.Context, plan *entity.FollowPlan) (*entity.FollowPlanSubscription, error) {
+	if plan.ProviderSubscriptionID == nil {
+		return nil, apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", plan.UserID))
+	}
+	attrs := []slog.Attr{slog.String("user_id", plan.UserID), slog.String("provider_subscription_id", *plan.ProviderSubscriptionID)}
+	sub, err := uc.subscriptions.GetSubscription(ctx, *plan.ProviderSubscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	switch sub.State {
+	case entity.FollowPlanSubscriptionActive, entity.FollowPlanSubscriptionPaymentFailed:
+		return sub, nil
+	case entity.FollowPlanSubscriptionEnded:
+		return nil, apperr.New(codes.NotFound, "the follow plan subscription has ended", attrs...)
+	default:
+		return nil, apperr.New(codes.FailedPrecondition, "the follow plan subscription is not paid yet", attrs...)
+	}
+}
+
+// PreviewTier implements FollowPlanUseCase.
+func (uc *followPlanUseCase) PreviewTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlanQuote, error) {
+	plan, err := uc.paidPlan(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	sub, err := uc.paidSubscription(ctx, plan)
+	if err != nil {
+		return nil, err
+	}
+	if !sub.Tier.IsSmallerThan(tier) {
+		return nil, apperr.New(codes.FailedPrecondition, "only a move to a bigger tier is charged",
+			slog.String("user_id", userID), slog.String("tier", string(tier)))
+	}
+	// The payment provider prorates to the second.
+	return uc.subscriptions.PreviewSubscriptionChange(ctx, sub.ProviderSubscriptionID, tier, uc.now().Truncate(time.Second))
+}
+
 // SetTier implements FollowPlanUseCase.
-func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error) {
+func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error) {
 	// The change runs under the fan's lock, so two changes of one
 	// subscription never overlap at the payment provider (a change may take
 	// two calls and put the first back when the second fails) and none
@@ -202,24 +267,20 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 		if err != nil {
 			return err
 		}
-		if plan.ProviderSubscriptionID == nil {
-			return apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", userID))
-		}
-		subscriptionID = *plan.ProviderSubscriptionID
-		sub, err := uc.subscriptions.GetSubscription(ctx, subscriptionID)
+		sub, err := uc.paidSubscription(ctx, plan)
 		if err != nil {
 			return err
 		}
-		switch sub.State {
-		case entity.FollowPlanSubscriptionActive, entity.FollowPlanSubscriptionPaymentFailed:
-		case entity.FollowPlanSubscriptionEnded:
-			return apperr.New(codes.NotFound, "the follow plan subscription has ended",
-				slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID))
-		default:
-			return apperr.New(codes.FailedPrecondition, "the follow plan subscription is not paid yet",
-				slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID))
+		subscriptionID = sub.ProviderSubscriptionID
+		var chargeAsOf *time.Time
+		if quoteTime != nil && sub.Tier.IsSmallerThan(tier) {
+			if age := uc.now().Sub(*quoteTime); age < 0 || age > quoteLifetime {
+				return apperr.New(codes.Aborted, "the quote can no longer be used; ask for a new one",
+					slog.String("user_id", userID), slog.Time("quote_time", *quoteTime))
+			}
+			chargeAsOf = quoteTime
 		}
-		if err := uc.subscriptions.ChangeSubscription(ctx, subscriptionID, sub.Tier, tier); err != nil {
+		if err := uc.subscriptions.ChangeSubscription(ctx, subscriptionID, sub.Tier, tier, chargeAsOf); err != nil {
 			return err
 		}
 		changed = true

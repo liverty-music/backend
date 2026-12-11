@@ -94,7 +94,7 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		picked := followed[15:]
 		require.NoError(t, f.plans.SetKeptArtists(ctx, f.userID, picked))
 
-		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierLiveHouse)
+		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierLiveHouse, nil)
 		require.NoError(t, err)
 		require.Equal(t, entity.FollowPlanTierHall, plan.Tier, "HALL lasts until the period ends")
 		require.NotNil(t, plan.NextTier)
@@ -122,7 +122,7 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		require.NotNil(t, hall.PeriodEndTime)
 		f.advanceClock(sc, paid.clockID, time.Now().Add(15*24*time.Hour))
 
-		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierArena)
+		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.FollowPlanTierArena, plan.Tier, "ARENA at once, as SetTier answers")
@@ -259,6 +259,9 @@ type storyFan struct {
 	plans    usecase.FollowPlanUseCase
 	userID   string
 	seeded   int
+	// clock is the time of the fan's Stripe test clock once it has been
+	// advanced; nil means the real time.
+	clock *time.Time
 }
 
 func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, logger *logging.Logger) *storyFan {
@@ -289,9 +292,9 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 		db:       db,
 		follows:  follows,
 		planRepo: planRepo,
-		plans:    usecase.NewFollowPlanUseCase(planRepo, subscriptions, follows, rdb.NewUserRepository(db, outbox), "https://example.com/plan", logger),
 		userID:   entity.NewID(),
 	}
+	f.plans = usecase.NewFollowPlanUseCase(planRepo, subscriptions, follows, rdb.NewUserRepository(db, outbox), "https://example.com/plan", f.now, logger)
 	_, err = db.Pool.Exec(ctx,
 		`INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, 'E2E fan', 'fan@example.com', $2, 'ja')`,
 		f.userID, "e2e-"+f.userID)
@@ -431,6 +434,14 @@ func (f *storyFan) syncUntil(subscriptionID string, check func(c *assert.Collect
 
 // advanceClock moves the test clock to to and waits until Stripe has run
 // everything due by then.
+// now is the fan's time: the Stripe test clock's once it has been advanced.
+func (f *storyFan) now() time.Time {
+	if f.clock != nil {
+		return *f.clock
+	}
+	return time.Now()
+}
+
 func (f *storyFan) advanceClock(sc *stripe.Client, clockID string, to time.Time) {
 	f.t.Helper()
 	ctx := context.Background()
@@ -451,6 +462,7 @@ func (f *storyFan) advanceClock(sc *stripe.Client, clockID string, to time.Time)
 		}
 		switch {
 		case status == stripe.TestHelpersTestClockStatusReady:
+			f.clock = &to
 			return
 		case status == stripe.TestHelpersTestClockStatusInternalFailure:
 			f.t.Fatalf("the test clock %s failed to advance", clockID)

@@ -290,7 +290,7 @@ func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID
 //   - LiveHouse releases an attached Schedule, then sets cancel_at_period_end;
 //   - the current tier releases an attached Schedule and clears a pending
 //     cancel.
-func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to entity.FollowPlanTier) error {
+func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to entity.FollowPlanTier, quoteTime *time.Time) error {
 	if !to.IsValid() {
 		return apperr.New(codes.InvalidArgument, "unknown tier", slog.String("tier", string(to)))
 	}
@@ -313,7 +313,7 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 
 	switch {
 	case from.IsSmallerThan(to):
-		return s.upgrade(ctx, sub, schedule, to)
+		return s.upgrade(ctx, sub, schedule, to, quoteTime)
 	case to == entity.FollowPlanTierLiveHouse:
 		return s.scheduleEnd(ctx, sub, schedule)
 	case to.IsSmallerThan(from):
@@ -327,6 +327,64 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 		}
 		return nil
 	}
+}
+
+// stripeMinimumChargeJPY is the smallest amount Stripe charges in JPY. An
+// invoice below it is closed unpaid and its amount is added to the Customer's
+// next invoice (https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts).
+const stripeMinimumChargeJPY = 50
+
+// PreviewSubscriptionChange implements [entity.FollowPlanSubscriptions] with
+// Stripe's invoice preview of the same change [ChangeSubscription] makes.
+func (s *StripeFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, quoteTime time.Time) (*entity.FollowPlanQuote, error) {
+	if err := s.ensurePricesChecked(ctx); err != nil {
+		return nil, err
+	}
+	sub, err := s.retrieveSubscription(ctx, providerSubscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	if subscriptionEnded(sub.Status) {
+		return nil, apperr.New(codes.NotFound, "the subscription has ended", slog.String("subscription_id", sub.ID))
+	}
+	item := firstItem(sub)
+	if item == nil {
+		return nil, apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
+	}
+	if err := checkProrationTime(sub, item, quoteTime); err != nil {
+		return nil, err
+	}
+	details := &stripe.InvoiceCreatePreviewSubscriptionDetailsParams{
+		Items:             []*stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams{{ID: stripe.String(item.ID), Price: stripe.String(s.priceByTier[to])}},
+		ProrationBehavior: stripe.String("always_invoice"),
+		ProrationDate:     stripe.Int64(quoteTime.Unix()),
+	}
+	if sub.CancelAtPeriodEnd {
+		details.CancelAtPeriodEnd = new(false)
+	}
+	invoice, err := s.client.V1Invoices.CreatePreview(ctx, &stripe.InvoiceCreatePreviewParams{
+		Subscription:        stripe.String(sub.ID),
+		SubscriptionDetails: details,
+	})
+	if err != nil {
+		return nil, s.appErr(ctx, err, "failed to preview the move to a bigger tier")
+	}
+	quote := &entity.FollowPlanQuote{ChargeAmount: invoice.AmountDue, NextChargeAmount: to.MonthlyPrice(), QuoteTime: quoteTime}
+	if invoice.AmountDue < stripeMinimumChargeJPY {
+		quote.ChargeAmount = 0
+		quote.NextChargeAmount += invoice.AmountDue
+	}
+	return quote, nil
+}
+
+// checkProrationTime fails with Aborted when t is before the item's current
+// period, which Stripe cannot prorate from: the Subscription has renewed since
+// t was quoted.
+func checkProrationTime(sub *stripe.Subscription, item *stripe.SubscriptionItem, t time.Time) error {
+	if t.Unix() < item.CurrentPeriodStart {
+		return apperr.New(codes.Aborted, "the subscription has renewed since the quote", slog.String("subscription_id", sub.ID))
+	}
+	return nil
 }
 
 // scheduleEnd makes the Subscription end with its period. A scheduled move to
@@ -426,10 +484,15 @@ func restoreContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // the charge; a declined charge then leaves the Subscription as it was. A
 // Schedule that still has a next phase would be lost by a declined charge, so
 // it fails loudly instead of being released.
-func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, to entity.FollowPlanTier) error {
+func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, to entity.FollowPlanTier, quoteTime *time.Time) error {
 	item := firstItem(sub)
 	if item == nil {
 		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
+	}
+	if quoteTime != nil {
+		if err := checkProrationTime(sub, item, *quoteTime); err != nil {
+			return err
+		}
 	}
 	if schedule != nil {
 		if price := nextPhasePriceID(schedule); price != "" {
@@ -446,6 +509,9 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe
 		// A charge the card refuses or the fan must confirm fails the update
 		// and leaves the Subscription at its tier.
 		PaymentBehavior: stripe.String("error_if_incomplete"),
+	}
+	if quoteTime != nil {
+		params.ProrationDate = stripe.Int64(quoteTime.Unix())
 	}
 	if sub.CancelAtPeriodEnd {
 		// Withdrawn in the same update, so it is withdrawn exactly when the

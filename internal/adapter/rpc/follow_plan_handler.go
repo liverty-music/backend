@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	rpc "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/rpc/follow_plan/v1"
@@ -63,13 +64,31 @@ func (h *FollowPlanHandler) Subscribe(ctx context.Context, req *rpc.SubscribeReq
 	return &rpc.SubscribeResponse{PaymentConfirmationSecret: &entityv1.PaymentConfirmationSecret{Value: secret}}, nil
 }
 
+// PreviewTier quotes what moving the paying caller to a bigger tier charges.
+func (h *FollowPlanHandler) PreviewTier(ctx context.Context, req *rpc.PreviewTierRequest) (*rpc.PreviewTierResponse, error) {
+	user, err := h.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	quote, err := h.followPlanUC.PreviewTier(ctx, user.ID, pb.FollowPlanTierFromProto[req.GetTier()])
+	if err != nil {
+		return nil, err
+	}
+	return &rpc.PreviewTierResponse{Quote: pb.FromFollowPlanQuote(quote)}, nil
+}
+
 // SetTier changes the paying caller's tier and returns the stored FollowPlan.
 func (h *FollowPlanHandler) SetTier(ctx context.Context, req *rpc.SetTierRequest) (*rpc.SetTierResponse, error) {
 	user, err := h.caller(ctx)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := h.followPlanUC.SetTier(ctx, user.ID, pb.FollowPlanTierFromProto[req.GetTier()])
+	var quoteTime *time.Time
+	if req.GetQuoteTime() != nil {
+		t := req.GetQuoteTime().AsTime()
+		quoteTime = &t
+	}
+	plan, err := h.followPlanUC.SetTier(ctx, user.ID, pb.FollowPlanTierFromProto[req.GetTier()], quoteTime)
 	if err != nil {
 		return nil, err
 	}

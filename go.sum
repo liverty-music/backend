@@ -8,10 +8,10 @@ buf.build/gen/go/bufbuild/registry/connectrpc/go/v2 v2.0.1-20261015154428-c661e2
 buf.build/gen/go/bufbuild/registry/connectrpc/go/v2 v2.0.1-20261015154428-c661e2f1fba9.1/go.mod h1:pVB3IEfwKJXmCm52sj5ssEM6UQ9dOGKA6locMEkWNOk=
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.12-20261015154428-c661e2f1fba9.2 h1:NsoxKZ9Vr9+f/Fw0DVj95nG5EYUeMd1s6Fy1j3UUCa0=
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.12-20261015154428-c661e2f1fba9.2/go.mod h1:v7IaNcBKy5G3G8gpG2m92P0R3HK2qtMGclWzf+1Aut4=
-buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.0.2-20261209005114-72c248a62ec8.1 h1:FDjhlw4LSLAJ+yxl/i0kc7PuNA/IPwhj8JOGOx45GjM=
-buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.0.2-20261209005114-72c248a62ec8.1/go.mod h1:EmFhCxqJIHpBde6RTJM4ik4I6RL8WODLwk0AQXXLxQY=
-buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261209005114-72c248a62ec8.2 h1:En3n38ABZE7c+ICeqEyhMCUt+t5R7A6MOfLu4mjw2Cc=
-buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261209005114-72c248a62ec8.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
+buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.0.2-20261211062134-7f4d7bc48e2f.1 h1:mHN9Fc31jF82KcPCcSUqjy6U9Dme4NAsMj+HUmjODYU=
+buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.0.2-20261211062134-7f4d7bc48e2f.1/go.mod h1:AVwEbR0/W13d3YV1ni5vNYGkW9hfVkhxRE3bvOR0GfQ=
+buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261211062134-7f4d7bc48e2f.2 h1:lCre8IWlBozyD4ssC3IkAecN9s474/Jeba1wmjqXlpg=
+buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261211062134-7f4d7bc48e2f.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2 h1:9xw8g8Q6zHLC7CO/jtpl2UK0kQticxIG+mI6N86f2/M=
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2/go.mod h1:+0bw+k8FY5MU3tojFh33HeA5xMfGWjAUQpr+maW5Z3o=
 buf.build/gen/go/pocketsign/apis/connectrpc/go/v2 v2.0.1-20261013105838-b6e033b1b614.1 h1:7hWTtO316Hov+CM/N4j3/OCE9xDUrwKoLOpY1y+uZjo=

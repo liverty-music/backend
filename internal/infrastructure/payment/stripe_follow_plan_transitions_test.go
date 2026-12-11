@@ -103,7 +103,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription_Transitions(t *testing
 			})
 			plans := newFollowPlans(t, stub)
 
-			err := plans.ChangeSubscription(context.Background(), "sub_1", tt.from.tier, tt.to)
+			err := plans.ChangeSubscription(context.Background(), "sub_1", tt.from.tier, tt.to, nil)
 
 			require.NoError(t, err)
 			require.Equal(t, tt.want.writes, stub.writes())
