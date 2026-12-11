@@ -6,6 +6,7 @@ package mocks
 
 import (
 	"context"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	mock "github.com/stretchr/testify/mock"
@@ -48,16 +49,16 @@ func (_m *MockFollowPlanSubscriptions) EXPECT() *MockFollowPlanSubscriptions_Exp
 }
 
 // ChangeSubscription provides a mock function for the type MockFollowPlanSubscriptions
-func (_mock *MockFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier) error {
-	ret := _mock.Called(ctx, providerSubscriptionID, from, to)
+func (_mock *MockFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time) error {
+	ret := _mock.Called(ctx, providerSubscriptionID, from, to, quoteTime)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ChangeSubscription")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, entity.FollowPlanTier) error); ok {
-		r0 = returnFunc(ctx, providerSubscriptionID, from, to)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, entity.FollowPlanTier, *time.Time) error); ok {
+		r0 = returnFunc(ctx, providerSubscriptionID, from, to, quoteTime)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -74,11 +75,12 @@ type MockFollowPlanSubscriptions_ChangeSubscription_Call struct {
 //   - providerSubscriptionID string
 //   - from entity.FollowPlanTier
 //   - to entity.FollowPlanTier
-func (_e *MockFollowPlanSubscriptions_Expecter) ChangeSubscription(ctx any, providerSubscriptionID any, from any, to any) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
-	return &MockFollowPlanSubscriptions_ChangeSubscription_Call{Call: _e.mock.On("ChangeSubscription", ctx, providerSubscriptionID, from, to)}
+//   - quoteTime *time.Time
+func (_e *MockFollowPlanSubscriptions_Expecter) ChangeSubscription(ctx any, providerSubscriptionID any, from any, to any, quoteTime any) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
+	return &MockFollowPlanSubscriptions_ChangeSubscription_Call{Call: _e.mock.On("ChangeSubscription", ctx, providerSubscriptionID, from, to, quoteTime)}
 }
 
-func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier)) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
+func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time)) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -96,11 +98,16 @@ func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx 
 		if args[3] != nil {
 			arg3 = args[3].(entity.FollowPlanTier)
 		}
+		var arg4 *time.Time
+		if args[4] != nil {
+			arg4 = args[4].(*time.Time)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
@@ -111,7 +118,7 @@ func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Return(err error)
 	return _c
 }
 
-func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) RunAndReturn(run func(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier) error) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
+func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) RunAndReturn(run func(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time) error) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -309,6 +316,86 @@ func (_c *MockFollowPlanSubscriptions_GetSubscription_Call) Return(followPlanSub
 }
 
 func (_c *MockFollowPlanSubscriptions_GetSubscription_Call) RunAndReturn(run func(ctx context.Context, providerSubscriptionID string) (*entity.FollowPlanSubscription, error)) *MockFollowPlanSubscriptions_GetSubscription_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// PreviewSubscriptionChange provides a mock function for the type MockFollowPlanSubscriptions
+func (_mock *MockFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, quoteTime time.Time) (*entity.FollowPlanQuote, error) {
+	ret := _mock.Called(ctx, providerSubscriptionID, to, quoteTime)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PreviewSubscriptionChange")
+	}
+
+	var r0 *entity.FollowPlanQuote
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, time.Time) (*entity.FollowPlanQuote, error)); ok {
+		return returnFunc(ctx, providerSubscriptionID, to, quoteTime)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, time.Time) *entity.FollowPlanQuote); ok {
+		r0 = returnFunc(ctx, providerSubscriptionID, to, quoteTime)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*entity.FollowPlanQuote)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.FollowPlanTier, time.Time) error); ok {
+		r1 = returnFunc(ctx, providerSubscriptionID, to, quoteTime)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PreviewSubscriptionChange'
+type MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call struct {
+	*mock.Call
+}
+
+// PreviewSubscriptionChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - providerSubscriptionID string
+//   - to entity.FollowPlanTier
+//   - quoteTime time.Time
+func (_e *MockFollowPlanSubscriptions_Expecter) PreviewSubscriptionChange(ctx any, providerSubscriptionID any, to any, quoteTime any) *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call {
+	return &MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call{Call: _e.mock.On("PreviewSubscriptionChange", ctx, providerSubscriptionID, to, quoteTime)}
+}
+
+func (_c *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call) Run(run func(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, quoteTime time.Time)) *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 entity.FollowPlanTier
+		if args[2] != nil {
+			arg2 = args[2].(entity.FollowPlanTier)
+		}
+		var arg3 time.Time
+		if args[3] != nil {
+			arg3 = args[3].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call) Return(followPlanQuote *entity.FollowPlanQuote, err error) *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call {
+	_c.Call.Return(followPlanQuote, err)
+	return _c
+}
+
+func (_c *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call) RunAndReturn(run func(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, quoteTime time.Time) (*entity.FollowPlanQuote, error)) *MockFollowPlanSubscriptions_PreviewSubscriptionChange_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -51,3 +51,12 @@ func FromFollowPlan(p *entity.FollowPlan) *entityv1.FollowPlan {
 	}
 	return out
 }
+
+// FromFollowPlanQuote converts the price of an upgrade.
+func FromFollowPlanQuote(q *entity.FollowPlanQuote) *entityv1.FollowPlanQuote {
+	return &entityv1.FollowPlanQuote{
+		ChargeAmount:     q.ChargeAmount,
+		NextChargeAmount: q.NextChargeAmount,
+		QuoteTime:        timestamppb.New(q.QuoteTime),
+	}
+}

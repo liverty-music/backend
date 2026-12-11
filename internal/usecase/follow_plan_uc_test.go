@@ -20,6 +20,9 @@ import (
 
 const planReturnURL = "https://liverty-music.app/settings/plan"
 
+// planNow is the usecase's clock in these tests.
+var planNow = time.Date(2027, 1, 15, 12, 0, 0, 0, time.UTC)
+
 type followPlanTestDeps struct {
 	plans         *mocks.MockFollowPlanRepository
 	subscriptions *mocks.MockFollowPlanSubscriptions
@@ -36,7 +39,7 @@ func newFollowPlanTestDeps(t *testing.T) *followPlanTestDeps {
 		follows:       mocks.NewMockFollowRepository(t),
 		users:         mocks.NewMockUserRepository(t),
 	}
-	d.uc = usecase.NewFollowPlanUseCase(d.plans, d.subscriptions, d.follows, d.users, planReturnURL, newTestLogger(t))
+	d.uc = usecase.NewFollowPlanUseCase(d.plans, d.subscriptions, d.follows, d.users, planReturnURL, func() time.Time { return planNow }, newTestLogger(t))
 	return d
 }
 
@@ -253,7 +256,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		arena := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil).Times(2)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil).Once()
-		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).Return(nil)
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, (*time.Time)(nil)).Return(nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil)
 		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
 		d.serializeRuns("user-1")
@@ -262,7 +265,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		})).Return(nil)
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(arena, nil).Once()
 
-		got, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena)
+		got, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.FollowPlanTierArena, got.Tier)
@@ -278,7 +281,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		scheduled.NextTier = new(entity.FollowPlanTierLiveHouse)
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(arena, nil).Times(2)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil).Once()
-		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse).Return(nil)
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, (*time.Time)(nil)).Return(nil)
 		sub := activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena)
 		sub.NextTier = new(entity.FollowPlanTierLiveHouse)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(sub, nil)
@@ -289,7 +292,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		})).Return(nil)
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(scheduled, nil).Once()
 
-		got, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierLiveHouse)
+		got, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierLiveHouse, nil)
 
 		// No follow is removed: the strict follow mock fails on any call.
 		require.NoError(t, err)
@@ -305,7 +308,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		d.serializeRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 
-		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall)
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall, nil)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
@@ -317,10 +320,10 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		d.serializeRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
-		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, (*time.Time)(nil)).
 			Return(apperr.New(codes.FailedPrecondition, "card declined"))
 
-		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena)
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, nil)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
@@ -332,10 +335,10 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil).Once()
-		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).Return(nil)
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, (*time.Time)(nil)).Return(nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(nil, apperr.New(codes.Unavailable, "down")).Once()
 
-		got, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena)
+		got, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
@@ -352,10 +355,10 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
 		arena := activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(arena, nil).Once()
-		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall).Return(nil)
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, (*time.Time)(nil)).Return(nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(nil, apperr.New(codes.Unavailable, "down")).Once()
 
-		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall)
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall, nil)
 
 		require.NoError(t, err)
 	})
@@ -371,10 +374,10 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil).Once()
-		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena).Return(nil)
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, (*time.Time)(nil)).Return(nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(nil, apperr.New(codes.Unavailable, "down")).Once()
 
-		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena)
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err, "the fan is not told a charged change failed")
 	})
@@ -388,9 +391,117 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		ended.State = entity.FollowPlanSubscriptionEnded
 		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(ended, nil)
 
-		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena)
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, nil)
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+}
+
+func TestFollowPlanUseCase_PreviewTier(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/usecase/follow-plan/preview-tier "Hall fan prices Arena"
+	t.Run("Hall fan prices Arena", func(t *testing.T) {
+		t.Parallel()
+		d := newFollowPlanTestDeps(t)
+		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
+		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
+		quote := &entity.FollowPlanQuote{ChargeAmount: 200, NextChargeAmount: 700, QuoteTime: planNow}
+		d.subscriptions.EXPECT().PreviewSubscriptionChange(ctx, "sub_1", entity.FollowPlanTierArena, planNow).Return(quote, nil)
+
+		got, err := d.uc.PreviewTier(ctx, "user-1", entity.FollowPlanTierArena)
+
+		require.NoError(t, err)
+		assert.Equal(t, quote, got)
+	})
+
+	// @spec components/usecase/follow-plan/preview-tier "Smaller tier"
+	t.Run("a tier that is not bigger", func(t *testing.T) {
+		t.Parallel()
+		for _, tier := range []entity.FollowPlanTier{entity.FollowPlanTierHall, entity.FollowPlanTierArena} {
+			d := newFollowPlanTestDeps(t)
+			d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierArena, "sub_1"), nil)
+			d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil)
+
+			_, err := d.uc.PreviewTier(ctx, "user-1", tier)
+
+			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, tier)
+		}
+	})
+
+	// @spec components/usecase/follow-plan/preview-tier "LiveHouse fan"
+	t.Run("LiveHouse fan", func(t *testing.T) {
+		t.Parallel()
+		d := newFollowPlanTestDeps(t)
+		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(entity.NewFollowPlan("user-1"), nil)
+
+		_, err := d.uc.PreviewTier(ctx, "user-1", entity.FollowPlanTierArena)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+}
+
+// The quote time comes back from the fan's app and decides the amount charged.
+func TestFollowPlanUseCase_SetTier_QuoteTime(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	refused := map[string]time.Time{
+		// @spec components/usecase/follow-plan/set-tier "Quote time in the future"
+		"in the future":              planNow.Add(time.Second),
+		"near the end of the period": planNow.Add(29 * 24 * time.Hour),
+		// @spec components/usecase/follow-plan/set-tier "Old quote"
+		"two hours old":         planNow.Add(-2 * time.Hour),
+		"just over an hour old": planNow.Add(-time.Hour - time.Second),
+	}
+	for name, quoteTime := range refused {
+		t.Run("refused: "+name, func(t *testing.T) {
+			t.Parallel()
+			d := newFollowPlanTestDeps(t)
+			d.serializeRuns("user-1")
+			d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
+			d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
+			// No ChangeSubscription expectation: the mock fails on a call.
+
+			_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, &quoteTime)
+
+			assert.ErrorIs(t, err, apperr.ErrAborted)
+		})
+	}
+
+	for name, quoteTime := range map[string]time.Time{
+		"now":         planNow,
+		"an hour old": planNow.Add(-time.Hour),
+	} {
+		t.Run("an upgrade is charged as of a quote "+name, func(t *testing.T) {
+			t.Parallel()
+			d := newFollowPlanTestDeps(t)
+			d.serializeRuns("user-1")
+			d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
+			d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
+			declined := apperr.New(codes.FailedPrecondition, "card declined")
+			d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, &quoteTime).Return(declined)
+
+			_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierArena, &quoteTime)
+
+			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "the change was asked for with the quote time")
+		})
+	}
+
+	t.Run("ignored for a downgrade, however old", func(t *testing.T) {
+		t.Parallel()
+		d := newFollowPlanTestDeps(t)
+		d.serializeRuns("user-1")
+		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierArena, "sub_1"), nil)
+		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil)
+		failed := apperr.New(codes.Unavailable, "stop here")
+		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, (*time.Time)(nil)).Return(failed)
+		old := planNow.Add(-24 * time.Hour)
+
+		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall, &old)
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 }
 

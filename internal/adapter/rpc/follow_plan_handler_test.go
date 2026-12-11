@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	handler "github.com/liverty-music/backend/internal/adapter/rpc"
 	"github.com/liverty-music/backend/internal/entity"
@@ -109,7 +110,10 @@ func TestFollowPlanHandler(t *testing.T) {
 		_, setNoTierErr := client.SetTier(withFanToken(&follow_planv1.SetTierRequest{}))
 		_, setUndefinedErr := client.SetTier(withFanToken(&follow_planv1.SetTierRequest{Tier: entityv1.FollowPlanTier(9)}))
 
-		for _, err := range []error{freeErr, noTierErr, setNoTierErr, setUndefinedErr} {
+		_, previewFreeErr := client.PreviewTier(withFanToken(&follow_planv1.PreviewTierRequest{Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE}))
+		_, previewNoTierErr := client.PreviewTier(withFanToken(&follow_planv1.PreviewTierRequest{}))
+
+		for _, err := range []error{freeErr, noTierErr, setNoTierErr, setUndefinedErr, previewFreeErr, previewNoTierErr} {
 			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 		}
 	})
@@ -151,13 +155,43 @@ func TestFollowPlanHandler(t *testing.T) {
 		next := entity.FollowPlanTierLiveHouse
 		scheduled := *hall
 		scheduled.NextTier = &next
-		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierLiveHouse).Return(&scheduled, nil).Once()
+		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierLiveHouse, (*time.Time)(nil)).Return(&scheduled, nil).Once()
 
 		resp, err := newClient(t, planUC, userUC).SetTier(withFanToken(&follow_planv1.SetTierRequest{Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE}))
 
 		require.NoError(t, err)
 		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_HALL, resp.GetFollowPlan().GetTier())
 		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE, resp.GetFollowPlan().GetNextTier())
+	})
+
+	t.Run("preview tier returns the quote", func(t *testing.T) {
+		t.Parallel()
+		planUC, userUC := ucmocks.NewMockFollowPlanUseCase(t), ucmocks.NewMockUserUseCase(t)
+		signedIn(userUC)
+		quoteTime := time.Date(2026, 12, 22, 3, 4, 5, 0, time.UTC)
+		planUC.EXPECT().PreviewTier(mock.Anything, testCallerUserID, entity.FollowPlanTierArena).
+			Return(&entity.FollowPlanQuote{ChargeAmount: 200, NextChargeAmount: 700, QuoteTime: quoteTime}, nil).Once()
+
+		resp, err := newClient(t, planUC, userUC).PreviewTier(withFanToken(&follow_planv1.PreviewTierRequest{Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_ARENA}))
+
+		require.NoError(t, err)
+		assert.Equal(t, int64(200), resp.GetQuote().GetChargeAmount())
+		assert.Equal(t, int64(700), resp.GetQuote().GetNextChargeAmount())
+		assert.Equal(t, quoteTime, resp.GetQuote().GetQuoteTime().AsTime())
+	})
+
+	t.Run("set tier passes the quote time", func(t *testing.T) {
+		t.Parallel()
+		planUC, userUC := ucmocks.NewMockFollowPlanUseCase(t), ucmocks.NewMockUserUseCase(t)
+		signedIn(userUC)
+		quoteTime := time.Date(2026, 12, 22, 3, 4, 5, 0, time.UTC)
+		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierArena, &quoteTime).Return(hall, nil).Once()
+
+		_, err := newClient(t, planUC, userUC).SetTier(withFanToken(&follow_planv1.SetTierRequest{
+			Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_ARENA, QuoteTime: timestamppb.New(quoteTime),
+		}))
+
+		require.NoError(t, err)
 	})
 
 	t.Run("set kept artists passes the ids", func(t *testing.T) {

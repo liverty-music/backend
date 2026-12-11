@@ -6,6 +6,7 @@ package mocks
 
 import (
 	"context"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	mock "github.com/stretchr/testify/mock"
@@ -181,6 +182,80 @@ func (_c *MockFollowPlanUseCase_OpenBillingPage_Call) RunAndReturn(run func(ctx 
 	return _c
 }
 
+// PreviewTier provides a mock function for the type MockFollowPlanUseCase
+func (_mock *MockFollowPlanUseCase) PreviewTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlanQuote, error) {
+	ret := _mock.Called(ctx, userID, tier)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PreviewTier")
+	}
+
+	var r0 *entity.FollowPlanQuote
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier) (*entity.FollowPlanQuote, error)); ok {
+		return returnFunc(ctx, userID, tier)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier) *entity.FollowPlanQuote); ok {
+		r0 = returnFunc(ctx, userID, tier)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*entity.FollowPlanQuote)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.FollowPlanTier) error); ok {
+		r1 = returnFunc(ctx, userID, tier)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFollowPlanUseCase_PreviewTier_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PreviewTier'
+type MockFollowPlanUseCase_PreviewTier_Call struct {
+	*mock.Call
+}
+
+// PreviewTier is a helper method to define mock.On call
+//   - ctx context.Context
+//   - userID string
+//   - tier entity.FollowPlanTier
+func (_e *MockFollowPlanUseCase_Expecter) PreviewTier(ctx any, userID any, tier any) *MockFollowPlanUseCase_PreviewTier_Call {
+	return &MockFollowPlanUseCase_PreviewTier_Call{Call: _e.mock.On("PreviewTier", ctx, userID, tier)}
+}
+
+func (_c *MockFollowPlanUseCase_PreviewTier_Call) Run(run func(ctx context.Context, userID string, tier entity.FollowPlanTier)) *MockFollowPlanUseCase_PreviewTier_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 entity.FollowPlanTier
+		if args[2] != nil {
+			arg2 = args[2].(entity.FollowPlanTier)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_PreviewTier_Call) Return(followPlanQuote *entity.FollowPlanQuote, err error) *MockFollowPlanUseCase_PreviewTier_Call {
+	_c.Call.Return(followPlanQuote, err)
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_PreviewTier_Call) RunAndReturn(run func(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlanQuote, error)) *MockFollowPlanUseCase_PreviewTier_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetKeptArtists provides a mock function for the type MockFollowPlanUseCase
 func (_mock *MockFollowPlanUseCase) SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error {
 	ret := _mock.Called(ctx, userID, artistIDs)
@@ -245,8 +320,8 @@ func (_c *MockFollowPlanUseCase_SetKeptArtists_Call) RunAndReturn(run func(ctx c
 }
 
 // SetTier provides a mock function for the type MockFollowPlanUseCase
-func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error) {
-	ret := _mock.Called(ctx, userID, tier)
+func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error) {
+	ret := _mock.Called(ctx, userID, tier, quoteTime)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SetTier")
@@ -254,18 +329,18 @@ func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, 
 
 	var r0 *entity.FollowPlan
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier) (*entity.FollowPlan, error)); ok {
-		return returnFunc(ctx, userID, tier)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, *time.Time) (*entity.FollowPlan, error)); ok {
+		return returnFunc(ctx, userID, tier, quoteTime)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier) *entity.FollowPlan); ok {
-		r0 = returnFunc(ctx, userID, tier)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, *time.Time) *entity.FollowPlan); ok {
+		r0 = returnFunc(ctx, userID, tier, quoteTime)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*entity.FollowPlan)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.FollowPlanTier) error); ok {
-		r1 = returnFunc(ctx, userID, tier)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.FollowPlanTier, *time.Time) error); ok {
+		r1 = returnFunc(ctx, userID, tier, quoteTime)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -281,11 +356,12 @@ type MockFollowPlanUseCase_SetTier_Call struct {
 //   - ctx context.Context
 //   - userID string
 //   - tier entity.FollowPlanTier
-func (_e *MockFollowPlanUseCase_Expecter) SetTier(ctx any, userID any, tier any) *MockFollowPlanUseCase_SetTier_Call {
-	return &MockFollowPlanUseCase_SetTier_Call{Call: _e.mock.On("SetTier", ctx, userID, tier)}
+//   - quoteTime *time.Time
+func (_e *MockFollowPlanUseCase_Expecter) SetTier(ctx any, userID any, tier any, quoteTime any) *MockFollowPlanUseCase_SetTier_Call {
+	return &MockFollowPlanUseCase_SetTier_Call{Call: _e.mock.On("SetTier", ctx, userID, tier, quoteTime)}
 }
 
-func (_c *MockFollowPlanUseCase_SetTier_Call) Run(run func(ctx context.Context, userID string, tier entity.FollowPlanTier)) *MockFollowPlanUseCase_SetTier_Call {
+func (_c *MockFollowPlanUseCase_SetTier_Call) Run(run func(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time)) *MockFollowPlanUseCase_SetTier_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -299,10 +375,15 @@ func (_c *MockFollowPlanUseCase_SetTier_Call) Run(run func(ctx context.Context, 
 		if args[2] != nil {
 			arg2 = args[2].(entity.FollowPlanTier)
 		}
+		var arg3 *time.Time
+		if args[3] != nil {
+			arg3 = args[3].(*time.Time)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -313,7 +394,7 @@ func (_c *MockFollowPlanUseCase_SetTier_Call) Return(followPlan *entity.FollowPl
 	return _c
 }
 
-func (_c *MockFollowPlanUseCase_SetTier_Call) RunAndReturn(run func(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlan, error)) *MockFollowPlanUseCase_SetTier_Call {
+func (_c *MockFollowPlanUseCase_SetTier_Call) RunAndReturn(run func(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error)) *MockFollowPlanUseCase_SetTier_Call {
 	_c.Call.Return(run)
 	return _c
 }

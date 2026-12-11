@@ -51,7 +51,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 		arena     = entity.FollowPlanTierArena
 	)
 	choose := func(f *storyFan, tier entity.FollowPlanTier) {
-		_, err := f.plans.SetTier(ctx, f.userID, tier)
+		_, err := f.plans.SetTier(ctx, f.userID, tier, nil)
 		require.NoError(f.t, err)
 	}
 	paying := func(tier, then entity.FollowPlanTier) func(*storyFan, *stripe.Client) paidSubscription {
@@ -136,14 +136,29 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 			// full month's.
 			f.advanceClock(sc, paid.clockID, periodEnd.Add(-15*24*time.Hour))
 			before := paidTotal(t, sc, paid.subscriptionID)
+			upgrade := tt.tier.FollowLimit() > tt.from.tier.FollowLimit()
+			// An upgrade is quoted first, as the app does, and charged as of
+			// the quote.
+			var quote *entity.FollowPlanQuote
+			var quoteTime *time.Time
+			if upgrade {
+				var err error
+				quote, err = f.plans.PreviewTier(ctx, f.userID, tt.to)
+				require.NoError(t, err)
+				assert.Equal(t, tt.to.MonthlyPrice(), quote.NextChargeAmount)
+				assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID), "a quote charges nothing")
+				requirePlan(t, f.plan(), tt.from.tier, tt.from.next)
+				quoteTime = &quote.QuoteTime
+			}
 
-			got, err := f.plans.SetTier(ctx, f.userID, tt.to)
+			got, err := f.plans.SetTier(ctx, f.userID, tt.to, quoteTime)
 
 			require.NoError(t, err)
 			requirePlan(t, got, tt.tier, tt.next)
 			assert.Len(t, f.followedIDs(), seeded, "nothing is unfollowed when the fan chooses")
 			charged := paidTotal(t, sc, paid.subscriptionID) - before
-			if tt.tier.FollowLimit() > tt.from.tier.FollowLimit() {
+			if upgrade {
+				assert.Equal(t, quote.ChargeAmount, charged, "the fan is charged exactly what was quoted")
 				// About half of the monthly difference: 15 of a 28 to 31 day
 				// period are left.
 				half := float64(tt.tier.MonthlyPrice()-tt.from.tier.MonthlyPrice()) / 2
@@ -166,6 +181,62 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 		})
 	}
 
+	// A day before the renewal the difference is below Stripe's minimum
+	// charge: nothing is charged now and the renewal takes it, as quoted.
+	t.Run("HALL to arena a day before the renewal", func(t *testing.T) {
+		t.Parallel()
+		running <- struct{}{}
+		defer func() { <-running }()
+
+		f := newStoryFan(t, subscriptions, logger)
+		paid := atHall.reach(f, sc)
+		plan := f.plan()
+		require.NotNil(t, plan.PeriodEndTime)
+		periodEnd := *plan.PeriodEndTime
+		f.advanceClock(sc, paid.clockID, periodEnd.Add(-24*time.Hour))
+		before := paidTotal(t, sc, paid.subscriptionID)
+
+		quote, err := f.plans.PreviewTier(ctx, f.userID, arena)
+		require.NoError(t, err)
+		assert.Zero(t, quote.ChargeAmount)
+		assert.InDelta(t, arena.MonthlyPrice()+13, quote.NextChargeAmount, 3)
+
+		got, err := f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
+
+		require.NoError(t, err)
+		requirePlan(t, got, arena, none)
+		assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID), "nothing is charged at once")
+		f.advanceClock(sc, paid.clockID, periodEnd.Add(3*time.Hour))
+		f.waitPaidTotal(sc, paid.subscriptionID, before+quote.NextChargeAmount)
+	})
+
+	// A quote from before a renewal cannot be used after it.
+	t.Run("HALL to arena with a quote of the last period", func(t *testing.T) {
+		t.Parallel()
+		running <- struct{}{}
+		defer func() { <-running }()
+
+		f := newStoryFan(t, subscriptions, logger)
+		paid := atHall.reach(f, sc)
+		plan := f.plan()
+		require.NotNil(t, plan.PeriodEndTime)
+		periodEnd := *plan.PeriodEndTime
+		f.advanceClock(sc, paid.clockID, periodEnd.Add(-10*time.Minute))
+		quote, err := f.plans.PreviewTier(ctx, f.userID, arena)
+		require.NoError(t, err)
+		f.advanceClock(sc, paid.clockID, periodEnd.Add(30*time.Minute))
+		f.syncUntil(paid.subscriptionID, func(c *assert.CollectT, plan *entity.FollowPlan) {
+			if assert.NotNil(c, plan.PeriodEndTime) {
+				assert.True(c, plan.PeriodEndTime.After(periodEnd))
+			}
+		})
+
+		_, err = f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
+
+		assert.ErrorIs(t, err, apperr.ErrAborted)
+		requirePlan(t, f.plan(), hall, none)
+	})
+
 	// A card that refuses the upgrade charge changes nothing: not the tier,
 	// not a scheduled end, and nothing is collected.
 	for _, from := range []planStart{atHall, hallEnding, movedToHall} {
@@ -179,7 +250,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 			f.useDecliningCard(sc, paid)
 			before := paidTotal(t, sc, paid.subscriptionID)
 
-			_, err := f.plans.SetTier(ctx, f.userID, arena)
+			_, err := f.plans.SetTier(ctx, f.userID, arena, nil)
 
 			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 			require.NoError(t, f.plans.Sync(ctx, paid.subscriptionID))

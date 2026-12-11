@@ -70,7 +70,7 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 				}
 				return ended, nil
 			}).Times(2)
-		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", logger)
+		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", time.Now, logger)
 
 		syncDone := make(chan error, 1)
 		go func() { syncDone <- uc.Sync(ctx, subscriptionID) }()
@@ -104,7 +104,7 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 				}
 				return ended, nil
 			}).Times(2)
-		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", logger)
+		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", time.Now, logger)
 
 		syncDone := make(chan error, 1)
 		go func() { syncDone <- uc.Sync(ctx, subscriptionID) }()
@@ -154,7 +154,7 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 				}
 				return got, nil
 			}).Times(4)
-		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", logger)
+		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", time.Now, logger)
 
 		firstErr := make(chan error, 1)
 		go func() { firstErr <- uc.Sync(ctx, subscriptionID) }()

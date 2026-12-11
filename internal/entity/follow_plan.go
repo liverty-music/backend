@@ -264,6 +264,21 @@ type StartedFollowPlanSubscription struct {
 	PaymentConfirmationSecret string
 }
 
+// FollowPlanQuote is what moving to a bigger tier costs at one moment. It is
+// computed on request and never stored. Amounts are in JPY, tax included.
+type FollowPlanQuote struct {
+	// ChargeAmount is what the upgrade charges the saved card at once; 0 when
+	// the difference is below the payment provider's minimum charge.
+	ChargeAmount int64
+	// NextChargeAmount is what the renewal at the end of the current period
+	// charges: the bigger tier's monthly price, plus the difference when it
+	// was too small to charge at once.
+	NextChargeAmount int64
+	// QuoteTime is the moment the amounts are computed for. The upgrade made
+	// as of this time charges exactly these amounts.
+	QuoteTime time.Time
+}
+
 // FollowPlanSubscriptions is the payment provider side of FollowPlan: the
 // monthly subscriptions of the paid tiers.
 type FollowPlanSubscriptions interface {
@@ -282,19 +297,34 @@ type FollowPlanSubscriptions interface {
 	//   - Unavailable: the payment provider cannot be reached.
 	StartSubscription(ctx context.Context, userID string, tier FollowPlanTier, providerCustomerID *string) (*StartedFollowPlanSubscription, error)
 
+	// PreviewSubscriptionChange quotes moving the subscription to the bigger
+	// tier to as of quoteTime, and changes nothing.
+	//
+	// # Possible errors
+	//
+	//   - NotFound: the subscription does not exist or has ended.
+	//   - Aborted: quoteTime is before the current period began.
+	//   - Unavailable: the payment provider cannot be reached.
+	PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to FollowPlanTier, quoteTime time.Time) (*FollowPlanQuote, error)
+
 	// ChangeSubscription moves the subscription from tier from to tier to,
 	// replacing any scheduled change: a bigger tier at once, charging the
 	// prorated difference and withdrawing a scheduled change only after the
 	// charge; a smaller paid tier at the end of the period; LiveHouse by ending
 	// with the period; the current tier by withdrawing any scheduled change.
+	// A quoteTime, used only for a bigger tier, computes the difference as of
+	// that time, so the charge is what [PreviewSubscriptionChange] quoted for
+	// it; nil computes it as of now.
 	//
 	// # Possible errors
 	//
+	//   - Aborted: quoteTime is before the current period began; nothing
+	//     changes.
 	//   - FailedPrecondition: the charge for a bigger tier was declined or
 	//     needs the fan to confirm it; nothing changes.
 	//   - NotFound: the subscription does not exist or has ended.
 	//   - Unavailable: the payment provider cannot be reached.
-	ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to FollowPlanTier) error
+	ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to FollowPlanTier, quoteTime *time.Time) error
 
 	// EndSubscriptions ends at once, with no refund, every subscription of
 	// the customer that has not ended. A customer with none left succeeds.

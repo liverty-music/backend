@@ -3,6 +3,7 @@ package payment
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -34,8 +35,13 @@ func (n *NoopFollowPlanSubscriptions) StartSubscription(ctx context.Context, use
 	return nil, n.unavailable(ctx, "start", slog.String("user_id", userID), slog.String("tier", string(tier)))
 }
 
+// PreviewSubscriptionChange returns Unavailable because no Stripe key is configured.
+func (n *NoopFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, _ time.Time) (*entity.FollowPlanQuote, error) {
+	return nil, n.unavailable(ctx, "preview", slog.String("subscription_id", providerSubscriptionID), slog.String("tier", string(to)))
+}
+
 // ChangeSubscription returns Unavailable because no Stripe key is configured.
-func (n *NoopFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, _, to entity.FollowPlanTier) error {
+func (n *NoopFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, _, to entity.FollowPlanTier, _ *time.Time) error {
 	return n.unavailable(ctx, "change", slog.String("subscription_id", providerSubscriptionID), slog.String("tier", string(to)))
 }
 
