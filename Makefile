@@ -94,7 +94,7 @@ test-integration:
 test-stripe-e2e:
 	scripts/test-postgres.sh up
 	STRIPE_INTEGRATION_TEST=1 STRIPE_CONNECT_POC=1 \
-		go test -count=1 -v -timeout 20m -run 'Integration|Settlement_PoC' ./internal/infrastructure/payment/
+		go test -count=1 -v -timeout 30m -run 'Integration|Settlement_PoC' ./internal/infrastructure/payment/
 	STRIPE_INTEGRATION_TEST=1 \
 		go test -count=1 -v -timeout 20m -run 'Integration' ./cmd/worker/
 
