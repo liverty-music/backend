@@ -491,7 +491,7 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 			quote, err := plans.PreviewSubscriptionChange(context.Background(), "sub_1", entity.FollowPlanTierArena, quoteTime)
 
 			require.NoError(t, err)
-			assert.Equal(t, &entity.FollowPlanQuote{ChargeAmount: tt.wantCharge, NextChargeAmount: tt.wantNext, QuoteTime: quoteTime}, quote)
+			assert.Equal(t, &entity.FollowPlanQuote{ChargeAmount: tt.wantCharge, NextChargeAmount: tt.wantNext, NextChargeTime: periodEnd, QuoteTime: quoteTime}, quote)
 			assert.Equal(t, []string{preview}, stub.writes(), "nothing is changed")
 			form := stub.form(t, preview, 0)
 			assert.Equal(t, "sub_1", form.Get("subscription"))
@@ -501,6 +501,31 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 			assert.Equal(t, strconv.FormatInt(quoteTime.Unix(), 10), form.Get("subscription_details[proration_date]"))
 		})
 	}
+
+	// The date comes from the subscription the provider holds now, whatever a
+	// FollowPlan stored before the renewal says.
+	// @spec components/entity/follow-plan/preview-subscription-change "Renewal not yet synced"
+	t.Run("the next charge time is the end of the provider's current period", func(t *testing.T) {
+		t.Parallel()
+		renewedEnd := periodEnd.AddDate(0, 1, 0)
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub: ok(subscriptionBody("active", hallPrice, map[string]any{"items": map[string]any{
+				"object": "list",
+				"data": []any{map[string]any{
+					"id": "si_1", "object": "subscription_item",
+					"price":                map[string]any{"id": hallPrice, "object": "price"},
+					"current_period_start": periodEnd.Unix(),
+					"current_period_end":   renewedEnd.Unix(),
+				}},
+			}})),
+			preview: due(200),
+		})
+
+		quote, err := newFollowPlans(t, stub).PreviewSubscriptionChange(context.Background(), "sub_1", entity.FollowPlanTierArena, periodEnd.Add(time.Hour))
+
+		require.NoError(t, err)
+		assert.Equal(t, renewedEnd, quote.NextChargeTime)
+	})
 
 	t.Run("a scheduled end is previewed as withdrawn", func(t *testing.T) {
 		t.Parallel()

@@ -57,6 +57,7 @@ func FromFollowPlanQuote(q *entity.FollowPlanQuote) *entityv1.FollowPlanQuote {
 	return &entityv1.FollowPlanQuote{
 		ChargeAmount:     q.ChargeAmount,
 		NextChargeAmount: q.NextChargeAmount,
+		NextChargeTime:   timestamppb.New(q.NextChargeTime),
 		QuoteTime:        timestamppb.New(q.QuoteTime),
 	}
 }
