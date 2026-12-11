@@ -525,6 +525,18 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
+}
+
+func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
+	t.Parallel()
+	const (
+		getSub       = "GET /v1/subscriptions/sub_1"
+		updateSub    = "POST /v1/subscriptions/sub_1"
+		createSched  = "POST /v1/subscription_schedules"
+		updateSched  = "POST /v1/subscription_schedules/sched_1"
+		releaseSched = "POST /v1/subscription_schedules/sched_1/release"
+	)
+	updated := ok(subscriptionBody("active", arenaPrice, nil))
 
 	// @spec components/entity/follow-plan/change-subscription "Quote of an earlier period"
 	t.Run("a quote time before the current period charges nothing", func(t *testing.T) {
@@ -542,7 +554,7 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 	// @spec components/entity/follow-plan/change-subscription "Charged what was quoted"
 	t.Run("the upgrade prorates from the quote time", func(t *testing.T) {
 		t.Parallel()
-		const updateSub = "POST /v1/subscriptions/sub_1"
+		quoteTime := periodEnd.Add(-15 * 24 * time.Hour)
 		stub := newFollowPlanStub(map[string]*stubResponse{
 			getSub:    ok(subscriptionBody("active", hallPrice, nil)),
 			updateSub: ok(subscriptionBody("active", arenaPrice, nil)),
@@ -554,18 +566,6 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, strconv.FormatInt(quoteTime.Unix(), 10), stub.form(t, updateSub, 0).Get("proration_date"))
 	})
-}
-
-func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
-	t.Parallel()
-	const (
-		getSub       = "GET /v1/subscriptions/sub_1"
-		updateSub    = "POST /v1/subscriptions/sub_1"
-		createSched  = "POST /v1/subscription_schedules"
-		updateSched  = "POST /v1/subscription_schedules/sched_1"
-		releaseSched = "POST /v1/subscription_schedules/sched_1/release"
-	)
-	updated := ok(subscriptionBody("active", arenaPrice, nil))
 
 	// @spec components/entity/follow-plan/change-subscription "Hall to Arena"
 	t.Run("Hall to Arena", func(t *testing.T) {

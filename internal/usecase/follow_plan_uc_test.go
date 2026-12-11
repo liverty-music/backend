@@ -450,7 +450,7 @@ func TestFollowPlanUseCase_SetTier_QuoteTime(t *testing.T) {
 	refused := map[string]time.Time{
 		// @spec components/usecase/follow-plan/set-tier "Quote time in the future"
 		"in the future":              planNow.Add(time.Second),
-		"near the end of the period": time.Date(2027, 1, 6, 23, 59, 0, 0, time.UTC),
+		"near the end of the period": planNow.Add(29 * 24 * time.Hour),
 		// @spec components/usecase/follow-plan/set-tier "Old quote"
 		"two hours old":         planNow.Add(-2 * time.Hour),
 		"just over an hour old": planNow.Add(-time.Hour - time.Second),
