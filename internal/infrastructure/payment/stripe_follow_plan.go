@@ -357,7 +357,7 @@ func (s *StripeFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Co
 	details := &stripe.InvoiceCreatePreviewSubscriptionDetailsParams{
 		Items:             []*stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams{{ID: stripe.String(item.ID), Price: stripe.String(s.priceByTier[to])}},
 		ProrationBehavior: stripe.String("always_invoice"),
-		ProrationDate:     stripe.Int64(quoteTime.Unix()),
+		ProrationDate:     new(quoteTime.Unix()),
 	}
 	if sub.CancelAtPeriodEnd {
 		details.CancelAtPeriodEnd = new(false)
@@ -511,7 +511,7 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe
 		PaymentBehavior: stripe.String("error_if_incomplete"),
 	}
 	if quoteTime != nil {
-		params.ProrationDate = stripe.Int64(quoteTime.Unix())
+		params.ProrationDate = new(quoteTime.Unix())
 	}
 	if sub.CancelAtPeriodEnd {
 		// Withdrawn in the same update, so it is withdrawn exactly when the
