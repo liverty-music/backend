@@ -146,7 +146,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 				quote, err = f.plans.PreviewTier(ctx, f.userID, tt.to)
 				require.NoError(t, err)
 				assert.Equal(t, tt.to.MonthlyPrice(), quote.NextChargeAmount)
-				assert.Equal(t, periodEnd, quote.NextChargeTime)
+				assert.WithinDuration(t, periodEnd, quote.NextChargeTime, 0)
 				assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID), "a quote charges nothing")
 				requirePlan(t, f.plan(), tt.from.tier, tt.from.next)
 				quoteTime = &quote.QuoteTime
@@ -201,7 +201,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, quote.ChargeAmount)
 		assert.InDelta(t, arena.MonthlyPrice()+13, quote.NextChargeAmount, 3)
-		assert.Equal(t, periodEnd, quote.NextChargeTime)
+		assert.WithinDuration(t, periodEnd, quote.NextChargeTime, 0)
 
 		got, err := f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
 
