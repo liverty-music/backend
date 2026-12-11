@@ -110,6 +110,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 
 		{movedToHall, liveHouse, hall, liveHouse, liveHouse},
 		{movedToHall, hall, hall, none, hall},
+		// @spec components/entity/follow-plan/preview-subscription-change "After a scheduled move"
 		{movedToHall, arena, arena, none, arena},
 	}
 
