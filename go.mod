@@ -90,7 +90,7 @@ require (
 	google.golang.org/genai v1.81.0
 	google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.37.0-rc.1
 	pgregory.net/rapid v1.3.0
 )
