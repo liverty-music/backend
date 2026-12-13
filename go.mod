@@ -38,7 +38,7 @@ require (
 	cloud.google.com/go/storage v1.71.1
 	connectrpc.com/authn v0.2.0
 	connectrpc.com/connect v1.21.1
-	connectrpc.com/connect/v2 v2.1.0
+	connectrpc.com/connect/v2 v2.2.0
 	connectrpc.com/cors v0.1.0
 	connectrpc.com/grpchealth/v2 v2.1.0
 	connectrpc.com/otelconnect v0.12.0
@@ -135,6 +135,7 @@ require (
 	github.com/cli/browser v1.3.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/cosiner/argv v0.1.0 // indirect
