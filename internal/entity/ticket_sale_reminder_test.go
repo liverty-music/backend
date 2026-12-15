@@ -201,7 +201,10 @@ func TestTicketSale_ReminderAudience(t *testing.T) {
 	discovered.FindTime = &found
 	organizer := entity.NewTicketSale("series-1", "n", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(5, 10, 0), "e-1", "e-2")
 
-	assert.Equal(t, entity.ReminderAudience{SeriesID: "series-1"}, discovered.ReminderAudience(), "every fan tracking the series")
+	assert.Equal(t, entity.ReminderAudience{EventIDs: []string{"e-1"}}, discovered.ReminderAudience(), "a discovered sale naming an event reaches the fans tracking it")
+	none := entity.NewTicketSale("series-1", "n", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(5, 10, 0))
+	none.FindTime = &found
+	assert.Equal(t, entity.ReminderAudience{SeriesID: "series-1"}, none.ReminderAudience(), "a discovered sale naming none reaches every fan tracking the series")
 	assert.Equal(t, entity.ReminderAudience{EventIDs: []string{"e-1", "e-2"}}, organizer.ReminderAudience(), "only the fans tracking an event the sale names")
 }
 
