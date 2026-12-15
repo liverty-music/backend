@@ -390,6 +390,24 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		assert.Empty(t, listOf(t, seriesID), "nothing is stored")
 	})
 
+	// @spec components/entity/ticket-sale/upsert-discovered "Event of another series"
+	t.Run("Event of another series on a known sale", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour A")
+		otherSeries := seedSeriesOnly(t, db, "Tour B")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		foreign := seedEventForSeries(t, db, otherSeries, venueID, artistID, "2027-02-01")
+		upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At16))
+
+		again := lottery(seriesID, oct5At18)
+		again.EventIDs = []string{foreign}
+		_, _, err := repo.UpsertDiscovered(ctx, again, time.Now())
+		assertAppErrCode(t, err, codes.FailedPrecondition)
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.True(t, oct5At16.Equal(sales[0].SaleStartTime), "the known sale is not updated")
+	})
+
 	// @spec components/entity/ticket-sale/upsert-discovered "Event gone during the search"
 	t.Run("Event gone during the search", func(t *testing.T) {
 		cleanTables(t, db)

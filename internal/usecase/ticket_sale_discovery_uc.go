@@ -178,24 +178,28 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 	return totalNew, nil
 }
 
-// seriesToSearch returns the artist's series that need a search now: the
-// upcoming series without an Organizer (groupSalesSeries) that
 // salesEventRef describes a concert as one event the searcher may name for a
-// sale: its id, local date and the venue's name and area when known.
+// sale: its id, local date, the venue name as the event listed it (the name
+// the official pages are likely to use, which the searcher matches against
+// them), falling back to the Venue's name, and the Venue's admin area.
 func salesEventRef(c *entity.Concert) *entity.SalesEventRef {
 	ref := &entity.SalesEventRef{ID: c.ID, Date: c.LocalDate}
+	if c.ListedVenueName != nil {
+		ref.VenueName = *c.ListedVenueName
+	}
 	if c.Venue != nil {
-		ref.VenueName = c.Venue.Name
+		if ref.VenueName == "" {
+			ref.VenueName = c.Venue.Name
+		}
 		if c.Venue.AdminArea != nil {
 			ref.AdminArea = *c.Venue.AdminArea
 		}
 	}
-	if ref.VenueName == "" && c.ListedVenueName != nil {
-		ref.VenueName = *c.ListedVenueName
-	}
 	return ref
 }
 
+// seriesToSearch returns the artist's series that need a search now: the
+// upcoming series without an Organizer (groupSalesSeries) that
 // selectSeriesToSearch keeps. It logs why nothing is left when nothing is.
 func (uc *ticketSaleDiscoveryUseCase) seriesToSearch(ctx context.Context, artistID string, attrs []slog.Attr) ([]*entity.SalesSeriesRef, error) {
 	now := uc.clock()

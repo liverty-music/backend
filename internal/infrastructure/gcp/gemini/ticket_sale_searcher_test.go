@@ -946,6 +946,26 @@ func TestTicketSaleSearcher_ReportsUnreadEvents(t *testing.T) {
 	assert.Equal(t, 1, rec.gens[0].Sales.UnreadEvents)
 }
 
+// A sale whose pages name every show is stored naming no event, but its events
+// were read, so it is not counted as unread.
+func TestTicketSaleSearcher_EveryShowIsNotUnread(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeGemini{resp: jsonResponse(t,
+		withEvents(phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59"), spEventMiyagi, spEventKanagawa, spEventFukuoka),
+		withEvents(phase(spTourA, "一般発売", "first_come", "2026-11-01T10:00", "2026-11-20T23:59")),
+	)}
+	s := newTestTicketSaleSearcher(t, f, nil)
+	rec := &generationRecorder{}
+	s.config.Reporter = rec
+	got, err := s.SearchPublishedSales(context.Background(), spEventsInput())
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Empty(t, got[0].EventIDs, "naming every show is stored as naming none")
+	require.Len(t, rec.gens, 1)
+	assert.Equal(t, 1, rec.gens[0].Sales.UnreadEvents, "only the sale the pages gave no event for")
+}
+
 // The 21:00 daily run reads the pages after the day's announcements.
 func TestTicketSaleSearcher_SalesAtTheDailyRun(t *testing.T) {
 	t.Parallel()
