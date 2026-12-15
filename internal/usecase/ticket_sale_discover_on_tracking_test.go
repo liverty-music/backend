@@ -177,7 +177,6 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 	})
 
 	// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
-	// @spec components/usecase/ticket-sale/discover-on-tracking "Retry after a recorded search"
 	t.Run("a failed search is processed again and then recorded", func(t *testing.T) {
 		t.Parallel()
 		m := newDiscoveryMocks(t)
