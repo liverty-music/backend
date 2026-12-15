@@ -98,7 +98,16 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverOnTracking(ctx context.Context, jo
 	if err != nil {
 		return err
 	}
-	for _, artist := range entity.Performers(concerts) {
+	for _, performer := range entity.Performers(concerts) {
+		// The concert read does not say whether the artist's activity has
+		// ended, which DiscoverForArtist checks, so read the artist itself.
+		artist, err := uc.artistRepo.Get(ctx, performer.ID)
+		if errors.Is(err, apperr.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
 		if _, err := uc.DiscoverForArtist(ctx, artist, DiscoveryTriggerTracking); err != nil {
 			return err
 		}
