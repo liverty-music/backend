@@ -47,6 +47,23 @@ func messageSale(method entity.TicketSaleMethod) *entity.TicketSale {
 	}
 }
 
+// messageFoundOpenSale is a discovered sale that opened 10/6 19:00, was found
+// 10/6 21:00 and closes 10/22 23:59.
+func messageFoundOpenSale(method entity.TicketSaleMethod) *entity.TicketSale {
+	sale := messageSale(method)
+	found := time.Date(2026, 10, 6, 21, 0, 0, 0, messageTZ)
+	sale.FindTime = &found
+	return sale
+}
+
+// messageAnnouncedSale is a discovered sale found 10/1 that opens 10/6 19:00.
+func messageAnnouncedSale(method entity.TicketSaleMethod) *entity.TicketSale {
+	sale := messageSale(method)
+	found := time.Date(2026, 10, 1, 21, 0, 0, 0, messageTZ)
+	sale.FindTime = &found
+	return sale
+}
+
 func refundedOrder() *entity.Order {
 	return &entity.Order{ID: "order-1", Refund: &entity.OrderRefund{Amount: 12000}}
 }
@@ -114,6 +131,35 @@ func TestNotification_Message_CopyTable(t *testing.T) {
 		{
 			name: "announcement lottery", typ: entity.NotificationTypeTicketSaleAnnouncement, subject: saleSubject,
 			loaded:   entity.LoadedSubject{TicketSale: messageSale(entity.TicketSaleMethodLottery)},
+			wantLink: "/timetable?concert=event-1", wantTag: "ticket-sale-sale-1",
+			jaBody:  "チケット抽選受付が10/6(火) 19:00スタート!!",
+			enBody:  "Ticket lottery opens Oct 6 (Tue) 19:00!",
+			jaParts: [2]string{"チケット抽選受付が10/6(火) 19:00スタート!!", ""},
+			enParts: [2]string{"Ticket lottery opens Oct 6 (Tue) 19:00!", ""},
+		},
+		{
+			// @spec components/entity/notification "Lottery found open"
+			name: "announcement lottery found open", typ: entity.NotificationTypeTicketSaleAnnouncement, subject: saleSubject,
+			loaded:   entity.LoadedSubject{TicketSale: messageFoundOpenSale(entity.TicketSaleMethodLottery)},
+			wantLink: "/timetable?concert=event-1", wantTag: "ticket-sale-sale-1",
+			jaBody:  "チケット抽選受付中!! 締切は10/22(木) 23:59",
+			enBody:  "Ticket lottery is open! Closes Oct 22 (Thu) 23:59.",
+			jaParts: [2]string{"チケット抽選受付中!!", "締切は10/22(木) 23:59"},
+			enParts: [2]string{"Ticket lottery is open!", "Closes Oct 22 (Thu) 23:59."},
+		},
+		{
+			name: "announcement first come found open", typ: entity.NotificationTypeTicketSaleAnnouncement, subject: saleSubject,
+			loaded:   entity.LoadedSubject{TicketSale: messageFoundOpenSale(entity.TicketSaleMethodFirstCome)},
+			wantLink: "/timetable?concert=event-1", wantTag: "ticket-sale-sale-1",
+			jaBody:  "チケット先着販売中!! 10/22(木) 23:59まで",
+			enBody:  "First-come sale is on! Until Oct 22 (Thu) 23:59.",
+			jaParts: [2]string{"チケット先着販売中!!", "10/22(木) 23:59まで"},
+			enParts: [2]string{"First-come sale is on!", "Until Oct 22 (Thu) 23:59."},
+		},
+		{
+			// @spec components/entity/notification "Announcement read after the sale opened"
+			name: "announcement lottery read after the sale opened", typ: entity.NotificationTypeTicketSaleAnnouncement, subject: saleSubject,
+			loaded:   entity.LoadedSubject{TicketSale: messageAnnouncedSale(entity.TicketSaleMethodLottery), Now: time.Date(2026, 10, 7, 12, 0, 0, 0, messageTZ)},
 			wantLink: "/timetable?concert=event-1", wantTag: "ticket-sale-sale-1",
 			jaBody:  "チケット抽選受付が10/6(火) 19:00スタート!!",
 			enBody:  "Ticket lottery opens Oct 6 (Tue) 19:00!",
