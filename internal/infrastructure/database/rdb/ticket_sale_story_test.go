@@ -169,6 +169,20 @@ func storyJourney(t *testing.T, db *rdb.Database, userID, eventID string, status
 		&entity.TicketJourney{UserID: userID, EventID: eventID, Status: status, StatusSetBy: entity.TicketJourneySetByFan}))
 }
 
+// storyJST returns the given Japan-time clock time on the Japan date of day.
+func storyAtJST(day time.Time, hour, minute int) time.Time {
+	jst := time.FixedZone("JST", 9*60*60)
+	d := day.In(jst)
+	return time.Date(d.Year(), d.Month(), d.Day(), hour, minute, 0, 0, jst)
+}
+
+// storyJapaneseTime formats t as a push notification does for a Japan-time
+// fan: 10/6(火) 19:00.
+func storyJapaneseTime(t time.Time) string {
+	local := t.In(time.FixedZone("JST", 9*60*60))
+	return fmt.Sprintf("%d/%d(%s) %02d:%02d", int(local.Month()), local.Day(), entity.WeekdaysJA[local.Weekday()], local.Hour(), local.Minute())
+}
+
 func storyDay(offset int) string {
 	return time.Now().AddDate(0, 0, offset).Format(time.DateOnly)
 }
@@ -303,14 +317,15 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	storyJourney(t, db, noBrowser, banquetEvent, entity.TicketJourneyStatusTracking)
 	storyJourney(t, db, applied, banquetEvent, entity.TicketJourneyStatusApplied)
 
-	jst := time.FixedZone("JST", 9*60*60)
+	// The presale opens in three days, so it is announced by its start.
+	start := storyAtJST(time.Now().AddDate(0, 0, 3), 19, 0)
 	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{
 		TimeZone:      "Asia/Tokyo",
 		SeriesID:      banquet,
 		Name:          "一般発売",
 		Method:        entity.TicketSaleMethodFirstCome,
-		SaleStartTime: time.Date(2026, 10, 6, 19, 0, 0, 0, jst),
-		SaleEndTime:   time.Date(2026, 10, 20, 23, 59, 0, 0, jst),
+		SaleStartTime: start,
+		SaleEndTime:   storyAtJST(time.Now().AddDate(0, 0, 17), 23, 59),
 	}}}
 	discover := usecase.NewTicketSaleDiscoveryUseCase(
 		rdb.NewConcertRepository(db, testOutbox), rdb.NewArtistRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
@@ -346,7 +361,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	pushes := d.push.to(tracking)
 	require.Len(t, pushes, 1, "the tracking fan's browser receives one push")
 	assert.Equal(t, "tuki.", pushes[0].Title)
-	assert.Equal(t, "チケット先着販売が10/6(火) 19:00スタート!!\n星降る晩餐会", pushes[0].Body)
+	assert.Equal(t, "チケット先着販売が"+storyJapaneseTime(start)+"スタート!!\n星降る晩餐会", pushes[0].Body)
 	assert.Equal(t, "/timetable?concert="+banquetEvent, pushes[0].Data[entity.NotificationDataKeyURL],
 		"tapping the push opens the tracked 20 December event")
 	records := d.notificationList(t, tracking, entity.NotificationTypeTicketSaleAnnouncement)
@@ -635,4 +650,124 @@ func pushStartingWith(pushes []entity.NotificationPayload, prefix string) (entit
 		}
 	}
 	return entity.NotificationPayload{}, false
+}
+
+// storyTour is an artist with one tour and an event of it.
+type storyTour struct {
+	artistID string
+	seriesID string
+	eventID  string
+}
+
+// seedStoryTour seeds an artist with its official site, one tour and an event
+// of it 75 days ahead.
+func seedStoryTour(t *testing.T, db *rdb.Database, artistName, mbid, tourTitle string) storyTour {
+	t.Helper()
+	ctx := context.Background()
+	artistID := seedArtist(t, db, artistName, mbid)
+	venueID := seedVenue(t, db, "story-venue-"+artistName)
+	require.NoError(t, rdb.NewArtistRepository(db, testOutbox).CreateOfficialSite(ctx,
+		&entity.OfficialSite{ID: entity.NewID(), ArtistID: artistID, URL: "https://" + artistName + ".example/"}))
+	series := seedSeriesOnly(t, db, tourTitle)
+	event := seedEventForSeries(t, db, series, venueID, artistID, storyDay(75))
+	return storyTour{artistID: artistID, seriesID: series, eventID: event}
+}
+
+// announceSince runs the receiver of every TICKET_SALE.discovered announced
+// since mark for series, then the notification deliveries it started.
+func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce usecase.TicketSaleAnnouncementUseCase, mark int64, seriesID string) {
+	t.Helper()
+	discovered := announcedSince(t, db, mark, entity.SubjectTicketSaleDiscovered, func() *entityv1.TicketSale { return &entityv1.TicketSale{} },
+		func(s *entityv1.TicketSale) bool { return s.GetSeriesId().GetValue() == seriesID })
+	for _, sale := range discovered {
+		start, _, err := pb.SaleTimeFromProto(sale.GetSaleStartTime())
+		require.NoError(t, err)
+		require.NoError(t, announce.AnnounceDiscoveredSale(context.Background(), entity.TicketSaleDiscoveredData{
+			TicketSaleID:  sale.GetId().GetValue(),
+			SeriesID:      sale.GetSeriesId().GetValue(),
+			Method:        int16(sale.GetMethod()),
+			SaleStartTime: start,
+		}))
+	}
+	d.deliverRequested(t)
+}
+
+func newStoryDiscovery(db *rdb.Database, searcher entity.TicketSaleSearcher, d *storyDeps) (usecase.TicketSaleDiscoveryUseCase, usecase.TicketSaleAnnouncementUseCase) {
+	discover := usecase.NewTicketSaleDiscoveryUseCase(
+		rdb.NewConcertRepository(db, testOutbox), rdb.NewArtistRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
+		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
+		searcher, nil, time.Now, d.logger)
+	announce := usecase.NewTicketSaleAnnouncementUseCase(
+		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), d.wf, d.logger)
+	return discover, announce
+}
+
+// @spec stories/hear-about-a-new-ticket-sale "Lottery opened before the daily run"
+func TestStory_LotteryOpenedBeforeTheDailyRun(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	d := newStoryDeps(t, db)
+
+	tour := seedStoryTour(t, db, "story-open", "22223333-4444-5555-6666-777788889900", "星降る晩餐会")
+	fan := storyFan(t, db, "openfan", "ja", "Asia/Tokyo")
+	storyJourney(t, db, fan, tour.eventID, entity.TicketJourneyStatusTracking)
+
+	// The lottery opened three hours ago and closes in three days.
+	end := storyAtJST(time.Now().AddDate(0, 0, 3), 23, 59)
+	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{
+		TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: "先行抽選",
+		Method:        entity.TicketSaleMethodLottery,
+		SaleStartTime: time.Now().Add(-3 * time.Hour).Truncate(time.Minute),
+		SaleEndTime:   end,
+	}}}
+	discover, announce := newStoryDiscovery(db, searcher, d)
+
+	mark := outboxMark(t, db)
+	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-open"}, usecase.DiscoveryTriggerDaily)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	d.announceSince(t, db, announce, mark, tour.seriesID)
+
+	pushes := d.push.to(fan)
+	require.Len(t, pushes, 1)
+	assert.Equal(t, "チケット抽選受付中!! 締切は"+storyJapaneseTime(end)+"\n星降る晩餐会", pushes[0].Body)
+}
+
+// @spec stories/hear-about-a-new-ticket-sale "Tracking at noon"
+func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	d := newStoryDeps(t, db)
+
+	tour := seedStoryTour(t, db, "story-noon", "33334444-5555-6666-7777-888899990011", "星降る晩餐会")
+	fan := storyFan(t, db, "noonfan", "ja", "Asia/Tokyo")
+
+	end := storyAtJST(time.Now().AddDate(0, 0, 7), 23, 59)
+	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{
+		TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: "先行抽選",
+		Method:        entity.TicketSaleMethodLottery,
+		SaleStartTime: time.Now().Add(-time.Hour).Truncate(time.Minute),
+		SaleEndTime:   end,
+	}}}
+	discover, announce := newStoryDiscovery(db, searcher, d)
+
+	// The fan sets Tracking; the consumer of the announced status change runs
+	// DiscoverOnTracking with the journey.
+	mark := outboxMark(t, db)
+	journey := &entity.TicketJourney{UserID: fan, EventID: tour.eventID, Status: entity.TicketJourneyStatusTracking, StatusSetBy: entity.TicketJourneySetByFan}
+	require.NoError(t, rdb.NewTicketJourneyRepository(db, testOutbox).Upsert(ctx, journey))
+	require.NoError(t, discover.DiscoverOnTracking(ctx, journey))
+	assert.Equal(t, [][]string{{tour.seriesID}}, searcher.searched, "the tour is searched at once, not at the daily run")
+	d.announceSince(t, db, announce, mark, tour.seriesID)
+
+	pushes := d.push.to(fan)
+	require.Len(t, pushes, 1)
+	assert.Equal(t, "チケット抽選受付中!! 締切は"+storyJapaneseTime(end)+"\n星降る晩餐会", pushes[0].Body)
+
+	// Tracking the same tour again the same day searches nothing: it was
+	// searched within the last 10 days.
+	require.NoError(t, discover.DiscoverOnTracking(ctx, journey))
+	assert.Len(t, searcher.searched, 1)
 }
