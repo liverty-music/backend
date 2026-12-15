@@ -256,19 +256,11 @@ func (r *TicketSaleRepository) ListDueForDraw(ctx context.Context, now time.Time
 // insert, when it creates the sale (Inserted). Nothing when it updates or
 // skips one.
 func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *entity.DiscoveredTicketSale, now time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error) {
-	if found == nil {
-		return "", entity.UpsertOutcomeSkipped, apperr.New(codes.InvalidArgument, "discovered sale must not be nil")
+	attrs := []slog.Attr{}
+	if found != nil {
+		attrs = append(attrs, slog.String("series_id", found.SeriesID))
 	}
-	if found.SeriesID == "" {
-		return "", entity.UpsertOutcomeSkipped, apperr.New(codes.InvalidArgument, "discovered sale must name a series")
-	}
-	attrs := []slog.Attr{slog.String("series_id", found.SeriesID)}
-	// A sale whose start or end the pages do not give is skipped, not stored.
-	if !found.IsStorable() {
-		r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale without a start or end time", attrs...)
-		return "", entity.UpsertOutcomeSkipped, nil
-	}
-	if err := found.Validate(now); err != nil {
+	if skip, err := r.checkDiscovered(ctx, found, now, attrs); skip || err != nil {
 		return "", entity.UpsertOutcomeSkipped, err
 	}
 
@@ -278,6 +270,16 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	}
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// The events are locked before the sale's row, the order of an event's
+	// removal (events first, then the sales it empties), so a re-discovery and
+	// a removal cannot wait on each other. A named event of another series
+	// fails the call whether the sale is new or known; an event that is gone
+	// is left out.
+	ownEvents, err := lockDiscoveredEvents(ctx, tx, found, attrs)
+	if err != nil {
+		return "", entity.UpsertOutcomeSkipped, err
+	}
 
 	var (
 		id       string
@@ -303,14 +305,13 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	outcome := entity.UpsertOutcomeUpdated
 	if inserted {
 		outcome = entity.UpsertOutcomeInserted
-		stored, err := r.storeAndAnnounceNew(ctx, tx, id, found, attrs)
-		if err != nil {
-			return "", entity.UpsertOutcomeSkipped, err
-		}
-		if !stored {
+		if len(found.EventIDs) > 0 && len(ownEvents) == 0 {
 			// Every event the sale named is gone; the insert is rolled back.
 			r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale whose named events no longer exist", attrs...)
 			return "", entity.UpsertOutcomeSkipped, nil
+		}
+		if err := r.storeAndAnnounceNew(ctx, tx, id, found.SeriesID, ownEvents, attrs); err != nil {
+			return "", entity.UpsertOutcomeSkipped, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -319,38 +320,53 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	return entity.TicketSaleID(id), outcome, nil
 }
 
+// checkDiscovered validates the found sale before anything is read or written.
+// It reports skip for a sale whose start or end the pages do not give, which is
+// not stored.
+func (r *TicketSaleRepository) checkDiscovered(ctx context.Context, found *entity.DiscoveredTicketSale, now time.Time, attrs []slog.Attr) (skip bool, err error) {
+	if found == nil {
+		return false, apperr.New(codes.InvalidArgument, "discovered sale must not be nil")
+	}
+	if found.SeriesID == "" {
+		return false, apperr.New(codes.InvalidArgument, "discovered sale must name a series")
+	}
+	if !found.IsStorable() {
+		r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale without a start or end time", attrs...)
+		return true, nil
+	}
+	return false, found.Validate(now)
+}
+
 // storeAndAnnounceNew stores the events of the newly inserted discovered sale
-// id and announces the sale, in the transaction of the insert. It reports
-// false, storing and announcing nothing, when the sale named events and none
-// of them exists any more.
-func (r *TicketSaleRepository) storeAndAnnounceNew(ctx context.Context, tx pgx.Tx, id string, found *entity.DiscoveredTicketSale, attrs []slog.Attr) (bool, error) {
-	kept, err := storeDiscoveredEvents(ctx, tx, id, found, attrs)
-	if err != nil || !kept {
-		return false, err
+// id and announces the sale, in the transaction of the insert.
+func (r *TicketSaleRepository) storeAndAnnounceNew(ctx context.Context, tx pgx.Tx, id, seriesID string, eventIDs []string, attrs []slog.Attr) error {
+	for _, eventID := range eventIDs {
+		if _, err := tx.Exec(ctx, ticketSaleEventInsertQuery, id, eventID, seriesID); err != nil {
+			return toAppErr(err, "failed to insert the discovered sale's event", append(attrs, slog.String("event_id", eventID))...)
+		}
 	}
 	sale, err := getTicketSale(ctx, tx, entity.TicketSaleID(id))
 	if err != nil {
-		return false, toAppErr(err, "failed to read the discovered sale", attrs...)
+		return toAppErr(err, "failed to read the discovered sale", attrs...)
 	}
-	return true, announce(ctx, r.outbox, tx, entity.SubjectTicketSaleDiscovered, sale)
+	return announce(ctx, r.outbox, tx, entity.SubjectTicketSaleDiscovered, sale)
 }
 
-// storeDiscoveredEvents stores the events the new sale id names. The search
-// takes about a minute, so an event it was given may have been merged or
-// deleted since: such an event is dropped from the sale, and false is
-// returned when that leaves none of the events the sale named. The events are
-// locked until tx ends, so none is deleted between this read and the commit.
+// lockDiscoveredEvents returns the events the found sale names that still
+// exist, and locks them until tx ends so none is deleted before the sale
+// commits. The search takes about a minute, so an event it was given may have
+// been merged or deleted since: such an event is left out of the result.
 //
 // # Possible errors
 //
 //   - FailedPrecondition: a named event is an event of another series.
-func storeDiscoveredEvents(ctx context.Context, tx pgx.Tx, id string, found *entity.DiscoveredTicketSale, attrs []slog.Attr) (bool, error) {
+func lockDiscoveredEvents(ctx context.Context, tx pgx.Tx, found *entity.DiscoveredTicketSale, attrs []slog.Attr) ([]string, error) {
 	if len(found.EventIDs) == 0 {
-		return true, nil
+		return nil, nil
 	}
 	rows, err := tx.Query(ctx, ticketSaleEventsLockQuery, found.EventIDs)
 	if err != nil {
-		return false, toAppErr(err, "failed to read the events of the discovered sale", attrs...)
+		return nil, toAppErr(err, "failed to read the events of the discovered sale", attrs...)
 	}
 	type eventSeries struct{ id, seriesID string }
 	existing, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (eventSeries, error) {
@@ -358,20 +374,17 @@ func storeDiscoveredEvents(ctx context.Context, tx pgx.Tx, id string, found *ent
 		return e, row.Scan(&e.id, &e.seriesID)
 	})
 	if err != nil {
-		return false, toAppErr(err, "failed to read the events of the discovered sale", attrs...)
+		return nil, toAppErr(err, "failed to read the events of the discovered sale", attrs...)
 	}
+	own := make([]string, 0, len(existing))
 	for _, e := range existing {
 		if e.seriesID != found.SeriesID {
-			return false, apperr.New(codes.FailedPrecondition, "a named event is not an event of the sale's series",
+			return nil, apperr.New(codes.FailedPrecondition, "a named event is not an event of the sale's series",
 				append(attrs, slog.String("event_id", e.id))...)
 		}
+		own = append(own, e.id)
 	}
-	for _, e := range existing {
-		if _, err := tx.Exec(ctx, ticketSaleEventInsertQuery, id, e.id, found.SeriesID); err != nil {
-			return false, toAppErr(err, "failed to insert the discovered sale's event", append(attrs, slog.String("event_id", e.id))...)
-		}
-	}
-	return len(existing) > 0, nil
+	return own, nil
 }
 
 // ListBySeries returns every sale of the series, earliest start first.

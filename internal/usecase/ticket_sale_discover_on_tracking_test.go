@@ -176,6 +176,30 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 		require.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
+	t.Run("a failed search is processed again and then recorded", func(t *testing.T) {
+		t.Parallel()
+		m := newDiscoveryMocks(t)
+		// Both deliveries read the same state; nothing is recorded by the first.
+		for range 2 {
+			m.concertByID(concertOf(discoveryArtist))
+			m.artistRead(discoveryArtist)
+			m.concerts(upcomingConcert("series-a", "Tour A", now.AddDate(0, 1, 0)))
+			m.tracked("series-a", true)
+			m.sales("series-a")
+			m.searches(series)
+			m.officialSite()
+		}
+		m.search(series, nil, apperr.New(codes.Unavailable, "gemini unavailable"))
+		m.search(series, nil, nil)
+		m.record(series, nil) // Once: the failed delivery recorded nothing, and the journey repository has no expectation.
+
+		journey := trackingJourney(entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan)
+		require.ErrorIs(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey), apperr.ErrUnavailable)
+		require.NoError(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey))
+		assert.Equal(t, entity.TicketJourneyStatusTracking, journey.Status, "the journey stays Tracking")
+	})
+
 	t.Run("concert read failure is returned", func(t *testing.T) {
 		t.Parallel()
 		m := newDiscoveryMocks(t)

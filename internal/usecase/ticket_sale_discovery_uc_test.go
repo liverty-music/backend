@@ -638,9 +638,14 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_GivesTheSeriesItsEvents(t 
 	tokyo.Venue = &entity.Venue{Name: "Tokyo Dome", AdminArea: new("JP-13")}
 	listed := upcomingConcert("series-a", "Tour A", now.AddDate(0, 0, 42))
 	listed.ListedVenueName = new("Listed Arena")
+	// The name the event listed wins over the Venue's own name: the official
+	// pages use the former, which the searcher matches against them.
+	both := upcomingConcert("series-a", "Tour A", now.AddDate(0, 0, 43))
+	both.Venue = &entity.Venue{Name: "Yokohama Arena", AdminArea: new("JP-14")}
+	both.ListedVenueName = new("横浜アリーナ")
 
 	m := newDiscoveryMocks(t)
-	m.concerts(osaka, tokyo, listed)
+	m.concerts(osaka, tokyo, listed, both)
 	m.tracked("series-a", true)
 	m.sales("series-a")
 	m.searches([]string{"series-a"})
@@ -662,5 +667,6 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_GivesTheSeriesItsEvents(t 
 		{ID: osaka.ID, Date: osaka.LocalDate, VenueName: "Osaka-jo Hall", AdminArea: "JP-27"},
 		{ID: tokyo.ID, Date: tokyo.LocalDate, VenueName: "Tokyo Dome", AdminArea: "JP-13"},
 		{ID: listed.ID, Date: listed.LocalDate, VenueName: "Listed Arena"},
+		{ID: both.ID, Date: both.LocalDate, VenueName: "横浜アリーナ", AdminArea: "JP-14"},
 	}, got.Series[0].Events)
 }

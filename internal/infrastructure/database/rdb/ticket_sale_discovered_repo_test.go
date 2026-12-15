@@ -390,6 +390,62 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		assert.Empty(t, listOf(t, seriesID), "nothing is stored")
 	})
 
+	// @spec components/entity/ticket-sale/upsert-discovered "Event of another series"
+	t.Run("Event of another series on a known sale", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour A")
+		otherSeries := seedSeriesOnly(t, db, "Tour B")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		foreign := seedEventForSeries(t, db, otherSeries, venueID, artistID, "2027-02-01")
+		upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At16))
+
+		again := lottery(seriesID, oct5At18)
+		again.EventIDs = []string{foreign}
+		_, _, err := repo.UpsertDiscovered(ctx, again, time.Now())
+		assertAppErrCode(t, err, codes.FailedPrecondition)
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.True(t, oct5At16.Equal(sales[0].SaleStartTime), "the known sale is not updated")
+	})
+
+	// An event's removal locks the event, then deletes the sales it empties. A
+	// re-discovery that held the sale's row while it waited for the event
+	// would deadlock with it, so it takes the event first.
+	t.Run("Re-discovery waits for an event before it locks the sale", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		eventID := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
+		known := lottery(seriesID, oct5At16)
+		known.EventIDs = []string{eventID}
+		saleID, _ := upsertDiscovered(t, repo, ctx, known)
+
+		removal, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = removal.Rollback(ctx) }()
+		_, err = removal.Exec(ctx, `SELECT 1 FROM events WHERE id = $1 FOR UPDATE`, eventID)
+		require.NoError(t, err)
+
+		again := lottery(seriesID, oct5At18)
+		again.EventIDs = []string{eventID}
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := repo.UpsertDiscovered(ctx, again, time.Now())
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Fatalf("the re-discovery did not wait for the locked event: %v", err)
+		case <-time.After(500 * time.Millisecond):
+		}
+
+		// The removal can still take the sale's row: the re-discovery holds none.
+		_, err = removal.Exec(ctx, `SELECT 1 FROM ticket_sales WHERE id = $1 FOR UPDATE NOWAIT`, string(saleID))
+		require.NoError(t, err, "the waiting re-discovery holds the sale's row")
+		require.NoError(t, removal.Rollback(ctx))
+		require.NoError(t, <-done)
+	})
+
 	// @spec components/entity/ticket-sale/upsert-discovered "Event gone during the search"
 	t.Run("Event gone during the search", func(t *testing.T) {
 		cleanTables(t, db)

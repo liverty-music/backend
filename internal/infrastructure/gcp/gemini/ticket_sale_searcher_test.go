@@ -173,6 +173,12 @@ func TestTicketSaleSearcher_BuildsRequest(t *testing.T) {
 		"You are done when every sale that the sources announce for each series and that has not ended at the current time is in the answer.",
 		"the completion criterion keeps gemini-4-hydrogen searching after the first sale it finds")
 
+	// @spec components/entity/ticket-sale/search-published-sales "Official ticket trade"
+	// The exclusion lives in the instruction: the response schema has no method
+	// for a trade, so a fake model cannot show it; the integration evaluation
+	// checks the behaviour against real pages.
+	assert.Contains(t, cfg.SystemInstruction.Parts[0].Text, "Do not include ticket trades or resales between fans.")
+
 	schema, ok := cfg.ResponseJsonSchema.(map[string]any)
 	require.True(t, ok)
 	items := schema["properties"].(map[string]any)["phases"].(map[string]any)["items"].(map[string]any)
@@ -203,7 +209,6 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 	}{
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Two rounds announced ahead"
-			// @spec components/entity/ticket-sale/search-published-sales "Artist with two tours"
 			// The input names both tours; the sales are attributed to tour A only.
 			name: "Two rounds announced ahead",
 			phases: []map[string]any{
@@ -215,6 +220,17 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 					SaleStartTime: time.Date(2026, 10, 6, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 10, 22, 23, 59, 0, 0, jst)},
 				{SeriesID: spTourA, Name: "抽選", Method: entity.TicketSaleMethodLottery,
 					SaleStartTime: time.Date(2026, 11, 10, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 11, 19, 23, 59, 0, 0, jst)},
+			},
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Artist with two tours"
+			name: "Artist with two tours",
+			phases: []map[string]any{
+				phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59"),
+			},
+			want: []*entity.DiscoveredTicketSale{
+				{SeriesID: spTourA, Name: "FC先行", Method: entity.TicketSaleMethodLottery,
+					SaleStartTime: time.Date(2026, 10, 6, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 10, 22, 23, 59, 0, 0, jst)},
 			},
 		},
 		{
@@ -944,4 +960,57 @@ func TestTicketSaleSearcher_ReportsUnreadEvents(t *testing.T) {
 	require.Len(t, rec.gens, 1)
 	assert.Equal(t, 2, rec.gens[0].Sales.Kept)
 	assert.Equal(t, 1, rec.gens[0].Sales.UnreadEvents)
+}
+
+// A sale whose pages name every show is stored naming no event, but its events
+// were read, so it is not counted as unread.
+func TestTicketSaleSearcher_EveryShowIsNotUnread(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeGemini{resp: jsonResponse(t,
+		withEvents(phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59"), spEventMiyagi, spEventKanagawa, spEventFukuoka),
+		withEvents(phase(spTourA, "一般発売", "first_come", "2026-11-01T10:00", "2026-11-20T23:59")),
+	)}
+	s := newTestTicketSaleSearcher(t, f, nil)
+	rec := &generationRecorder{}
+	s.config.Reporter = rec
+	got, err := s.SearchPublishedSales(context.Background(), spEventsInput())
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Empty(t, got[0].EventIDs, "naming every show is stored as naming none")
+	require.Len(t, rec.gens, 1)
+	assert.Equal(t, 1, rec.gens[0].Sales.UnreadEvents, "only the sale the pages gave no event for")
+}
+
+// The 21:00 daily run reads the pages after the day's announcements.
+func TestTicketSaleSearcher_SalesAtTheDailyRun(t *testing.T) {
+	t.Parallel()
+
+	daily := time.Date(2026, 10, 5, 21, 0, 0, 0, jst)
+	search := func(t *testing.T, phases ...map[string]any) []*entity.DiscoveredTicketSale {
+		t.Helper()
+		s := newTestTicketSaleSearcher(t, &fakeGemini{resp: jsonResponse(t, phases...)}, nil)
+		s.now = func() time.Time { return daily }
+		got, err := s.SearchPublishedSales(context.Background(), spInput())
+		require.NoError(t, err)
+		return got
+	}
+
+	// @spec components/entity/ticket-sale/search-published-sales "Sale announced and opened the same day"
+	t.Run("Sale announced and opened the same day", func(t *testing.T) {
+		t.Parallel()
+		got := search(t, phase(spTourA, "抽選", salesMethodLottery, "2026-10-05T12:00", "2026-10-10T23:59"))
+		require.Len(t, got, 1)
+		assert.Equal(t, spTourA, got[0].SeriesID)
+		assert.Equal(t, entity.TicketSaleMethodLottery, got[0].Method)
+		assert.True(t, time.Date(2026, 10, 5, 12, 0, 0, 0, jst).Equal(got[0].SaleStartTime), "start: got %s", got[0].SaleStartTime)
+		assert.True(t, time.Date(2026, 10, 10, 23, 59, 0, 0, jst).Equal(got[0].SaleEndTime), "end: got %s", got[0].SaleEndTime)
+	})
+
+	// @spec components/entity/ticket-sale/search-published-sales "Sale closed"
+	t.Run("Sale closed", func(t *testing.T) {
+		t.Parallel()
+		got := search(t, phase(spTourA, "先行受付", salesMethodLottery, "2026-10-01T12:00", "2026-10-04T23:59"))
+		assert.Empty(t, got, "a presale that closed yesterday is discarded")
+	})
 }

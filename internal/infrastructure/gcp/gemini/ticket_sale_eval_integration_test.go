@@ -47,7 +47,10 @@ import (
 // The fixture was captured on 2026-11-21 from public pages, with the current
 // time frozen to 2026-11-06 12:00 JST, before every expected sale opened: on
 // the capture day few announced sales had not opened yet, while the sales
-// opened in November were still listed with their dates (OpenSpec change
+// opened in November were still listed with their dates. A sale that was
+// already open at that time may also be returned (the searcher keeps every
+// sale that has not ended); the fixture does not list those, so the scorer
+// counts them apart (Open) and does not fail on them (OpenSpec change
 // move-ticket-sale-search-to-gemini-4-hydrogen, design D1). Google Search is
 // limited to the 30 days before the frozen time, so a later announcement is
 // reachable only through URL context. Artists and series are prod's, with
@@ -137,7 +140,8 @@ var spEvalCases = []spEvalCase{
 		},
 		// clubgnu.com/10th_KICKOFF/: 「CLUB GNU」チケット2次受付 (抽選制),
 		// 抽選結果確認／入金期間 12月2日(水)15:00～. The 最速先行 opened on
-		// 10月5日 and must not be returned.
+		// 10月5日; it is returned only if it had not ended at the frozen
+		// time, and then is counted as Open, not as Extra.
 		Expected: []spEvalExpected{
 			{Name: "King Gnu CLUB GNU 2次受付", SeriesID: spKingGnuKickoff, Method: entity.TicketSaleMethodLottery,
 				ApplyStartTime: "2026-11-10T18:00:00+09:00", ApplyEndTime: "2026-11-19T23:59:00+09:00", ResultDate: "2026-12-02"},
@@ -299,8 +303,13 @@ type spEvalScore struct {
 	// search returned and did not return, so runs compare sale by sale.
 	Found  []string `json:"found"`
 	Missed []string `json:"missed"`
-	// Extra describes each returned sale that matches no expected one.
+	// Extra describes each returned sale that matches no expected one and
+	// started after the frozen time, so no page could have shown it open.
 	Extra []string `json:"extra"`
+	// Open describes each returned sale that matches no expected one and
+	// was already open at the frozen time: the searcher returns open sales
+	// too, and the fixture lists only sales that open later.
+	Open []string `json:"open"`
 	// Wrong describes each wrong end time or result date on a found sale.
 	Wrong []string `json:"wrong"`
 }
@@ -344,7 +353,7 @@ func spEvalStored(group []*entity.DiscoveredTicketSale) *entity.DiscoveredTicket
 // end time and result date. An expected sale with no such returned sale is
 // missed; a returned sale that belongs to no expected sale is extra.
 func scoreSales(got []*entity.DiscoveredTicketSale, expected []spEvalExpected) spEvalScore {
-	sc := spEvalScore{Found: []string{}, Missed: []string{}, Extra: []string{}, Wrong: []string{}}
+	sc := spEvalScore{Found: []string{}, Missed: []string{}, Extra: []string{}, Open: []string{}, Wrong: []string{}}
 	used := make([]bool, len(got))
 	for _, e := range expected {
 		want, err := time.Parse(time.RFC3339, e.ApplyStartTime)
@@ -381,6 +390,10 @@ func scoreSales(got []*entity.DiscoveredTicketSale, expected []spEvalExpected) s
 	}
 	for i, u := range used {
 		if !u {
+			if got[i].SaleStartTime.Before(spEvalNow) {
+				sc.Open = append(sc.Open, spEvalDescribe(got[i]))
+				continue
+			}
 			sc.Extra = append(sc.Extra, spEvalDescribe(got[i]))
 		}
 	}
@@ -400,7 +413,7 @@ type spEvalCall struct {
 	// extra against the pages.
 	Returned []string `json:"returned"`
 	// Dropped counts, by reason, the sales the model returned that the
-	// searcher's checks dropped before scoring (an opened sale, no end time).
+	// searcher's checks dropped before scoring (an ended sale, no end time).
 	Dropped          map[string]int `json:"dropped"`
 	Requests         int            `json:"requests"`
 	SearchQueries    []string       `json:"search_queries"`
@@ -461,8 +474,9 @@ func (r *spEvalReporter) fill(c *spEvalCall) {
 // writes one row per search to testdata/ab_results/ticket_sale_<time>.csv and
 // .json. It fails on an extra sale or a wrong value: the artists with two
 // series have upcoming sales on one only, the pages list ticket trades, and
-// several lotteries state a result day. Sales that opened before the frozen
-// time are dropped by the searcher's own checks and only counted (Dropped).
+// several lotteries state a result day. Sales that ended before the frozen
+// time are dropped by the searcher's own checks and only counted (Dropped);
+// sales already open at that time are counted apart (Open) and do not fail.
 // A missed sale does not fail it; recall is compared across runs.
 //
 // @spec components/entity/ticket-sale/search-published-sales "Artist with two tours"
@@ -525,7 +539,7 @@ func TestTicketSaleSearchEval(t *testing.T) {
 			reporter.fill(&call)
 			if err != nil {
 				call.Error = err.Error()
-				call.spEvalScore = spEvalScore{Found: []string{}, Missed: []string{}, Extra: []string{}, Wrong: []string{}}
+				call.spEvalScore = spEvalScore{Found: []string{}, Missed: []string{}, Extra: []string{}, Open: []string{}, Wrong: []string{}}
 				for _, e := range c.Expected {
 					call.Missed = append(call.Missed, e.Name)
 				}

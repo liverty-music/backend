@@ -320,7 +320,9 @@ func (s *TicketSaleSearcher) keepValidSales(
 		if c.ResultDate != nil {
 			resultDates++
 		}
-		if len(c.EventIDs) == 0 {
+		// A sale that names every event given is not unread, though it is
+		// stored naming none (ownEventIDs), so count before that normalization.
+		if len(ownEvents(p.EventIDs, series[c.SeriesID])) == 0 {
 			unreadEvents++
 		}
 		candidates = append(candidates, c)
@@ -617,19 +619,15 @@ func validatePublishedSale(
 	return c, "", resultDateReason
 }
 
-// ownEventIDs returns the ids that name an event of sr, once each, in the
-// order given. Anything else, such as an event of another series, is left out.
-// When the ids name every event given with sr the result is empty: a sale
-// naming no event is for every event of its Series, and storing a row per
-// event would leave an event added later out.
-func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
+// ownEvents returns the ids that name an event of sr, once each, in the order
+// given. Anything else, such as an event of another series, is left out.
+func ownEvents(ids []string, sr *entity.SalesSeriesRef) []string {
 	own := make(map[string]bool, len(sr.Events))
 	for _, e := range sr.Events {
 		if e != nil {
 			own[e.ID] = true
 		}
 	}
-	given := len(own)
 	var out []string
 	for _, id := range ids {
 		if own[id] {
@@ -637,7 +635,16 @@ func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
 			delete(own, id)
 		}
 	}
-	if len(out) == given {
+	return out
+}
+
+// ownEventIDs returns the events a sale is stored as naming: those of ownEvents.
+// When they are every event given with sr the result is empty: a sale naming
+// no event is for every event of its Series, and storing a row per event would
+// leave an event added later out.
+func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
+	out := ownEvents(ids, sr)
+	if len(out) == len(sr.Events) {
 		return nil
 	}
 	return out
