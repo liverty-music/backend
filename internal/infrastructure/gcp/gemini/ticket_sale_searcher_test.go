@@ -945,3 +945,36 @@ func TestTicketSaleSearcher_ReportsUnreadEvents(t *testing.T) {
 	assert.Equal(t, 2, rec.gens[0].Sales.Kept)
 	assert.Equal(t, 1, rec.gens[0].Sales.UnreadEvents)
 }
+
+// The 21:00 daily run reads the pages after the day's announcements.
+func TestTicketSaleSearcher_SalesAtTheDailyRun(t *testing.T) {
+	t.Parallel()
+
+	daily := time.Date(2026, 10, 5, 21, 0, 0, 0, jst)
+	search := func(t *testing.T, phases ...map[string]any) []*entity.DiscoveredTicketSale {
+		t.Helper()
+		s := newTestTicketSaleSearcher(t, &fakeGemini{resp: jsonResponse(t, phases...)}, nil)
+		s.now = func() time.Time { return daily }
+		got, err := s.SearchPublishedSales(context.Background(), spInput())
+		require.NoError(t, err)
+		return got
+	}
+
+	// @spec components/entity/ticket-sale/search-published-sales "Sale announced and opened the same day"
+	t.Run("Sale announced and opened the same day", func(t *testing.T) {
+		t.Parallel()
+		got := search(t, phase(spTourA, "抽選", salesMethodLottery, "2026-10-05T12:00", "2026-10-10T23:59"))
+		require.Len(t, got, 1)
+		assert.Equal(t, spTourA, got[0].SeriesID)
+		assert.Equal(t, entity.TicketSaleMethodLottery, got[0].Method)
+		assert.True(t, time.Date(2026, 10, 5, 12, 0, 0, 0, jst).Equal(got[0].SaleStartTime), "start: got %s", got[0].SaleStartTime)
+		assert.True(t, time.Date(2026, 10, 10, 23, 59, 0, 0, jst).Equal(got[0].SaleEndTime), "end: got %s", got[0].SaleEndTime)
+	})
+
+	// @spec components/entity/ticket-sale/search-published-sales "Sale closed"
+	t.Run("Sale closed", func(t *testing.T) {
+		t.Parallel()
+		got := search(t, phase(spTourA, "先行受付", salesMethodLottery, "2026-10-01T12:00", "2026-10-04T23:59"))
+		assert.Empty(t, got, "a presale that closed yesterday is discarded")
+	})
+}
