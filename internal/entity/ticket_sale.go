@@ -457,10 +457,12 @@ func RequireStartTimes(starts []*time.Time) ([]time.Time, error) {
 
 // CheckNoOverlap fails with FailedPrecondition when the sale's window overlaps
 // the window of any of others, the other sales of its events. The sale's own
-// stored window is not compared.
+// stored window is not compared, and neither is a discovered sale's: it only
+// reports what the pages say and sells nothing, so it never keeps a sale of
+// the Organizer from opening.
 func (s *TicketSale) CheckNoOverlap(others []*TicketSale) error {
 	for _, other := range others {
-		if other.ID != s.ID && s.Overlaps(other) {
+		if other.ID != s.ID && !other.IsDiscovered() && s.Overlaps(other) {
 			return apperr.New(codes.FailedPrecondition, "the window overlaps another sale of an event")
 		}
 	}
