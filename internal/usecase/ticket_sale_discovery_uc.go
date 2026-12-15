@@ -23,6 +23,17 @@ type TicketSaleDiscoveryUseCase interface {
 	// has ended. trigger names what started the run and is reported on the
 	// ticket_sale.search.completed signal.
 	DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (int, error)
+	// DiscoverOnTracking runs DiscoverForArtist, with the trigger tracking,
+	// for each artist performing the concert of the journey's event, one at a
+	// time, when the journey's status is Tracking. It succeeds without doing
+	// anything for any other status and for an event that is not a concert.
+	//
+	// # Possible errors
+	//
+	//   - the error of the concert read or of the first artist whose
+	//     discovery fails, so the caller can run it again; a series whose
+	//     search was already recorded is not searched again.
+	DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error
 }
 
 // DiscoveryTrigger names what started a DiscoverForArtist run, reported as the
@@ -76,6 +87,23 @@ func NewTicketSaleDiscoveryUseCase(
 		clock:          clock,
 		logger:         logger,
 	}
+}
+
+// DiscoverOnTracking implements [TicketSaleDiscoveryUseCase].
+func (uc *ticketSaleDiscoveryUseCase) DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error {
+	if journey.Status != entity.TicketJourneyStatusTracking {
+		return nil
+	}
+	concerts, err := uc.concertRepo.ListByIDs(ctx, []string{journey.EventID})
+	if err != nil {
+		return err
+	}
+	for _, artist := range entity.Performers(concerts) {
+		if _, err := uc.DiscoverForArtist(ctx, artist, DiscoveryTriggerTracking); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DiscoverForArtist implements [TicketSaleDiscoveryUseCase].

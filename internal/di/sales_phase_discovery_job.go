@@ -36,7 +36,7 @@ type TicketSaleDiscoveryJobApp struct {
 // error.
 func provideTicketSaleSearcher(ctx context.Context, cfg config.GCPConfig, reporter gemini.GenerationReporter, logger *logging.Logger) (entity.TicketSaleSearcher, error) {
 	if cfg.GeminiSearchAPIKey == "" {
-		return nil, fmt.Errorf("sales-phase-discovery job requires GCP_GEMINI_SEARCH_API_KEY")
+		return nil, fmt.Errorf("ticket sale searcher requires GCP_GEMINI_SEARCH_API_KEY")
 	}
 	geminiHTTPClient := &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}
 	return gemini.NewTicketSaleSearcher(ctx, gemini.TicketSaleSearcherConfig{
