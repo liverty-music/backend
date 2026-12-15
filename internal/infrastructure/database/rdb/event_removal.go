@@ -120,11 +120,15 @@ const (
 	`
 	// removeEventsQuery cascades the events' ticket stocks and sale events.
 	removeEventsQuery = `DELETE FROM events WHERE id = ANY($1::uuid[])`
-	// removeEmptiedTicketSalesQuery removes the Organizer's TicketSales bound
-	// to $1 that name no event any more.
+	// removeEmptiedTicketSalesQuery removes the TicketSales bound to $1 that
+	// name no event any more: an Organizer's, and a discovered one whose only
+	// events left, because a discovered sale naming no event is a sale for
+	// every event of its Series. $1 holds only sales that named an event
+	// before (selectEventTicketSaleIDsQuery), so a discovered sale that named
+	// none stays.
 	removeEmptiedTicketSalesQuery = `
 		DELETE FROM ticket_sales ts
-		WHERE ts.id = ANY($1::uuid[]) AND ts.find_time IS NULL
+		WHERE ts.id = ANY($1::uuid[])
 		  AND NOT EXISTS (SELECT 1 FROM ticket_sale_events tse WHERE tse.ticket_sale_id = ts.id)
 	`
 	// selectEmptiedSeriesQuery reads the Series bound to $1 that have no event
@@ -173,7 +177,7 @@ func lockAndCheckEventRemoval(ctx context.Context, tx pgx.Tx, eventIDs []string)
 // entries and Disputes of the Void and Refunded Orders, those Orders and their card
 // authorizations, then the events (which cascades
 // their TicketStocks, sale events, concerts, performers and ticket journeys),
-// then the Organizer's TicketSales the removal leaves empty and the Series it
+// then the TicketSales the removal leaves naming no event and the Series it
 // leaves empty that leave with their last event.
 //
 // The caller runs lockAndCheckEventRemoval first in the same transaction; a

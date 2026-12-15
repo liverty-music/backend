@@ -233,3 +233,46 @@ func TestEventRemovalBlockersParity(t *testing.T) {
 		assert.NoError(t, rdb.LockAndCheckEventRemoval(ctx, tx, []string{o.eventID}))
 	})
 }
+
+// A discovered sale naming no event is a sale for every event of its Series,
+// so deleting the only event a sale names must remove the sale rather than
+// leave it covering the Series' other events.
+func TestConcertRepository_Delete_DiscoveredSales(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+
+	f := newVisibilityFixture(t, db)
+	artist := f.artist()
+	series := f.discoveredSeries()
+	venue := f.venue("JP-13", nil, nil)
+	nextDate := time.Now().AddDate(0, 0, 30)
+	gone := f.store(slotEvent{series: series, venue: venue, date: nextDate, artists: []string{artist}})
+	stays := f.store(slotEvent{series: series, venue: f.venue("JP-27", nil, nil), date: nextDate.AddDate(0, 0, 1), artists: []string{artist}})
+
+	// Each sale opens on its own day: a series has one discovered sale per window.
+	opened := 0
+	sale := func(events ...string) string {
+		opened++
+		id := entity.NewID()
+		f.exec(`INSERT INTO ticket_sales (id, series_id, name, method, time_zone, local_start_time, local_end_time, find_time)
+			VALUES ($1, $2, 'FC先行', 2, 'Asia/Tokyo', make_timestamp(2026, 12, $3, 12, 0, 0), make_timestamp(2026, 12, 28, 23, 59, 0), now())`, id, series, opened)
+		for _, e := range events {
+			f.exec(`INSERT INTO ticket_sale_events (ticket_sale_id, event_id) VALUES ($1, $2)`, id, e)
+		}
+		return id
+	}
+	onlyGone := sale(gone)
+	both := sale(gone, stays)
+	everyEvent := sale()
+
+	// @spec components/entity/concert/delete "Discovered sale for only the deleted event"
+	// @spec components/entity/concert/delete "Series stays"
+	require.NoError(t, f.repo.Delete(f.ctx, gone))
+
+	exists := func(id string) int { return f.count(`SELECT COUNT(*) FROM ticket_sales WHERE id = $1`, id) }
+	assert.Zero(t, exists(onlyGone), "a sale only for the deleted event leaves with it")
+	assert.Equal(t, 1, exists(both), "a sale that names another event stays")
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1 AND event_id = $2`, both, stays))
+	assert.Equal(t, 1, exists(everyEvent), "a sale that names no event stays a sale for every event")
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM series WHERE id = $1`, series), "the series stays")
+}
