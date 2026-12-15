@@ -1,0 +1,1699 @@
+{
+ "read_date": "2026-12-15",
+ "series": [
+  {
+   "artist": "あいみょん",
+   "official_site_url": "https://www.aimyong.net/",
+   "series_id": "01a05c45-cd42-7285-8d46-5f8edd3da04a",
+   "title": "AIMYON TOUR 2027",
+   "events": [
+    {
+     "id": "01a05c45-ce11-778a-987d-2a516131c277",
+     "date": "2027-02-06",
+     "venue": "ぴあアリーナMM",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c45-ce1d-7147-8da5-7ea4d4b054d1",
+     "date": "2027-02-07",
+     "venue": "ぴあアリーナMM",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c45-cf07-76b1-82e1-da4599bb9194",
+     "date": "2027-02-13",
+     "venue": "サンドーム福井",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "01a05c45-cf12-7271-9151-2afd3c7875a5",
+     "date": "2027-02-14",
+     "venue": "サンドーム福井",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "01a05c45-cfec-7aa1-bb5b-a3e0df7c818d",
+     "date": "2027-02-20",
+     "venue": "朱鷺メッセ・新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "01a05c45-cffb-78b2-aa74-ef42b7efe2f1",
+     "date": "2027-02-21",
+     "venue": "朱鷺メッセ・新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "01a05c45-d0d2-7a75-8ae5-630d8b012607",
+     "date": "2027-03-13",
+     "venue": "K-Arena Yokohama",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c45-d0dd-76c2-b6fc-a9e236c8f488",
+     "date": "2027-03-14",
+     "venue": "K-Arena Yokohama",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c45-d1a2-7d78-ab1d-2975bc2b74f9",
+     "date": "2027-03-20",
+     "venue": "セキスイハイムスーパーアリーナ",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a05c45-d1ac-7b7e-8058-c10ad9c89978",
+     "date": "2027-03-21",
+     "venue": "セキスイハイムスーパーアリーナ",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a05c45-d2ab-7579-811e-058d1f2ec178",
+     "date": "2027-03-31",
+     "venue": "国立代々木競技場第一体育館",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c45-d2c1-712f-9074-ec3de6d19ad1",
+     "date": "2027-04-01",
+     "venue": "国立代々木競技場第一体育館",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c45-d39a-7912-96ec-43063dd8494b",
+     "date": "2027-04-17",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a05c45-d3ac-7969-82b8-db24d5870aff",
+     "date": "2027-04-18",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a05c45-d4b1-7819-b437-76b14e0eadf6",
+     "date": "2027-04-21",
+     "venue": "クロコくんホール(旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a10f2a-4a43-7952-898e-bcd4297fc64e",
+     "date": "2027-04-21",
+     "venue": "クロコくんホール (旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c45-d4cd-79e1-aa65-3aaddc741359",
+     "date": "2027-04-22",
+     "venue": "クロコくんホール(旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a10f2a-4a51-7a1b-8d73-40764c7771c7",
+     "date": "2027-04-22",
+     "venue": "クロコくんホール (旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c45-d5c9-7236-bdcb-28acef379873",
+     "date": "2027-04-28",
+     "venue": "エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a05c45-d5d9-7faa-8d9b-ebad05d9fd1a",
+     "date": "2027-04-29",
+     "venue": "エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a05c45-d5ed-7e59-a4de-5cd1966fcdca",
+     "date": "2027-05-02",
+     "venue": "K-Arena Yokohama",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c45-d604-7775-aa91-96133d29c813",
+     "date": "2027-05-03",
+     "venue": "K-Arena Yokohama",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c45-d70b-76eb-8f02-0d4fab28f0d4",
+     "date": "2027-05-12",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a05c45-d71b-7693-8adf-9c4db0a98ec3",
+     "date": "2027-05-13",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a05c45-d7f6-7f51-b9a6-9796ff7677f0",
+     "date": "2027-05-29",
+     "venue": "あなぶきアリーナ香川",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "01a05c45-d804-7dd7-ac95-9b83c16419ce",
+     "date": "2027-05-30",
+     "venue": "あなぶきアリーナ香川",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "01a10f2a-4a76-7c20-9199-7036b28dba9a",
+     "date": "2027-06-05",
+     "venue": "クロコくんホール (旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c45-d813-7ceb-aa0b-dcebcdde3038",
+     "date": "2027-06-05",
+     "venue": "クロコくんホール(旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c45-d829-7575-b6a7-8776455301fc",
+     "date": "2027-06-06",
+     "venue": "クロコくんホール(旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a10f2a-4a82-7e7e-ae11-65d0f7915293",
+     "date": "2027-06-06",
+     "venue": "クロコくんホール (旧日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c45-d90c-7cbf-971b-69a7765c1f6c",
+     "date": "2027-06-12",
+     "venue": "真駒内セキスイハイムアイスアリーナ",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a05c45-d91a-78ec-8a69-2308030d6411",
+     "date": "2027-06-13",
+     "venue": "真駒内セキスイハイムアイスアリーナ",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a05c45-d928-7d14-9a5c-7341b6d255a4",
+     "date": "2027-06-22",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a05c45-d936-7d24-9e75-874a61261d86",
+     "date": "2027-06-23",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a05c45-da0c-7235-bdad-a300f92e16f5",
+     "date": "2027-06-26",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a05c45-da1a-78d2-962b-d6092cbdcc88",
+     "date": "2027-06-27",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a05c45-db02-7b13-8ba0-ee0d91c00f78",
+     "date": "2027-07-03",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a05c45-db16-7411-9e95-8f5b5a30eeaa",
+     "date": "2027-07-04",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a05c45-dbea-7ba7-a670-29ed913a6862",
+     "date": "2027-07-10",
+     "venue": "沖縄サントリーアリーナ",
+     "admin_area": "JP-47"
+    },
+    {
+     "id": "01a05c45-dbfc-771f-a1f5-063cd2f4f996",
+     "date": "2027-07-11",
+     "venue": "沖縄サントリーアリーナ",
+     "admin_area": "JP-47"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "後半 AIM会員先行 (公式アプリ・チケプラ)",
+     "method": "any",
+     "apply_start": "2027-01-08T12:00:00+09:00",
+     "apply_end": "2027-01-18T23:59:00+09:00",
+     "source_url": "https://www.aimyong.net/feature/cosmic_percent",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c45-d5ed-7e59-a4de-5cd1966fcdca",
+      "01a05c45-d604-7775-aa91-96133d29c813",
+      "01a05c45-d70b-76eb-8f02-0d4fab28f0d4",
+      "01a05c45-d71b-7693-8adf-9c4db0a98ec3",
+      "01a05c45-d7f6-7f51-b9a6-9796ff7677f0",
+      "01a05c45-d804-7dd7-ac95-9b83c16419ce",
+      "01a10f2a-4a76-7c20-9199-7036b28dba9a",
+      "01a05c45-d813-7ceb-aa0b-dcebcdde3038",
+      "01a05c45-d829-7575-b6a7-8776455301fc",
+      "01a10f2a-4a82-7e7e-ae11-65d0f7915293",
+      "01a05c45-d90c-7cbf-971b-69a7765c1f6c",
+      "01a05c45-d91a-78ec-8a69-2308030d6411",
+      "01a05c45-d928-7d14-9a5c-7341b6d255a4",
+      "01a05c45-d936-7d24-9e75-874a61261d86",
+      "01a05c45-da0c-7235-bdad-a300f92e16f5",
+      "01a05c45-da1a-78d2-962b-d6092cbdcc88",
+      "01a05c45-db02-7b13-8ba0-ee0d91c00f78",
+      "01a05c45-db16-7411-9e95-8f5b5a30eeaa",
+      "01a05c45-dbea-7ba7-a670-29ed913a6862",
+      "01a05c45-dbfc-771f-a1f5-063cd2f4f996"
+     ],
+     "partial": true,
+     "covers": "後半公演 5/2 K-Arena Yokohama から 7/11 沖縄まで"
+    },
+    {
+     "name": "後半 CD封入先行 (ローチケ電子チケットアプリ)",
+     "method": "any",
+     "apply_start": "2027-01-21T12:00:00+09:00",
+     "apply_end": "2027-01-29T23:59:00+09:00",
+     "source_url": "https://www.aimyong.net/feature/cosmic_percent",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c45-d5ed-7e59-a4de-5cd1966fcdca",
+      "01a05c45-d604-7775-aa91-96133d29c813",
+      "01a05c45-d70b-76eb-8f02-0d4fab28f0d4",
+      "01a05c45-d71b-7693-8adf-9c4db0a98ec3",
+      "01a05c45-d7f6-7f51-b9a6-9796ff7677f0",
+      "01a05c45-d804-7dd7-ac95-9b83c16419ce",
+      "01a10f2a-4a76-7c20-9199-7036b28dba9a",
+      "01a05c45-d813-7ceb-aa0b-dcebcdde3038",
+      "01a05c45-d829-7575-b6a7-8776455301fc",
+      "01a10f2a-4a82-7e7e-ae11-65d0f7915293",
+      "01a05c45-d90c-7cbf-971b-69a7765c1f6c",
+      "01a05c45-d91a-78ec-8a69-2308030d6411",
+      "01a05c45-d928-7d14-9a5c-7341b6d255a4",
+      "01a05c45-d936-7d24-9e75-874a61261d86",
+      "01a05c45-da0c-7235-bdad-a300f92e16f5",
+      "01a05c45-da1a-78d2-962b-d6092cbdcc88",
+      "01a05c45-db02-7b13-8ba0-ee0d91c00f78",
+      "01a05c45-db16-7411-9e95-8f5b5a30eeaa",
+      "01a05c45-dbea-7ba7-a670-29ed913a6862",
+      "01a05c45-dbfc-771f-a1f5-063cd2f4f996"
+     ],
+     "partial": true,
+     "covers": "後半公演 5/2 K-Arena Yokohama から 7/11 沖縄まで"
+    }
+   ]
+  },
+  {
+   "artist": "スピッツ",
+   "official_site_url": "https://spitz-web.com/",
+   "series_id": "01a10f57-1544-70c8-8835-e75c7344ede5",
+   "title": "SPITZ JAMBOREE TOUR 2027 “kettle”",
+   "events": [
+    {
+     "id": "01a10f57-1704-7de1-84c2-601f9862b8f1",
+     "date": "2027-03-06",
+     "venue": "横浜アリーナ",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a10f57-172e-7088-8f05-8bcfc14865fc",
+     "date": "2027-03-07",
+     "venue": "横浜アリーナ",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a10f57-1820-7e9b-bc69-782c09ffafdf",
+     "date": "2027-03-13",
+     "venue": "LaLa arena TOKYO-BAY",
+     "admin_area": "JP-12"
+    },
+    {
+     "id": "01a10f57-1833-77da-8b3d-2464ab3aa38b",
+     "date": "2027-03-14",
+     "venue": "LaLa arena TOKYO-BAY",
+     "admin_area": "JP-12"
+    },
+    {
+     "id": "01a10f57-1922-7fe2-8fbe-222d0536aa90",
+     "date": "2027-03-20",
+     "venue": "長野ビッグハット",
+     "admin_area": "JP-20"
+    },
+    {
+     "id": "01a10f57-1932-77c8-b5dd-7592f1c0b553",
+     "date": "2027-03-21",
+     "venue": "長野ビッグハット",
+     "admin_area": "JP-20"
+    },
+    {
+     "id": "01a10f57-1a0f-7db3-aa0d-4fb174c439da",
+     "date": "2027-03-27",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a10f57-1a1d-794a-b664-82403a6f8921",
+     "date": "2027-03-28",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a10f57-1af0-7961-9f94-0dd14c43a402",
+     "date": "2027-04-03",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a10f57-1aff-71d2-b6d5-0b131318463f",
+     "date": "2027-04-04",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a10f57-1bba-7e4d-bbeb-78f271fabb2f",
+     "date": "2027-04-10",
+     "venue": "北海きたえーる",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a10f57-1bc9-71c5-b52b-58a09150f533",
+     "date": "2027-04-11",
+     "venue": "北海きたえーる",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a10f57-1c8d-71ad-a592-faf364c60231",
+     "date": "2027-04-17",
+     "venue": "沖縄サントリーアリーナ",
+     "admin_area": "JP-47"
+    },
+    {
+     "id": "01a10f57-1c9f-7a6f-b645-b7e80254fa55",
+     "date": "2027-04-18",
+     "venue": "沖縄サントリーアリーナ",
+     "admin_area": "JP-47"
+    },
+    {
+     "id": "01a10f57-1d81-7ea1-be1a-5574475bbfa1",
+     "date": "2027-04-24",
+     "venue": "静岡エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a10f57-1d8f-7f3c-8be3-faf1df251770",
+     "date": "2027-04-25",
+     "venue": "静岡エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a10f57-1e74-71ee-9084-47699fc3e7ef",
+     "date": "2027-05-01",
+     "venue": "セキスイハイムスーパーアリーナ(グランディ21)",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a10f57-1e82-7f0b-a8e9-9837eb91431a",
+     "date": "2027-05-02",
+     "venue": "セキスイハイムスーパーアリーナ(グランディ21)",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a10f57-1f83-7553-b61e-cd3327abda69",
+     "date": "2027-05-11",
+     "venue": "有明アリーナ",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a10f57-1f91-749f-8a4d-9d670293954c",
+     "date": "2027-05-12",
+     "venue": "有明アリーナ",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a10f57-2054-79e5-ae2b-d9aa25c49f02",
+     "date": "2027-05-15",
+     "venue": "あなぶきアリーナ香川",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "01a10f57-2062-79ec-bd9d-8829a42cd14c",
+     "date": "2027-05-16",
+     "venue": "あなぶきアリーナ香川",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "01a10f57-214b-76f5-b7e0-30cf64cda7b0",
+     "date": "2027-05-25",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a10f57-2169-7230-ad15-72e0e1ada5d2",
+     "date": "2027-05-26",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a10f57-219d-7c43-97b5-3b7c37214053",
+     "date": "2027-06-01",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a10f57-21cb-7e53-b9a2-ad5378801097",
+     "date": "2027-06-02",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a10f57-22a0-727f-adac-870cb34c506e",
+     "date": "2027-06-19",
+     "venue": "クロコくんホール",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a10f57-22b2-7f0b-a340-9e478d103c5d",
+     "date": "2027-06-20",
+     "venue": "クロコくんホール",
+     "admin_area": "JP-23"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "SPITZ mobile先行",
+     "method": "any",
+     "apply_start": "2026-12-15T18:00:00+09:00",
+     "apply_end": "2026-12-23T23:59:00+09:00",
+     "source_url": "https://spitz-web.com/news/8220/",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": false,
+     "event_ids": [],
+     "partial": false,
+     "covers": "page does not say which dates"
+    }
+   ]
+  },
+  {
+   "artist": "レミオロメン",
+   "official_site_url": "http://www.remioromen.jp/",
+   "series_id": "01a05c6f-e086-7ca3-89ae-b3f59a7de56e",
+   "title": "Re Dialogue Tour 2027",
+   "events": [
+    {
+     "id": "01a05c6f-e256-7e01-8449-c7bb1743d642",
+     "date": "2027-03-09",
+     "venue": "東京ガーデンシアター",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c6f-e358-7aa2-bf61-90d9fe43f6e8",
+     "date": "2027-03-13",
+     "venue": "市原市市民会館",
+     "admin_area": "JP-12"
+    },
+    {
+     "id": "01a05c6f-e440-74a4-b6d1-ee9e6f1b9074",
+     "date": "2027-03-20",
+     "venue": "岡谷市文化会館カノラホール",
+     "admin_area": "JP-20"
+    },
+    {
+     "id": "01a05c6f-e54a-7930-a9c2-6b6ae3a6b810",
+     "date": "2027-03-27",
+     "venue": "海のまちホール(須崎市立市民文化会館)",
+     "admin_area": "JP-39"
+    },
+    {
+     "id": "01a05c6f-e626-797a-9418-18c9ea4fe403",
+     "date": "2027-04-03",
+     "venue": "米子市公会堂",
+     "admin_area": "JP-31"
+    },
+    {
+     "id": "01a05c6f-e739-7967-8ece-30fe479fc04f",
+     "date": "2027-04-04",
+     "venue": "岡山芸術創造劇場 ハレノワ 大劇場",
+     "admin_area": "JP-33"
+    },
+    {
+     "id": "01a05c6f-e804-7e50-8c4f-ffbe15242556",
+     "date": "2027-04-10",
+     "venue": "ベネックス長崎ブリックホール",
+     "admin_area": "JP-42"
+    },
+    {
+     "id": "01a05c6f-e8e6-74df-b1df-704403878806",
+     "date": "2027-04-11",
+     "venue": "鳥栖市民文化会館",
+     "admin_area": "JP-41"
+    },
+    {
+     "id": "01a05c6f-ea24-7649-b100-20eaebed6376",
+     "date": "2027-04-25",
+     "venue": "なら100年会館",
+     "admin_area": "JP-29"
+    },
+    {
+     "id": "01a05c6f-eaef-77f4-9937-a308c7a8ea05",
+     "date": "2027-04-28",
+     "venue": "カナモトホール",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a05c6f-ecdb-7a09-b87d-664a85bfb3b5",
+     "date": "2027-05-16",
+     "venue": "長良川国際会議場",
+     "admin_area": "JP-21"
+    },
+    {
+     "id": "01a05c6f-edea-7d4b-b74b-bd74a5b1a7ce",
+     "date": "2027-05-22",
+     "venue": "山口市民会館 大ホール",
+     "admin_area": "JP-35"
+    },
+    {
+     "id": "01a05c6f-eecb-74f5-82d2-0b94406059ff",
+     "date": "2027-05-30",
+     "venue": "YCC県民文化ホール",
+     "admin_area": "JP-19"
+    },
+    {
+     "id": "01a05c6f-efd9-7fcb-9858-e3a6c4484efe",
+     "date": "2027-06-05",
+     "venue": "敦賀市民文化センター",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "01a05c6f-f0b0-71df-9e60-f6d589ced9c0",
+     "date": "2027-06-06",
+     "venue": "本多の森北電ホール",
+     "admin_area": "JP-17"
+    },
+    {
+     "id": "01a05c6f-f180-7b61-8aa9-4701f525c286",
+     "date": "2027-06-12",
+     "venue": "ザ・ヒロサワ・シティ会館",
+     "admin_area": "JP-08"
+    },
+    {
+     "id": "01a05c6f-f2be-715b-89d2-6d075e370c69",
+     "date": "2027-06-20",
+     "venue": "福岡サンパレスホテル&ホール",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a05c6f-f3c4-710f-9260-5509863ba7d7",
+     "date": "2027-06-26",
+     "venue": "仙台サンプラザホール",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a05c6f-f4a3-7d89-bf12-402536897d84",
+     "date": "2027-06-27",
+     "venue": "SG GROUPホールはちのへ(八戸市公会堂)",
+     "admin_area": "JP-02"
+    },
+    {
+     "id": "01a05c6f-f594-737e-9141-20b07251d665",
+     "date": "2027-07-03",
+     "venue": "フェスティバルホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a05c6f-f67d-7a55-a6c1-589a225d699e",
+     "date": "2027-07-04",
+     "venue": "神戸国際会館 こくさいホール",
+     "admin_area": "JP-28"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "抽選◇プレオーダー (e+)",
+     "method": "lottery",
+     "apply_start": "2026-12-05T12:00:00+09:00",
+     "apply_end": "2026-12-20T23:59:00+09:00",
+     "source_url": "https://eplus.jp/sf/detail/0082090001",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c6f-e804-7e50-8c4f-ffbe15242556",
+      "01a05c6f-e8e6-74df-b1df-704403878806",
+      "01a05c6f-f2be-715b-89d2-6d075e370c69"
+     ],
+     "partial": true,
+     "covers": "長崎4/10・鳥栖4/11・福岡6/20"
+    },
+    {
+     "name": "抽選□受付 (e+)",
+     "method": "lottery",
+     "apply_start": "2026-12-09T12:00:00+09:00",
+     "apply_end": "2026-12-17T23:59:00+09:00",
+     "source_url": "https://eplus.jp/sf/detail/0082090001",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c6f-eaef-77f4-9937-a308c7a8ea05"
+     ],
+     "partial": true,
+     "covers": "北海道4/28 カナモトホール"
+    },
+    {
+     "name": "抽選プレオーダー (e+) / 抽選□プレオーダー (e+) / 抽選●プレオーダー (e+)",
+     "method": "lottery",
+     "apply_start": "2026-12-12T12:00:00+09:00",
+     "apply_end": "2026-12-21T23:59:00+09:00",
+     "source_url": "https://eplus.jp/sf/detail/0082090001",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c6f-ea24-7649-b100-20eaebed6376",
+      "01a05c6f-f594-737e-9141-20b07251d665",
+      "01a05c6f-f67d-7a55-a6c1-589a225d699e",
+      "01a05c6f-ecdb-7a09-b87d-664a85bfb3b5",
+      "01a05c6f-f4a3-7d89-bf12-402536897d84"
+     ],
+     "partial": true,
+     "covers": "奈良4/25・大阪7/3・兵庫7/4; 岐阜5/16; 青森(八戸)6/27"
+    },
+    {
+     "name": "先着★一般発売 (e+)",
+     "method": "first_come",
+     "apply_start": "2027-02-06T10:00:00+09:00",
+     "apply_end": "2027-06-04T18:00:00+09:00",
+     "source_url": "https://eplus.jp/sf/detail/0082090001",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c6f-efd9-7fcb-9858-e3a6c4484efe",
+      "01a05c6f-f0b0-71df-9e60-f6d589ced9c0"
+     ],
+     "partial": true,
+     "covers": "福井(敦賀)6/5; 石川6/6"
+    }
+   ]
+  },
+  {
+   "artist": "Vaundy",
+   "official_site_url": "https://vaundy.jp/",
+   "series_id": "019f8cd1-3b21-77c9-94a1-a9db8b0e0e29",
+   "title": "Vaundy JAPAN ARENA TOUR 2027-2028",
+   "events": [
+    {
+     "id": "019f8cd1-3b23-789a-82f8-93eee59abc09",
+     "date": "2027-08-14",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "019f8cd1-3ebe-77f0-8d38-5865cd5d76c6",
+     "date": "2027-08-15",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "019f8cd1-768e-7188-b6a7-7f55e26ab014",
+     "date": "2027-08-28",
+     "venue": "クロコくんホール (旧 日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "019f8cd1-79d7-7206-9a88-5f30b1c7571a",
+     "date": "2027-08-29",
+     "venue": "クロコくんホール (旧 日本ガイシホール)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "019f8cd1-afd4-779e-a94d-3e2efb449a7b",
+     "date": "2027-09-19",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "019f8cd1-b399-7078-bbb7-4c18d0e3b4f7",
+     "date": "2027-09-20",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "019f8cd1-cdbe-7e06-9c79-49422c3cb0a1",
+     "date": "2027-09-25",
+     "venue": "真駒内セキスイハイムアイスアリーナ",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "019f8cd1-d13b-71b2-b553-30dc573883dc",
+     "date": "2027-09-26",
+     "venue": "真駒内セキスイハイムアイスアリーナ",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "019f8cd1-e652-71e5-b3cb-4d4cd56c0448",
+     "date": "2027-10-02",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "019f8cd1-e9a0-7c12-a654-67d313140f45",
+     "date": "2027-10-03",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "019f8cd2-04b4-7a51-9569-740b7df80528",
+     "date": "2027-10-16",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "019f8cd2-07b8-7d12-8990-e91740c9a756",
+     "date": "2027-10-17",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "019f8cd2-1e1a-70f6-ba10-2e5f0a157c0b",
+     "date": "2027-10-23",
+     "venue": "朱鷺メッセ・新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "019f8cd2-21df-7a0e-8986-c0ff60fb9c25",
+     "date": "2027-10-24",
+     "venue": "朱鷺メッセ・新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "019f8cd2-4205-7349-84df-83abf34bc437",
+     "date": "2027-11-20",
+     "venue": "盛岡タカヤアリーナ(盛岡市総合アリーナ)",
+     "admin_area": "JP-03"
+    },
+    {
+     "id": "019f8cd2-4651-79f7-9164-810a5f743da3",
+     "date": "2027-11-21",
+     "venue": "盛岡タカヤアリーナ(盛岡市総合アリーナ)",
+     "admin_area": "JP-03"
+    },
+    {
+     "id": "01a11fe4-b452-77c7-aee2-b941b18e87af",
+     "date": "2027-11-27",
+     "venue": "横浜アリーナ",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a11fe4-b464-76bc-a2a4-cd068af4b303",
+     "date": "2027-11-28",
+     "venue": "横浜アリーナ",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a1c4b0-8b51-7161-bef5-085dddca5291",
+     "date": "2027-12-04",
+     "venue": "LaLa arena TOKYO-BAY",
+     "admin_area": "JP-12"
+    },
+    {
+     "id": "01a1c4b0-8b56-71ba-b3e5-1bf6de74461d",
+     "date": "2027-12-05",
+     "venue": "LaLa arena TOKYO-BAY",
+     "admin_area": "JP-12"
+    },
+    {
+     "id": "019f8cd2-d3dc-7c5b-8f9c-4b26559bc188",
+     "date": "2027-12-11",
+     "venue": "サンドーム福井",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "019f8cd2-d7a8-70d4-bf93-ca1e3631aee4",
+     "date": "2027-12-12",
+     "venue": "サンドーム福井",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "019f8cd2-f21a-7c53-912c-4e95d1c496f4",
+     "date": "2028-01-09",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "019f8cd2-f5d2-7d81-afe2-5c84ccc83629",
+     "date": "2028-01-10",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "019f8cd3-14d1-70a4-aab6-cc438e30f24b",
+     "date": "2028-01-15",
+     "venue": "IGアリーナ",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "019f8cd3-19d8-7117-a8f2-50ead379b2f5",
+     "date": "2028-01-16",
+     "venue": "IGアリーナ",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "019f8cd3-3e7f-7bdc-9533-649f14777f13",
+     "date": "2028-01-22",
+     "venue": "グランメッセ熊本",
+     "admin_area": "JP-43"
+    },
+    {
+     "id": "019f8cd3-4165-7a79-a736-6a4a139f785a",
+     "date": "2028-01-23",
+     "venue": "グランメッセ熊本",
+     "admin_area": "JP-43"
+    },
+    {
+     "id": "019f8cd3-6f6c-7665-877f-711d6ea23cb8",
+     "date": "2028-02-05",
+     "venue": "あなぶきアリーナ香川",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "019f8cd3-7324-7b3d-ad65-03b9831d2d6b",
+     "date": "2028-02-06",
+     "venue": "あなぶきアリーナ香川",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "019f8cd3-7ec5-75d4-bf6d-9d472c0110b5",
+     "date": "2028-02-26",
+     "venue": "ゼビオアリーナ仙台",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "019f8cd3-81fb-791b-8513-a0773505072b",
+     "date": "2028-02-27",
+     "venue": "ゼビオアリーナ仙台",
+     "admin_area": "JP-04"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "VAWS premium先行",
+     "method": "lottery",
+     "apply_start": "2026-12-14T18:00:00+09:00",
+     "apply_end": "2026-12-20T23:59:00+09:00",
+     "source_url": "https://member.vaundy.jp/feature/ARENATOUR_2728?lang=ja",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": true,
+     "event_ids": [],
+     "partial": false,
+     "covers": "東京・国立代々木競技場 第一体育館 2028-02-11,12 追加公演 (tsvに該当イベント無し)。名称は英語要約経由で取得(日本語原文は未確認)。news/11145でも同名・同期間・同公演を確認(結果日は記載なし)"
+    },
+    {
+     "name": "VAWS先行",
+     "method": "lottery",
+     "apply_start": "2026-12-21T12:00:00+09:00",
+     "apply_end": "2026-12-27T23:59:00+09:00",
+     "source_url": "https://member.vaundy.jp/feature/ARENATOUR_2728?lang=ja",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": true,
+     "event_ids": [],
+     "partial": false,
+     "covers": "東京・国立代々木競技場 第一体育館 2028-02-11,12 追加公演 (tsvに該当イベント無し)。名称は英語要約経由で取得(日本語原文は未確認)"
+    },
+    {
+     "name": "ぴあ最速抽選先行 (Pia Saisoku lottery pre-sale)",
+     "method": "lottery",
+     "apply_start": "2026-12-28T12:00:00+09:00",
+     "apply_end": "2027-01-05T23:59:00+09:00",
+     "source_url": "https://member.vaundy.jp/feature/ARENATOUR_2728?lang=ja",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": true,
+     "event_ids": [],
+     "partial": false,
+     "covers": "東京・国立代々木競技場 第一体育館 2028-02-11,12 追加公演 (tsvに該当イベント無し)。名称は英語要約経由で取得(日本語原文は未確認)"
+    }
+   ]
+  },
+  {
+   "artist": "Creepy Nuts",
+   "official_site_url": "https://creepynuts.com/",
+   "series_id": "01a05c49-6a32-7795-bc34-7a9b8be922c3",
+   "title": "Creepy Nuts ONEMAN TOUR 2027",
+   "events": [
+    {
+     "id": "01a05c49-6bc7-7398-9d9e-d290587119f7",
+     "date": "2027-02-27",
+     "venue": "ゼビオアリーナ仙台",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a05c49-6cc0-7ee4-aa53-9bff5cb001db",
+     "date": "2027-03-06",
+     "venue": "マリンメッセ福岡 A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a05c49-6d96-7dca-b8c3-7738a014957b",
+     "date": "2027-03-16",
+     "venue": "有明アリーナ",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c49-6da7-7726-a583-71f84bab7999",
+     "date": "2027-03-17",
+     "venue": "有明アリーナ",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c49-6eae-757e-afc9-1ec72c33a8af",
+     "date": "2027-03-20",
+     "venue": "Aichi Sky EXPO ホールA",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c49-6ec0-7775-8a69-ad2a611dc228",
+     "date": "2027-03-21",
+     "venue": "Aichi Sky EXPO ホールA",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c49-6f90-7a5a-a20f-1ffe38c8a2d6",
+     "date": "2027-04-10",
+     "venue": "朱鷺メッセ・新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "01a05c49-7059-7750-afee-df9ce509b2d2",
+     "date": "2027-04-17",
+     "venue": "真駒内セキスイハイムアイスアリーナ",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a05c49-710a-73cc-951b-ebfe18621aeb",
+     "date": "2027-05-22",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a05c49-7117-7210-ac5f-e8002b49ea33",
+     "date": "2027-05-23",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a05c49-71f8-7729-a520-a2f8f22c9301",
+     "date": "2027-05-29",
+     "venue": "GMOアリーナさいたま",
+     "admin_area": "JP-11"
+    },
+    {
+     "id": "01a05c49-7204-71df-9808-fd827d34e86d",
+     "date": "2027-05-30",
+     "venue": "GMOアリーナさいたま",
+     "admin_area": "JP-11"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "オフィシャル最終先行 / 海外在住者向け先行 (Pre-sale for non-residents)",
+     "method": "any",
+     "apply_start": "2026-12-09T12:00:00+09:00",
+     "apply_end": "2027-01-03T23:59:00+09:00",
+     "source_url": "https://creepynuts.com/onemantour2027/",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": false,
+     "event_ids": [],
+     "partial": false,
+     "covers": "対象公演の記載なし (PIA application page); 対象公演の記載なし (PIA English page)"
+    },
+    {
+     "name": "アップグレード第1次抽選",
+     "method": "lottery",
+     "apply_start": "2026-12-11T18:00:00+09:00",
+     "apply_end": "2026-12-20T23:59:00+09:00",
+     "source_url": "https://creepynuts.com/onemantour2027/",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a05c49-6bc7-7398-9d9e-d290587119f7",
+      "01a05c49-6cc0-7ee4-aa53-9bff5cb001db",
+      "01a05c49-6d96-7dca-b8c3-7738a014957b",
+      "01a05c49-6da7-7726-a583-71f84bab7999",
+      "01a05c49-6eae-757e-afc9-1ec72c33a8af",
+      "01a05c49-6ec0-7775-8a69-ad2a611dc228",
+      "01a05c49-6f90-7a5a-a20f-1ffe38c8a2d6",
+      "01a05c49-7059-7750-afee-df9ce509b2d2",
+      "01a05c49-710a-73cc-951b-ebfe18621aeb",
+      "01a05c49-7117-7210-ac5f-e8002b49ea33",
+      "01a05c49-71f8-7729-a520-a2f8f22c9301",
+      "01a05c49-7204-71df-9808-fd827d34e86d"
+     ],
+     "partial": false,
+     "covers": "全12公演 (CLUB Creepy Nuts premium members who won reserved seat in a prior pre-sale)"
+    }
+   ]
+  },
+  {
+   "artist": "BIGMAMA",
+   "official_site_url": "http://bigmama-web.com/",
+   "series_id": "01a16b67-fc46-771e-ac85-4bad5d18ce96",
+   "title": "Roclassick tour 2027",
+   "events": [
+    {
+     "id": "01a16b67-fd29-70bb-9665-0df830a9042c",
+     "date": "2027-02-10",
+     "venue": "八王子 Match Vox(東京)",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a16b67-fe10-7053-9444-02ebaaff09f6",
+     "date": "2027-02-11",
+     "venue": "千葉 LOOK",
+     "admin_area": "JP-12"
+    },
+    {
+     "id": "01a16b67-fefb-77ca-b752-b5616490304f",
+     "date": "2027-02-13",
+     "venue": "宇都宮 HEAVEN'S ROCK VJ-2(栃木)",
+     "admin_area": "JP-09"
+    },
+    {
+     "id": "01a16b67-ffe4-7d96-8ca2-1dee08060b8d",
+     "date": "2027-02-14",
+     "venue": "仙台 MACANA(宮城)",
+     "admin_area": "JP-04"
+    },
+    {
+     "id": "01a16b68-00d3-7345-99af-b1be845f434a",
+     "date": "2027-02-18",
+     "venue": "出雲アポロ(島根)",
+     "admin_area": "JP-32"
+    },
+    {
+     "id": "01a16b68-0180-7c4e-8ee2-17040802495d",
+     "date": "2027-02-20",
+     "venue": "岡山 IMAGE",
+     "admin_area": "JP-33"
+    },
+    {
+     "id": "01a16b68-0259-7774-9563-6eb19f361f5c",
+     "date": "2027-02-22",
+     "venue": "高松 DIME",
+     "admin_area": "JP-37"
+    },
+    {
+     "id": "01a16b68-0356-7620-92ad-b616de7e6fd5",
+     "date": "2027-02-23",
+     "venue": "京都 MUSE",
+     "admin_area": "JP-26"
+    },
+    {
+     "id": "01a16b68-041a-7873-9dee-1ce69c952ad6",
+     "date": "2027-03-05",
+     "venue": "広島SECOND CRUTCH",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a16b68-0520-7a98-88c4-706d15ae8c7a",
+     "date": "2027-03-07",
+     "venue": "MUSIC ZOO KOBE 太陽と虎(兵庫)",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a16b68-05fc-76e0-b65f-4631a2998080",
+     "date": "2027-03-12",
+     "venue": "長野 CLUB JUNK BOX",
+     "admin_area": "JP-20"
+    },
+    {
+     "id": "01a16b68-06dc-7487-a4ec-d3dee8007189",
+     "date": "2027-03-13",
+     "venue": "新潟 GOLDEN PIGS RED STAGE",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "01a16b68-07aa-7d30-8b5c-f96cd3182a42",
+     "date": "2027-03-20",
+     "venue": "奈良 NEVERLAND",
+     "admin_area": "JP-29"
+    },
+    {
+     "id": "01a16b68-08be-77f2-a659-3207d3a83815",
+     "date": "2027-03-22",
+     "venue": "金沢AZ(石川)",
+     "admin_area": "JP-17"
+    },
+    {
+     "id": "01a16b68-09b5-7865-9404-68f3ff570f91",
+     "date": "2027-03-27",
+     "venue": "熊本 B.9 V2",
+     "admin_area": "JP-43"
+    },
+    {
+     "id": "01a16b68-0a8c-790b-828c-12c426a84e6b",
+     "date": "2027-03-28",
+     "venue": "福岡 DRUM SON",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a16b68-0b5a-7da9-8e01-09181a222746",
+     "date": "2027-04-02",
+     "venue": "F.A.D YOKOHAMA(神奈川)",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a16b68-0c2a-7be7-810a-6e72e679a17e",
+     "date": "2027-04-04",
+     "venue": "Spotify O-Crest (東京)",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a16b68-0d04-72ed-bd7b-756a7cd2264c",
+     "date": "2027-04-10",
+     "venue": "下北沢 ERA (東京)",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a16b68-0de0-7d8b-b5b1-a7f8a118bace",
+     "date": "2027-04-14",
+     "venue": "郡山HIPSHOT JAPAN (福島)",
+     "admin_area": "JP-07"
+    },
+    {
+     "id": "01a16b68-0eb8-7772-84a4-6fa3503ba88d",
+     "date": "2027-04-15",
+     "venue": "盛岡 the five morioka (岩手)",
+     "admin_area": "JP-03"
+    },
+    {
+     "id": "01a16b68-0fca-7a69-bdbe-b17fddeb640d",
+     "date": "2027-04-18",
+     "venue": "札幌 Bessie Hall (北海道)",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a2360d-c021-7b78-bd5b-97da8d4e69b3",
+     "date": "2027-04-24",
+     "venue": "名古屋 ボトムライン (愛知)",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a16b68-10c1-7099-a9f3-f4fdfa6b259e",
+     "date": "2027-04-29",
+     "venue": "水戸 LIGHT HOUSE (茨城)",
+     "admin_area": "JP-08"
+    },
+    {
+     "id": "01a2360d-c025-71bf-87cf-71eeb1465be2",
+     "date": "2027-05-01",
+     "venue": "心斎橋 BIGCAT (大阪)",
+     "admin_area": "JP-27"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "FC \"Mother Complex\"先行受付",
+     "method": "any",
+     "apply_start": "2026-12-01T18:00:00+09:00",
+     "apply_end": "2026-12-15T23:59:00+09:00",
+     "source_url": "https://bigmama-web.com/shows/13260/",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a16b68-0b5a-7da9-8e01-09181a222746",
+      "01a16b68-0c2a-7be7-810a-6e72e679a17e",
+      "01a16b68-0d04-72ed-bd7b-756a7cd2264c",
+      "01a16b68-0de0-7d8b-b5b1-a7f8a118bace",
+      "01a16b68-0eb8-7772-84a4-6fa3503ba88d",
+      "01a16b68-0fca-7a69-bdbe-b17fddeb640d",
+      "01a2360d-c021-7b78-bd5b-97da8d4e69b3",
+      "01a16b68-10c1-7099-a9f3-f4fdfa6b259e",
+      "01a2360d-c025-71bf-87cf-71eeb1465be2"
+     ],
+     "partial": true,
+     "covers": "4/2横浜〜5/1心斎橋の9公演 (各公演ページに先行受付記載)"
+    }
+   ]
+  },
+  {
+   "artist": "玉置浩二",
+   "official_site_url": "http://www.tamakikoji.jp/",
+   "series_id": "01a2231f-7dec-7729-9ecd-db0eca1c0c32",
+   "title": "billboard classics 玉置浩二 LEGENDARY SYMPHONIC CONCERT 2027 “運命”",
+   "events": [
+    {
+     "id": "01a2231f-7e03-7826-a4a4-1dd5dbc96ba7",
+     "date": "2027-03-16",
+     "venue": "すみだトリフォニーホール 大ホール",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a2231f-7e07-7e84-a240-09f13e780fbc",
+     "date": "2027-03-17",
+     "venue": "すみだトリフォニーホール 大ホール",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a2231f-7e0d-7d8d-8a27-e52331a9fe49",
+     "date": "2027-03-24",
+     "venue": "広島文化学園HBGホール",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a2231f-7e12-77be-ae7b-1573a3e06522",
+     "date": "2027-03-25",
+     "venue": "広島文化学園HBGホール",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a2231f-7e17-764c-90fc-a989f43019a8",
+     "date": "2027-03-29",
+     "venue": "愛知県芸術劇場 大ホール",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a2231f-7e1b-79a9-a74f-b7b467690bb9",
+     "date": "2027-03-30",
+     "venue": "愛知県芸術劇場 大ホール",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a2231f-7e1f-79c8-9565-47eff1be6035",
+     "date": "2027-04-07",
+     "venue": "福岡サンパレス ホテル&ホール",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a2231f-7e23-7d7a-8435-84f85667e49e",
+     "date": "2027-04-08",
+     "venue": "福岡サンパレス ホテル&ホール",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a2231f-7e29-73bc-9e56-fe3c00b023e9",
+     "date": "2027-04-14",
+     "venue": "NHKホール",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a2231f-7e2d-765b-bbc8-b52ebd9e4d69",
+     "date": "2027-04-15",
+     "venue": "NHKホール",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a2231f-7e32-7d3d-9d60-c62a727cc92b",
+     "date": "2027-04-21",
+     "venue": "フェスティバルホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a2231f-7e37-763f-9949-0cd1ce0591cf",
+     "date": "2027-04-22",
+     "venue": "フェスティバルホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a2231f-7e3b-7c77-99e1-683251dede6d",
+     "date": "2027-04-29",
+     "venue": "沖縄サントリーアリーナ",
+     "admin_area": "JP-47"
+    },
+    {
+     "id": "01a2231f-7e40-70f0-b58e-1c2db67a61cb",
+     "date": "2027-05-10",
+     "venue": "札幌文化芸術劇場hitaru",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a2231f-7e43-7b46-874f-a6a7f3555bca",
+     "date": "2027-05-11",
+     "venue": "札幌文化芸術劇場hitaru",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a2231f-7e49-70a2-8007-c4d10b56802b",
+     "date": "2027-05-18",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a2231f-7e4c-7d6c-bef5-97bdcf4c387f",
+     "date": "2027-05-19",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a2231f-7e51-737a-817f-ffdccdcea05f",
+     "date": "2027-05-24",
+     "venue": "熊本城ホール メインホール",
+     "admin_area": "JP-43"
+    },
+    {
+     "id": "01a2231f-7e54-7d79-82e2-99481e5405b2",
+     "date": "2027-05-25",
+     "venue": "熊本城ホール メインホール",
+     "admin_area": "JP-43"
+    },
+    {
+     "id": "01a2231f-7e5a-7a65-86b5-14721bf9e66c",
+     "date": "2027-06-01",
+     "venue": "やまぎん県民ホール",
+     "admin_area": "JP-06"
+    },
+    {
+     "id": "01a2231f-7e60-72a6-8742-5ee713830d54",
+     "date": "2027-06-08",
+     "venue": "Kアリーナ横浜",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a2231f-7e64-7b80-8bcd-e5e946a1a4e4",
+     "date": "2027-06-09",
+     "venue": "Kアリーナ横浜",
+     "admin_area": "JP-14"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "公式サイト2次先行予約",
+     "method": "lottery",
+     "apply_start": "2026-12-11T15:00:00+09:00",
+     "apply_end": "2026-12-16T23:59:00+09:00",
+     "source_url": "https://saltmoderate.com/news/detail/20764",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": false,
+     "event_ids": [],
+     "partial": false,
+     "covers": "対象公演の記載なし (別ページ20750へリンク)"
+    }
+   ]
+  },
+  {
+   "artist": "平井大",
+   "official_site_url": "https://hiraidai.com/",
+   "series_id": "01a15851-3506-7f59-b1ad-0c2424cebb6c",
+   "title": "HIRAIDAI presents HOMECOMING 2027",
+   "events": [
+    {
+     "id": "01a15851-35f2-7cc4-be43-9c5f09338654",
+     "date": "2027-01-09",
+     "venue": "IGアリーナ",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a15851-3606-7088-9719-3c658a50c401",
+     "date": "2027-01-10",
+     "venue": "IGアリーナ",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a15851-36e2-7a13-824a-b0983789d20e",
+     "date": "2027-01-20",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a15851-36f1-7721-beb5-445cf06b6fb4",
+     "date": "2027-01-21",
+     "venue": "GLION ARENA KOBE",
+     "admin_area": "JP-28"
+    },
+    {
+     "id": "01a15851-37dc-77db-bd57-24197a479821",
+     "date": "2027-02-10",
+     "venue": "ぴあアリーナMM",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a15851-37ed-7b0d-a044-dc99c16d10d1",
+     "date": "2027-02-11",
+     "venue": "ぴあアリーナMM",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a15851-38d0-794f-80cd-103cb5a10e01",
+     "date": "2027-02-20",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a15851-38df-7544-9ef8-3bdcebe1cc78",
+     "date": "2027-02-21",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "先着★9日･一般発売 / 先着★10日･一般発売 / 先着★20日･一般発売 / 先着★21日･一般発売 / 先着★<2/10公演>一般発売 / 先着★<2/11公演>一般発売",
+     "method": "first_come",
+     "apply_start": "2026-12-05T10:00:00+09:00",
+     "apply_end": "2027-02-20T20:00:00+09:00",
+     "source_url": "https://eplus.jp/hiraidai/",
+     "read_date": "2026-12-15",
+     "events_stated": true,
+     "events_missing": false,
+     "event_ids": [
+      "01a15851-35f2-7cc4-be43-9c5f09338654",
+      "01a15851-3606-7088-9719-3c658a50c401",
+      "01a15851-36e2-7a13-824a-b0983789d20e",
+      "01a15851-36f1-7721-beb5-445cf06b6fb4",
+      "01a15851-37dc-77db-bd57-24197a479821",
+      "01a15851-37ed-7b0d-a044-dc99c16d10d1",
+      "01a15851-38d0-794f-80cd-103cb5a10e01",
+      "01a15851-38df-7544-9ef8-3bdcebe1cc78"
+     ],
+     "partial": false,
+     "covers": "2027-01-09 公演のみ; 2027-01-10 公演のみ; 2027-01-20 公演のみ; 2027-01-21 公演のみ; 2027-02-10 公演のみ; 2027-02-11 公演のみ; 2027-02-20 公演のみ; 2027-02-21 公演のみ"
+    }
+   ]
+  },
+  {
+   "artist": "SEKAI NO OWARI",
+   "official_site_url": "http://sekainoowari.jp/",
+   "series_id": "01a05c68-0458-7c4e-9fd8-dba1ccdbc4e1",
+   "title": "SEKAI NO OWARI ARENA TOUR 2027",
+   "events": [
+    {
+     "id": "01a05c68-054f-7d78-a287-fe6c978aa51d",
+     "date": "2027-04-17",
+     "venue": "北海道立総合体育センター 北海きたえーる",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a05c68-0561-7664-b492-15c98c4fb164",
+     "date": "2027-04-18",
+     "venue": "北海道立総合体育センター 北海きたえーる",
+     "admin_area": "JP-01"
+    },
+    {
+     "id": "01a05c68-0647-7f71-90e5-ec2c8c1e17e3",
+     "date": "2027-04-24",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a05c68-0658-7c4f-a421-39e010855f0d",
+     "date": "2027-04-25",
+     "venue": "広島グリーンアリーナ",
+     "admin_area": "JP-34"
+    },
+    {
+     "id": "01a05c68-0740-7937-be9f-af800d94d0f4",
+     "date": "2027-05-01",
+     "venue": "サンドーム福井",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "01a05c68-074f-7d84-b32b-6597959fb230",
+     "date": "2027-05-02",
+     "venue": "サンドーム福井",
+     "admin_area": "JP-18"
+    },
+    {
+     "id": "01a05c68-075e-7f90-9cad-ae0bfd661e14",
+     "date": "2027-05-15",
+     "venue": "ぴあアリーナMM",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c68-076e-7779-a528-94a7a4379de7",
+     "date": "2027-05-16",
+     "venue": "ぴあアリーナMM",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c68-0860-7b92-bb4b-42cf6b4b31ef",
+     "date": "2027-05-22",
+     "venue": "ポートメッセなごや 第1展示館",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c68-0872-7102-8810-98c3ca8e260b",
+     "date": "2027-05-23",
+     "venue": "ポートメッセなごや 第1展示館",
+     "admin_area": "JP-23"
+    },
+    {
+     "id": "01a05c68-0965-7797-a635-7983aadf2d30",
+     "date": "2027-06-12",
+     "venue": "朱鷺メッセ 新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "01a05c68-0976-7e08-8bc2-21697e50640c",
+     "date": "2027-06-13",
+     "venue": "朱鷺メッセ 新潟コンベンションセンター",
+     "admin_area": "JP-15"
+    },
+    {
+     "id": "01a05c68-0a67-79c7-8175-8f5a08335f9e",
+     "date": "2027-06-19",
+     "venue": "国立代々木競技場 第一体育館",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c68-0a79-7adb-ad2a-38c848cdb64f",
+     "date": "2027-06-20",
+     "venue": "国立代々木競技場 第一体育館",
+     "admin_area": "JP-13"
+    },
+    {
+     "id": "01a05c68-0b87-7e4d-81ad-369b1eed3d93",
+     "date": "2027-06-26",
+     "venue": "静岡エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a10f44-5a42-7f3e-bab5-9035cbc3005f",
+     "date": "2027-06-26",
+     "venue": "静岡エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a05c68-0b97-7401-8f49-c8a508ea07ef",
+     "date": "2027-06-27",
+     "venue": "静岡エコパアリーナ",
+     "admin_area": "JP-22"
+    },
+    {
+     "id": "01a05c68-0c68-70be-96da-1280b44e6551",
+     "date": "2027-07-10",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a05c68-0c78-7ca0-af09-76fcef738d88",
+     "date": "2027-07-11",
+     "venue": "マリンメッセ福岡A館",
+     "admin_area": "JP-40"
+    },
+    {
+     "id": "01a05c68-0d81-7e16-b639-a85709bc63bc",
+     "date": "2027-07-14",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a05c68-0d95-769a-916f-d53c9cb043cd",
+     "date": "2027-07-15",
+     "venue": "大阪城ホール",
+     "admin_area": "JP-27"
+    },
+    {
+     "id": "01a05c68-0e67-7112-9e98-17b08db9f298",
+     "date": "2027-07-23",
+     "venue": "Kアリーナ横浜",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c68-0e79-76bf-a4b5-968dabc77ecd",
+     "date": "2027-07-24",
+     "venue": "Kアリーナ横浜",
+     "admin_area": "JP-14"
+    },
+    {
+     "id": "01a05c68-0e8d-725a-801c-66007d479873",
+     "date": "2027-07-25",
+     "venue": "Kアリーナ横浜",
+     "admin_area": "JP-14"
+    }
+   ],
+   "time_zone": "Asia/Tokyo",
+   "sales": [
+    {
+     "name": "ファンクラブ長期会員(5年以上)先行 (追加公演)",
+     "method": "lottery",
+     "apply_start": "2026-12-11T18:00:00+09:00",
+     "apply_end": "2026-12-15T23:59:00+09:00",
+     "source_url": "https://www.sekainoowari-tour.jp/",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": true,
+     "event_ids": [],
+     "partial": false,
+     "covers": "追加公演 GLION ARENA KOBE 6/1-2 と Kアリーナ横浜 7/30-8/1 (tsvに該当イベントなし)"
+    },
+    {
+     "name": "ファンクラブW会員先行 (追加公演)",
+     "method": "lottery",
+     "apply_start": "2026-12-16T18:00:00+09:00",
+     "apply_end": "2026-12-22T23:59:00+09:00",
+     "source_url": "https://www.sekainoowari-tour.jp/",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": true,
+     "event_ids": [],
+     "partial": false,
+     "covers": "追加公演 GLION ARENA KOBE 6/1-2 と Kアリーナ横浜 7/30-8/1 (tsvに該当イベントなし)"
+    },
+    {
+     "name": "ファンクラブ全会員先行 (追加公演)",
+     "method": "lottery",
+     "apply_start": "2026-12-22T18:00:00+09:00",
+     "apply_end": "2027-01-11T23:59:00+09:00",
+     "source_url": "https://www.sekainoowari-tour.jp/",
+     "read_date": "2026-12-15",
+     "events_stated": false,
+     "events_missing": true,
+     "event_ids": [],
+     "partial": false,
+     "covers": "追加公演 GLION ARENA KOBE 6/1-2 と Kアリーナ横浜 7/30-8/1 (tsvに該当イベントなし)"
+    }
+   ]
+  }
+ ]
+}

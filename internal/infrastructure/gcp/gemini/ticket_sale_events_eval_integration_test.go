@@ -79,8 +79,12 @@ type eventsFixtureSale struct {
 	EventsStated bool     `json:"events_stated"`
 	EventIDs     []string `json:"event_ids"`
 	// Partial is true when the sale is for only some events of its series.
-	Partial bool   `json:"partial"`
-	Covers  string `json:"covers"`
+	Partial bool `json:"partial"`
+	// EventsMissing is true when the pages name events that are not in the
+	// database yet; the right answer is then no event, and a wrong inclusion
+	// is reported apart from the sales whose events exist.
+	EventsMissing bool   `json:"events_missing"`
+	Covers        string `json:"covers"`
 }
 
 // eventsSaleRun is one search's answer for one labelled sale.
@@ -137,11 +141,16 @@ func eventsFixtureRef(s eventsFixtureSerie) *entity.SalesSeriesRef {
 	return ref
 }
 
-func eventsMethod(m string) entity.TicketSaleMethod {
-	if m == "first_come" {
-		return entity.TicketSaleMethodFirstCome
+// eventsMethodMatches reports whether method is the sale's method; a fixture
+// sale whose page names none ("any") matches either.
+func eventsMethodMatches(fixture string, method entity.TicketSaleMethod) bool {
+	switch fixture {
+	case "first_come":
+		return method == entity.TicketSaleMethodFirstCome
+	case "lottery":
+		return method == entity.TicketSaleMethodLottery
 	}
-	return entity.TicketSaleMethodLottery
+	return true
 }
 
 // TestTicketSaleEventsEval measures how well the searcher names the events a
@@ -228,14 +237,25 @@ func TestTicketSaleEventsEval(t *testing.T) {
 			if len(only) > 0 && !only[se.SeriesID] {
 				continue
 			}
-			reporter.gens = nil
-			got, err := s.SearchPublishedSales(ctx, &entity.PublishedSaleSearchInput{
-				ArtistID: "eval", ArtistName: se.Artist, OfficialSiteURL: se.OfficialSiteURL,
-				Series: []*entity.SalesSeriesRef{eventsFixtureRef(se)},
-			})
-			c := &spEvalCall{Model: model}
-			reporter.fill(c)
-			report.CostUSD += c.CostUSD2027
+			// The laptop's network and the service drop calls now and then, and
+			// production retries a failed search at the next run, so the
+			// evaluation retries a failed call up to 3 times in all.
+			var got []*entity.DiscoveredTicketSale
+			for attempt := 1; ; attempt++ {
+				reporter.gens = nil
+				got, err = s.SearchPublishedSales(ctx, &entity.PublishedSaleSearchInput{
+					ArtistID: "eval", ArtistName: se.Artist, OfficialSiteURL: se.OfficialSiteURL,
+					Series: []*entity.SalesSeriesRef{eventsFixtureRef(se)},
+				})
+				c := &spEvalCall{Model: model}
+				reporter.fill(c)
+				report.CostUSD += c.CostUSD2027
+				if err == nil || attempt == 3 {
+					break
+				}
+				t.Logf("%s rep %d attempt %d: %v", se.Title, rep, attempt, err)
+				time.Sleep(30 * time.Second)
+			}
 			if err != nil {
 				report.Failed = append(report.Failed, fmt.Sprintf("%s rep %d: %v", se.Title, rep, err))
 				t.Logf("%s rep %d: %v", se.Title, rep, err)
@@ -276,7 +296,7 @@ func scoreEventsSearch(
 		wantStart, _ := time.Parse(time.RFC3339, sale.ApplyStart)
 		run := eventsSaleRun{Rep: rep, IDs: []string{}, Wrong: []string{}, Missed: []string{}}
 		for i, c := range got {
-			if c.SeriesID != se.SeriesID || c.Method != eventsMethod(sale.Method) ||
+			if c.SeriesID != se.SeriesID || !eventsMethodMatches(sale.Method, c.Method) ||
 				spEvalStartDay(c.SaleStartTime) != spEvalStartDay(wantStart) {
 				continue
 			}
