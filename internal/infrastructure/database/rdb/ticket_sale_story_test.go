@@ -349,12 +349,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	for _, sale := range discovered {
 		start, _, err := pb.SaleTimeFromProto(sale.GetSaleStartTime())
 		require.NoError(t, err)
-		require.NoError(t, announce.AnnounceDiscoveredSale(ctx, entity.TicketSaleDiscoveredData{
-			TicketSaleID:  sale.GetId().GetValue(),
-			SeriesID:      sale.GetSeriesId().GetValue(),
-			Method:        int16(sale.GetMethod()),
-			SaleStartTime: start,
-		}))
+		require.NoError(t, announce.AnnounceDiscoveredSale(ctx, storyDiscoveredData(sale, start)))
 	}
 	d.deliverRequested(t)
 
@@ -673,6 +668,21 @@ func seedStoryTour(t *testing.T, db *rdb.Database, artistName, mbid, tourTitle s
 	return storyTour{artistID: artistID, seriesID: series, eventID: event}
 }
 
+// storyDiscoveredData is what the receiver of a TICKET_SALE.discovered
+// announcement reads from the announced sale.
+func storyDiscoveredData(sale *entityv1.TicketSale, start time.Time) entity.TicketSaleDiscoveredData {
+	data := entity.TicketSaleDiscoveredData{
+		TicketSaleID:  sale.GetId().GetValue(),
+		SeriesID:      sale.GetSeriesId().GetValue(),
+		Method:        int16(sale.GetMethod()),
+		SaleStartTime: start,
+	}
+	for _, id := range sale.GetEventIds() {
+		data.EventIDs = append(data.EventIDs, id.GetValue())
+	}
+	return data
+}
+
 // announceSince runs the receiver of every TICKET_SALE.discovered announced
 // since mark for series, then the notification deliveries it started.
 func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce usecase.TicketSaleAnnouncementUseCase, mark int64, seriesID string) {
@@ -682,12 +692,7 @@ func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce useca
 	for _, sale := range discovered {
 		start, _, err := pb.SaleTimeFromProto(sale.GetSaleStartTime())
 		require.NoError(t, err)
-		require.NoError(t, announce.AnnounceDiscoveredSale(context.Background(), entity.TicketSaleDiscoveredData{
-			TicketSaleID:  sale.GetId().GetValue(),
-			SeriesID:      sale.GetSeriesId().GetValue(),
-			Method:        int16(sale.GetMethod()),
-			SaleStartTime: start,
-		}))
+		require.NoError(t, announce.AnnounceDiscoveredSale(context.Background(), storyDiscoveredData(sale, start)))
 	}
 	d.deliverRequested(t)
 }
@@ -770,4 +775,49 @@ func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
 	// searched within the last 10 days.
 	require.NoError(t, discover.DiscoverOnTracking(ctx, journey))
 	assert.Len(t, searcher.searched, 1)
+}
+
+// @spec stories/hear-about-a-new-ticket-sale "Presale for two dates does not reach a fan tracking another date"
+// @spec stories/hear-about-a-new-ticket-sale "Sale naming no event reaches the whole tour"
+func TestStory_AnnouncementFollowsTheNamedEvents(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	d := newStoryDeps(t, db)
+
+	tour := seedStoryTour(t, db, "story-dates", "44445555-6666-7777-8888-999900001122", "星降る晩餐会")
+	venueID := seedVenue(t, db, "story-venue-dates")
+	kanagawa := seedEventForSeries(t, db, tour.seriesID, venueID, tour.artistID, storyDay(80))
+	fukuoka := seedEventForSeries(t, db, tour.seriesID, venueID, tour.artistID, storyDay(85))
+	miyagiFan := storyFan(t, db, "miyagi", "ja", "Asia/Tokyo")
+	kanagawaFan := storyFan(t, db, "kanagawa", "ja", "Asia/Tokyo")
+	fukuokaFan := storyFan(t, db, "fukuoka", "ja", "Asia/Tokyo")
+	storyJourney(t, db, miyagiFan, tour.eventID, entity.TicketJourneyStatusTracking)
+	storyJourney(t, db, kanagawaFan, kanagawa, entity.TicketJourneyStatusTracking)
+	storyJourney(t, db, fukuokaFan, fukuoka, entity.TicketJourneyStatusTracking)
+
+	sale := func(name string, method entity.TicketSaleMethod, startDays int, events ...string) *entity.DiscoveredTicketSale {
+		return &entity.DiscoveredTicketSale{
+			TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: name, Method: method, EventIDs: events,
+			SaleStartTime: storyAtJST(time.Now().AddDate(0, 0, startDays), 19, 0),
+			SaleEndTime:   storyAtJST(time.Now().AddDate(0, 0, startDays+10), 23, 59),
+		}
+	}
+	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{
+		sale("宮城と神奈川の先行", entity.TicketSaleMethodLottery, 3, tour.eventID, kanagawa),
+		sale("全公演の一般発売", entity.TicketSaleMethodFirstCome, 4),
+	}}
+	discover, announce := newStoryDiscovery(db, searcher, d)
+
+	mark := outboxMark(t, db)
+	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-dates"}, usecase.DiscoveryTriggerDaily)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	d.announceSince(t, db, announce, mark, tour.seriesID)
+
+	assert.Len(t, d.push.to(miyagiFan), 2, "the presale for two dates and the sale for every date")
+	assert.Len(t, d.push.to(kanagawaFan), 2)
+	fukuokaPushes := d.push.to(fukuokaFan)
+	require.Len(t, fukuokaPushes, 1, "only the sale that names no event reaches the fan tracking another date")
+	assert.Contains(t, fukuokaPushes[0].Body, "先着")
 }

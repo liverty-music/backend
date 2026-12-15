@@ -120,9 +120,9 @@ var reminderStages = []entity.ReminderStage{
 }
 
 // listTrackers lists the fans to remind of a sale, each with the event the
-// reminder links them to: every fan tracking an event of a discovered sale's
-// series, and for an Organizer's sale only the fans tracking an event it names,
-// because it may cover only some events of the tour.
+// reminder links them to: the fans tracking an event the sale names, because
+// it may cover only some events of the tour, and for a discovered sale that
+// names no event every fan tracking an event of its series.
 func (uc *ticketSaleReminderUseCase) listTrackers(ctx context.Context, sale *entity.TicketSale) ([]*entity.SeriesTracker, error) {
 	audience := sale.ReminderAudience()
 	if audience.SeriesID != "" {

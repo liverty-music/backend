@@ -55,9 +55,18 @@ func (uc *ticketSaleAnnouncementUseCase) AnnounceDiscoveredSale(ctx context.Cont
 		return nil
 	}
 
-	// The audience is every fan with a Tracking journey on an event of the
-	// series, each with the event the announcement links them to.
-	trackers, err := uc.journeyRepo.ListUserIDsTrackingSeries(ctx, data.SeriesID)
+	// The audience is every fan with a Tracking journey on an event the sale
+	// names, or on an event of the series when it names none, each with the
+	// event the announcement links them to.
+	var (
+		trackers []*entity.SeriesTracker
+		err      error
+	)
+	if len(data.EventIDs) > 0 {
+		trackers, err = uc.journeyRepo.ListUserIDsTrackingEvents(ctx, data.EventIDs)
+	} else {
+		trackers, err = uc.journeyRepo.ListUserIDsTrackingSeries(ctx, data.SeriesID)
+	}
 	if err != nil {
 		return fmt.Errorf("ticket_sale_announcement: list tracking users: %w", err)
 	}

@@ -411,8 +411,18 @@ func takeNewSlot(ctx context.Context, tx pgx.Tx, e *entity.Event) error {
 	if _, err := tx.Exec(ctx, copyPerformersQuery, merge.EventID, e.ID); err != nil {
 		return toAppErr(err, "failed to copy performers", slog.String("event_id", merge.EventID))
 	}
+	// The discovered event's links to ticket sales cascade with it; a
+	// discovered sale that named only this event would then name none, which
+	// means every event of its Series, so it is removed with its only event.
+	saleIDs, err := collectIDs(ctx, tx, selectEventTicketSaleIDsQuery, []string{merge.EventID})
+	if err != nil {
+		return toAppErr(err, "failed to read the merged discovered event's ticket sales", slog.String("event_id", merge.EventID))
+	}
 	if _, err := tx.Exec(ctx, deleteEventByIDQuery, merge.EventID); err != nil {
 		return toAppErr(err, "failed to remove the merged discovered event", slog.String("event_id", merge.EventID))
+	}
+	if _, err := tx.Exec(ctx, removeEmptiedTicketSalesQuery, saleIDs); err != nil {
+		return toAppErr(err, "failed to remove the ticket sales the merged discovered event emptied", slog.String("event_id", merge.EventID))
 	}
 	return nil
 }

@@ -84,12 +84,12 @@ type ReminderAudience struct {
 	EventIDs []string
 }
 
-// ReminderAudience returns whom the sale's reminders go to: for a discovered
-// sale every fan tracking an event of its Series, since it covers the tour;
-// for an Organizer's sale only the fans tracking an event it names, because it
-// may cover only some events of the tour.
+// ReminderAudience returns whom the sale's reminders go to: the fans tracking
+// an event the sale names, because it may cover only some events of the tour;
+// for a discovered sale that names no event, every fan tracking an event of its
+// Series, since its pages did not say which events it covers.
 func (s *TicketSale) ReminderAudience() ReminderAudience {
-	if s.IsDiscovered() {
+	if s.IsDiscovered() && len(s.EventIDs) == 0 {
 		return ReminderAudience{SeriesID: s.SeriesID}
 	}
 	return ReminderAudience{EventIDs: s.EventIDs}

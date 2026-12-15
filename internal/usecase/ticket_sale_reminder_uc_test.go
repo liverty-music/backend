@@ -667,6 +667,33 @@ func TestScanDueReminders_OrganizerSale(t *testing.T) {
 	assert.Equal(t, 1, published)
 }
 
+// @spec components/usecase/ticket-sale/scan-due-reminders "Discovered sale for some events of the tour"
+func TestScanDueReminders_DiscoveredSaleForSomeEvents(t *testing.T) {
+	t.Parallel()
+
+	now := reminderNow
+	sale := &entity.TicketSale{
+		ID: "sale-some", SeriesID: "series-some", Method: entity.TicketSaleMethodLottery,
+		EventIDs:      []string{"event-miyagi", "event-kanagawa"},
+		SaleStartTime: now.Add(-10 * time.Minute),
+		SaleEndTime:   now.AddDate(0, 0, 10),
+		FindTime:      new(now.AddDate(0, 0, -3)),
+	}
+	fanA := &entity.User{ID: "fan-a", PreferredLanguage: "ja", TimeZone: noonZone(now)}
+
+	d := newScanDeps(t, now, sale)
+	// The audience is read over the named events, not the series: fan B, who
+	// tracks only the Fukuoka event, is not returned.
+	d.journeyRepo.EXPECT().ListUserIDsTrackingEvents(mock.Anything, []string{"event-miyagi", "event-kanagawa"}).
+		Return([]*entity.SeriesTracker{{UserID: "fan-a", EventID: "event-miyagi"}}, nil).Once()
+	d.recipient(sale, fanA, nil)
+	d.expectReminder("fan-a", "sale-some", entity.ReminderStageApplyOpen, "event-miyagi")
+
+	published, err := d.uc.ScanDueReminders(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, published)
+}
+
 // TestReminderWorkflowID shows how the deliver-reminder starts are named: a
 // run repeated within the same 15-minute period names the same workflow, so
 // the reminder runs once, and the next period's run names a new one, so a

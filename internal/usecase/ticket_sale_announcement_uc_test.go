@@ -119,6 +119,25 @@ func TestAnnounceDiscoveredSale_OneRequestPerRecipient(t *testing.T) {
 	assert.Equal(t, "ticket-sale-sale-1", msgB.Tag)
 }
 
+// @spec components/usecase/ticket-sale/announce-discovered-sale "Presale for two dates does not reach a fan tracking another date"
+func TestAnnounceDiscoveredSale_NamedEventsAreTheAudience(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	d := newAnnouncementTestDeps(t)
+	data := discoveredLottery()
+	data.EventIDs = []string{"event-miyagi", "event-kanagawa"}
+	// The series' trackers are not read: only fans tracking a named event are.
+	d.journeyRepo.EXPECT().
+		ListUserIDsTrackingEvents(ctx, []string{"event-miyagi", "event-kanagawa"}).
+		Return(trackers("fan-a", "event-miyagi"), nil).
+		Once()
+	d.userRepo.EXPECT().Get(ctx, "fan-a").Return(&entity.User{ID: "fan-a", PreferredLanguage: "ja"}, nil).Once()
+	expectAnnouncementRequested(d.publisher, "fan-a", "event-miyagi")
+
+	require.NoError(t, d.uc.AnnounceDiscoveredSale(ctx, data))
+}
+
 // @spec components/usecase/ticket-sale/announce-discovered-sale "Profile unreadable"
 func TestAnnounceDiscoveredSale_HydrationError_SkipsButContinues(t *testing.T) {
 	t.Parallel()
