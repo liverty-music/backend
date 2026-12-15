@@ -376,9 +376,17 @@ func (uc *ticketSaleUseCase) ListByEvent(ctx context.Context, eventID string) (*
 	if !published {
 		return empty, nil
 	}
-	sales, err := uc.saleRepo.ListByEvent(ctx, eventID)
+	stored, err := uc.saleRepo.ListByEvent(ctx, eventID)
 	if err != nil {
 		return nil, err
+	}
+	// Only an Organizer's sales are returned: a discovered sale sells no
+	// TicketStock and is not part of the RPC's answer.
+	sales := make([]*entity.TicketSale, 0, len(stored))
+	for _, sale := range stored {
+		if !sale.IsDiscovered() {
+			sales = append(sales, sale)
+		}
 	}
 	if len(sales) == 0 {
 		return empty, nil

@@ -688,6 +688,41 @@ func TestTicketSaleUseCase_ListByEvent(t *testing.T) {
 		assert.Equal(t, "event-1", got.Stocks[0].Stock.EventID)
 	})
 
+	discovered := func() *entity.TicketSale {
+		sale := existingSale("先行受付", entity.TicketSaleMethodLottery, saleTime(11, 1, 10, 0), saleTime(11, 10, 10, 0), "event-1")
+		found := saleTime(10, 1, 21, 0)
+		sale.FindTime = &found
+		return sale
+	}
+
+	t.Run("discovered sale naming the event", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/ticket-sale/list-by-event "Discovered sale naming the event"
+		f := newTicketSaleFixture(t, now)
+		published(f, []*entity.TicketSale{discovered()}, tsStock("event-1", 150, 0, 0))
+
+		got, err := f.uc.ListByEvent(ctx, "event-1")
+
+		require.NoError(t, err)
+		assert.Empty(t, got.Sales)
+		assert.Empty(t, got.Stocks)
+	})
+
+	t.Run("discovered sale beside an Organizer's sale", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/ticket-sale/list-by-event "Discovered sale beside an Organizer's sale"
+		f := newTicketSaleFixture(t, now)
+		presale := existingSale("ファンクラブ先行", entity.TicketSaleMethodLottery, saleTime(11, 1, 10, 0), saleTime(11, 10, 10, 0), "event-1")
+		published(f, []*entity.TicketSale{discovered(), presale}, tsStock("event-1", 150, 0, 0))
+
+		got, err := f.uc.ListByEvent(ctx, "event-1")
+
+		require.NoError(t, err)
+		require.Len(t, got.Sales, 1)
+		assert.Equal(t, "ファンクラブ先行", got.Sales[0].Name)
+		require.Len(t, got.Stocks, 1)
+	})
+
 	t.Run("presale and general sale", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/ticket-sale/list-by-event "Presale and general sale"
