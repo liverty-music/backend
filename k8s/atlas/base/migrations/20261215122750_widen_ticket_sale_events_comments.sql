@@ -1,0 +1,6 @@
+-- Set comment to table: "ticket_sale_events"
+COMMENT ON TABLE "ticket_sale_events" IS 'The events a ticket sale is for, each an event of the sale''s Series (checked by the application): the events an Organizer''s sale sells, at least one per Organizer''s sale, and the events a discovered sale''s pages say it is for. A discovered sale whose pages do not say has none, which makes it a sale for every event of its Series.';
+-- Set comment to column: "event_id" on table: "ticket_sale_events"
+COMMENT ON COLUMN "ticket_sale_events"."event_id" IS 'An event the sale is for; on an Organizer''s sale every ticket stock of it is sold by the sale';
+-- Set comment to table: "ticket_sales"
+COMMENT ON TABLE "ticket_sales" IS 'One sale opportunity (受付) over the events of one Series: a name, an allocation method and a window. An Organizer''s sale (find_time NULL) also has a verification requirement and names its events in ticket_sale_events; it sells every ticket stock of those events. A discovered sale (find_time set) belongs to a Series without an Organizer, names the events its pages say it is for (none when they do not say, which makes it a sale for every event of its Series) and is only reported to fans. A closed Organizer''s lottery is drawn once none of its lottery entries is Entered.';

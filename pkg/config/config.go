@@ -1492,6 +1492,7 @@ func (c *ConsumerConfig) Validate() error {
 	}
 	return requireSet(
 		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
+		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},
 		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
 		envVar{"POSTHOG_PROJECT_API_KEY", c.PostHog.ProjectAPIKey},
 		envVar{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},

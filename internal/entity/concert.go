@@ -808,7 +808,9 @@ type ConcertRepository interface {
 	// not at all: every performer of the source is added to the target; every
 	// fan's TicketJourney of the source moves to the target, except that a fan
 	// who already has one for the target keeps that one; the source's links
-	// to TicketSales move to the target; the source's listed venue name and
+	// to TicketSales move to the target, except that a discovered TicketSale
+	// whose Series is not the target's loses its link to the source instead;
+	// the source's listed venue name and
 	// other listed venue names are added to the target's other listed venue
 	// names where the target is not already listed under them; and the source
 	// is removed, leaving its Series in place. Nothing is announced.
@@ -821,7 +823,9 @@ type ConcertRepository interface {
 	//  - FailedPrecondition: either has a publish state (an Organizer's
 	//    event), or the source is the last event of its Series and that
 	//    Series has a TicketSale: removing the source would leave the sales
-	//    on a Series without events.
+	//    on a Series without events; or the target belongs to another Series
+	//    and a discovered TicketSale names the source as its only event, which
+	//    the merge would turn into a sale for every event of its Series.
 	//  - Unavailable: another change is writing the source's Series. Nothing
 	//    changes.
 	Merge(ctx context.Context, sourceID, targetID string) error

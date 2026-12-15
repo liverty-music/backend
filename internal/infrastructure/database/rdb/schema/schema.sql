@@ -709,7 +709,8 @@ COMMENT ON INDEX idx_identity_verifications_user_id IS 'Optimizes lookup of a us
 -- Organizer's sale (find_time IS NULL) has a verification requirement and
 -- names the events it sells in ticket_sale_events; it sells every ticket stock
 -- of those events. A discovered sale (find_time IS NOT NULL) belongs to a
--- Series without an Organizer, names no event and is only reported to fans.
+-- Series without an Organizer, names the events its pages say it is for (none
+-- when they do not say: every event of its Series) and is only reported to fans.
 -- Every sale has a name, a time zone and an end time. Re-discovery converges on
 -- (series_id, method, sale start date in the sale's time zone).
 CREATE TABLE IF NOT EXISTS ticket_sales (
@@ -734,7 +735,7 @@ CREATE TABLE IF NOT EXISTS ticket_sales (
     CONSTRAINT chk_ticket_sales_result_date CHECK (result_date IS NULL OR (find_time IS NOT NULL AND method = 2 AND result_date >= local_end_time::date))
 );
 
-COMMENT ON TABLE ticket_sales IS 'One sale opportunity (受付) over the events of one Series: a name, an allocation method and a window. An Organizer''s sale (find_time NULL) also has a verification requirement and names its events in ticket_sale_events; it sells every ticket stock of those events. A discovered sale (find_time set) belongs to a Series without an Organizer, names no event and is only reported to fans. A closed Organizer''s lottery is drawn once none of its lottery entries is Entered.';
+COMMENT ON TABLE ticket_sales IS 'One sale opportunity (受付) over the events of one Series: a name, an allocation method and a window. An Organizer''s sale (find_time NULL) also has a verification requirement and names its events in ticket_sale_events; it sells every ticket stock of those events. A discovered sale (find_time set) belongs to a Series without an Organizer, names the events its pages say it is for (none when they do not say, which makes it a sale for every event of its Series) and is only reported to fans. A closed Organizer''s lottery is drawn once none of its lottery entries is Entered.';
 COMMENT ON COLUMN ticket_sales.id IS 'Unique ticket sale identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN ticket_sales.series_id IS 'The Series whose events the sale offers tickets for';
 COMMENT ON COLUMN ticket_sales.name IS 'Sale name shown to fans and Organizers (1-100 characters), e.g. ファンクラブ先行 or 一般発売; a discovered sale takes the name its page gives it';
@@ -762,9 +763,9 @@ CREATE TABLE IF NOT EXISTS ticket_sale_events (
     PRIMARY KEY (ticket_sale_id, event_id)
 );
 
-COMMENT ON TABLE ticket_sale_events IS 'The events an Organizer''s ticket sale sells: at least one per Organizer''s sale, each an event of the sale''s Series (checked by the application). A discovered sale has none.';
+COMMENT ON TABLE ticket_sale_events IS 'The events a ticket sale is for, each an event of the sale''s Series (checked by the application): the events an Organizer''s sale sells, at least one per Organizer''s sale, and the events a discovered sale''s pages say it is for. A discovered sale whose pages do not say has none, which makes it a sale for every event of its Series.';
 COMMENT ON COLUMN ticket_sale_events.ticket_sale_id IS 'The Organizer''s sale';
-COMMENT ON COLUMN ticket_sale_events.event_id IS 'An event the sale sells; every ticket stock of it is sold by the sale';
+COMMENT ON COLUMN ticket_sale_events.event_id IS 'An event the sale is for; on an Organizer''s sale every ticket stock of it is sold by the sale';
 
 CREATE INDEX IF NOT EXISTS idx_ticket_sale_events_event_id ON ticket_sale_events(event_id);
 COMMENT ON INDEX idx_ticket_sale_events_event_id IS 'Optimizes listing the sales of an event';

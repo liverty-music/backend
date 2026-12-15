@@ -1243,11 +1243,11 @@ func TestConsumerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 
 	err := cfg.Validate()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "FANARTTV_API_KEY, GCP_PROJECT_ID, "+
+	assert.Contains(t, err.Error(), "FANARTTV_API_KEY, GCP_GEMINI_SEARCH_API_KEY, GCP_PROJECT_ID, "+
 		"POSTHOG_PROJECT_API_KEY, POSTMARK_REPLY_TO_ADDRESS, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY")
 
 	cfg.FanartTVAPIKey = "fanart-key"
-	cfg.GCP = GCPConfig{ProjectID: "project"}
+	cfg.GCP = GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"}
 	cfg.PostHog.ProjectAPIKey = "phc_x"
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
 	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}

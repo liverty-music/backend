@@ -11,6 +11,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/internal/infrastructure/music/fanarttv"
@@ -91,6 +92,7 @@ type consumerUseCases struct {
 	artistImageSync    usecase.ArtistImageSyncUseCase
 	concert            usecase.ConcertUseCase
 	ticketSaleAnnounce usecase.TicketSaleAnnouncementUseCase
+	ticketSaleDiscover usecase.TicketSaleDiscoveryUseCase
 	user               usecase.UserUseCase
 }
 
@@ -132,6 +134,10 @@ func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 	if err != nil {
 		return consumerUseCases{}, err
 	}
+	discoveryUC, err := b.ticketSaleDiscoveryUseCase()
+	if err != nil {
+		return consumerUseCases{}, err
+	}
 	return consumerUseCases{
 		notification:    notificationUC,
 		ticketJourney:   ticketJourneyUC,
@@ -142,6 +148,7 @@ func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 		// starts a deliver-notification workflow per recipient, so it depends on
 		// Workflows, not NotificationUseCase.
 		ticketSaleAnnounce: usecase.NewTicketSaleAnnouncementUseCase(b.userRepo, b.ticketJourneyRepo, b.workflows, logger),
+		ticketSaleDiscover: discoveryUC,
 		// The consumer's UserUseCase starts the verification and passkey change
 		// emails, which the workflow worker sends; it never deletes users.
 		user: usecase.NewUserUseCase(b.userRepo, b.areaRepo, usecase.DeletionBlockerReads{}, b.workflows, nil, nil, nil,
@@ -219,6 +226,35 @@ func (b *consumerBuilder) concertUseCase() usecase.ConcertUseCase {
 	)
 }
 
+// ticketSaleDiscoveryUseCase builds the TicketSaleDiscoveryUseCase of the
+// TICKET_JOURNEY.status_changed consumer, which searches for the published
+// sales of the artists of an event a fan starts tracking. It runs the same
+// pipeline as the sales-phase discovery job, so it needs the Gemini searcher
+// and fails to build without GCP_GEMINI_SEARCH_API_KEY, which only local
+// development may run without: it then returns nil, and the consumer leaves
+// the discover-ticket-sales-on-tracking behavior out of its table.
+func (b *consumerBuilder) ticketSaleDiscoveryUseCase() (usecase.TicketSaleDiscoveryUseCase, error) {
+	logger, db := b.logger, b.db
+	if b.cfg.GCP.GeminiSearchAPIKey == "" && b.cfg.IsLocal() {
+		logger.Warn(b.ctx, "GCP_GEMINI_SEARCH_API_KEY is not set: the consumer does not search for ticket sales when a fan starts tracking")
+		return nil, nil
+	}
+	searcher, err := provideTicketSaleSearcher(b.ctx, b.cfg.GCP, posthog.NewGenerationReporter(b.analyticsClient, logger), logger)
+	if err != nil {
+		return nil, err
+	}
+	return usecase.NewTicketSaleDiscoveryUseCase(
+		b.concertRepo,
+		b.artistRepo,
+		rdb.NewTicketSaleRepository(db, newOutbox(logger)),
+		rdb.NewTicketSaleSearchRepository(db),
+		b.ticketJourneyRepo,
+		searcher,
+		b.analyticsClient, time.Now,
+		logger,
+	), nil
+}
+
 // table builds the canonical behavior → subjects → handler mapping.
 // Each row becomes one independent JetStream durable consumer with
 // durable == deliver_group == behavior name, declared by a Consumer CR in
@@ -242,7 +278,7 @@ func (b *consumerBuilder) catalogueRows(uc consumerUseCases, analytics *event.An
 	ticketSaleAnnouncementConsumer := event.NewTicketSaleAnnouncementConsumer(uc.ticketSaleAnnounce, logger)
 	followSearchConsumer := event.NewFollowSearchConsumer(uc.concert, logger)
 	passkeyConsumer := event.NewPasskeyConsumer(uc.user, logger)
-	return []behaviorEntry{
+	rows := []behaviorEntry{
 		{"notify-concert", on(entity.SubjectConcertCreated), notificationConsumer.Handle},
 		{"refresh-artist", on(entity.SubjectArtistCreated), artistRefreshConsumer.Handle},
 		{"resolve-artist-image", on(entity.SubjectArtistCreated), artistImageConsumer.Handle},
@@ -264,6 +300,11 @@ func (b *consumerBuilder) catalogueRows(uc consumerUseCases, analytics *event.An
 		{"track-ticket-admitted", on(entity.SubjectTicketAdmitted), analytics.HandleTicketAdmitted},
 		{"log-poison", on(messaging.PoisonQueueSubject), poisonConsumer.Handle},
 	}
+	if uc.ticketSaleDiscover != nil {
+		rows = append(rows, behaviorEntry{"discover-ticket-sales-on-tracking", on(entity.SubjectTicketJourneyStatusChanged),
+			event.NewTicketJourneyTrackingConsumer(uc.ticketSaleDiscover, logger).Handle})
+	}
+	return rows
 }
 
 // commerceRows are the behaviors of orders, checkouts, lottery and resale, and

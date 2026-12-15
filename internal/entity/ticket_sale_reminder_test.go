@@ -140,7 +140,14 @@ func TestDiscoveredTicketSale_FoundReason(t *testing.T) {
 		want   string
 	}{
 		{"valid", func(*entity.DiscoveredTicketSale) {}, ""},
-		{"already started", func(d *entity.DiscoveredTicketSale) { d.SaleStartTime = now }, "already started"},
+		{"already started but not ended", func(d *entity.DiscoveredTicketSale) {
+			d.SaleStartTime = now.Add(-time.Hour)
+			d.SaleEndTime = now.Add(time.Hour)
+		}, ""},
+		{"already ended", func(d *entity.DiscoveredTicketSale) {
+			d.SaleStartTime = now.Add(-2 * time.Hour)
+			d.SaleEndTime = now
+		}, "already ended"},
 		{"no name", func(d *entity.DiscoveredTicketSale) { d.Name = "" }, "no name"},
 		{"no end time", func(d *entity.DiscoveredTicketSale) { d.SaleEndTime = time.Time{} }, "no apply_end_time"},
 		{"ends before it starts", func(d *entity.DiscoveredTicketSale) { d.SaleEndTime = d.SaleStartTime.Add(-time.Hour) }, "sale end must be after the sale start"},

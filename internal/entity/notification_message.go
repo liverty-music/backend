@@ -40,6 +40,8 @@ const (
 	copyNewConcert            = "new_concert"
 	copyAnnounceFirstCome     = "announce_first_come"
 	copyAnnounceLottery       = "announce_lottery"
+	copyFoundOpenFirstCome    = "found_open_first_come"
+	copyFoundOpenLottery      = "found_open_lottery"
 	copyApplyOpenFirstCome    = "apply_open_first_come"
 	copyApplyOpenLottery      = "apply_open_lottery"
 	copyApplyClose24H         = "apply_close_24h"
@@ -74,6 +76,8 @@ var notificationCopies = map[string]map[string]notificationCopy{
 		copyNewConcert:            {headline: "新着ライブが{n}件発表されたよ!!"},
 		copyAnnounceFirstCome:     {headline: "チケット先着販売が{start}スタート!!"},
 		copyAnnounceLottery:       {headline: "チケット抽選受付が{start}スタート!!"},
+		copyFoundOpenFirstCome:    {headline: "チケット先着販売中!!", detail: "{end}まで"},
+		copyFoundOpenLottery:      {headline: "チケット抽選受付中!!", detail: "締切は{end}"},
 		copyApplyOpenFirstCome:    {headline: "まもなくチケット先着!!", detail: "{start}から"},
 		copyApplyOpenLottery:      {headline: "チケット抽選受付スタート!!", detail: "締切は{end}"},
 		copyApplyClose24H:         {headline: "まもなく抽選締切!!", detail: "{end}まで"},
@@ -95,6 +99,8 @@ var notificationCopies = map[string]map[string]notificationCopy{
 		copyNewConcert:            {headline: "{n} new concert found"},
 		copyAnnounceFirstCome:     {headline: "First-come sale starts {start}!"},
 		copyAnnounceLottery:       {headline: "Ticket lottery opens {start}!"},
+		copyFoundOpenFirstCome:    {headline: "First-come sale is on!", detail: "Until {end}."},
+		copyFoundOpenLottery:      {headline: "Ticket lottery is open!", detail: "Closes {end}."},
 		copyApplyOpenFirstCome:    {headline: "First-come sale starts soon, at {start}!"},
 		copyApplyOpenLottery:      {headline: "Ticket lottery is open!", detail: "Closes {end}."},
 		copyApplyClose24H:         {headline: "Ticket lottery closes soon: {end}"},
@@ -238,10 +244,7 @@ func (n *Notification) copyKey(s *LoadedSubject) string {
 		}
 		return copyNewConcerts
 	case NotificationTypeTicketSaleAnnouncement:
-		if s.TicketSale.Method == TicketSaleMethodFirstCome {
-			return copyAnnounceFirstCome
-		}
-		return copyAnnounceLottery
+		return announcementCopyKey(s.TicketSale)
 	case NotificationTypeSalesReminder:
 		return n.reminderCopyKey(s)
 	case NotificationTypeLotteryWin:
@@ -258,6 +261,25 @@ func (n *Notification) copyKey(s *LoadedSubject) string {
 		return copyConcertCancelled
 	default:
 		return copyOrderRefunded
+	}
+}
+
+// announcementCopyKey selects the row of a sale's announcement. A sale whose
+// start time is before its find time was already open when discovery found
+// it, so it takes the "found open" row of its method; any other takes the row
+// that announces its start. The choice reads only the stored sale, so a
+// Notification reads the same whenever it is rendered.
+func announcementCopyKey(sale *TicketSale) string {
+	foundOpen := sale.FindTime != nil && sale.SaleStartTime.Before(*sale.FindTime)
+	switch {
+	case sale.Method == TicketSaleMethodFirstCome && foundOpen:
+		return copyFoundOpenFirstCome
+	case sale.Method == TicketSaleMethodFirstCome:
+		return copyAnnounceFirstCome
+	case foundOpen:
+		return copyFoundOpenLottery
+	default:
+		return copyAnnounceLottery
 	}
 }
 

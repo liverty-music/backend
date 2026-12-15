@@ -89,7 +89,8 @@ const (
 //     events it sells; it sells every [TicketStock] of those events.
 //   - A discovered sale (Series without an Organizer, FindTime set) was
 //     found on the artist's official pages and is only reported to fans. It
-//     names no event.
+//     names the events of its Series its pages say it is for, or none when
+//     they do not say, which makes it a sale for every event of its Series.
 //
 // Mirrors liverty_music.entity.v1.TicketSale, which carries an Organizer's
 // sale only.
@@ -120,8 +121,11 @@ type TicketSale struct {
 	// FindTime is when discovery first stored a discovered sale; nil on
 	// an Organizer's sale. It never changes once set.
 	FindTime *time.Time
-	// EventIDs are the events an Organizer's sale sells, at least one, each an
-	// event of its Series. A discovered sale names none.
+	// EventIDs are the events the sale is for, each an event of its Series and
+	// each named once. An Organizer's sale names at least one: the events it
+	// sells. A discovered sale names the events its pages say it is for, or
+	// none when they do not say, which makes it a sale for every event of its
+	// Series (see [TicketSale.IsFor]).
 	EventIDs []string
 	// ResultDate is the calendar day on which a discovered lottery's results
 	// are announced, a date without a zone: its year, month and day, at
@@ -152,9 +156,19 @@ func (s *TicketSale) IsDiscovered() bool {
 	return s.FindTime != nil
 }
 
+// IsFor reports whether the sale is for the event of the given id in the given
+// Series: it names the event, or it is a discovered sale of that Series that
+// names no event.
+func (s *TicketSale) IsFor(eventID, seriesID string) bool {
+	if slices.Contains(s.EventIDs, eventID) {
+		return true
+	}
+	return s.IsDiscovered() && len(s.EventIDs) == 0 && s.SeriesID == seriesID
+}
+
 // Validate reports whether the sale follows the TicketSale rules for its kind:
-// a name, a method, a window with an end, and for an Organizer's sale at least
-// one event, none named twice, or for a discovered sale no event and the
+// a name, a method, a window with an end, no event named twice, and for an
+// Organizer's sale at least one event, or for a discovered sale the
 // verification requirement None. That every named event is one of the Series'
 // events is checked with [TicketSale.CheckEventsOfSeries]. It fails with
 // InvalidArgument, which callers return as it is.
@@ -177,19 +191,31 @@ func (s *TicketSale) Validate() error {
 	if n := utf8.RuneCountInString(s.Name); n < 1 || n > TicketSaleNameMaxLen {
 		return apperr.New(codes.InvalidArgument, "sale name must be 1 to 100 characters")
 	}
+	if err := s.validateEventsNamedOnce(); err != nil {
+		return err
+	}
 	if s.IsDiscovered() {
 		return s.validateDiscovered()
 	}
 	return s.validateOrganizers()
 }
 
-// validateDiscovered checks what only a discovered sale must hold: no events,
-// no verification requirement, and a result date only on a lottery, no
-// earlier than the day of the sale end.
-func (s *TicketSale) validateDiscovered() error {
-	if len(s.EventIDs) > 0 {
-		return apperr.New(codes.InvalidArgument, "a discovered sale names no event")
+// validateEventsNamedOnce checks that no event is named twice.
+func (s *TicketSale) validateEventsNamedOnce() error {
+	events := make(map[string]struct{}, len(s.EventIDs))
+	for _, id := range s.EventIDs {
+		if _, dup := events[id]; dup {
+			return apperr.New(codes.InvalidArgument, "a sale names each event at most once")
+		}
+		events[id] = struct{}{}
 	}
+	return nil
+}
+
+// validateDiscovered checks what only a discovered sale must hold: no
+// verification requirement, and a result date only on a lottery, no earlier
+// than the day of the sale end.
+func (s *TicketSale) validateDiscovered() error {
 	if s.VerificationRequirement != VerificationRequirementNone {
 		return apperr.New(codes.InvalidArgument, "a discovered sale has no verification requirement")
 	}
@@ -206,20 +232,13 @@ func (s *TicketSale) validateDiscovered() error {
 }
 
 // validateOrganizers checks what only an Organizer's sale must hold: no
-// result date, and at least one event, each named once.
+// result date, and at least one event.
 func (s *TicketSale) validateOrganizers() error {
 	if s.ResultDate != nil {
 		return apperr.New(codes.InvalidArgument, "an Organizer's sale has no result date")
 	}
 	if len(s.EventIDs) == 0 {
 		return apperr.New(codes.InvalidArgument, "an Organizer's sale names at least one event")
-	}
-	events := make(map[string]struct{}, len(s.EventIDs))
-	for _, id := range s.EventIDs {
-		if _, dup := events[id]; dup {
-			return apperr.New(codes.InvalidArgument, "a sale names each event at most once")
-		}
-		events[id] = struct{}{}
 	}
 	return nil
 }
@@ -559,9 +578,13 @@ type TicketSaleRepository interface {
 	// replaced only when the discovered sale has one (a stored result date
 	// before the day of the new end time is cleared), its id, series, method
 	// and discovered time are kept, and UpsertOutcomeUpdated is returned with
-	// its id. Otherwise a new discovered sale, with the discovered result date
-	// when there is one, a new id and the current time as discovered time, is
-	// created, and UpsertOutcomeInserted is returned with the new id.
+	// its id, and the events the known sale names are kept as they are.
+	// Otherwise a new discovered sale, naming the events the discovered sale
+	// names, with the discovered result date when there is one, a new id and
+	// the current time as discovered time, is created, and
+	// UpsertOutcomeInserted is returned with the new id. A named event that no
+	// longer exists (merged or deleted while the search ran) is left out of the
+	// new sale; when the sale named events and none exists, it is skipped.
 	//
 	// A discovered sale with a zero start or end time is skipped: ("",
 	// UpsertOutcomeSkipped, nil), nothing written. It never removes a sale.
@@ -570,7 +593,8 @@ type TicketSaleRepository interface {
 	//
 	//  - InvalidArgument: the sale names no series, has no name or breaks the
 	//    TicketSale rules for a discovered sale at now.
-	//  - FailedPrecondition: the series does not exist or has an Organizer.
+	//  - FailedPrecondition: the series does not exist or has an Organizer, or
+	//    an event the sale names is an event of another series.
 	//  - Unavailable: the announcement could not be recorded; nothing is
 	//    stored.
 	//  - Internal: database failure.

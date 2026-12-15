@@ -116,6 +116,9 @@ type SaleParseResult struct {
 	// DroppedResultDates counts, per reason, the result dates discarded from
 	// sales that were kept without one.
 	DroppedResultDates map[string]int
+	// UnreadEvents counts the kept sales that name no event, because the pages
+	// do not say which events they are for.
+	UnreadEvents int
 }
 
 // Properties maps the generation to $ai_generation properties: PostHog's
@@ -177,6 +180,7 @@ func (g LLMGeneration) Properties(traceID, spanID string) usecase.AnalyticsPrope
 		p["dropped_sales"] = dropped
 		p["result_dates"] = s.ResultDates
 		p["dropped_result_dates"] = droppedResultDates
+		p["unread_events"] = s.UnreadEvents
 	}
 	return p
 }

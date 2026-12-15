@@ -334,6 +334,93 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		assert.Empty(t, listOf(t, seriesID))
 	})
 
+	// @spec components/entity/ticket-sale/upsert-discovered "New sale names its events"
+	t.Run("New sale names its events", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		miyagi := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
+		kanagawa := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-02")
+		seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-03")
+
+		sale := lottery(seriesID, oct5At18)
+		sale.EventIDs = []string{miyagi, kanagawa}
+		_, outcome := upsertDiscovered(t, repo, ctx, sale)
+		assert.Equal(t, entity.UpsertOutcomeInserted, outcome)
+
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.ElementsMatch(t, []string{miyagi, kanagawa}, sales[0].EventIDs)
+		assert.NoError(t, sales[0].Validate(), "a stored discovered sale reads back valid")
+	})
+
+	// @spec components/entity/ticket-sale/upsert-discovered "Re-discovery keeps the events"
+	t.Run("Re-discovery keeps the events", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		miyagi := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
+		kanagawa := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-02")
+
+		first := lottery(seriesID, oct5At16)
+		first.EventIDs = []string{miyagi, kanagawa}
+		firstID, _ := upsertDiscovered(t, repo, ctx, first)
+
+		id, outcome := upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At18))
+		assert.Equal(t, entity.UpsertOutcomeUpdated, outcome)
+		assert.Equal(t, firstID, id)
+
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.ElementsMatch(t, []string{miyagi, kanagawa}, sales[0].EventIDs)
+	})
+
+	// @spec components/entity/ticket-sale/upsert-discovered "Event of another series"
+	t.Run("Event of another series", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour A")
+		otherSeries := seedSeriesOnly(t, db, "Tour B")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		foreign := seedEventForSeries(t, db, otherSeries, venueID, artistID, "2027-02-01")
+
+		sale := lottery(seriesID, oct5At18)
+		sale.EventIDs = []string{foreign}
+		_, _, err := repo.UpsertDiscovered(ctx, sale, time.Now())
+		assertAppErrCode(t, err, codes.FailedPrecondition)
+		assert.Empty(t, listOf(t, seriesID), "nothing is stored")
+	})
+
+	// @spec components/entity/ticket-sale/upsert-discovered "Event gone during the search"
+	t.Run("Event gone during the search", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		kept := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
+
+		sale := lottery(seriesID, oct5At18)
+		sale.EventIDs = []string{kept, mustNewV7()}
+		_, outcome := upsertDiscovered(t, repo, ctx, sale)
+		assert.Equal(t, entity.UpsertOutcomeInserted, outcome)
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.Equal(t, []string{kept}, sales[0].EventIDs, "the event that is gone is left out")
+
+		// Every named event gone: the sale is skipped, not stored for every event.
+		other := lottery(seriesID, oct5At18.AddDate(0, 0, 3))
+		other.EventIDs = []string{mustNewV7()}
+		id, outcome, err := repo.UpsertDiscovered(ctx, other, time.Now())
+		require.NoError(t, err)
+		assert.Equal(t, entity.UpsertOutcomeSkipped, outcome)
+		assert.Empty(t, id)
+		assert.Len(t, listOf(t, seriesID), 1)
+
+		// A known sale found again with an event that is gone is still updated.
+		again := lottery(seriesID, oct5At16)
+		again.EventIDs = []string{mustNewV7()}
+		_, outcome = upsertDiscovered(t, repo, ctx, again)
+		assert.Equal(t, entity.UpsertOutcomeUpdated, outcome)
+	})
+
 	// @spec components/entity/ticket-sale/upsert-discovered "Unknown series"
 	t.Run("Unknown series", func(t *testing.T) {
 		cleanTables(t, db)

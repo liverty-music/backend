@@ -20,9 +20,33 @@ type TicketSaleDiscoveryUseCase interface {
 	// DiscoverForArtist runs the discovery pipeline for one artist and
 	// returns the number of new discovered sales. It returns 0 without
 	// searching, storing or recording anything for an artist whose activity
-	// has ended.
-	DiscoverForArtist(ctx context.Context, artist *entity.Artist) (int, error)
+	// has ended. trigger names what started the run and is reported on the
+	// ticket_sale.search.completed signal.
+	DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (int, error)
+	// DiscoverOnTracking runs DiscoverForArtist, with the trigger tracking,
+	// for each artist performing the concert of the journey's event, one at a
+	// time, when the journey's status is Tracking. It succeeds without doing
+	// anything for any other status and for an event that is not a concert.
+	//
+	// # Possible errors
+	//
+	//   - the error of the concert read or of the first artist whose
+	//     discovery fails, so the caller can run it again; a series whose
+	//     search was already recorded is not searched again.
+	DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error
 }
+
+// DiscoveryTrigger names what started a DiscoverForArtist run, reported as the
+// `trigger` of ticket_sale.search.completed.
+type DiscoveryTrigger string
+
+const (
+	// DiscoveryTriggerDaily is the 21:00 job over followed artists.
+	DiscoveryTriggerDaily DiscoveryTrigger = "daily"
+	// DiscoveryTriggerTracking is DiscoverOnTracking: a fan set Tracking on a
+	// concert of the artist.
+	DiscoveryTriggerTracking DiscoveryTrigger = "tracking"
+)
 
 type ticketSaleDiscoveryUseCase struct {
 	concertRepo    entity.ConcertRepository
@@ -65,6 +89,32 @@ func NewTicketSaleDiscoveryUseCase(
 	}
 }
 
+// DiscoverOnTracking implements [TicketSaleDiscoveryUseCase].
+func (uc *ticketSaleDiscoveryUseCase) DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error {
+	if journey.Status != entity.TicketJourneyStatusTracking {
+		return nil
+	}
+	concerts, err := uc.concertRepo.ListByIDs(ctx, []string{journey.EventID})
+	if err != nil {
+		return err
+	}
+	for _, performer := range entity.Performers(concerts) {
+		// The concert read does not say whether the artist's activity has
+		// ended, which DiscoverForArtist checks, so read the artist itself.
+		artist, err := uc.artistRepo.Get(ctx, performer.ID)
+		if errors.Is(err, apperr.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := uc.DiscoverForArtist(ctx, artist, DiscoveryTriggerTracking); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DiscoverForArtist implements [TicketSaleDiscoveryUseCase].
 //
 // Pipeline (at most ONE grounded search per artist):
@@ -78,7 +128,7 @@ func NewTicketSaleDiscoveryUseCase(
 //  4. Call TicketSaleSearcher.SearchPublishedSales ONCE for the kept series.
 //  5. Store each returned sale (TicketSale.UpsertDiscovered announces the
 //     newly created ones), then record the search of every kept series.
-func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist) (int, error) {
+func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (int, error) {
 	attrs := []slog.Attr{
 		slog.String("artist_id", artist.ID),
 		slog.String("artist_name", artist.Name),
@@ -109,7 +159,7 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 	if err != nil {
 		// Nothing is recorded, so the next daily run searches these series again.
 		uc.logger.Error(ctx, "ticket_sale_discovery: searcher failed for artist", err, attrs...)
-		uc.reportSearch(ctx, artist.ID, err, len(seriesRefs), 0, 0)
+		uc.reportSearch(ctx, artist.ID, trigger, err, len(seriesRefs), 0, 0)
 		return 0, err
 	}
 	uc.logger.Info(ctx, "ticket_sale_discovery: searcher returned sales",
@@ -117,7 +167,7 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 
 	totalNew := uc.storeFound(ctx, found, attrs)
 
-	uc.reportSearch(ctx, artist.ID, nil, len(seriesRefs), len(found), totalNew)
+	uc.reportSearch(ctx, artist.ID, trigger, nil, len(seriesRefs), len(found), totalNew)
 
 	if err := uc.searchRepo.Record(ctx, seriesIDsOf(seriesRefs), searchedTime); err != nil {
 		return totalNew, err
@@ -130,6 +180,22 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 
 // seriesToSearch returns the artist's series that need a search now: the
 // upcoming series without an Organizer (groupSalesSeries) that
+// salesEventRef describes a concert as one event the searcher may name for a
+// sale: its id, local date and the venue's name and area when known.
+func salesEventRef(c *entity.Concert) *entity.SalesEventRef {
+	ref := &entity.SalesEventRef{ID: c.ID, Date: c.LocalDate}
+	if c.Venue != nil {
+		ref.VenueName = c.Venue.Name
+		if c.Venue.AdminArea != nil {
+			ref.AdminArea = *c.Venue.AdminArea
+		}
+	}
+	if ref.VenueName == "" && c.ListedVenueName != nil {
+		ref.VenueName = *c.ListedVenueName
+	}
+	return ref
+}
+
 // selectSeriesToSearch keeps. It logs why nothing is left when nothing is.
 func (uc *ticketSaleDiscoveryUseCase) seriesToSearch(ctx context.Context, artistID string, attrs []slog.Attr) ([]*entity.SalesSeriesRef, error) {
 	now := uc.clock()
@@ -227,6 +293,7 @@ func groupSalesSeries(concerts []*entity.Concert) []*entity.SalesSeriesRef {
 			refs = append(refs, ref)
 		}
 		ref.EventDates = append(ref.EventDates, c.LocalDate)
+		ref.Events = append(ref.Events, salesEventRef(c))
 		if c.Venue != nil && c.Venue.TimeZone != nil {
 			if zones[c.SeriesID] == nil {
 				zones[c.SeriesID] = map[string]struct{}{}
@@ -316,9 +383,10 @@ const (
 // reportSearch sends the ticket_sale.search.completed signal of one run that
 // called the searcher; searchErr is the search's error, nil when it
 // completed.
-func (uc *ticketSaleDiscoveryUseCase) reportSearch(ctx context.Context, artistID string, searchErr error, seriesCount, returned, newCount int) {
+func (uc *ticketSaleDiscoveryUseCase) reportSearch(ctx context.Context, artistID string, trigger DiscoveryTrigger, searchErr error, seriesCount, returned, newCount int) {
 	props := AnalyticsProperties{
 		"artist_id":      artistID,
+		"trigger":        string(trigger),
 		"outcome":        ticketSaleSearchOutcomeCompleted,
 		"series_count":   seriesCount,
 		"returned_count": returned,

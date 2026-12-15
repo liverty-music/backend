@@ -75,8 +75,8 @@ func TestLLMGeneration_Properties(t *testing.T) {
 				Request:   posthog.LLMRequest{ArtistID: "artist-1", SeriesIDs: []string{"s1"}},
 				ErrorKind: "transient",
 				Sales: &posthog.SaleParseResult{
-					Returned: 3, Kept: 2, Dropped: map[string]int{"already started": 1},
-					ResultDates: 1, DroppedResultDates: map[string]int{"result_date before the end date": 1},
+					Returned: 3, Kept: 2, Dropped: map[string]int{"already ended": 1},
+					ResultDates: 1, UnreadEvents: 1, DroppedResultDates: map[string]int{"result_date before the end date": 1},
 				},
 			},
 			want: usecase.AnalyticsProperties{
@@ -101,9 +101,10 @@ func TestLLMGeneration_Properties(t *testing.T) {
 				"series_ids":                  []string{"s1"},
 				"returned_sales":              3,
 				"kept_sales":                  2,
-				"dropped_sales":               map[string]int{"already started": 1},
+				"dropped_sales":               map[string]int{"already ended": 1},
 				"result_dates":                1,
 				"dropped_result_dates":        map[string]int{"result_date before the end date": 1},
+				"unread_events":               1,
 			},
 		},
 	}
