@@ -640,7 +640,7 @@ func (uc *seriesUseCase) correctedEvent(ctx context.Context, current *entity.Eve
 		if err != nil {
 			return nil, fmt.Errorf("list ticket sales of event %s: %w", current.ID, err)
 		}
-		onSale = len(sales) > 0
+		onSale = len(entity.OrganizersSales(sales)) > 0
 	}
 	if err := current.CheckChange(&next, onSale); err != nil {
 		return nil, err

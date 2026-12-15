@@ -547,6 +547,24 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 		assert.Equal(t, lifecycleVenueID, given[0].VenueID)
 	})
 
+	t.Run("a discovered sale naming a PUBLISHED event is not a TicketSale offering it", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/series/update "Start time before any sale"
+		d := newAuthoringDeps(t)
+		representsArtists(d, authoringArtistID)
+		pub := lifecycleEvent(pubID, entity.PublishStatePublished, date, nil)
+		found := time.Date(2026, 10, 1, 21, 0, 0, 0, time.UTC)
+		discovered := &entity.TicketSale{FindTime: &found}
+		d.ticketSales.EXPECT().ListByEvent(mock.Anything, pubID).Return([]*entity.TicketSale{discovered}, nil).Once()
+		inp := inputFor(pub)
+		inp.StartTime = at(date, 18)
+
+		given := updated(t, d, lifecycleSeries(entity.SeriesVisibilityPublic), []*entity.Event{pub}, []*usecase.DraftEventInput{inp})
+
+		require.Len(t, given, 1)
+		assert.Equal(t, at(date, 18), given[0].StartTime)
+	})
+
 	t.Run("pass only the DRAFT event given, so the one left out is removed", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/series/update "Event removed"
