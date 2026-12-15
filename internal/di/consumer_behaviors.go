@@ -230,9 +230,15 @@ func (b *consumerBuilder) concertUseCase() usecase.ConcertUseCase {
 // TICKET_JOURNEY.status_changed consumer, which searches for the published
 // sales of the artists of an event a fan starts tracking. It runs the same
 // pipeline as the sales-phase discovery job, so it needs the Gemini searcher
-// and fails to build without GCP_GEMINI_SEARCH_API_KEY.
+// and fails to build without GCP_GEMINI_SEARCH_API_KEY, which only local
+// development may run without: it then returns nil, and the consumer leaves
+// the discover-ticket-sales-on-tracking behavior out of its table.
 func (b *consumerBuilder) ticketSaleDiscoveryUseCase() (usecase.TicketSaleDiscoveryUseCase, error) {
 	logger, db := b.logger, b.db
+	if b.cfg.GCP.GeminiSearchAPIKey == "" && b.cfg.IsLocal() {
+		logger.Warn(b.ctx, "GCP_GEMINI_SEARCH_API_KEY is not set: the consumer does not search for ticket sales when a fan starts tracking")
+		return nil, nil
+	}
 	searcher, err := provideTicketSaleSearcher(b.ctx, b.cfg.GCP, posthog.NewGenerationReporter(b.analyticsClient, logger), logger)
 	if err != nil {
 		return nil, err
@@ -271,9 +277,8 @@ func (b *consumerBuilder) catalogueRows(uc consumerUseCases, analytics *event.An
 	poisonConsumer := event.NewPoisonConsumer(logger)
 	ticketSaleAnnouncementConsumer := event.NewTicketSaleAnnouncementConsumer(uc.ticketSaleAnnounce, logger)
 	followSearchConsumer := event.NewFollowSearchConsumer(uc.concert, logger)
-	ticketJourneyTrackingConsumer := event.NewTicketJourneyTrackingConsumer(uc.ticketSaleDiscover, logger)
 	passkeyConsumer := event.NewPasskeyConsumer(uc.user, logger)
-	return []behaviorEntry{
+	rows := []behaviorEntry{
 		{"notify-concert", on(entity.SubjectConcertCreated), notificationConsumer.Handle},
 		{"refresh-artist", on(entity.SubjectArtistCreated), artistRefreshConsumer.Handle},
 		{"resolve-artist-image", on(entity.SubjectArtistCreated), artistImageConsumer.Handle},
@@ -291,11 +296,15 @@ func (b *consumerBuilder) catalogueRows(uc consumerUseCases, analytics *event.An
 		{"track-push-subscription-unsubscribed", on(entity.SubjectPushSubscriptionUnsubscribed), analytics.HandlePushSubscriptionUnsubscribed},
 		{"notify-ticket-sale-discovered", on(entity.SubjectTicketSaleDiscovered), ticketSaleAnnouncementConsumer.Handle},
 		{"track-ticket-journey", on(entity.SubjectTicketJourneyStatusChanged), analytics.HandleTicketJourneyStatusChanged},
-		{"discover-ticket-sales-on-tracking", on(entity.SubjectTicketJourneyStatusChanged), ticketJourneyTrackingConsumer.Handle},
 		{"track-organizer-activated", on(entity.SubjectOrganizerActivated), analytics.HandleOrganizerActivated},
 		{"track-ticket-admitted", on(entity.SubjectTicketAdmitted), analytics.HandleTicketAdmitted},
 		{"log-poison", on(messaging.PoisonQueueSubject), poisonConsumer.Handle},
 	}
+	if uc.ticketSaleDiscover != nil {
+		rows = append(rows, behaviorEntry{"discover-ticket-sales-on-tracking", on(entity.SubjectTicketJourneyStatusChanged),
+			event.NewTicketJourneyTrackingConsumer(uc.ticketSaleDiscover, logger).Handle})
+	}
+	return rows
 }
 
 // commerceRows are the behaviors of orders, checkouts, lottery and resale, and
