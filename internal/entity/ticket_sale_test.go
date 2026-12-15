@@ -430,6 +430,17 @@ func TestTicketSale_CheckEventsOfSeries(t *testing.T) {
 			{ID: "event-1", SeriesID: "series-1"}, {ID: "event-2", SeriesID: "series-2"},
 		}), apperr.ErrInvalidArgument)
 	})
+
+	t.Run("event of another Series on a discovered sale", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/ticket-sale "Event of another Series"
+		discovered := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+		discovered.SeriesID = "series-1"
+		discovered.EventIDs = []string{"event-1", "event-2"}
+		assert.ErrorIs(t, discovered.CheckEventsOfSeries([]*entity.Event{
+			{ID: "event-1", SeriesID: "series-1"}, {ID: "event-2", SeriesID: "series-2"},
+		}), apperr.ErrInvalidArgument)
+	})
 }
 
 func TestTicketSale_IsDrawnAt(t *testing.T) {

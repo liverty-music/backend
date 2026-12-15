@@ -173,6 +173,12 @@ func TestTicketSaleSearcher_BuildsRequest(t *testing.T) {
 		"You are done when every sale that the sources announce for each series and that has not ended at the current time is in the answer.",
 		"the completion criterion keeps gemini-4-hydrogen searching after the first sale it finds")
 
+	// @spec components/entity/ticket-sale/search-published-sales "Official ticket trade"
+	// The exclusion lives in the instruction: the response schema has no method
+	// for a trade, so a fake model cannot show it; the integration evaluation
+	// checks the behaviour against real pages.
+	assert.Contains(t, cfg.SystemInstruction.Parts[0].Text, "Do not include ticket trades or resales between fans.")
+
 	schema, ok := cfg.ResponseJsonSchema.(map[string]any)
 	require.True(t, ok)
 	items := schema["properties"].(map[string]any)["phases"].(map[string]any)["items"].(map[string]any)
@@ -203,7 +209,6 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 	}{
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Two rounds announced ahead"
-			// @spec components/entity/ticket-sale/search-published-sales "Artist with two tours"
 			// The input names both tours; the sales are attributed to tour A only.
 			name: "Two rounds announced ahead",
 			phases: []map[string]any{
@@ -215,6 +220,17 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 					SaleStartTime: time.Date(2026, 10, 6, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 10, 22, 23, 59, 0, 0, jst)},
 				{SeriesID: spTourA, Name: "抽選", Method: entity.TicketSaleMethodLottery,
 					SaleStartTime: time.Date(2026, 11, 10, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 11, 19, 23, 59, 0, 0, jst)},
+			},
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Artist with two tours"
+			name: "Artist with two tours",
+			phases: []map[string]any{
+				phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59"),
+			},
+			want: []*entity.DiscoveredTicketSale{
+				{SeriesID: spTourA, Name: "FC先行", Method: entity.TicketSaleMethodLottery,
+					SaleStartTime: time.Date(2026, 10, 6, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 10, 22, 23, 59, 0, 0, jst)},
 			},
 		},
 		{

@@ -755,8 +755,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_ticket_sales_discovered_convergence
     ON ticket_sales(series_id, method, sale_start_local_date) WHERE find_time IS NOT NULL;
 COMMENT ON INDEX uq_ticket_sales_discovered_convergence IS 'One discovered sale per (series, method, start date in the sale''s time zone): re-discovery updates it in place. Partial, so an Organizer may open two sales of one Series on the same day for different events. Upserts infer it with ON CONFLICT (series_id, method, sale_start_local_date) WHERE find_time IS NOT NULL.';
 
--- Ticket sale events: the events an Organizer's sale sells. The sale sells
--- every ticket stock of these events, including a stock created while it runs.
+-- Ticket sale events: the events a ticket sale is for. An Organizer's sale
+-- sells every ticket stock of these events, including a stock created while it
+-- runs; a discovered sale names the events its pages say it is for, or none.
 CREATE TABLE IF NOT EXISTS ticket_sale_events (
     ticket_sale_id UUID NOT NULL REFERENCES ticket_sales(id) ON DELETE CASCADE,
     event_id       UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
@@ -764,7 +765,7 @@ CREATE TABLE IF NOT EXISTS ticket_sale_events (
 );
 
 COMMENT ON TABLE ticket_sale_events IS 'The events a ticket sale is for, each an event of the sale''s Series (checked by the application): the events an Organizer''s sale sells, at least one per Organizer''s sale, and the events a discovered sale''s pages say it is for. A discovered sale whose pages do not say has none, which makes it a sale for every event of its Series.';
-COMMENT ON COLUMN ticket_sale_events.ticket_sale_id IS 'The Organizer''s sale';
+COMMENT ON COLUMN ticket_sale_events.ticket_sale_id IS 'The sale, an Organizer''s or a discovered one';
 COMMENT ON COLUMN ticket_sale_events.event_id IS 'An event the sale is for; on an Organizer''s sale every ticket stock of it is sold by the sale';
 
 CREATE INDEX IF NOT EXISTS idx_ticket_sale_events_event_id ON ticket_sale_events(event_id);

@@ -242,10 +242,10 @@ type PublishedSaleSearchInput struct {
 // pages, using an external grounded search, one call per artist.
 type TicketSaleSearcher interface {
 	// SearchPublishedSales issues a single search for the artist in the input
-	// and returns the sales that have not opened yet, each attributed to one of
-	// the input's series. Every returned sale passes
-	// [DiscoveredTicketSale.Validate]. It does not resolve which events of a
-	// series a sale covers.
+	// and returns the sales that have not ended, each attributed to one of the
+	// input's series and naming the events of that series its pages say it is
+	// for, or none when they do not say or name every event given. Every
+	// returned sale passes [DiscoveredTicketSale.Validate].
 	//
 	// An empty result with a nil error means the search succeeded and found no
 	// sale. No series given returns no sales without searching.

@@ -527,7 +527,9 @@ func (s *TicketSale) NamesEvent(eventID string) bool {
 // TicketSaleRepository persists TicketSales and the events they name.
 // Implementations live in internal/infrastructure/database/rdb/.
 //
-// Every read that returns an Organizer's sale returns the events it names.
+// Every read that returns a sale returns the events it names: an Organizer's
+// sale names at least one, a discovered sale names the events its pages say it
+// is for, or none, which makes it a sale for every event of its series.
 //
 // Interfaces are defined where consumed (AGENTS.md rule).
 type TicketSaleRepository interface {
