@@ -778,7 +778,7 @@ func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
 }
 
 // @spec stories/hear-about-a-new-ticket-sale "Presale for two dates does not reach a fan tracking another date"
-// @spec stories/hear-about-a-new-ticket-sale "Sale naming no event reaches the whole series"
+// @spec stories/hear-about-a-new-ticket-sale "Sale naming no event reaches the whole tour"
 func TestStory_AnnouncementFollowsTheNamedEvents(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)

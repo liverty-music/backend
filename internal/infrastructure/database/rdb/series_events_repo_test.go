@@ -442,6 +442,42 @@ func TestSeriesRepository_Update(t *testing.T) {
 		assert.Equal(t, *hourAt(18), *after[0].StartTime)
 	})
 
+	t.Run("a discovered sale that named only the merged discovered event is removed with it", func(t *testing.T) {
+		// A sale left naming no event would mean every event of its series.
+		f := newAuthoredFixture(t, db)
+		seriesID, _ := f.series(entity.PublishStatePublished)
+		discoveredID, _ := f.discovered(authoredFirstDate, hourAt(18))
+		foundSeries := f.seriesOf(discoveredID)
+		otherEvent := entity.NewID()
+		f.exec(`INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, $4)`,
+			otherEvent, foundSeries, f.venueID, authoredFirstDate.AddDate(0, 0, 30))
+		f.exec(`INSERT INTO concerts (event_id) VALUES ($1)`, otherEvent)
+
+		sales := rdb.NewTicketSaleRepository(db, testOutbox)
+		found := func(name string, method entity.TicketSaleMethod, events ...string) entity.TicketSaleID {
+			id, _, err := sales.UpsertDiscovered(f.ctx, &entity.DiscoveredTicketSale{
+				TimeZone: "Asia/Tokyo", SeriesID: foundSeries, Name: name, Method: method, EventIDs: events,
+				SaleStartTime: time.Now().Add(time.Hour).Truncate(time.Minute),
+				SaleEndTime:   time.Now().AddDate(0, 0, 5).Truncate(time.Minute),
+			}, time.Now())
+			require.NoError(t, err)
+			return id
+		}
+		onlyHeld := found("only the held event", entity.TicketSaleMethodLottery, discoveredID)
+		both := found("both events", entity.TicketSaleMethodFirstCome, discoveredID, otherEvent)
+
+		s, events := f.edit(seriesID)
+		events[0].StartTime = hourAt(18)
+		require.NoError(t, f.repo.Update(f.ctx, s, events, []string{f.artistID}))
+
+		left, err := sales.ListBySeries(f.ctx, foundSeries)
+		require.NoError(t, err)
+		require.Len(t, left, 1, "the sale that named only the merged event is gone")
+		assert.Equal(t, both, left[0].ID)
+		assert.Equal(t, []string{otherEvent}, left[0].EventIDs)
+		assert.NotEqual(t, onlyHeld, left[0].ID)
+	})
+
 	t.Run("fail with FAILED_PRECONDITION when an event of another first-party series holds the new slot", func(t *testing.T) {
 		// @spec components/entity/series/update "First-party event at the new slot"
 		f := newAuthoredFixture(t, db)
