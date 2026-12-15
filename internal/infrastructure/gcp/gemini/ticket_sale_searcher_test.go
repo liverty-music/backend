@@ -170,14 +170,14 @@ func TestTicketSaleSearcher_BuildsRequest(t *testing.T) {
 	assert.Equal(t, genai.ThinkingLevelLow, cfg.ThinkingConfig.ThinkingLevel)
 	assert.Equal(t, systemInstructionPublishedSales, cfg.SystemInstruction.Parts[0].Text)
 	assert.Contains(t, cfg.SystemInstruction.Parts[0].Text,
-		"You are done when every sale that the sources announce for each series and that has not started at the current time is in the answer.",
+		"You are done when every sale that the sources announce for each series and that has not ended at the current time is in the answer.",
 		"the completion criterion keeps gemini-4-hydrogen searching after the first sale it finds")
 
 	schema, ok := cfg.ResponseJsonSchema.(map[string]any)
 	require.True(t, ok)
 	items := schema["properties"].(map[string]any)["phases"].(map[string]any)["items"].(map[string]any)
 	assert.ElementsMatch(t,
-		[]string{"series_id", "name", "method", "time_zone", "apply_start_time", "apply_end_time"},
+		[]string{"series_id", "name", "method", "time_zone", "apply_start_time", "apply_end_time", "event_ids"},
 		items["required"])
 	seriesProp := items["properties"].(map[string]any)["series_id"].(map[string]any)
 	assert.Equal(t, []string{spTourA, spTourB}, seriesProp["enum"])
@@ -222,6 +222,10 @@ func TestTicketSaleSearcher_Checks(t *testing.T) {
 			name: "Sale already open",
 			phases: []map[string]any{
 				phase(spTourA, "抽選", "lottery", "2026-10-04T18:00", "2026-10-12T23:59"),
+			},
+			want: []*entity.DiscoveredTicketSale{
+				{SeriesID: spTourA, Name: "抽選", Method: entity.TicketSaleMethodLottery,
+					SaleStartTime: time.Date(2026, 10, 4, 18, 0, 0, 0, jst), SaleEndTime: time.Date(2026, 10, 12, 23, 59, 0, 0, jst)},
 			},
 		},
 		{
@@ -646,8 +650,8 @@ func TestTicketSaleSearcher_ReportsDiscardedSale(t *testing.T) {
 	resp := jsonResponse(t,
 		phase(spTourA, "抽選", salesMethodLottery, "2026-11-01T12:00", "2026-11-10T23:59"),
 		phase(spTourB, "一般発売", salesMethodFirstCome, "2026-11-20T10:00", "2026-11-22T23:59"),
-		// Opened before spNow: discarded.
-		phase(spTourB, "一般発売", salesMethodFirstCome, "2026-10-01T10:00", "2026-10-31T23:59"),
+		// Closed before spNow: discarded.
+		phase(spTourB, "一般発売", salesMethodFirstCome, "2026-10-01T10:00", "2026-10-02T23:59"),
 	)
 	resp.UsageMetadata = &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 50, ToolUsePromptTokenCount: 300}
 	f := &fakeGemini{resp: resp}
@@ -664,7 +668,7 @@ func TestTicketSaleSearcher_ReportsDiscardedSale(t *testing.T) {
 	require.Len(t, rec.gens, 1)
 	g := rec.gens[0]
 	assert.Equal(t, &posthog.SaleParseResult{
-		Returned: 3, Kept: 2, Dropped: map[string]int{"already started": 1}, DroppedResultDates: map[string]int{},
+		Returned: 3, Kept: 2, Dropped: map[string]int{"already ended": 1}, DroppedResultDates: map[string]int{},
 	}, g.Sales)
 	assert.Equal(t, posthog.LLMRequest{ArtistID: "artist-1", OfficialSiteURL: "https://kinggnu.jp/", SeriesIDs: []string{spTourA, spTourB}}, g.Request)
 	assert.Equal(t, posthog.LLMUsage{PromptTokens: 50, ToolUseTokens: 300}, g.Usage)
@@ -791,7 +795,7 @@ func TestTicketSaleSearcher_ResultDate(t *testing.T) {
 func TestTicketSaleSearcher_ResultDateInSchema(t *testing.T) {
 	t.Parallel()
 
-	schema := publishedSalesResponseSchema([]string{spTourA})
+	schema := publishedSalesResponseSchema([]string{spTourA}, []string{"e1"})
 	items := schema["properties"].(map[string]any)["phases"].(map[string]any)["items"].(map[string]any)
 
 	assert.Contains(t, items["properties"], "result_date")

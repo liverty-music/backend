@@ -28,6 +28,9 @@ type DiscoveredTicketSale struct {
 	// ResultDate is the calendar day on which a lottery's results are
 	// announced, as [TicketSale.ResultDate]. Nil when the pages do not say.
 	ResultDate *time.Time
+	// EventIDs are the events of its Series the pages say the sale is for. Empty
+	// when the pages do not say, which means every event of the Series.
+	EventIDs []string
 }
 
 // DiscoveredSaleTimeZone returns the time zone of a sale found on an artist's
@@ -112,9 +115,9 @@ func (d *DiscoveredTicketSale) Validate(now time.Time) error {
 // of the search and the series ref the search attributed it to, and returns
 // the reason it is dropped, or "" when it is kept. A sale is dropped when:
 //
-//   - its start time is not after now ("already started"): a sale already open
-//     cannot be announced as an upcoming one;
 //   - it has no name ("no name") or no end time ("no apply_end_time");
+//   - its end time is not after now ("already ended"): a sale that is still
+//     open is kept, one that has closed cannot be applied to;
 //   - it breaks the TicketSale rules for a discovered sale ([TicketSale.Validate]),
 //     in which case the reason is that error's text;
 //   - it starts on a date after the day of the series' last event, read on the
@@ -122,12 +125,12 @@ func (d *DiscoveredTicketSale) Validate(now time.Time) error {
 //     the series has events with dates.
 func (d *DiscoveredTicketSale) FoundReason(now time.Time, ref *SalesSeriesRef) string {
 	switch {
-	case !d.SaleStartTime.After(now):
-		return "already started"
 	case d.Name == "":
 		return "no name"
 	case d.SaleEndTime.IsZero():
 		return "no apply_end_time"
+	case !d.SaleEndTime.After(now):
+		return "already ended"
 	}
 	if err := d.Validate(now); err != nil {
 		return err.Error()
@@ -197,6 +200,22 @@ type SalesSeriesRef struct {
 	// takes when its page implies none; empty when they differ or are not
 	// known.
 	TimeZone string
+	// Events are the series' upcoming events, which the searcher offers as the
+	// events a sale can be for.
+	Events []*SalesEventRef
+}
+
+// SalesEventRef is one upcoming event of a [SalesSeriesRef].
+type SalesEventRef struct {
+	// ID is the event's id, the value the searcher returns for a sale.
+	ID string
+	// Date is the event's local date.
+	Date time.Time
+	// VenueName is the venue's name as listed, empty when unknown.
+	VenueName string
+	// AdminArea is the venue's administrative area (an ISO 3166-2 code such as
+	// JP-13), empty when unknown.
+	AdminArea string
 }
 
 // PublishedSaleSearchInput is the per-artist input of

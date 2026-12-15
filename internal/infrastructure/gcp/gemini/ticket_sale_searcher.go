@@ -57,13 +57,15 @@ var jst = time.FixedZone("JST", 9*60*60)
 // move-ticket-sale-search-to-gemini-4-hydrogen, design D4).
 const systemInstructionPublishedSales = `You extract ticket sales for concerts from official web pages, for a service that tells fans about upcoming sales.
 
-Task: for each series in the user prompt, find the ticket sales whose application period has not started at the current time.
+Task: for each series in the user prompt, find the ticket sales whose application period has not ended at the current time: sales that are open now and sales that open later.
 
-You are done when every sale that the sources announce for each series and that has not started at the current time is in the answer. One sale found does not mean the others are absent: check the official site, the official tour pages and each ticketing service that sells the series.
+You are done when every sale that the sources announce for each series and that has not ended at the current time is in the answer. One sale found does not mean the others are absent: check the official site, the official tour pages and each ticketing service that sells the series.
 
-A sale is one application period under one method: for example a fan-club lottery, a playguide presale, or a general on-sale. Include lotteries and first-come sales, presales and general on-sales, and every later round of a series (2次, 3次, ...) that has not started yet. Do not include ticket trades or resales between fans.
+A sale is one application period under one method: for example a fan-club lottery, a playguide presale, or a general on-sale. Include lotteries and first-come sales, presales and general on-sales, and every round of a series (2次, 3次, ...) that has not ended yet. Do not include ticket trades or resales between fans.
 
 Sources: the artist's official site, official tour pages, and ticketing-service pages for the series. Do not use any other site.
+
+Each series lists its upcoming events with an id, date, venue and area. For each sale, return in event_ids the ids of the events the source pages say the sale is for: a sale may cover only some dates or cities of a tour, and then only those events are listed. Return an empty event_ids when the pages do not say which events the sale is for. Never list an event that the pages do not name for the sale.
 
 Return a sale only if a source page states every required field. If any required field is missing, leave the sale out. Never infer or guess a value.
 
@@ -79,7 +81,7 @@ const publishedSaleDateTimeDesc = "Local date and time as YYYY-MM-DDTHH:MM exact
 
 // publishedSalesResponseSchema returns the response JSON schema, with series_id
 // limited to the given series.
-func publishedSalesResponseSchema(seriesIDs []string) map[string]any {
+func publishedSalesResponseSchema(seriesIDs, eventIDs []string) map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	return map[string]any{
 		"type":                 "object",
@@ -88,17 +90,24 @@ func publishedSalesResponseSchema(seriesIDs []string) map[string]any {
 		"properties": map[string]any{
 			"phases": map[string]any{
 				"type":        "array",
-				"description": "Ticket sales whose apply_start_time is after the current time. Empty when none qualifies.",
+				"description": "Ticket sales whose apply_end_time is after the current time. Empty when none qualifies.",
 				"items": map[string]any{
 					"type":                 "object",
 					"additionalProperties": false,
 					"required": []string{
-						"series_id", "name", "method", "time_zone", "apply_start_time", "apply_end_time",
+						"series_id", "name", "method", "time_zone", "apply_start_time", "apply_end_time", "event_ids",
 					},
 					"properties": map[string]any{
 						"series_id": map[string]any{
 							"type": "string", "enum": seriesIDs,
 							"description": "ID of the series this sale is for. Leave the sale out if it does not match exactly one series.",
+						},
+						"event_ids": map[string]any{
+							"type":  "array",
+							"items": map[string]any{"type": "string", "enum": eventIDs},
+							"description": "IDs of the events of this sale's series that the source pages say the sale is for. " +
+								"Only some events when the pages name only some dates or cities. " +
+								"Empty when the pages do not say which events it is for.",
 						},
 						"name": str("The sale's name exactly as the source page gives it, e.g. オフィシャル先行 or 一般発売. " +
 							"Leave the sale out if the page does not name it."),
@@ -143,6 +152,8 @@ type publishedSaleJSON struct {
 	ApplyStartTime string `json:"apply_start_time"`
 	ApplyEndTime   string `json:"apply_end_time"`
 	ResultDate     string `json:"result_date"`
+	// EventIDs are the events the sale is for; empty when the pages do not say.
+	EventIDs []string `json:"event_ids"`
 }
 
 // generateContentFunc is the Gemini call, injectable for tests.
@@ -248,6 +259,24 @@ func distinctSeries(in []*entity.SalesSeriesRef) (map[string]*entity.SalesSeries
 	return series, seriesIDs
 }
 
+// eventIDsOf returns the ids of every event of the given series. A response
+// schema enum cannot be empty, so a placeholder stands in when no series has
+// an event; no sale can then name an event, because none is kept (validate).
+func eventIDsOf(series map[string]*entity.SalesSeriesRef, seriesIDs []string) []string {
+	var ids []string
+	for _, id := range seriesIDs {
+		for _, e := range series[id].Events {
+			if e != nil && e.ID != "" {
+				ids = append(ids, e.ID)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return []string{"none"}
+	}
+	return ids
+}
+
 // keepValidSales validates the phases Gemini returned and returns the sales to
 // keep with the counts of what was returned, kept and dropped, logging each
 // drop.
@@ -330,7 +359,7 @@ func (s *TicketSaleSearcher) SearchPublishedSales(
 		slog.String("model", s.config.Model),
 	}
 	base := s.baseGeneration(in, seriesIDs)
-	cfg := s.buildConfig(now, seriesIDs)
+	cfg := s.buildConfig(now, seriesIDs, eventIDsOf(series, seriesIDs))
 	prompt := publishedSalesUserPrompt(now, in, seriesIDs, series)
 
 	// Every request sent below is reported once, after the response is
@@ -399,7 +428,7 @@ func (s *TicketSaleSearcher) call(
 
 // buildConfig builds the request configuration (design D1). Temperature is
 // deliberately not sent.
-func (s *TicketSaleSearcher) buildConfig(now time.Time, seriesIDs []string) *genai.GenerateContentConfig {
+func (s *TicketSaleSearcher) buildConfig(now time.Time, seriesIDs, eventIDs []string) *genai.GenerateContentConfig {
 	include := true
 	utcNow := now.UTC()
 	cfg := &genai.GenerateContentConfig{
@@ -415,7 +444,7 @@ func (s *TicketSaleSearcher) buildConfig(now time.Time, seriesIDs []string) *gen
 		ToolConfig:         &genai.ToolConfig{IncludeServerSideToolInvocations: &include},
 		MaxOutputTokens:    maxOutputTokens,
 		ResponseMIMEType:   "application/json",
-		ResponseJsonSchema: publishedSalesResponseSchema(seriesIDs),
+		ResponseJsonSchema: publishedSalesResponseSchema(seriesIDs, eventIDs),
 	}
 	if level := thinkingLevelFromConfig(s.config.Thinking); level != genai.ThinkingLevelUnspecified {
 		cfg.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: level}
@@ -439,6 +468,13 @@ func publishedSalesUserPrompt(
 		fmt.Fprintf(&b, "- id: %s\n  title: %s\n", sr.SeriesID, sr.Title)
 		if first, last, ok := sr.EventPeriod(); ok {
 			fmt.Fprintf(&b, "  event_period: %s to %s\n", first.Format(time.DateOnly), last.Format(time.DateOnly))
+		}
+		if len(sr.Events) > 0 {
+			b.WriteString("  events:\n")
+			for _, e := range sr.Events {
+				fmt.Fprintf(&b, "  - id: %s, date: %s, venue: %s, area: %s\n",
+					e.ID, e.Date.Format(time.DateOnly), e.VenueName, e.AdminArea)
+			}
 		}
 	}
 	return b.String()
@@ -572,8 +608,28 @@ func validatePublishedSale(
 	if reason := c.FoundReason(now, sr); reason != "" {
 		return nil, reason, ""
 	}
+	c.EventIDs = ownEventIDs(p.EventIDs, sr)
 	c.ResultDate, resultDateReason = publishedResultDate(p.ResultDate, c)
 	return c, "", resultDateReason
+}
+
+// ownEventIDs returns the ids that name an event of sr, once each, in the
+// order given. Anything else, such as an event of another series, is left out.
+func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
+	own := make(map[string]bool, len(sr.Events))
+	for _, e := range sr.Events {
+		if e != nil {
+			own[e.ID] = true
+		}
+	}
+	var out []string
+	for _, id := range ids {
+		if own[id] {
+			out = append(out, id)
+			delete(own, id)
+		}
+	}
+	return out
 }
 
 // publishedSaleTime reads a sale's wall-clock time (YYYY-MM-DDTHH:MM, seconds
