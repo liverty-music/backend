@@ -47,6 +47,15 @@ func TestValidateLotteryEntrySale(t *testing.T) {
 		assert.ErrorIs(t, entity.ValidateLotteryEntrySale(sale, stock), apperr.ErrFailedPrecondition)
 	})
 
+	t.Run("discovered sale naming the event", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
+		// A discovered sale sells no TicketStock, even when it names the stock's event.
+		sale := discoveredSale(entity.TicketSaleMethodLottery, nov(1, 10, 0), nov(10, 10, 0))
+		sale.EventIDs = []string{"event-1"}
+		assert.ErrorIs(t, entity.ValidateLotteryEntrySale(sale, stock), apperr.ErrFailedPrecondition)
+	})
+
 	t.Run("lottery sale of another event", func(t *testing.T) {
 		t.Parallel()
 		sale := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-2")

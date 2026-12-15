@@ -246,11 +246,15 @@ func (e *LotteryEntry) CheckChargeable() error {
 }
 
 // ValidateLotteryEntrySale reports whether an entry can belong to sale for
-// stock: a Lottery sale that names the stock's event. It fails with
+// stock: an Organizer's Lottery sale that names the stock's event (a
+// discovered sale sells no TicketStock). It fails with
 // FailedPrecondition, which callers return as it is.
 func ValidateLotteryEntrySale(sale *TicketSale, stock *TicketStock) error {
 	if sale == nil {
 		return apperr.New(codes.FailedPrecondition, "a lottery entry belongs to a ticket sale")
+	}
+	if sale.IsDiscovered() {
+		return apperr.New(codes.FailedPrecondition, "a discovered sale sells no ticket stock")
 	}
 	if sale.Method != TicketSaleMethodLottery {
 		return apperr.New(codes.FailedPrecondition, "a lottery entry belongs to a lottery sale")

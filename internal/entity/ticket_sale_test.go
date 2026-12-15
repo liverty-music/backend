@@ -673,4 +673,23 @@ func TestTicketSale_IsOpenFirstComeAt(t *testing.T) {
 	assert.True(t, firstCome.IsOpenFirstComeAt(nov(5, 0, 0)))
 	assert.False(t, firstCome.IsOpenFirstComeAt(nov(10, 10, 0)), "closed at the end time")
 	assert.False(t, lottery.IsOpenFirstComeAt(nov(5, 0, 0)), "a lottery sale is not first-come")
+
+	// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
+	discovered := discoveredSale(entity.TicketSaleMethodFirstCome, nov(1, 10, 0), nov(10, 10, 0))
+	discovered.EventIDs = []string{"e"}
+	assert.False(t, discovered.IsOpenFirstComeAt(nov(5, 0, 0)), "a discovered sale sells no TicketStock, so none is bought from it")
+}
+
+func TestTicketSale_CheckNoOverlap_IgnoresDiscoveredSales(t *testing.T) {
+	t.Parallel()
+
+	organizer := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-1")
+	organizer.ID = "own"
+	discovered := discoveredSale(entity.TicketSaleMethodFirstCome, nov(2, 10, 0), nov(9, 10, 0))
+	discovered.EventIDs = []string{"event-1"}
+	other := entity.NewTicketSale("series-1", "一般", entity.TicketSaleMethodFirstCome, "Asia/Tokyo", nov(5, 10, 0), nov(12, 10, 0), "event-1")
+	other.ID = "other"
+
+	assert.NoError(t, organizer.CheckNoOverlap([]*entity.TicketSale{discovered}), "a discovered sale is not a sale of the Organizer")
+	assert.ErrorIs(t, organizer.CheckNoOverlap([]*entity.TicketSale{discovered, other}), apperr.ErrFailedPrecondition)
 }

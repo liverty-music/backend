@@ -373,9 +373,10 @@ func (s *TicketSale) CheckTimeZoneOfEvents(events []*Event) error {
 }
 
 // IsOpenFirstComeAt reports whether the sale is a FirstCome sale whose window
-// is open at t. Sales of one event never overlap, so at most one is.
+// is open at t. Sales of one event never overlap, so at most one is. A
+// discovered sale sells no TicketStock, so it is never one to buy from.
 func (s *TicketSale) IsOpenFirstComeAt(t time.Time) bool {
-	return s.Method == TicketSaleMethodFirstCome && s.IsOpenAt(t)
+	return s.Method == TicketSaleMethodFirstCome && !s.IsDiscovered() && s.IsOpenAt(t)
 }
 
 // TicketSaleEventFacts is what a TicketSale's creation reads about one event
@@ -456,10 +457,12 @@ func RequireStartTimes(starts []*time.Time) ([]time.Time, error) {
 
 // CheckNoOverlap fails with FailedPrecondition when the sale's window overlaps
 // the window of any of others, the other sales of its events. The sale's own
-// stored window is not compared.
+// stored window is not compared, and neither is a discovered sale's: it only
+// reports what the pages say and sells nothing, so it never keeps a sale of
+// the Organizer from opening.
 func (s *TicketSale) CheckNoOverlap(others []*TicketSale) error {
 	for _, other := range others {
-		if other.ID != s.ID && s.Overlaps(other) {
+		if other.ID != s.ID && !other.IsDiscovered() && s.Overlaps(other) {
 			return apperr.New(codes.FailedPrecondition, "the window overlaps another sale of an event")
 		}
 	}
