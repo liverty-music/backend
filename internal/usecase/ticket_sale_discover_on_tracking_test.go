@@ -23,7 +23,7 @@ func trackingJourney(status entity.TicketJourneyStatus, setBy entity.TicketJourn
 
 // concertOf is the concert of the tracked event, performed by artists.
 func concertOf(artists ...*entity.Artist) *entity.Concert {
-	return &entity.Concert{Event: entity.Event{ID: trackedEventID}, Artists: artists}
+	return &entity.Concert{ID: trackedEventID, Artists: artists}
 }
 
 func (m *discoveryMocks) concertByID(cs ...*entity.Concert) {
