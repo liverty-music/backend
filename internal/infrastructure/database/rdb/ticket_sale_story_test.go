@@ -320,7 +320,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), d.wf, d.logger)
 
 	mark := outboxMark(t, db)
-	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."})
+	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	// Only the tracked tour is searched.
@@ -378,7 +378,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	_, err = db.Pool.Exec(ctx, `DELETE FROM ticket_sale_searches`)
 	require.NoError(t, err)
 	again := outboxMark(t, db)
-	n, err = discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."})
+	n, err = discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Empty(t, announcedSince(t, db, again, entity.SubjectTicketSaleDiscovered, func() *entityv1.TicketSale { return &entityv1.TicketSale{} },

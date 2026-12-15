@@ -124,7 +124,7 @@ const (
 
 	// EventTicketSaleSearchCompleted is recorded once per DiscoverForArtist
 	// run that called the published-sale search. Properties: artist_id,
-	// outcome ("failed" or "completed"), series_count, returned_count,
+	// trigger ("daily" or "tracking"), outcome ("failed" or "completed"), series_count, returned_count,
 	// new_count, and on a failed search error_code (the error's apperr
 	// code, or "unknown").
 	EventTicketSaleSearchCompleted AnalyticsEventName = "ticket_sale.search.completed"

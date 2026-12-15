@@ -412,7 +412,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 				m.searcher, nil, func() time.Time { return now }, logger,
 			)
-			got, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
+			got, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
 
 			switch {
 			case tt.wantErr != nil:
@@ -465,16 +465,47 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
+		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 
 		assert.Equal(t, []usecase.AnalyticsProperties{{
 			"artist_id":      discoveryArtistID,
+			"trigger":        "daily",
 			"outcome":        "completed",
 			"series_count":   3,
 			"returned_count": 2,
 			"new_count":      1,
+		}}, signals.sent(usecase.EventTicketSaleSearchCompleted))
+	})
+
+	t.Run("run started by tracking", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/ticket-sale/discover-for-artist "Run started by tracking"
+		m := newDiscoveryMocks(t)
+		m.concerts(upcomingConcert("series-a", "Tour A", nextMonth))
+		m.tracked("series-a", true)
+		m.sales("series-a")
+		m.searches([]string{"series-a"})
+		m.officialSite()
+		m.search([]string{"series-a"}, nil, nil)
+		m.record([]string{"series-a"}, nil)
+		analytics := ucmocks.NewMockAnalyticsClient(t)
+		signals := captureAnalytics(analytics, nil)
+		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
+			m.searcher, analytics, time.Now, newTestLogger(t))
+
+		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerTracking)
+		require.NoError(t, err)
+		require.Equal(t, 0, n)
+
+		assert.Equal(t, []usecase.AnalyticsProperties{{
+			"artist_id":      discoveryArtistID,
+			"trigger":        "tracking",
+			"outcome":        "completed",
+			"series_count":   1,
+			"returned_count": 0,
+			"new_count":      0,
 		}}, signals.sent(usecase.EventTicketSaleSearchCompleted))
 	})
 
@@ -489,7 +520,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
+		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
 		require.ErrorIs(t, err, apperr.ErrPermissionDenied)
 
 		sent := signals.sent(usecase.EventTicketSaleSearchCompleted)
@@ -511,7 +542,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
+		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
 		require.NoError(t, err)
 		assert.Zero(t, n)
 	})
@@ -534,7 +565,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_EndedArtist(t *testing.T) 
 	ended := *discoveryArtist
 	ended.ActivityEnded = true
 
-	got, err := uc.DiscoverForArtist(context.Background(), &ended)
+	got, err := uc.DiscoverForArtist(context.Background(), &ended, usecase.DiscoveryTriggerDaily)
 
 	require.NoError(t, err)
 	assert.Equal(t, 0, got)
@@ -587,11 +618,49 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_TimeZones(t *testing.T) {
 			uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 				m.searcher, nil, func() time.Time { return now }, newTestLogger(t))
 
-			_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
+			_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
 
 			require.NoError(t, err)
 			require.Len(t, given, 1)
 			assert.Equal(t, tt.wantZone, given[0].TimeZone)
 		})
 	}
+}
+
+// @spec components/usecase/ticket-sale/discover-for-artist "Series given with its events"
+func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_GivesTheSeriesItsEvents(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
+	osaka := upcomingConcert("series-a", "Tour A", now.AddDate(0, 0, 40))
+	osaka.Venue = &entity.Venue{Name: "Osaka-jo Hall", AdminArea: new("JP-27")}
+	tokyo := upcomingConcert("series-a", "Tour A", now.AddDate(0, 0, 41))
+	tokyo.Venue = &entity.Venue{Name: "Tokyo Dome", AdminArea: new("JP-13")}
+	listed := upcomingConcert("series-a", "Tour A", now.AddDate(0, 0, 42))
+	listed.ListedVenueName = new("Listed Arena")
+
+	m := newDiscoveryMocks(t)
+	m.concerts(osaka, tokyo, listed)
+	m.tracked("series-a", true)
+	m.sales("series-a")
+	m.searches([]string{"series-a"})
+	m.officialSite()
+	var got *entity.PublishedSaleSearchInput
+	m.searcher.EXPECT().SearchPublishedSales(mock.Anything, mock.Anything).
+		Run(func(_ context.Context, in *entity.PublishedSaleSearchInput) { got = in }).
+		Return(nil, nil).Once()
+	m.record([]string{"series-a"}, nil)
+	uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
+		m.searcher, nil, func() time.Time { return now }, newTestLogger(t))
+
+	_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+	require.NoError(t, err)
+
+	require.NotNil(t, got)
+	require.Len(t, got.Series, 1)
+	assert.Equal(t, []*entity.SalesEventRef{
+		{ID: osaka.ID, Date: osaka.LocalDate, VenueName: "Osaka-jo Hall", AdminArea: "JP-27"},
+		{ID: tokyo.ID, Date: tokyo.LocalDate, VenueName: "Tokyo Dome", AdminArea: "JP-13"},
+		{ID: listed.ID, Date: listed.LocalDate, VenueName: "Listed Arena"},
+	}, got.Series[0].Events)
 }

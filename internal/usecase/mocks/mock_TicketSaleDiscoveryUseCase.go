@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -48,8 +49,8 @@ func (_m *MockTicketSaleDiscoveryUseCase) EXPECT() *MockTicketSaleDiscoveryUseCa
 }
 
 // DiscoverForArtist provides a mock function for the type MockTicketSaleDiscoveryUseCase
-func (_mock *MockTicketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist) (int, error) {
-	ret := _mock.Called(ctx, artist)
+func (_mock *MockTicketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger usecase.DiscoveryTrigger) (int, error) {
+	ret := _mock.Called(ctx, artist, trigger)
 
 	if len(ret) == 0 {
 		panic("no return value specified for DiscoverForArtist")
@@ -57,16 +58,16 @@ func (_mock *MockTicketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Conte
 
 	var r0 int
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.Artist) (int, error)); ok {
-		return returnFunc(ctx, artist)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.Artist, usecase.DiscoveryTrigger) (int, error)); ok {
+		return returnFunc(ctx, artist, trigger)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.Artist) int); ok {
-		r0 = returnFunc(ctx, artist)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.Artist, usecase.DiscoveryTrigger) int); ok {
+		r0 = returnFunc(ctx, artist, trigger)
 	} else {
 		r0 = ret.Get(0).(int)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, *entity.Artist) error); ok {
-		r1 = returnFunc(ctx, artist)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, *entity.Artist, usecase.DiscoveryTrigger) error); ok {
+		r1 = returnFunc(ctx, artist, trigger)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -81,11 +82,12 @@ type MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call struct {
 // DiscoverForArtist is a helper method to define mock.On call
 //   - ctx context.Context
 //   - artist *entity.Artist
-func (_e *MockTicketSaleDiscoveryUseCase_Expecter) DiscoverForArtist(ctx any, artist any) *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call {
-	return &MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call{Call: _e.mock.On("DiscoverForArtist", ctx, artist)}
+//   - trigger usecase.DiscoveryTrigger
+func (_e *MockTicketSaleDiscoveryUseCase_Expecter) DiscoverForArtist(ctx any, artist any, trigger any) *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call {
+	return &MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call{Call: _e.mock.On("DiscoverForArtist", ctx, artist, trigger)}
 }
 
-func (_c *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call) Run(run func(ctx context.Context, artist *entity.Artist)) *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call {
+func (_c *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call) Run(run func(ctx context.Context, artist *entity.Artist, trigger usecase.DiscoveryTrigger)) *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -95,9 +97,14 @@ func (_c *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call) Run(run func(ct
 		if args[1] != nil {
 			arg1 = args[1].(*entity.Artist)
 		}
+		var arg2 usecase.DiscoveryTrigger
+		if args[2] != nil {
+			arg2 = args[2].(usecase.DiscoveryTrigger)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -108,7 +115,7 @@ func (_c *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call) Return(n int, e
 	return _c
 }
 
-func (_c *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call) RunAndReturn(run func(ctx context.Context, artist *entity.Artist) (int, error)) *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call {
+func (_c *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call) RunAndReturn(run func(ctx context.Context, artist *entity.Artist, trigger usecase.DiscoveryTrigger) (int, error)) *MockTicketSaleDiscoveryUseCase_DiscoverForArtist_Call {
 	_c.Call.Return(run)
 	return _c
 }
