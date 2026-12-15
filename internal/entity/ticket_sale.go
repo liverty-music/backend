@@ -582,7 +582,9 @@ type TicketSaleRepository interface {
 	// Otherwise a new discovered sale, naming the events the discovered sale
 	// names, with the discovered result date when there is one, a new id and
 	// the current time as discovered time, is created, and
-	// UpsertOutcomeInserted is returned with the new id.
+	// UpsertOutcomeInserted is returned with the new id. A named event that no
+	// longer exists (merged or deleted while the search ran) is left out of the
+	// new sale; when the sale named events and none exists, it is skipped.
 	//
 	// A discovered sale with a zero start or end time is skipped: ("",
 	// UpsertOutcomeSkipped, nil), nothing written. It never removes a sale.
@@ -592,7 +594,7 @@ type TicketSaleRepository interface {
 	//  - InvalidArgument: the sale names no series, has no name or breaks the
 	//    TicketSale rules for a discovered sale at now.
 	//  - FailedPrecondition: the series does not exist or has an Organizer, or
-	//    an event the sale names is not an event of the series.
+	//    an event the sale names is an event of another series.
 	//  - Unavailable: the announcement could not be recorded; nothing is
 	//    stored.
 	//  - Internal: database failure.
