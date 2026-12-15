@@ -290,7 +290,7 @@ func (s *TicketSaleSearcher) keepValidSales(
 	candidates := make([]*entity.DiscoveredTicketSale, 0, len(phases))
 	dropped := map[string]int{}
 	droppedResultDates := map[string]int{}
-	resultDates := 0
+	resultDates, unreadEvents := 0, 0
 	for _, p := range phases {
 		if p == nil {
 			continue
@@ -320,6 +320,9 @@ func (s *TicketSaleSearcher) keepValidSales(
 		if c.ResultDate != nil {
 			resultDates++
 		}
+		if len(c.EventIDs) == 0 {
+			unreadEvents++
+		}
 		candidates = append(candidates, c)
 	}
 	return candidates, &posthog.SaleParseResult{
@@ -328,6 +331,7 @@ func (s *TicketSaleSearcher) keepValidSales(
 		Dropped:            dropped,
 		ResultDates:        resultDates,
 		DroppedResultDates: droppedResultDates,
+		UnreadEvents:       unreadEvents,
 	}
 }
 
@@ -615,6 +619,9 @@ func validatePublishedSale(
 
 // ownEventIDs returns the ids that name an event of sr, once each, in the
 // order given. Anything else, such as an event of another series, is left out.
+// When the ids name every event given with sr the result is empty: a sale
+// naming no event is for every event of its Series, and storing a row per
+// event would leave an event added later out.
 func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
 	own := make(map[string]bool, len(sr.Events))
 	for _, e := range sr.Events {
@@ -622,12 +629,16 @@ func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
 			own[e.ID] = true
 		}
 	}
+	given := len(own)
 	var out []string
 	for _, id := range ids {
 		if own[id] {
 			out = append(out, id)
 			delete(own, id)
 		}
+	}
+	if len(out) == given {
+		return nil
 	}
 	return out
 }

@@ -668,7 +668,7 @@ func TestTicketSaleSearcher_ReportsDiscardedSale(t *testing.T) {
 	require.Len(t, rec.gens, 1)
 	g := rec.gens[0]
 	assert.Equal(t, &posthog.SaleParseResult{
-		Returned: 3, Kept: 2, Dropped: map[string]int{"already ended": 1}, DroppedResultDates: map[string]int{},
+		Returned: 3, Kept: 2, UnreadEvents: 2, Dropped: map[string]int{"already ended": 1}, DroppedResultDates: map[string]int{},
 	}, g.Sales)
 	assert.Equal(t, posthog.LLMRequest{ArtistID: "artist-1", OfficialSiteURL: "https://kinggnu.jp/", SeriesIDs: []string{spTourA, spTourB}}, g.Request)
 	assert.Equal(t, posthog.LLMUsage{PromptTokens: 50, ToolUseTokens: 300}, g.Usage)
@@ -800,4 +800,148 @@ func TestTicketSaleSearcher_ResultDateInSchema(t *testing.T) {
 
 	assert.Contains(t, items["properties"], "result_date")
 	assert.NotContains(t, items["required"], "result_date", "result_date is optional")
+}
+
+const (
+	spEventMiyagi   = "01a05c6a-0000-7000-8000-000000000001"
+	spEventKanagawa = "01a05c6a-0000-7000-8000-000000000002"
+	spEventFukuoka  = "01a05c6a-0000-7000-8000-000000000003"
+	spEventOtherB   = "01a06ba9-0000-7000-8000-000000000001"
+)
+
+// spEventsInput is spInput with the upcoming events of both series: tour A has
+// a show each in Miyagi, Kanagawa and Fukuoka, tour B one in Tokyo.
+func spEventsInput() *entity.PublishedSaleSearchInput {
+	in := spInput()
+	day := func(m time.Month, d int) time.Time { return time.Date(2027, m, d, 0, 0, 0, 0, jst) }
+	in.Series[0].Events = []*entity.SalesEventRef{
+		{ID: spEventMiyagi, Date: day(2, 17), VenueName: "仙台サンプラザ", AdminArea: "JP-04"},
+		{ID: spEventKanagawa, Date: day(2, 20), VenueName: "横浜アリーナ", AdminArea: "JP-14"},
+		{ID: spEventFukuoka, Date: day(3, 14), VenueName: "マリンメッセ福岡", AdminArea: "JP-40"},
+	}
+	in.Series[1].Events = []*entity.SalesEventRef{
+		{ID: spEventOtherB, Date: time.Date(2026, 12, 20, 0, 0, 0, 0, jst), VenueName: "東京ドーム", AdminArea: "JP-13"},
+	}
+	return in
+}
+
+// withEvents adds event_ids to a phase.
+func withEvents(p map[string]any, ids ...string) map[string]any {
+	p["event_ids"] = ids
+	return p
+}
+
+func TestTicketSaleSearcher_RequestCarriesTheEvents(t *testing.T) {
+	t.Parallel()
+
+	// @spec components/entity/ticket-sale/search-published-sales "Series given with its events"
+	f := &fakeGemini{resp: jsonResponse(t)}
+	s := newTestTicketSaleSearcher(t, f, nil)
+	_, err := s.SearchPublishedSales(context.Background(), spEventsInput())
+	require.NoError(t, err)
+
+	assert.Contains(t, f.text, "  events:\n"+
+		"  - id: "+spEventMiyagi+", date: 2027-02-17, venue: 仙台サンプラザ, area: JP-04\n"+
+		"  - id: "+spEventKanagawa+", date: 2027-02-20, venue: 横浜アリーナ, area: JP-14\n")
+	schema := f.cfg.ResponseJsonSchema.(map[string]any)
+	items := schema["properties"].(map[string]any)["phases"].(map[string]any)["items"].(map[string]any)
+	eventIDs := items["properties"].(map[string]any)["event_ids"].(map[string]any)
+	assert.Equal(t,
+		[]string{spEventMiyagi, spEventKanagawa, spEventFukuoka, spEventOtherB},
+		eventIDs["items"].(map[string]any)["enum"],
+		"only a given event id can be answered")
+}
+
+func TestTicketSaleSearcher_Events(t *testing.T) {
+	t.Parallel()
+
+	sale := func() map[string]any {
+		return phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59")
+	}
+	tests := []struct {
+		name   string
+		answer map[string]any
+		want   []string
+	}{
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Presale for two cities"
+			name:   "Presale for two cities",
+			answer: withEvents(sale(), spEventMiyagi, spEventKanagawa),
+			want:   []string{spEventMiyagi, spEventKanagawa},
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Pages do not say"
+			name:   "Pages do not say",
+			answer: withEvents(sale()),
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Pages say every show"
+			name:   "Pages say every show",
+			answer: withEvents(sale(), spEventFukuoka, spEventMiyagi, spEventKanagawa),
+		},
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Event not given"
+			name:   "Event not given",
+			answer: withEvents(sale(), spEventOtherB),
+		},
+		{
+			name:   "an event of another series is ignored beside a given one",
+			answer: withEvents(sale(), spEventOtherB, spEventKanagawa),
+			want:   []string{spEventKanagawa},
+		},
+		{
+			name:   "an event named twice counts once",
+			answer: withEvents(sale(), spEventMiyagi, spEventMiyagi),
+			want:   []string{spEventMiyagi},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeGemini{resp: jsonResponse(t, tt.answer)}
+			s := newTestTicketSaleSearcher(t, f, nil)
+			got, err := s.SearchPublishedSales(context.Background(), spEventsInput())
+			require.NoError(t, err)
+			require.Len(t, got, 1, "a sale is never dropped for its events")
+			assert.Equal(t, tt.want, got[0].EventIDs)
+		})
+	}
+}
+
+// @spec components/entity/ticket-sale/search-published-sales "Two shows on one day"
+func TestTicketSaleSearcher_TwoShowsOnOneDay(t *testing.T) {
+	t.Parallel()
+
+	in := spEventsInput()
+	in.Series[0].Events = append(in.Series[0].Events, &entity.SalesEventRef{
+		ID: "01a05c6a-0000-7000-8000-000000000004", Date: time.Date(2027, 2, 17, 0, 0, 0, 0, jst), VenueName: "仙台サンプラザ", AdminArea: "JP-04",
+	})
+	f := &fakeGemini{resp: jsonResponse(t, withEvents(
+		phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59"),
+		spEventMiyagi, "01a05c6a-0000-7000-8000-000000000004"))}
+	s := newTestTicketSaleSearcher(t, f, nil)
+	got, err := s.SearchPublishedSales(context.Background(), in)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, []string{spEventMiyagi, "01a05c6a-0000-7000-8000-000000000004"}, got[0].EventIDs)
+}
+
+// @spec components/entity/ticket-sale/search-published-sales "Events not read"
+func TestTicketSaleSearcher_ReportsUnreadEvents(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeGemini{resp: jsonResponse(t,
+		withEvents(phase(spTourA, "FC先行", "lottery", "2026-10-06T18:00", "2026-10-22T23:59"), spEventMiyagi),
+		withEvents(phase(spTourA, "一般発売", "first_come", "2026-11-01T10:00", "2026-11-20T23:59")),
+	)}
+	s := newTestTicketSaleSearcher(t, f, nil)
+	rec := &generationRecorder{}
+	s.config.Reporter = rec
+	got, err := s.SearchPublishedSales(context.Background(), spEventsInput())
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Len(t, rec.gens, 1)
+	assert.Equal(t, 2, rec.gens[0].Sales.Kept)
+	assert.Equal(t, 1, rec.gens[0].Sales.UnreadEvents)
 }

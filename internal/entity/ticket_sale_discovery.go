@@ -2,6 +2,7 @@ package entity
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 )
@@ -90,6 +91,7 @@ func (d *DiscoveredTicketSale) TicketSale(discovered time.Time) *TicketSale {
 		SaleEndTime:   d.SaleEndTime,
 		FindTime:      &discovered,
 		ResultDate:    d.ResultDate,
+		EventIDs:      slices.Clone(d.EventIDs),
 	}
 	return sale
 }

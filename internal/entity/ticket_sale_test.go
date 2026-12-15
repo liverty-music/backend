@@ -266,6 +266,28 @@ func TestDiscoveredTicketSale_TicketSale(t *testing.T) {
 	assert.NoError(t, found.Validate(first))
 }
 
+// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
+// @spec components/entity/ticket-sale "Discovered sale naming no event"
+// @spec components/entity/ticket-sale "Organizer's presale"
+func TestTicketSale_IsFor(t *testing.T) {
+	t.Parallel()
+
+	named := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+	named.SeriesID = "series-1"
+	named.EventIDs = []string{"event-1", "event-2"}
+	none := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+	none.SeriesID = "series-1"
+	organizer := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-1")
+
+	assert.True(t, named.IsFor("event-1", "series-1"))
+	assert.False(t, named.IsFor("event-3", "series-1"), "a discovered sale naming events is for those only")
+	assert.True(t, none.IsFor("event-3", "series-1"), "a discovered sale naming none is for every event of its Series")
+	assert.True(t, none.IsFor("event-9", "series-1"), "also for an event added later")
+	assert.False(t, none.IsFor("event-9", "series-2"), "but not for an event of another Series")
+	assert.True(t, organizer.IsFor("event-1", "series-1"))
+	assert.False(t, organizer.IsFor("event-2", "series-1"), "an Organizer's sale is for the events it names only")
+}
+
 func TestTicketSale_Validate_Kind(t *testing.T) {
 	t.Parallel()
 
@@ -305,11 +327,20 @@ func TestTicketSale_Validate_Kind(t *testing.T) {
 			valid: true,
 		},
 		{
-			// @spec components/entity/ticket-sale "Discovered sale naming an event"
-			name: "discovered sale naming an event",
+			// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
+			name: "discovered sale naming two events",
 			sale: func() *entity.TicketSale {
 				s := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
-				s.EventIDs = []string{"event-1"}
+				s.EventIDs = []string{"event-1", "event-2"}
+				return s
+			},
+			valid: true,
+		},
+		{
+			name: "discovered sale naming an event twice",
+			sale: func() *entity.TicketSale {
+				s := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+				s.EventIDs = []string{"event-1", "event-1"}
 				return s
 			},
 		},

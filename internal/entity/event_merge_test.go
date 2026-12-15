@@ -28,7 +28,7 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		// @spec components/entity/event "Same venue and date"
 		source := discovered(testVenueA, dec19, nil)
 		target := discovered(testVenueA, dec19, &testAt18)
-		assert.NoError(t, source.CheckMergeInto(target, notLast))
+		assert.NoError(t, source.CheckMergeInto(target, notLast, notLast))
 	})
 
 	t.Run("Same event", func(t *testing.T) {
@@ -36,7 +36,7 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		// @spec components/entity/event "Same event"
 		e := discovered(testVenueA, dec19, nil)
 		var called bool
-		assert.ErrorIs(t, e.CheckMergeInto(e, asked(&called, true)), apperr.ErrInvalidArgument)
+		assert.ErrorIs(t, e.CheckMergeInto(e, asked(&called, true), notLast), apperr.ErrInvalidArgument)
 		assert.False(t, called, "the store fact is not asked for a refused merge")
 	})
 
@@ -46,7 +46,7 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		source := discovered(testVenueA, dec19, nil)
 		target := discovered(testVenueA, dec19.AddDate(0, 0, 1), nil)
 		var called bool
-		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, false)), apperr.ErrInvalidArgument)
+		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, false), notLast), apperr.ErrInvalidArgument)
 		assert.False(t, called)
 	})
 
@@ -55,7 +55,7 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		// @spec components/entity/event "Different venue"
 		source := discovered(testVenueA, dec19, nil)
 		target := discovered(testVenueB, dec19, nil)
-		assert.ErrorIs(t, source.CheckMergeInto(target, notLast), apperr.ErrInvalidArgument)
+		assert.ErrorIs(t, source.CheckMergeInto(target, notLast, notLast), apperr.ErrInvalidArgument)
 	})
 
 	t.Run("First-party event", func(t *testing.T) {
@@ -66,7 +66,7 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		target := discovered(testVenueA, dec19, nil)
 		target.PublishState = &cancelled
 		var called bool
-		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, false)), apperr.ErrFailedPrecondition)
+		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, false), notLast), apperr.ErrFailedPrecondition)
 		assert.False(t, called, "the store fact is not asked for a first-party event")
 	})
 
@@ -76,8 +76,31 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		source := discovered(testVenueA, dec19, nil)
 		target := discovered(testVenueA, dec19, nil)
 		var called bool
-		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, true)), apperr.ErrFailedPrecondition)
+		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, true), notLast), apperr.ErrFailedPrecondition)
 		assert.True(t, called)
+	})
+
+	t.Run("Only event of a discovered sale", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/concert/merge "Only event of a discovered sale"
+		source := discovered(testVenueA, dec19, nil)
+		source.SeriesID = "series-a"
+		target := discovered(testVenueA, dec19, nil)
+		target.SeriesID = "series-b"
+		var called bool
+		assert.ErrorIs(t, source.CheckMergeInto(target, notLast, asked(&called, true)), apperr.ErrFailedPrecondition)
+		assert.True(t, called)
+		assert.NoError(t, source.CheckMergeInto(target, notLast, notLast), "a sale that names another event of its Series is not refused")
+	})
+
+	t.Run("The same series asks nothing about discovered sales", func(t *testing.T) {
+		t.Parallel()
+		source := discovered(testVenueA, dec19, nil)
+		target := discovered(testVenueA, dec19, nil)
+		source.SeriesID, target.SeriesID = "series-a", "series-a"
+		var called bool
+		assert.NoError(t, source.CheckMergeInto(target, notLast, asked(&called, true)))
+		assert.False(t, called, "the sale's link moves to the target, so nothing is lost")
 	})
 
 	t.Run("an error reading the store fact is returned as it is", func(t *testing.T) {
@@ -85,7 +108,7 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		source := discovered(testVenueA, dec19, nil)
 		target := discovered(testVenueA, dec19, nil)
 		failure := errors.New("lock failed")
-		assert.ErrorIs(t, source.CheckMergeInto(target, func() (bool, error) { return false, failure }), failure)
+		assert.ErrorIs(t, source.CheckMergeInto(target, func() (bool, error) { return false, failure }, notLast), failure)
 	})
 }
 

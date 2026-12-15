@@ -480,6 +480,40 @@ func TestConcertRepository_Merge(t *testing.T) {
 		assert.ElementsMatch(t, []string{a, b}, f.read(target).performers)
 	})
 
+	t.Run("Discovered sale of another series", func(t *testing.T) {
+		// @spec components/entity/concert/merge "Discovered sale of another series"
+		f := newVisibilityFixture(t, db)
+		source, target, sourceSeries, a, _ := pair(f)
+		other := f.store(slotEvent{series: sourceSeries, venue: f.venue("JP-27", nil, nil), date: nextDate, artists: []string{a}})
+		sale := entity.NewID()
+		f.exec(`INSERT INTO ticket_sales (id, series_id, name, method, time_zone, local_start_time, local_end_time, find_time)
+			VALUES ($1, $2, 'FC先行', 2, 'Asia/Tokyo', '2026-12-01 12:00', '2026-12-05 23:59', now())`, sale, sourceSeries)
+		f.exec(`INSERT INTO ticket_sale_events (ticket_sale_id, event_id) VALUES ($1, $2), ($1, $3)`, sale, source, other)
+
+		require.NoError(t, f.repo.Merge(f.ctx, source, target))
+		assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1`, sale))
+		assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1 AND event_id = $2`, sale, other),
+			"the sale names only the other event of its own series")
+		assert.Equal(t, 0, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE event_id = $1`, target), "no link to an event of another series")
+	})
+
+	t.Run("Only event of a discovered sale", func(t *testing.T) {
+		// @spec components/entity/concert/merge "Only event of a discovered sale"
+		f := newVisibilityFixture(t, db)
+		source, target, sourceSeries, a, b := pair(f)
+		f.store(slotEvent{series: sourceSeries, venue: f.venue("JP-27", nil, nil), date: nextDate, artists: []string{a}})
+		sale := entity.NewID()
+		f.exec(`INSERT INTO ticket_sales (id, series_id, name, method, time_zone, local_start_time, local_end_time, find_time)
+			VALUES ($1, $2, 'FC先行', 2, 'Asia/Tokyo', '2026-12-01 12:00', '2026-12-05 23:59', now())`, sale, sourceSeries)
+		f.exec(`INSERT INTO ticket_sale_events (ticket_sale_id, event_id) VALUES ($1, $2)`, sale, source)
+
+		err := f.repo.Merge(f.ctx, source, target)
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		assert.True(t, f.read(source).exists, "nothing changes")
+		assert.Equal(t, []string{b}, f.read(target).performers)
+		assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1`, sale))
+	})
+
 	t.Run("an event is not merged into itself", func(t *testing.T) {
 		f := newVisibilityFixture(t, db)
 		source, _, _, _, _ := pair(f)

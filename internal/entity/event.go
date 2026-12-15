@@ -299,13 +299,17 @@ func (e *Event) ListedUnder(name string) bool {
 //  3. either has a publish state, so is an Event of a first-party Series:
 //     FailedPrecondition;
 //  4. the source is the last Event of a Series that has a TicketSale:
-//     FailedPrecondition.
+//     FailedPrecondition;
+//  5. the target belongs to another Series and a discovered TicketSale names
+//     the source as its only event, which the merge would turn into a sale
+//     for every event of its Series: FailedPrecondition.
 //
-// lastOfSeriesWithSale reports the fact of check 4, which only the store
-// knows; it is called only once checks 1 to 3 pass, so a caller that must
-// lock to answer it locks only for a merge that may go ahead. Its error is
-// returned as it is. Start times play no part.
-func (e *Event) CheckMergeInto(target *Event, lastOfSeriesWithSale func() (bool, error)) error {
+// lastOfSeriesWithSale and onlyEventOfDiscoveredSale report the facts of
+// checks 4 and 5, which only the store knows; each is called only once the
+// checks before it pass (the second only when the Series differ), so a caller
+// that must lock to answer them locks only for a merge that may go ahead.
+// Their errors are returned as they are. Start times play no part.
+func (e *Event) CheckMergeInto(target *Event, lastOfSeriesWithSale, onlyEventOfDiscoveredSale func() (bool, error)) error {
 	if e.ID == target.ID {
 		return apperr.New(codes.InvalidArgument, "an event cannot be merged into itself")
 	}
@@ -321,6 +325,16 @@ func (e *Event) CheckMergeInto(target *Event, lastOfSeriesWithSale func() (bool,
 	}
 	if last {
 		return apperr.New(codes.FailedPrecondition, "the merged event is the last of a series with ticket sales")
+	}
+	if e.SeriesID == target.SeriesID {
+		return nil
+	}
+	only, err := onlyEventOfDiscoveredSale()
+	if err != nil {
+		return err
+	}
+	if only {
+		return apperr.New(codes.FailedPrecondition, "a discovered ticket sale names the merged event as its only event")
 	}
 	return nil
 }
