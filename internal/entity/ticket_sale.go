@@ -373,9 +373,10 @@ func (s *TicketSale) CheckTimeZoneOfEvents(events []*Event) error {
 }
 
 // IsOpenFirstComeAt reports whether the sale is a FirstCome sale whose window
-// is open at t. Sales of one event never overlap, so at most one is.
+// is open at t. Sales of one event never overlap, so at most one is. A
+// discovered sale sells no TicketStock, so it is never one to buy from.
 func (s *TicketSale) IsOpenFirstComeAt(t time.Time) bool {
-	return s.Method == TicketSaleMethodFirstCome && s.IsOpenAt(t)
+	return s.Method == TicketSaleMethodFirstCome && !s.IsDiscovered() && s.IsOpenAt(t)
 }
 
 // TicketSaleEventFacts is what a TicketSale's creation reads about one event

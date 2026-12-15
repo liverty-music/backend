@@ -673,4 +673,9 @@ func TestTicketSale_IsOpenFirstComeAt(t *testing.T) {
 	assert.True(t, firstCome.IsOpenFirstComeAt(nov(5, 0, 0)))
 	assert.False(t, firstCome.IsOpenFirstComeAt(nov(10, 10, 0)), "closed at the end time")
 	assert.False(t, lottery.IsOpenFirstComeAt(nov(5, 0, 0)), "a lottery sale is not first-come")
+
+	// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
+	discovered := discoveredSale(entity.TicketSaleMethodFirstCome, nov(1, 10, 0), nov(10, 10, 0))
+	discovered.EventIDs = []string{"e"}
+	assert.False(t, discovered.IsOpenFirstComeAt(nov(5, 0, 0)), "a discovered sale sells no TicketStock, so none is bought from it")
 }
