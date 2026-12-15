@@ -321,11 +321,11 @@ func (s *TicketSale) IsNotYetOverAt(t time.Time) bool {
 	return t.Before(s.SaleEndTime)
 }
 
-// IsLotteryClosedAt reports whether the sale is a Lottery whose window has
-// closed at t. Its Entered entries then wait for the draw, which takes the
+// IsLotteryClosedAt reports whether the sale is an Organizer's Lottery whose
+// window has closed at t (a discovered sale has no entries). Its Entered entries then wait for the draw, which takes the
 // winners' tickets from their stocks.
 func (s *TicketSale) IsLotteryClosedAt(t time.Time) bool {
-	return s.Method == TicketSaleMethodLottery && !s.IsNotYetOverAt(t)
+	return s.Method == TicketSaleMethodLottery && !s.IsDiscovered() && !s.IsNotYetOverAt(t)
 }
 
 // CheckDrawnFor reports whether the draw of a closed Lottery sale has taken
@@ -520,6 +520,21 @@ func (s *TicketSale) Overlaps(other *TicketSale) bool {
 // discovered sale is never drawn.
 func (s *TicketSale) IsDrawnAt(t time.Time, enteredEntries int) bool {
 	return s.Method == TicketSaleMethodLottery && !s.IsDiscovered() && !t.Before(s.SaleEndTime) && enteredEntries == 0
+}
+
+// OrganizersSales returns the sales of sales that sell TicketStocks, in their
+// order: every sale that is not a discovered one. TicketSaleRepository.ListByEvent
+// returns both kinds, since a discovered sale names the events its pages say
+// it is for; a reader that sells, lists to fans or counts an event's sales
+// uses this.
+func OrganizersSales(sales []*TicketSale) []*TicketSale {
+	out := make([]*TicketSale, 0, len(sales))
+	for _, sale := range sales {
+		if !sale.IsDiscovered() {
+			out = append(out, sale)
+		}
+	}
+	return out
 }
 
 // NamesEvent reports whether the sale names the event.

@@ -693,3 +693,22 @@ func TestTicketSale_CheckNoOverlap_IgnoresDiscoveredSales(t *testing.T) {
 	assert.NoError(t, organizer.CheckNoOverlap([]*entity.TicketSale{discovered}), "a discovered sale is not a sale of the Organizer")
 	assert.ErrorIs(t, organizer.CheckNoOverlap([]*entity.TicketSale{discovered, other}), apperr.ErrFailedPrecondition)
 }
+
+func TestOrganizersSales(t *testing.T) {
+	t.Parallel()
+
+	organizer := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-1")
+	discovered := discoveredSale(entity.TicketSaleMethodLottery, nov(1, 10, 0), nov(10, 10, 0))
+	discovered.EventIDs = []string{"event-1"}
+
+	got := entity.OrganizersSales([]*entity.TicketSale{discovered, organizer})
+	assert.Equal(t, []*entity.TicketSale{organizer}, got)
+	assert.Empty(t, entity.OrganizersSales(nil))
+}
+
+func TestTicketSale_IsLotteryClosedAt_IgnoresDiscoveredSales(t *testing.T) {
+	t.Parallel()
+
+	discovered := discoveredSale(entity.TicketSaleMethodLottery, nov(1, 10, 0), nov(10, 10, 0))
+	assert.False(t, discovered.IsLotteryClosedAt(nov(11, 0, 0)), "a discovered lottery has no entries to draw")
+}

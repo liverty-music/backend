@@ -515,6 +515,24 @@ func TestTicketSaleUseCase_ListOwnByEvent(t *testing.T) {
 		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "event-1").Return("org-1", nil)
 	}
 
+	t.Run("discovered sale naming the event is not the Organizer's", func(t *testing.T) {
+		t.Parallel()
+		f := newTicketSaleFixture(t, now)
+		ownsEvent(f)
+		found := saleTime(11, 1, 21, 0)
+		discovered := existingSale("先行受付", entity.TicketSaleMethodLottery, saleTime(11, 1, 10, 0), saleTime(11, 10, 10, 0), "event-1")
+		discovered.FindTime = &found
+		f.otherSales("event-1", discovered)
+		f.stocks.EXPECT().ListByEvent(mock.Anything, "event-1", now).Return([]*entity.TicketStock{tsStock("event-1", 150, 0, 0)}, nil)
+		f.orders.EXPECT().ListReferralStatsByEvent(mock.Anything, "event-1").Return([]entity.ReferralCodeStats{}, nil)
+
+		got, err := f.uc.ListOwnByEvent(ctx, "org-1", "event-1")
+
+		require.NoError(t, err)
+		assert.Empty(t, got.Sales)
+		assert.Empty(t, got.LotteryEntryStats, "no entry stats are read for a discovered lottery")
+	})
+
 	t.Run("drawn presale and upcoming general sale", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/ticket-sale/list-own-by-event "Drawn presale and upcoming general sale"

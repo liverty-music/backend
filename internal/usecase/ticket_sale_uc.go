@@ -116,11 +116,11 @@ type TicketSaleUseCase interface {
 	//  - PermissionDenied: the event does not exist or is another Organizer's.
 	ListOwnByEvent(ctx context.Context, organizerID, eventID string) (*OwnEventSales, error)
 
-	// ListByEvent returns, for anyone, the sales of a published event in start
-	// order and, once for the event, its TicketStocks with their SeatTypes,
+	// ListByEvent returns, for anyone, the Organizer's sales of a published
+	// event in start order (never a discovered sale) and, once for the event, its TicketStocks with their SeatTypes,
 	// states, LowStock and whether their resale is open now, and the event's
 	// per-account limit. It returns no sale and no stock when the event has no
-	// sale, is not published, or does not exist.
+	// Organizer's sale, is not published, or does not exist.
 	ListByEvent(ctx context.Context, eventID string) (*EventSales, error)
 
 	// SetWindow moves the window of one of the Organizer's sales, which is read
@@ -335,10 +335,11 @@ func (uc *ticketSaleUseCase) ListOwnByEvent(ctx context.Context, organizerID, ev
 	if owner != organizerID {
 		return nil, apperr.New(codes.PermissionDenied, "the event is not the organizer's")
 	}
-	sales, err := uc.saleRepo.ListByEvent(ctx, eventID)
+	stored, err := uc.saleRepo.ListByEvent(ctx, eventID)
 	if err != nil {
 		return nil, err
 	}
+	sales := entity.OrganizersSales(stored)
 	stocks, err := uc.stockRepo.ListByEvent(ctx, eventID, uc.clock())
 	if err != nil {
 		return nil, err
@@ -382,12 +383,7 @@ func (uc *ticketSaleUseCase) ListByEvent(ctx context.Context, eventID string) (*
 	}
 	// Only an Organizer's sales are returned: a discovered sale sells no
 	// TicketStock and is not part of the RPC's answer.
-	sales := make([]*entity.TicketSale, 0, len(stored))
-	for _, sale := range stored {
-		if !sale.IsDiscovered() {
-			sales = append(sales, sale)
-		}
-	}
+	sales := entity.OrganizersSales(stored)
 	if len(sales) == 0 {
 		return empty, nil
 	}
