@@ -193,6 +193,10 @@ func TestDiscoveredTicketSale_FoundReason(t *testing.T) {
 	})
 }
 
+// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
+// @spec components/entity/ticket-sale "Series-wide discovered sale"
+// @spec components/entity/ticket-sale "Discovered sale left for no event"
+// @spec components/entity/ticket-sale "Organizer's presale"
 func TestTicketSale_ReminderAudience(t *testing.T) {
 	t.Parallel()
 

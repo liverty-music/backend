@@ -56,6 +56,13 @@ func TestValidateLotteryEntrySale(t *testing.T) {
 		assert.ErrorIs(t, entity.ValidateLotteryEntrySale(sale, stock), apperr.ErrFailedPrecondition)
 	})
 
+	t.Run("Organizer's sale naming two events", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/ticket-sale "Organizer's presale"
+		sale := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-2", "event-1")
+		assert.NoError(t, entity.ValidateLotteryEntrySale(sale, stock))
+	})
+
 	t.Run("lottery sale of another event", func(t *testing.T) {
 		t.Parallel()
 		sale := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-2")

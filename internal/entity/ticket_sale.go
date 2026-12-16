@@ -126,7 +126,7 @@ type TicketSale struct {
 	// sells. A discovered sale names the events its pages say it is for, or is
 	// [TicketSale.SeriesWide]; it never does both. A discovered sale that names
 	// none and is not series-wide is for no event: it is what deleting or
-	// merging away all the events it named leaves (see [TicketSale.IsFor]).
+	// merging away all the events it named leaves (see [TicketSale.ReminderAudience]).
 	EventIDs []string
 	// SeriesWide is true on a discovered sale whose pages do not say which
 	// events it is for, so it is for every event of its Series, one added
@@ -160,17 +160,6 @@ func NewTicketSale(seriesID, name string, method TicketSaleMethod, timeZone stri
 // Organizer's sale.
 func (s *TicketSale) IsDiscovered() bool {
 	return s.FindTime != nil
-}
-
-// IsFor reports whether the sale is for the event of the given id in the given
-// Series: it names the event, or it is series-wide and the event belongs to the
-// sale's Series. A discovered sale that names no event and is not series-wide
-// is for no event.
-func (s *TicketSale) IsFor(eventID, seriesID string) bool {
-	if slices.Contains(s.EventIDs, eventID) {
-		return true
-	}
-	return s.SeriesWide && s.SeriesID == seriesID
 }
 
 // Validate reports whether the sale follows the TicketSale rules for its kind:
