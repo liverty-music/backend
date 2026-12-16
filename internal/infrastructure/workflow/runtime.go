@@ -32,6 +32,9 @@ type Runtime struct {
 // DBOS context, because a failed one cannot be reused, until startupTimeout.
 // It registers the default queue and the two admin schedules
 // (report-workflows-needing-admin and delete-old-workflows).
+//
+// Ending ctx only aborts these attempts. The runtime it returns runs until
+// [Runtime.Close], whatever happens to ctx.
 func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger) (*Runtime, error) {
 	cfg := dbos.Config{
 		AppName:            AppName,
@@ -59,16 +62,17 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 	return r, nil
 }
 
-// newContext creates the DBOS context, trying again until startupTimeout.
+// newContext creates the DBOS context, trying again until startupTimeout or
+// until ctx ends.
 func newContext(ctx context.Context, cfg dbos.Config, logger *logging.Logger) (dbos.Context, error) {
 	deadline := time.Now().Add(startupTimeout)
 	for {
 		cfg.SystemDBStartupTimeout = time.Until(deadline)
-		dctx, err := dbos.NewContext(ctx, cfg)
+		dctx, err := connect(ctx, cfg)
 		if err == nil {
 			return dctx, nil
 		}
-		if time.Until(deadline) < startupRetryInterval {
+		if ctx.Err() != nil || time.Until(deadline) < startupRetryInterval {
 			return nil, toAppErr(err, "connect DBOS to its system tables")
 		}
 		logger.Warn(ctx, "DBOS could not reach its system tables; trying again",
@@ -81,6 +85,29 @@ func newContext(ctx context.Context, cfg dbos.Config, logger *logging.Logger) (d
 		case <-time.After(startupRetryInterval):
 		}
 	}
+}
+
+// connect makes one attempt to create a DBOS context, which ctx can abort but
+// cannot cancel once it exists. DBOS durably cancels every running workflow
+// when a parent of its context is cancelled, and ctx ends on the SIGTERM of a
+// redeploy; only [Runtime.Close] may stop the context, which leaves the
+// workflows PENDING for the next worker.
+func connect(ctx context.Context, cfg dbos.Config) (dbos.Context, error) {
+	base, abort := context.WithCancelCause(context.WithoutCancel(ctx))
+	stopAbort := context.AfterFunc(ctx, func() { abort(context.Cause(ctx)) })
+	dctx, err := dbos.NewContext(base, cfg)
+	if err != nil {
+		stopAbort()
+		abort(err)
+		return nil, err
+	}
+	if !stopAbort() {
+		// ctx ended while connecting, so the context is already cancelled and
+		// nothing has run on it.
+		_ = dbos.Shutdown(dctx, 0)
+		return nil, ctx.Err()
+	}
+	return dctx, nil
 }
 
 // Launch applies the schedules of RegisterSchedule, starts the queue runners
