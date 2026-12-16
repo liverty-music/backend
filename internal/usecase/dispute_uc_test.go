@@ -531,7 +531,6 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 
 	t.Run("have an escalation answered when the first sync runs again", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/dispute/submit-evidence "Escalated while the evidence was submitted"
 		f := newDisputeFixture(t)
 		stored := f.open(entity.DisputeReasonNotReceived, 10000)
 		stored.Inquiry = true
