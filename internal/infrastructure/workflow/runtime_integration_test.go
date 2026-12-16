@@ -182,6 +182,8 @@ func TestRuntime_WorkerStopsBetweenTwoSteps(t *testing.T) {
 	client := newClient(t, dsn)
 	require.NoError(t, client.Start(ctx, "two-steps", "stop-between-steps", "in"))
 	waitFor(t, secondStarted, "the second step to start")
+	// The step never ends, so the stop gives up waiting for it.
+	workflow.ShortenDrain(old, time.Second)
 	require.NoError(t, old.Close())
 	assert.Equal(t, "PENDING", workflowStatus(t, dsn, "stop-between-steps"), "a stop is not a cancellation")
 
@@ -194,6 +196,82 @@ func TestRuntime_WorkerStopsBetweenTwoSteps(t *testing.T) {
 	assert.Equal(t, int32(1), firstRuns.Load(), "the completed first step does not run again")
 	assert.Equal(t, int32(2), secondRuns.Load(), "only the interrupted second step runs again")
 	assert.Equal(t, "SUCCESS", workflowStatus(t, dsn, "stop-between-steps"))
+}
+
+// DBOS records no step once its context is cancelled, not even one that
+// succeeded, so a step the stop did not wait for repeats its effect.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "Worker stops while a step runs"
+func TestRuntime_WorkerStopsWhileAStepRuns(t *testing.T) {
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var sends, records atomic.Int32
+	sending := make(chan struct{}, 1)
+	release := make(chan struct{})
+	sendThenRecord := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		sent, err := usecase.Step(ctx, f, "send", func(context.Context) (string, error) {
+			sends.Add(1)
+			sending <- struct{}{}
+			<-release
+			return in + "-sent", nil
+		})
+		if err != nil {
+			return "", err
+		}
+		return usecase.Step(ctx, f, "record", func(context.Context) (string, error) {
+			records.Add(1)
+			return sent + "-recorded", nil
+		})
+	}
+	register := func(rt *workflow.Runtime) { workflow.Register(rt, "send-then-record", sendThenRecord) }
+
+	old := startWorker(t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "send-then-record", "stop-while-sending", "in"))
+	waitFor(t, sending, "the step to start")
+	// The step ends while the worker is stopping.
+	time.AfterFunc(500*time.Millisecond, func() { close(release) })
+	require.NoError(t, old.Close())
+	assert.Equal(t, int32(0), records.Load(), "a stopping worker starts no further step")
+
+	startWorker(t, dsn, register)
+	var got string
+	require.NoError(t, client.Await(ctx, "stop-while-sending", waitLimit, &got))
+
+	assert.Equal(t, "in-sent-recorded", got)
+	assert.Equal(t, int32(1), sends.Load(), "the step that ran during the stop does not run again")
+	assert.Equal(t, int32(1), records.Load())
+}
+
+// A step waiting to be retried is not running, so the stop does not wait out
+// its interval.
+func TestRuntime_WorkerStopsWhileAStepWaitsToBeRetried(t *testing.T) {
+	defer workflow.ShortenStepRetries(time.Hour, time.Hour)()
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	failed := make(chan struct{}, 1)
+	failing := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		return usecase.Step(ctx, f, "call", func(context.Context) (string, error) {
+			failed <- struct{}{}
+			return "", apperr.New(codes.Unavailable, "not reachable")
+		})
+	}
+	register := func(rt *workflow.Runtime) { workflow.Register(rt, "failing", failing) }
+
+	rt := startWorker(t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "failing", "stop-while-retrying", "in"))
+	waitFor(t, failed, "the first attempt")
+	// Let the step reach its retry wait.
+	time.Sleep(500 * time.Millisecond)
+
+	start := time.Now()
+	require.NoError(t, rt.Close())
+
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Equal(t, "PENDING", workflowStatus(t, dsn, "stop-while-retrying"))
 }
 
 // A redeploy sends SIGTERM, which cancels the context cmd/worker builds the

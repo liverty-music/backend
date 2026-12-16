@@ -24,7 +24,17 @@ type Runtime struct {
 	// one registered scheduled workflow runs (ScheduledWorkflowName).
 	scheduled map[string]func(dbos.Context, time.Time) (any, error)
 	schedules []dbos.ScheduleSpec
+	steps     *stepGate
+	// drainTimeout bounds how long Close waits for the running steps.
+	drainTimeout time.Duration
 }
+
+// The two parts of Close, together within the Deployment's termination grace
+// period.
+const (
+	stepDrainTimeout = 20 * time.Second
+	shutdownTimeout  = 10 * time.Second
+)
 
 // NewRuntime connects DBOS to the system tables over pool, the process's own
 // database pool, and verifies their version (the Atlas migrations create
@@ -49,7 +59,13 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 	if err != nil {
 		return nil, err
 	}
-	r := &Runtime{ctx: dctx, logger: logger, scheduled: map[string]func(dbos.Context, time.Time) (any, error){}}
+	r := &Runtime{
+		ctx:          dctx,
+		logger:       logger,
+		scheduled:    map[string]func(dbos.Context, time.Time) (any, error){},
+		steps:        &stepGate{},
+		drainTimeout: stepDrainTimeout,
+	}
 	if _, err := dbos.RegisterQueue(dctx, DefaultQueue); err != nil {
 		return nil, toAppErr(err, "register the default workflow queue")
 	}
@@ -124,13 +140,21 @@ func (r *Runtime) Launch() error {
 	return toAppErr(dbos.Launch(r.ctx), "launch the workflow runtime")
 }
 
-// Close stops running workflows, waiting up to 30 seconds, within the
-// Deployment's termination grace period, and then closes the database pool
-// NewRuntime was given: DBOS closes the system database pool even when it did
-// not create it. Register it in a shutdown phase before the database's. A
-// workflow interrupted here is recovered by the next Launch.
+// Close stops running workflows, within the Deployment's termination grace
+// period, and then closes the database pool NewRuntime was given: DBOS closes
+// the system database pool even when it did not create it. Register it in a
+// shutdown phase before the database's.
+//
+// It first starts no further step and waits up to 20 seconds for the running
+// ones to be recorded, then stops DBOS within 10 seconds. A workflow
+// interrupted here is recovered by the next Launch; a step that outlasted the
+// wait runs again.
 func (r *Runtime) Close() error {
-	return toAppErr(dbos.Shutdown(r.ctx, 30*time.Second), "shut down the workflow runtime")
+	if !r.steps.drain(r.drainTimeout) {
+		r.logger.Warn(context.Background(), "workflow steps were still running at the stop; they run again in the next worker",
+			slog.Duration("waited", r.drainTimeout))
+	}
+	return toAppErr(dbos.Shutdown(r.ctx, shutdownTimeout), "shut down the workflow runtime")
 }
 
 // RegisterQueue registers the named queue, running at most concurrency of its
@@ -152,8 +176,9 @@ func (r *Runtime) Start(ctx context.Context, workflow, id string, input any, opt
 // function by its symbol, and every adapter shares one symbol per type pair,
 // so the name is what tells them apart (dbos.WithInstance).
 type registered[In, Out any] struct {
-	name string
-	fn   func(context.Context, usecase.Flow, In) (Out, error)
+	name  string
+	steps *stepGate
+	fn    func(context.Context, usecase.Flow, In) (Out, error)
 }
 
 // ConfigName implements dbos.ConfiguredInstance.
@@ -168,7 +193,7 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	}
 	spanCtx, span := startRunSpan(ctx, status)
 	defer span.End()
-	out, err := w.fn(spanCtx, &flow{run: ctx}, in)
+	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps}, in)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
@@ -201,7 +226,7 @@ func ownStatus(ctx dbos.Context) (dbos.WorkflowStatus, error) {
 // Register registers fn as the workflow name. Call it before Launch, with the
 // same names on every start: a stored workflow is resumed by its name.
 func Register[In, Out any](r *Runtime, name string, fn func(context.Context, usecase.Flow, In) (Out, error)) {
-	w := &registered[In, Out]{name: name, fn: fn}
+	w := &registered[In, Out]{name: name, steps: r.steps, fn: fn}
 	r.admin.track(name)
 	dbos.RegisterWorkflow(r.ctx, w.run, dbos.WithInstance(w), dbos.WithWorkflowName(name))
 }
@@ -221,7 +246,7 @@ func Register[In, Out any](r *Runtime, name string, fn func(context.Context, use
 // sched-<name>-<time of the run>.
 func RegisterSchedule[Out any](r *Runtime, name, cron string, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
 	r.scheduled[name] = func(ctx dbos.Context, at time.Time) (any, error) {
-		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true}, at)
+		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps}, at)
 	}
 	r.schedules = append(r.schedules, dbos.ScheduleSpec{
 		ScheduleName: name,
