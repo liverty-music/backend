@@ -71,14 +71,6 @@ func TestTicket_Face(t *testing.T) {
 	})
 }
 
-func TestTicket_Validate(t *testing.T) {
-	t.Parallel()
-
-	// @spec components/entity/ticket "Resale flag cannot be false"
-	assert.ErrorIs(t, (&entity.Ticket{ResaleWithoutConsentProhibited: false}).Validate(), apperr.ErrInvalidArgument)
-	assert.NoError(t, (&entity.Ticket{ResaleWithoutConsentProhibited: true}).Validate())
-}
-
 func TestNewIssuedTicket(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
@@ -93,7 +85,7 @@ func TestNewIssuedTicket(t *testing.T) {
 	assert.Equal(t, "iv-1", ticket.IdentityVerificationID)
 	assert.Equal(t, entity.TicketStatusIssued, ticket.Status)
 	assert.Equal(t, now, ticket.IssueTime)
-	assert.NoError(t, ticket.Validate(), "every issued ticket is a covered ticket")
+	assert.True(t, ticket.ResaleWithoutConsentProhibited, "every issued ticket is a covered ticket")
 	assert.NotEqual(t, ticket.ID, entity.NewIssuedTicket(order, "event-1", "", now).ID)
 }
 

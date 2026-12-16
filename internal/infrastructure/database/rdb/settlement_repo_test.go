@@ -126,6 +126,8 @@ func TestSettlementRepository_Integration(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 
 		releaseClaim := claim(t, created.ID)
+		// @spec components/entity/settlement "Releasing settlement"
+		assert.ErrorIs(t, settlementRepo.Claim(ctx, created.ID, entity.NewID()), apperr.ErrFailedPrecondition, "a releasing settlement is not claimed again")
 		err = settlementRepo.MarkReleased(ctx, created.ID, entity.NewID(), "ch_other_claim", releasedAt, splits)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "another claim records nothing")
 
@@ -153,6 +155,8 @@ func TestSettlementRepository_Integration(t *testing.T) {
 		require.NoError(t, err)
 		err = settlementRepo.MarkReleased(ctx, created.ID, releaseClaim, "ch_settlement_itest", releasedAt, splits)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "a reversed settlement is not claimed")
+		// @spec components/entity/settlement "Reversed settlement"
+		assert.ErrorIs(t, settlementRepo.Claim(ctx, created.ID, entity.NewID()), apperr.ErrFailedPrecondition, "a reversed settlement is not releasable")
 	})
 
 	// @spec components/entity/settlement/mark-released "Unknown id"

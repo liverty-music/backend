@@ -204,7 +204,6 @@ func TestResaleListingRepository_Withdraw(t *testing.T) {
 	at := saleWindowStart.Add(24 * time.Hour)
 
 	t.Run("fan withdraws an open listing", func(t *testing.T) {
-		// @spec components/entity/resale-listing/withdraw "Fan withdraws an open listing"
 		s := seedSoldOutType(t, db, 1)
 		listed := s.list(t, 0, at)
 

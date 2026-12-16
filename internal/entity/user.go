@@ -104,12 +104,6 @@ func (h *Home) CheckArea(area *Area) error {
 	return nil
 }
 
-// HomeOf returns the Home of a first-level Area, with the Area's reference
-// point.
-func HomeOf(area *Area) *Home {
-	return &Home{CountryCode: area.CountryCode, Level1: area.Code, ReferencePoint: area.ReferencePoint}
-}
-
 // Home is the user's home Area: the first-level Area where the user
 // regularly attends live events without considering it a trip (遠征).
 //

@@ -383,27 +383,14 @@ func (uc *seriesUseCase) planDraftEvent(ctx context.Context, inp *DraftEventInpu
 // newDraftEvent stores the planned Venue of a new or DRAFT event input and
 // returns the event to store. The id is left as given: empty for a new date.
 func (uc *seriesUseCase) newDraftEvent(ctx context.Context, seriesID, eventID string, inp *DraftEventInput, plan *venuePlan) (*entity.Event, error) {
-	limit := entity.EventDefaultPerAccountLimit
-	if inp.PerAccountLimit != nil {
-		limit = *inp.PerAccountLimit
-	}
 	venueID, err := uc.saveVenue(ctx, plan, inp)
 	if err != nil {
 		return nil, fmt.Errorf("resolve venue for event on %s: %w", inp.LocalDate.Format("2006-01-02"), err)
 	}
 	lvn := inp.VenueName
-	draft := entity.PublishStateDraft
-	return &entity.Event{
-		ID:              eventID,
-		SeriesID:        seriesID,
-		VenueID:         venueID,
-		ListedVenueName: &lvn,
-		LocalDate:       inp.LocalDate,
-		StartTime:       inp.StartTime,
-		OpenTime:        inp.OpenTime,
-		PublishState:    &draft,
-		PerAccountLimit: &limit,
-	}, nil
+	event := entity.NewAuthoredEvent(seriesID, venueID, &lvn, inp.LocalDate, inp.StartTime, inp.OpenTime, inp.PerAccountLimit)
+	event.ID = eventID
+	return event, nil
 }
 
 // Create authors a new first-party series whose events are all DRAFT.

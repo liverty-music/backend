@@ -850,7 +850,6 @@ func withEvents(p map[string]any, ids ...string) map[string]any {
 func TestTicketSaleSearcher_RequestCarriesTheEvents(t *testing.T) {
 	t.Parallel()
 
-	// @spec components/entity/ticket-sale/search-published-sales "Series given with its events"
 	f := &fakeGemini{resp: jsonResponse(t)}
 	s := newTestTicketSaleSearcher(t, f, nil)
 	_, err := s.SearchPublishedSales(context.Background(), spEventsInput())

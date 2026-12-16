@@ -32,35 +32,30 @@ func TestDerivePublishState(t *testing.T) {
 		want       *entity.PublishState
 	}{
 		{
-			// @spec components/entity/series "Published tour with a draft date"
 			name:       "return PUBLISHED for two PUBLISHED events and one DRAFT",
 			firstParty: true,
 			events:     eventsIn(published, published, draft),
 			want:       new(published),
 		},
 		{
-			// @spec components/entity/series "One date cancelled"
 			name:       "return PUBLISHED for one PUBLISHED and one CANCELLED event",
 			firstParty: true,
 			events:     eventsIn(published, cancelled),
 			want:       new(published),
 		},
 		{
-			// @spec components/entity/series "Every published date cancelled"
 			name:       "return CANCELLED for two CANCELLED events and one DRAFT",
 			firstParty: true,
 			events:     eventsIn(cancelled, draft, cancelled),
 			want:       new(cancelled),
 		},
 		{
-			// @spec components/entity/series "Only drafts"
 			name:       "return DRAFT when every event is DRAFT",
 			firstParty: true,
 			events:     eventsIn(draft, draft),
 			want:       new(draft),
 		},
 		{
-			// @spec components/entity/series "Discovered series has no publish state"
 			name:       "return nil for a discovered series",
 			firstParty: false,
 			events:     []*entity.Event{eventAt(testVenueA, nil, nil)},

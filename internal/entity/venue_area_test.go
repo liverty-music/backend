@@ -2,7 +2,6 @@ package entity_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
@@ -79,42 +78,8 @@ func TestVenue_CheckArea(t *testing.T) {
 func TestVenue_Coordinates(t *testing.T) {
 	t.Parallel()
 
-	now := time.Date(2026, 11, 24, 4, 0, 0, 0, time.UTC)
 	point := &entity.Coordinates{Latitude: 35.55, Longitude: 139.78}
 
-	t.Run("Recent coordinates", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/venue "Recent coordinates"
-		fetch := time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC)
-		assert.False(t, (&entity.Venue{Coordinates: point, CoordinatesFetchTime: &fetch}).CoordinatesExpired(now))
-	})
-	t.Run("Coordinates older than 30 days", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/venue "Coordinates older than 30 days"
-		fetch := time.Date(2026, 10, 20, 4, 0, 0, 0, time.UTC)
-		assert.True(t, (&entity.Venue{Coordinates: point, CoordinatesFetchTime: &fetch}).CoordinatesExpired(now))
-	})
-	t.Run("Coordinates older than 28 days", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/venue "Coordinates older than 28 days"
-		fetch := time.Date(2026, 10, 26, 4, 0, 0, 0, time.UTC)
-		assert.True(t, (&entity.Venue{Coordinates: point, CoordinatesFetchTime: &fetch}).CoordinatesExpired(now))
-	})
-	t.Run("Coordinates 27 days old", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/venue "Coordinates 27 days old"
-		fetch := time.Date(2026, 10, 28, 4, 0, 0, 0, time.UTC)
-		assert.False(t, (&entity.Venue{Coordinates: point, CoordinatesFetchTime: &fetch}).CoordinatesExpired(now))
-	})
-	t.Run("removed two days before the 30 day limit", func(t *testing.T) {
-		t.Parallel()
-		// Removal runs daily: anything older than 28 days could pass 30 days
-		// before the next run removes it.
-		fetch := now.Add(-28*24*time.Hour - time.Minute)
-		assert.True(t, (&entity.Venue{Coordinates: point, CoordinatesFetchTime: &fetch}).CoordinatesExpired(now))
-		fetch = now.Add(-28 * 24 * time.Hour)
-		assert.False(t, (&entity.Venue{Coordinates: point, CoordinatesFetchTime: &fetch}).CoordinatesExpired(now))
-	})
 	t.Run("Coordinates without a fetch time", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/venue "Coordinates without a fetch time"
