@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "dbos-golang": {
+      "commit": "47cf35153d134eeaa9951ede84dff7552eaae3ed",
+      "computedHash": "4cf2238ba05be876ae0dc4d5ea647093fd636e677fc84671c75eb3171cbe1ffd",
+      "skillPath": "skills/dbos-golang/SKILL.md",
+      "source": "dbos-inc/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
