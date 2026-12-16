@@ -97,9 +97,16 @@ func startWorker(t *testing.T, dsn string, register func(*workflow.Runtime)) *wo
 // startWorkerWithLogs is startWorker that also returns what the worker logs.
 func startWorkerWithLogs(t *testing.T, dsn string, register func(*workflow.Runtime)) (*workflow.Runtime, *syncBuffer) {
 	t.Helper()
+	return startWorkerUntil(context.Background(), t, dsn, register)
+}
+
+// startWorkerUntil is startWorkerWithLogs for a worker whose process ends with
+// ctx, as cmd/worker's ends with its signal context.
+func startWorkerUntil(ctx context.Context, t *testing.T, dsn string, register func(*workflow.Runtime)) (*workflow.Runtime, *syncBuffer) {
+	t.Helper()
 	pool := newPool(t, dsn)
 	logger, logs := newLogger(t)
-	rt, err := workflow.NewRuntime(context.Background(), pool, logger)
+	rt, err := workflow.NewRuntime(ctx, pool, logger)
 	require.NoError(t, err)
 	register(rt)
 	require.NoError(t, rt.Launch())
@@ -187,6 +194,72 @@ func TestRuntime_WorkerStopsBetweenTwoSteps(t *testing.T) {
 	assert.Equal(t, int32(1), firstRuns.Load(), "the completed first step does not run again")
 	assert.Equal(t, int32(2), secondRuns.Load(), "only the interrupted second step runs again")
 	assert.Equal(t, "SUCCESS", workflowStatus(t, dsn, "stop-between-steps"))
+}
+
+// A redeploy sends SIGTERM, which cancels the context cmd/worker builds the
+// runtime with, before the runtime is closed. DBOS durably cancels a workflow
+// whose parent context is cancelled, so that context must never reach it.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "Worker redeployed"
+func TestRuntime_WorkerSignalledWhileAWorkflowWaits(t *testing.T) {
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var firstRuns atomic.Int32
+	waiting := make(chan struct{}, 2)
+	waits := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		first, err := usecase.Step(ctx, f, "first", func(context.Context) (string, error) {
+			firstRuns.Add(1)
+			return in + "-first", nil
+		})
+		if err != nil {
+			return "", err
+		}
+		waiting <- struct{}{}
+		if _, _, err := f.Recv(ctx, "go", waitLimit); err != nil {
+			return "", err
+		}
+		return usecase.Step(ctx, f, "second", func(context.Context) (string, error) {
+			return first + "-second", nil
+		})
+	}
+	register := func(rt *workflow.Runtime) { workflow.Register(rt, "waits", waits) }
+
+	signalCtx, signal := context.WithCancel(ctx)
+	defer signal()
+	old, _ := startWorkerUntil(signalCtx, t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "waits", "signalled-while-waiting", "in"))
+	waitFor(t, waiting, "the workflow to wait")
+
+	signal()
+	require.NoError(t, old.Close())
+	require.Equal(t, "PENDING", workflowStatus(t, dsn, "signalled-while-waiting"), "a redeploy is not a cancellation")
+
+	startWorker(t, dsn, register)
+	require.NoError(t, client.Send(ctx, "signalled-while-waiting", "go", "go"))
+	var got string
+	require.NoError(t, client.Await(ctx, "signalled-while-waiting", waitLimit, &got))
+
+	assert.Equal(t, "in-first-second", got)
+	assert.Equal(t, int32(1), firstRuns.Load(), "the completed first step does not run again")
+}
+
+// A signal still ends the wait for a database that is not reachable, which
+// takes up to 5 minutes.
+func TestNewRuntime_SignalledWhileTheDatabaseIsUnreachable(t *testing.T) {
+	// Nothing listens on port 1.
+	pool := newPool(t, "postgres://app@127.0.0.1:1/app?sslmode=disable&connect_timeout=1")
+	logger, _ := newLogger(t)
+	signalCtx, signal := context.WithCancel(context.Background())
+	defer signal()
+	time.AfterFunc(time.Second, signal)
+
+	start := time.Now()
+	_, err := workflow.NewRuntime(signalCtx, pool, logger)
+
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), waitLimit)
 }
 
 // @spec components/infrastructure/backend/process/durable-workflows "Same workflow started twice"
