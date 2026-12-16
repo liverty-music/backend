@@ -22,6 +22,8 @@ type flow struct {
 	// untraced is set in a scheduled run: a workflow it starts does not
 	// continue the run's trace but begins its own.
 	untraced bool
+	// steps is the gate of the Runtime the run is in.
+	steps *stepGate
 }
 
 // dbosContext returns ctx as a DBOS context of this run, so values and
@@ -34,9 +36,34 @@ func (f *flow) dbosContext(ctx context.Context) dbos.Context {
 }
 
 // Step runs fn as a DBOS step with the step defaults, in a span named after
-// the step.
+// the step. A stopping worker starts no attempt and waits for the running
+// ones to be recorded ([Runtime.Close]).
 func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
-	out, err := dbos.RunAsStep(f.dbosContext(ctx), func(stepCtx context.Context) ([]byte, error) {
+	// entered is held from an attempt until DBOS has recorded its result,
+	// which RunAsStep does after the function returns.
+	entered := false
+	defer func() {
+		if entered {
+			f.steps.leave()
+		}
+	}()
+	out, err := dbos.RunAsStep(f.dbosContext(ctx), func(stepCtx context.Context) (_ []byte, attemptErr error) {
+		if !entered {
+			if !f.steps.enter() {
+				// The worker is stopping: the step stays unrecorded and the
+				// next worker runs it.
+				<-stepCtx.Done()
+				return nil, stepCtx.Err()
+			}
+			entered = true
+		}
+		defer func() {
+			// A step waiting to be tried again is not running.
+			if isTransient(attemptErr) {
+				f.steps.leave()
+				entered = false
+			}
+		}()
 		d, ok := stepCtx.(dbos.Context)
 		if !ok {
 			return fn(stepCtx)

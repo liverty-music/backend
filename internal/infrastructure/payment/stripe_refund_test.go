@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -29,7 +30,15 @@ type refundStub struct {
 	chargeAmount int64
 	refunded     int64
 	byKey        map[string]string
+	refunds      []any // newest first
 	created      int
+}
+
+// pruneKeys drops every idempotency key, as Stripe does after 24 hours.
+func (s *refundStub) pruneKeys() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.byKey = map[string]string{}
 }
 
 func newRefundStub(chargeAmount int64) *refundStub {
@@ -40,6 +49,10 @@ func (s *refundStub) handler(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(stripeList(s.refunds...))
+		return
+	}
 	key := r.Header.Get("Idempotency-Key")
 	if id, ok := s.byKey[key]; ok {
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "object": "refund"})
@@ -62,6 +75,13 @@ func (s *refundStub) handler(w http.ResponseWriter, r *http.Request) {
 	s.refunded += amount
 	id := fmt.Sprintf("re_%d", s.created)
 	s.byKey[key] = id
+	metadata := map[string]string{}
+	for name := range form {
+		if k, ok := strings.CutPrefix(name, "metadata["); ok {
+			metadata[strings.TrimSuffix(k, "]")] = form.Get(name)
+		}
+	}
+	s.refunds = append([]any{map[string]any{"id": id, "object": "refund", "amount": amount, "status": "succeeded", "metadata": metadata}}, s.refunds...)
 	_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "object": "refund", "amount": amount})
 }
 
@@ -103,6 +123,29 @@ func TestStripeOrderPayments_CreateRefund(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, first, second)
 		assert.Equal(t, 1, stub.created)
+	})
+
+	t.Run("repeated refund after the idempotency key was pruned", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/order/create-refund "Repeated refund"
+		for name, params := range map[string]entity.RefundParams{
+			"order":   {OrderID: "order-1", ProviderChargeID: "ch_1", Amount: 4000},
+			"listing": {OrderID: "order-1", ResaleListingID: "listing-a", ProviderChargeID: "ch_1", Amount: 4000},
+			"dispute": {OrderID: "order-1", DisputeID: "dispute-a", ProviderChargeID: "ch_1", Amount: 4000},
+		} {
+			// The charge has room for a second refund of the same amount.
+			stub := newRefundStub(16000)
+			orders := newStubOrderPayments(t, stub)
+			first, err := orders.CreateRefund(ctx, params)
+			require.NoError(t, err, name)
+			stub.pruneKeys()
+
+			second, err := orders.CreateRefund(ctx, params)
+
+			require.NoError(t, err, name)
+			assert.Equal(t, first, second, name)
+			assert.Equal(t, 1, stub.created, name)
+		}
 	})
 
 	t.Run("two listings of one order", func(t *testing.T) {

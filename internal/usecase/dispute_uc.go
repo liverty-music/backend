@@ -255,26 +255,30 @@ func (uc *disputeUseCase) sync(ctx context.Context, f Flow, name string, orderID
 	})
 }
 
+// storedInquiry records whether the dispute is stored as an inquiry, before a
+// sync: a sync that stored the escalation and stopped before its result was
+// recorded reports no escalation when it runs again.
+func (uc *disputeUseCase) storedInquiry(ctx context.Context, f Flow, orderID entity.OrderID, providerDisputeID string) (bool, error) {
+	return disputeStep(ctx, f, "read the stored dispute", func(ctx context.Context) (bool, error) {
+		disputes, err := uc.Disputes.ListByOrder(ctx, orderID)
+		if err != nil {
+			return false, err
+		}
+		for _, d := range disputes {
+			if d.ProviderDisputeID == providerDisputeID {
+				return d.Inquiry, nil
+			}
+		}
+		return false, nil
+	})
+}
+
 // Respond implements [DisputeUseCase].
 func (uc *disputeUseCase) Respond(ctx context.Context, f Flow, req RespondDisputeRequest) (struct{}, error) {
-	// An escalation run first records whether the dispute is stored as an
-	// inquiry: a sync that stored the escalation and stopped before its result
-	// was recorded reports no escalation when it runs again.
 	var wasInquiry bool
 	if req.Escalation {
 		var err error
-		wasInquiry, err = disputeStep(ctx, f, "read the stored dispute", func(ctx context.Context) (bool, error) {
-			disputes, err := uc.Disputes.ListByOrder(ctx, req.OrderID)
-			if err != nil {
-				return false, err
-			}
-			for _, d := range disputes {
-				if d.ProviderDisputeID == req.ProviderDisputeID {
-					return d.Inquiry, nil
-				}
-			}
-			return false, nil
-		})
+		wasInquiry, err = uc.storedInquiry(ctx, f, req.OrderID, req.ProviderDisputeID)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -533,17 +537,38 @@ func (uc *disputeUseCase) resoldCount(ctx context.Context, orderID entity.OrderI
 	return resold, nil
 }
 
+// syncBeforeSubmit syncs the dispute whose evidence is to be submitted and
+// reports whether it escalated: whether this sync recorded it, or the dispute
+// was stored as an inquiry before the sync and no longer is (its step run
+// again).
+func (uc *disputeUseCase) syncBeforeSubmit(ctx context.Context, f Flow, req SubmitDisputeEvidenceRequest) (entity.Dispute, bool, error) {
+	patched, err := f.Patched(ctx, "submit-reads-stored-inquiry")
+	if err != nil {
+		return entity.Dispute{}, false, err
+	}
+	var wasInquiry bool
+	if patched {
+		if wasInquiry, err = uc.storedInquiry(ctx, f, req.OrderID, req.ProviderDisputeID); err != nil {
+			return entity.Dispute{}, false, err
+		}
+	}
+	synced, err := uc.sync(ctx, f, "sync", req.OrderID, req.ProviderDisputeID)
+	if err != nil {
+		return entity.Dispute{}, false, err
+	}
+	return synced.Dispute, synced.Escalated || (wasInquiry && !synced.Dispute.Inquiry), nil
+}
+
 // SubmitEvidence implements [DisputeUseCase].
 func (uc *disputeUseCase) SubmitEvidence(ctx context.Context, f Flow, req SubmitDisputeEvidenceRequest) (struct{}, error) {
-	synced, err := uc.sync(ctx, f, "sync", req.OrderID, req.ProviderDisputeID)
+	d, escalated, err := uc.syncBeforeSubmit(ctx, f, req)
 	if err != nil {
 		return struct{}{}, err
 	}
-	d := synced.Dispute
 	if d.Status != entity.DisputeStatusOpen {
 		return struct{}{}, nil
 	}
-	if synced.Escalated {
+	if escalated {
 		return struct{}{}, uc.startEscalationAnswer(ctx, f, req, d)
 	}
 	decision, err := disputeStep(ctx, f, "decide", func(ctx context.Context) (disputeDecision, error) {

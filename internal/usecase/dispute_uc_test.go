@@ -123,6 +123,8 @@ func (f *disputeFixture) respond(flow usecase.Flow, escalation bool) error {
 }
 
 func (f *disputeFixture) submit(flow usecase.Flow) error {
+	// A test that stores a Dispute expects its own read first.
+	f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return(nil, nil).Maybe()
 	_, err := f.uc.SubmitEvidence(context.Background(), flow,
 		usecase.SubmitDisputeEvidenceRequest{OrderID: f.order.ID, ProviderDisputeID: "du_1"})
 	return err
@@ -525,6 +527,24 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 		s := startOf(t, flow, usecase.WorkflowRespondDispute)
 		assert.Equal(t, "dispute:du_1:escalated:submit", s.id)
 		assert.Equal(t, usecase.RespondDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1"}, s.input)
+	})
+
+	t.Run("have an escalation answered when the first sync runs again", func(t *testing.T) {
+		t.Parallel()
+		f := newDisputeFixture(t)
+		stored := f.open(entity.DisputeReasonNotReceived, 10000)
+		stored.Inquiry = true
+		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{stored}, nil).Once()
+		// The worker stopped after the escalation was stored: the sync run
+		// again reports no escalation.
+		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), false)
+		f.readable(0)
+		f.noOwnRefund()
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.submit(flow))
+
+		assert.Equal(t, []string{"dispute:du_1:escalated:submit"}, flow.started)
 	})
 
 	for name, recorded := range map[string]bool{"recorded after a refusal": true, "read stored when the sync runs again": false} {

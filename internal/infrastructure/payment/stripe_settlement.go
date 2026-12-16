@@ -131,10 +131,24 @@ func (p *StripeOrderPayments) GetProviderChargeID(ctx context.Context, providerP
 // requirement that onboarding never blocks sale.
 //
 // The idempotency key is derived from the SettlementID and the split's payee
-// so a retried sweep never double-transfers the same split.
+// so a retried sweep never double-transfers the same split. Stripe prunes keys
+// after 24 hours, and an admin may resume a release later than that, so the
+// payee account's transfers are listed first and the one of the charge is
+// returned: an Order has one charge and one Settlement.
 func (p *StripeSettlementPayouts) CreatePayout(ctx context.Context, params entity.PayoutParams) (string, error) {
 	if params.Amount <= 0 {
 		return "", apperr.New(codes.InvalidArgument, "transfer amount must be positive")
+	}
+
+	list := &stripe.TransferListParams{Destination: stripe.String(params.PayeeProviderAccountID)}
+	list.Limit = new(int64(100))
+	for transfer, err := range p.client.V1Transfers.List(ctx, list).All(ctx) {
+		if err != nil {
+			return "", toMoneyAppErr(ctx, err, "failed to list the payee's transfers", p.logger)
+		}
+		if transfer.SourceTransaction != nil && transfer.SourceTransaction.ID == params.ProviderChargeID {
+			return transfer.ID, nil
+		}
 	}
 
 	// Idempotency key: settlement-id + payee account ensures one transfer per
@@ -341,8 +355,10 @@ func collectorOf(platform bool) string {
 // The purpose, with the listing or Dispute it names, is also written into the
 // refund's metadata, which [StripeOrderPayments.FindRefund] reads.
 //
-// Stripe keeps idempotency keys for 24 hours; the resale refund job retries
-// within a minute, well inside that window.
+// Stripe prunes idempotency keys after 24 hours, and an admin may resume a
+// refund's workflow later than that, so the charge's refunds are listed first
+// and the one carrying this metadata is returned. A failed or canceled refund
+// returned no money and does not count.
 func (p *StripeOrderPayments) CreateRefund(ctx context.Context, params entity.RefundParams) (string, error) {
 	if params.Amount <= 0 {
 		return "", apperr.New(codes.InvalidArgument, "refund amount must be positive")
@@ -363,6 +379,13 @@ func (p *StripeOrderPayments) CreateRefund(ctx context.Context, params entity.Re
 			refundMetadataPurpose:   refundPurposeDispute,
 			refundMetadataDisputeID: string(params.DisputeID),
 		}
+	}
+
+	switch id, err := p.refundCarrying(ctx, params.ProviderChargeID, metadata); {
+	case err != nil:
+		return "", err
+	case id != "":
+		return id, nil
 	}
 
 	amount := params.Amount
@@ -395,6 +418,33 @@ func (p *StripeOrderPayments) CreateRefund(ctx context.Context, params entity.Re
 		slog.String("resale_listing_id", string(params.ResaleListingID)),
 	)
 	return refund.ID, nil
+}
+
+// refundCarrying returns the id of the charge's refund that carries metadata,
+// and "" when there is none.
+func (p *StripeOrderPayments) refundCarrying(ctx context.Context, chargeID string, metadata map[string]string) (string, error) {
+	list := &stripe.RefundListParams{Charge: stripe.String(chargeID)}
+	list.Limit = new(int64(100))
+	for refund, err := range p.client.V1Refunds.List(ctx, list).All(ctx) {
+		if err != nil {
+			return "", toMoneyAppErr(ctx, err, "failed to list the charge's refunds", p.logger)
+		}
+		if refund.Status != stripe.RefundStatusFailed && refund.Status != stripe.RefundStatusCanceled &&
+			hasMetadata(refund.Metadata, metadata) {
+			return refund.ID, nil
+		}
+	}
+	return "", nil
+}
+
+// hasMetadata reports whether got holds every entry of want.
+func hasMetadata(got, want map[string]string) bool {
+	for key, value := range want {
+		if got[key] != value {
+			return false
+		}
+	}
+	return true
 }
 
 // ReversePayout implements [entity.SettlementRepository].

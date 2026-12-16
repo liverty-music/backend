@@ -19,6 +19,12 @@ func ShortenStepRetries(base, maxInterval time.Duration) (restore func()) {
 	return func() { stepBaseInterval, stepMaxInterval = oldBase, oldMax }
 }
 
+// ShortenDrain makes r wait at most timeout for its running steps when it is
+// closed, for tests whose step never ends by itself.
+func ShortenDrain(r *Runtime, timeout time.Duration) {
+	r.drainTimeout = timeout
+}
+
 // SetClock replaces the clock delete-old-workflows reads, so a test can move
 // it forward instead of waiting 30 days.
 func SetClock(r *Runtime, now func() time.Time) {
