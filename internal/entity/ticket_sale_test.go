@@ -267,7 +267,8 @@ func TestDiscoveredTicketSale_TicketSale(t *testing.T) {
 }
 
 // @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"
-// @spec components/entity/ticket-sale "Discovered sale naming no event"
+// @spec components/entity/ticket-sale "Series-wide discovered sale"
+// @spec components/entity/ticket-sale "Discovered sale left for no event"
 // @spec components/entity/ticket-sale "Organizer's presale"
 func TestTicketSale_IsFor(t *testing.T) {
 	t.Parallel()
@@ -275,15 +276,19 @@ func TestTicketSale_IsFor(t *testing.T) {
 	named := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
 	named.SeriesID = "series-1"
 	named.EventIDs = []string{"event-1", "event-2"}
+	wide := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+	wide.SeriesID = "series-1"
+	wide.SeriesWide = true
 	none := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
 	none.SeriesID = "series-1"
 	organizer := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-1")
 
 	assert.True(t, named.IsFor("event-1", "series-1"))
 	assert.False(t, named.IsFor("event-3", "series-1"), "a discovered sale naming events is for those only")
-	assert.True(t, none.IsFor("event-3", "series-1"), "a discovered sale naming none is for every event of its Series")
-	assert.True(t, none.IsFor("event-9", "series-1"), "also for an event added later")
-	assert.False(t, none.IsFor("event-9", "series-2"), "but not for an event of another Series")
+	assert.True(t, wide.IsFor("event-3", "series-1"), "a series-wide sale is for every event of its Series")
+	assert.True(t, wide.IsFor("event-9", "series-1"), "also for an event added later")
+	assert.False(t, wide.IsFor("event-9", "series-2"), "but not for an event of another Series")
+	assert.False(t, none.IsFor("event-3", "series-1"), "a discovered sale that names none and is not series-wide is for no event")
 	assert.True(t, organizer.IsFor("event-1", "series-1"))
 	assert.False(t, organizer.IsFor("event-2", "series-1"), "an Organizer's sale is for the events it names only")
 }
@@ -320,11 +325,41 @@ func TestTicketSale_Validate_Kind(t *testing.T) {
 		{
 			// @spec components/entity/ticket-sale "Sale found by discovery"
 			// @spec components/entity/ticket-sale "Discovered lottery longer than 14 days"
-			name: "discovered sale naming no event",
+			// @spec components/entity/ticket-sale "Series-wide discovered sale"
+			name: "series-wide discovered sale",
+			sale: func() *entity.TicketSale {
+				s := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+				s.SeriesWide = true
+				return s
+			},
+			valid: true,
+		},
+		{
+			// @spec components/entity/ticket-sale "Discovered sale left for no event"
+			name: "discovered sale left for no event",
 			sale: func() *entity.TicketSale {
 				return discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
 			},
 			valid: true,
+		},
+		{
+			// @spec components/entity/ticket-sale "Discovered sale that is both"
+			name: "discovered sale naming an event and series-wide",
+			sale: func() *entity.TicketSale {
+				s := discoveredSale(entity.TicketSaleMethodLottery, oct(1, 10, 0), oct(31, 23, 59))
+				s.EventIDs = []string{"event-1"}
+				s.SeriesWide = true
+				return s
+			},
+		},
+		{
+			// @spec components/entity/ticket-sale "Organizer's sale that is series-wide"
+			name: "Organizer's sale that is series-wide",
+			sale: func() *entity.TicketSale {
+				s := entity.NewTicketSale("series-1", "FC先行", entity.TicketSaleMethodLottery, "Asia/Tokyo", nov(1, 10, 0), nov(10, 10, 0), "event-1")
+				s.SeriesWide = true
+				return s
+			},
 		},
 		{
 			// @spec components/entity/ticket-sale "Discovered sale for two dates of a tour"

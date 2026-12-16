@@ -1,4 +1,4 @@
-h1:x909QXE8zaMGaqKhLu+P5tjMijUrMd3uSISsG9ZqO5c=
+h1:2uW1Rn+f99b7l3G1oVb07NwrNetxAc4MLyWEqZQmNIE=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -182,3 +182,4 @@ h1:x909QXE8zaMGaqKhLu+P5tjMijUrMd3uSISsG9ZqO5c=
 20261207093420_cap_follows_with_fan_plans.sql h1:rukpM2pY0FDlUX92AvuWBDhgh2wgRhHhLUCkpAiz+b8=
 20261215122750_widen_ticket_sale_events_comments.sql h1:RIYx02gQUbYrJMdLLBJGd+46COcKUYMDyeNM/hVQu9M=
 20261215144218_comment_ticket_sale_events_sale.sql h1:wDhZfydjyELzCmE3/b68+YFt9hAAX7cIMRnZOy/KFqc=
+20261216002044_series_wide_ticket_sale.sql h1:HbKzwAdRvRzZWhIe0nYBjApENf2kM3SHGUyYze6hdXo=

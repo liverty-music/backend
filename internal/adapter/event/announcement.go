@@ -67,9 +67,6 @@ func parseTicketSaleDiscovered(msg *message.Message) (entity.TicketSaleDiscovere
 		Method:        int16(pb.ToTicketSaleMethod(sale.GetMethod())),
 		SaleStartTime: start,
 	}
-	for _, id := range sale.GetEventIds() {
-		data.EventIDs = append(data.EventIDs, id.GetValue())
-	}
 	if data.TicketSaleID == "" || data.SeriesID == "" {
 		return entity.TicketSaleDiscoveredData{}, errors.New("the TicketSale has no id or no Series")
 	}

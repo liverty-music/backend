@@ -30,7 +30,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 	oct22Close := time.Date(2026, 10, 22, 23, 59, 0, 0, jst)
 
 	lottery := func(seriesID string, start time.Time) *entity.DiscoveredTicketSale {
-		return &entity.DiscoveredTicketSale{
+		return &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone:      "Asia/Tokyo",
 			SeriesID:      seriesID,
 			Name:          "先行抽選",
@@ -118,7 +118,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 
 		firstID, _ := upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At18))
 
-		nov10 := &entity.DiscoveredTicketSale{
+		nov10 := &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone:      "Asia/Tokyo",
 			SeriesID:      seriesID,
 			Name:          "二次先行",
@@ -139,7 +139,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 
 		upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At18))
 
-		firstCome := &entity.DiscoveredTicketSale{
+		firstCome := &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone:      "Asia/Tokyo",
 			SeriesID:      seriesID,
 			Name:          "一般発売",
@@ -261,7 +261,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 			// @spec components/entity/ticket-sale/upsert-discovered "First-come sale until sold out"
 			name: "First-come sale until sold out",
 			sale: func(seriesID string) *entity.DiscoveredTicketSale {
-				return &entity.DiscoveredTicketSale{
+				return &entity.DiscoveredTicketSale{SeriesWide: true,
 					TimeZone: "Asia/Tokyo",
 					SeriesID: seriesID, Name: "一般発売", Method: entity.TicketSaleMethodFirstCome, SaleStartTime: oct5At18,
 				}
@@ -344,7 +344,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-03")
 
 		sale := lottery(seriesID, oct5At18)
-		sale.EventIDs = []string{miyagi, kanagawa}
+		sale.SeriesWide, sale.EventIDs = false, []string{miyagi, kanagawa}
 		_, outcome := upsertDiscovered(t, repo, ctx, sale)
 		assert.Equal(t, entity.UpsertOutcomeInserted, outcome)
 
@@ -363,7 +363,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		kanagawa := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-02")
 
 		first := lottery(seriesID, oct5At16)
-		first.EventIDs = []string{miyagi, kanagawa}
+		first.SeriesWide, first.EventIDs = false, []string{miyagi, kanagawa}
 		firstID, _ := upsertDiscovered(t, repo, ctx, first)
 
 		id, outcome := upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At18))
@@ -384,7 +384,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		foreign := seedEventForSeries(t, db, otherSeries, venueID, artistID, "2027-02-01")
 
 		sale := lottery(seriesID, oct5At18)
-		sale.EventIDs = []string{foreign}
+		sale.SeriesWide, sale.EventIDs = false, []string{foreign}
 		_, _, err := repo.UpsertDiscovered(ctx, sale, time.Now())
 		assertAppErrCode(t, err, codes.FailedPrecondition)
 		assert.Empty(t, listOf(t, seriesID), "nothing is stored")
@@ -400,12 +400,101 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At16))
 
 		again := lottery(seriesID, oct5At18)
-		again.EventIDs = []string{foreign}
+		again.SeriesWide, again.EventIDs = false, []string{foreign}
 		_, _, err := repo.UpsertDiscovered(ctx, again, time.Now())
 		assertAppErrCode(t, err, codes.FailedPrecondition)
 		sales := listOf(t, seriesID)
 		require.Len(t, sales, 1)
 		assert.True(t, oct5At16.Equal(sales[0].SaleStartTime), "the known sale is not updated")
+	})
+
+	// @spec components/entity/ticket-sale/upsert-discovered "Re-discovery keeps a series-wide sale"
+	t.Run("Re-discovery keeps a series-wide sale", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		fukuoka := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-03")
+		firstID, _ := upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At16))
+
+		again := lottery(seriesID, oct5At18)
+		again.SeriesWide, again.EventIDs = false, []string{fukuoka}
+		id, outcome := upsertDiscovered(t, repo, ctx, again)
+		assert.Equal(t, entity.UpsertOutcomeUpdated, outcome)
+		assert.Equal(t, firstID, id)
+
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.True(t, sales[0].SeriesWide, "the sale is still series-wide")
+		assert.Empty(t, sales[0].EventIDs, "and names no event")
+	})
+
+	// @spec components/entity/ticket-sale/upsert-discovered "New series-wide sale"
+	t.Run("New series-wide sale", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+
+		_, outcome := upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At18))
+		assert.Equal(t, entity.UpsertOutcomeInserted, outcome)
+
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.True(t, sales[0].SeriesWide)
+		assert.Empty(t, sales[0].EventIDs)
+		assert.NoError(t, sales[0].Validate())
+	})
+
+	// @spec components/entity/ticket-sale/upsert-discovered "Sale left for no event takes the discovered events"
+	t.Run("Sale left for no event takes the discovered events", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		gone := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
+		fukuoka := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-03")
+		known := lottery(seriesID, oct5At16)
+		known.SeriesWide, known.EventIDs = false, []string{gone}
+		firstID, _ := upsertDiscovered(t, repo, ctx, known)
+		_, err := db.Pool.Exec(ctx, `DELETE FROM events WHERE id = $1`, gone)
+		require.NoError(t, err)
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1, "the discovered sale stays")
+		require.False(t, sales[0].SeriesWide)
+		require.Empty(t, sales[0].EventIDs, "and is for no event")
+
+		again := lottery(seriesID, oct5At18)
+		again.SeriesWide, again.EventIDs = false, []string{fukuoka}
+		id, outcome := upsertDiscovered(t, repo, ctx, again)
+		assert.Equal(t, entity.UpsertOutcomeUpdated, outcome)
+		assert.Equal(t, firstID, id)
+		sales = listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.Equal(t, []string{fukuoka}, sales[0].EventIDs)
+		assert.False(t, sales[0].SeriesWide)
+
+		// A sale that names events keeps them: a later discovery changes nothing.
+		upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At16))
+		sales = listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.Equal(t, []string{fukuoka}, sales[0].EventIDs)
+		assert.False(t, sales[0].SeriesWide)
+	})
+
+	t.Run("Sale left for no event takes the series-wide attribute", func(t *testing.T) {
+		cleanTables(t, db)
+		seriesID := seedSeriesOnly(t, db, "Tour")
+		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
+		gone := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
+		known := lottery(seriesID, oct5At16)
+		known.SeriesWide, known.EventIDs = false, []string{gone}
+		upsertDiscovered(t, repo, ctx, known)
+		_, err := db.Pool.Exec(ctx, `DELETE FROM events WHERE id = $1`, gone)
+		require.NoError(t, err)
+
+		upsertDiscovered(t, repo, ctx, lottery(seriesID, oct5At18))
+
+		sales := listOf(t, seriesID)
+		require.Len(t, sales, 1)
+		assert.True(t, sales[0].SeriesWide)
+		assert.Empty(t, sales[0].EventIDs)
 	})
 
 	// An event's removal locks the event, then deletes the sales it empties. A
@@ -417,7 +506,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		venueID, artistID := seedVenue(t, db, "Zepp"), seedArtist(t, db, "Artist", mustNewV7())
 		eventID := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
 		known := lottery(seriesID, oct5At16)
-		known.EventIDs = []string{eventID}
+		known.SeriesWide, known.EventIDs = false, []string{eventID}
 		saleID, _ := upsertDiscovered(t, repo, ctx, known)
 
 		removal, err := db.Pool.Begin(ctx)
@@ -427,7 +516,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		require.NoError(t, err)
 
 		again := lottery(seriesID, oct5At18)
-		again.EventIDs = []string{eventID}
+		again.SeriesWide, again.EventIDs = false, []string{eventID}
 		done := make(chan error, 1)
 		go func() {
 			_, _, err := repo.UpsertDiscovered(ctx, again, time.Now())
@@ -454,7 +543,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 		kept := seedEventForSeries(t, db, seriesID, venueID, artistID, "2027-02-01")
 
 		sale := lottery(seriesID, oct5At18)
-		sale.EventIDs = []string{kept, mustNewV7()}
+		sale.SeriesWide, sale.EventIDs = false, []string{kept, mustNewV7()}
 		_, outcome := upsertDiscovered(t, repo, ctx, sale)
 		assert.Equal(t, entity.UpsertOutcomeInserted, outcome)
 		sales := listOf(t, seriesID)
@@ -463,7 +552,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 
 		// Every named event gone: the sale is skipped, not stored for every event.
 		other := lottery(seriesID, oct5At18.AddDate(0, 0, 3))
-		other.EventIDs = []string{mustNewV7()}
+		other.SeriesWide, other.EventIDs = false, []string{mustNewV7()}
 		id, outcome, err := repo.UpsertDiscovered(ctx, other, time.Now())
 		require.NoError(t, err)
 		assert.Equal(t, entity.UpsertOutcomeSkipped, outcome)
@@ -472,7 +561,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 
 		// A known sale found again with an event that is gone is still updated.
 		again := lottery(seriesID, oct5At16)
-		again.EventIDs = []string{mustNewV7()}
+		again.SeriesWide, again.EventIDs = false, []string{mustNewV7()}
 		_, outcome = upsertDiscovered(t, repo, ctx, again)
 		assert.Equal(t, entity.UpsertOutcomeUpdated, outcome)
 	})
@@ -511,7 +600,7 @@ func TestTicketSaleRepository_UpsertDiscovered_FindTime(t *testing.T) {
 	seriesID := seedSeriesOnly(t, db, "TourCA")
 
 	before := time.Now().UTC().Add(-time.Second)
-	upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{
+	upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: seriesID, Name: "先行抽選", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: t0, SaleEndTime: t0.Add(72 * time.Hour),
@@ -526,7 +615,7 @@ func TestTicketSaleRepository_UpsertDiscovered_FindTime(t *testing.T) {
 		"the discovered time is the time of the first store")
 	first := *sales[0].FindTime
 
-	upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{
+	upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: seriesID, Name: "先行抽選", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: t0, SaleEndTime: t0.Add(96 * time.Hour),
@@ -554,12 +643,12 @@ func TestTicketSaleRepository_ListBySeries(t *testing.T) {
 		nov10 := time.Date(2026, 11, 10, 12, 0, 0, 0, jst)
 		oct5 := time.Date(2026, 10, 5, 18, 0, 0, 0, jst)
 		// Insert the later one first so the order comes from the query.
-		upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{
+		upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone: "Asia/Tokyo",
 			SeriesID: seriesID, Name: "二次先行", Method: entity.TicketSaleMethodLottery,
 			SaleStartTime: nov10, SaleEndTime: nov10.Add(72 * time.Hour),
 		})
-		upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{
+		upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone: "Asia/Tokyo",
 			SeriesID: seriesID, Name: "先行抽選", Method: entity.TicketSaleMethodLottery,
 			SaleStartTime: oct5, SaleEndTime: oct5.Add(72 * time.Hour),
@@ -615,7 +704,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 
 	discovered := func(t *testing.T, method entity.TicketSaleMethod, start, end time.Time) entity.TicketSaleID {
 		t.Helper()
-		id, _ := upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{
+		id, _ := upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone: "Asia/Tokyo",
 			SeriesID: seedSeriesOnly(t, db, "Tour"), Name: "オフィシャル先行", Method: method,
 			SaleStartTime: start, SaleEndTime: end,
@@ -667,7 +756,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 	// result date.
 	lotteryWithResult := func(t *testing.T, start, end time.Time, result time.Time) {
 		t.Helper()
-		upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{
+		upsertDiscovered(t, repo, ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 			TimeZone: "Asia/Tokyo",
 			SeriesID: seedSeriesOnly(t, db, "Tour"), Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 			SaleStartTime: start, SaleEndTime: end, ResultDate: &result,

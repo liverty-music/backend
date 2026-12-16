@@ -84,6 +84,14 @@ func (f *visibilityFixture) count(sql string, args ...any) int {
 	return n
 }
 
+// flag runs a query returning one boolean.
+func (f *visibilityFixture) flag(sql string, args ...any) bool {
+	f.t.Helper()
+	var v bool
+	require.NoError(f.t, f.db.Pool.QueryRow(f.ctx, sql, args...).Scan(&v), sql)
+	return v
+}
+
 func (f *visibilityFixture) fan() string {
 	f.t.Helper()
 	return seedUser(f.t, f.db, "Fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
@@ -500,18 +508,32 @@ func TestConcertRepository_Merge(t *testing.T) {
 	t.Run("Only event of a discovered sale", func(t *testing.T) {
 		// @spec components/entity/concert/merge "Only event of a discovered sale"
 		f := newVisibilityFixture(t, db)
-		source, target, sourceSeries, a, b := pair(f)
+		source, target, sourceSeries, a, _ := pair(f)
 		f.store(slotEvent{series: sourceSeries, venue: f.venue("JP-27", nil, nil), date: nextDate, artists: []string{a}})
 		sale := entity.NewID()
 		f.exec(`INSERT INTO ticket_sales (id, series_id, name, method, time_zone, local_start_time, local_end_time, find_time)
 			VALUES ($1, $2, 'FC先行', 2, 'Asia/Tokyo', '2026-12-01 12:00', '2026-12-05 23:59', now())`, sale, sourceSeries)
 		f.exec(`INSERT INTO ticket_sale_events (ticket_sale_id, event_id) VALUES ($1, $2)`, sale, source)
 
-		err := f.repo.Merge(f.ctx, source, target)
-		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		assert.True(t, f.read(source).exists, "nothing changes")
-		assert.Equal(t, []string{b}, f.read(target).performers)
-		assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1`, sale))
+		require.NoError(t, f.repo.Merge(f.ctx, source, target))
+		assert.False(t, f.read(source).exists, "the source is merged away")
+		assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM ticket_sales WHERE id = $1`, sale), "the sale stays")
+		assert.Equal(t, 0, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1`, sale), "naming no event")
+		assert.False(t, f.flag(`SELECT series_wide FROM ticket_sales WHERE id = $1`, sale), "and not series-wide: it is for no event")
+	})
+
+	t.Run("Series-wide discovered sale", func(t *testing.T) {
+		// @spec components/entity/concert/merge "Series-wide discovered sale"
+		f := newVisibilityFixture(t, db)
+		source, target, sourceSeries, a, _ := pair(f)
+		f.store(slotEvent{series: sourceSeries, venue: f.venue("JP-27", nil, nil), date: nextDate, artists: []string{a}})
+		sale := entity.NewID()
+		f.exec(`INSERT INTO ticket_sales (id, series_id, name, method, time_zone, local_start_time, local_end_time, find_time, series_wide)
+			VALUES ($1, $2, 'FC先行', 2, 'Asia/Tokyo', '2026-12-01 12:00', '2026-12-05 23:59', now(), true)`, sale, sourceSeries)
+
+		require.NoError(t, f.repo.Merge(f.ctx, source, target))
+		assert.True(t, f.flag(`SELECT series_wide FROM ticket_sales WHERE id = $1`, sale), "still series-wide for its own series")
+		assert.Equal(t, 0, f.count(`SELECT COUNT(*) FROM ticket_sale_events WHERE ticket_sale_id = $1`, sale))
 	})
 
 	t.Run("an event is not merged into itself", func(t *testing.T) {

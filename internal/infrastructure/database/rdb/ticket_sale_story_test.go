@@ -319,7 +319,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 
 	// The presale opens in three days, so it is announced by its start.
 	start := storyAtJST(time.Now().AddDate(0, 0, 3), 19, 0)
-	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{
+	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{SeriesWide: true,
 		TimeZone:      "Asia/Tokyo",
 		SeriesID:      banquet,
 		Name:          "一般発売",
@@ -332,7 +332,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
 		searcher, nil, time.Now, d.logger)
 	announce := usecase.NewTicketSaleAnnouncementUseCase(
-		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), d.wf, d.logger)
+		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox), d.wf, d.logger)
 
 	mark := outboxMark(t, db)
 	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
@@ -430,13 +430,13 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 	now := time.Now().Truncate(time.Minute)
 	// A first-come sale opening in 10 minutes and a lottery that opened 10
 	// minutes ago, both known since yesterday.
-	_, _, err := sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
+	_, _, err := sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: shadows, Name: "一般発売", Method: entity.TicketSaleMethodFirstCome,
 		SaleStartTime: now.Add(10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
 	}, time.Now())
 	require.NoError(t, err)
-	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
+	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: kickoff, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.Add(-10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
@@ -523,13 +523,13 @@ func TestStory_LotteryClosingSoon(t *testing.T) {
 	kickoffEnd := now.Add(12 * time.Hour)
 	kickoffResult := japanDate(kickoffEnd).AddDate(0, 0, 10)
 	today := japanDate(now)
-	kickoffID, _, err := sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
+	kickoffID, _, err := sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: kickoff, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, -10), SaleEndTime: kickoffEnd, ResultDate: &kickoffResult,
 	}, time.Now())
 	require.NoError(t, err)
-	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
+	_, _, err = sales.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: shadows, Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, -15), SaleEndTime: now.AddDate(0, 0, -3), ResultDate: &today,
@@ -671,16 +671,12 @@ func seedStoryTour(t *testing.T, db *rdb.Database, artistName, mbid, tourTitle s
 // storyDiscoveredData is what the receiver of a TICKET_SALE.discovered
 // announcement reads from the announced sale.
 func storyDiscoveredData(sale *entityv1.TicketSale, start time.Time) entity.TicketSaleDiscoveredData {
-	data := entity.TicketSaleDiscoveredData{
+	return entity.TicketSaleDiscoveredData{
 		TicketSaleID:  sale.GetId().GetValue(),
 		SeriesID:      sale.GetSeriesId().GetValue(),
 		Method:        int16(sale.GetMethod()),
 		SaleStartTime: start,
 	}
-	for _, id := range sale.GetEventIds() {
-		data.EventIDs = append(data.EventIDs, id.GetValue())
-	}
-	return data
 }
 
 // announceSince runs the receiver of every TICKET_SALE.discovered announced
@@ -703,7 +699,7 @@ func newStoryDiscovery(db *rdb.Database, searcher entity.TicketSaleSearcher, d *
 		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
 		searcher, nil, time.Now, d.logger)
 	announce := usecase.NewTicketSaleAnnouncementUseCase(
-		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), d.wf, d.logger)
+		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox), d.wf, d.logger)
 	return discover, announce
 }
 
@@ -720,7 +716,7 @@ func TestStory_LotteryOpenedBeforeTheDailyRun(t *testing.T) {
 
 	// The lottery opened three hours ago and closes in three days.
 	end := storyAtJST(time.Now().AddDate(0, 0, 3), 23, 59)
-	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{
+	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{SeriesWide: true,
 		TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: "先行抽選",
 		Method:        entity.TicketSaleMethodLottery,
 		SaleStartTime: time.Now().Add(-3 * time.Hour).Truncate(time.Minute),
@@ -750,7 +746,7 @@ func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
 	fan := storyFan(t, db, "noonfan", "ja", "Asia/Tokyo")
 
 	end := storyAtJST(time.Now().AddDate(0, 0, 7), 23, 59)
-	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{
+	searcher := &storySearcher{sales: []*entity.DiscoveredTicketSale{{SeriesWide: true,
 		TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: "先行抽選",
 		Method:        entity.TicketSaleMethodLottery,
 		SaleStartTime: time.Now().Add(-time.Hour).Truncate(time.Minute),
@@ -798,7 +794,7 @@ func TestStory_AnnouncementFollowsTheNamedEvents(t *testing.T) {
 
 	sale := func(name string, method entity.TicketSaleMethod, startDays int, events ...string) *entity.DiscoveredTicketSale {
 		return &entity.DiscoveredTicketSale{
-			TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: name, Method: method, EventIDs: events,
+			TimeZone: "Asia/Tokyo", SeriesID: tour.seriesID, Name: name, Method: method, EventIDs: events, SeriesWide: len(events) == 0,
 			SaleStartTime: storyAtJST(time.Now().AddDate(0, 0, startDays), 19, 0),
 			SaleEndTime:   storyAtJST(time.Now().AddDate(0, 0, startDays+10), 23, 59),
 		}
@@ -818,6 +814,6 @@ func TestStory_AnnouncementFollowsTheNamedEvents(t *testing.T) {
 	assert.Len(t, d.push.to(miyagiFan), 2, "the presale for two dates and the sale for every date")
 	assert.Len(t, d.push.to(kanagawaFan), 2)
 	fukuokaPushes := d.push.to(fukuokaFan)
-	require.Len(t, fukuokaPushes, 1, "only the sale that names no event reaches the fan tracking another date")
+	require.Len(t, fukuokaPushes, 1, "only the series-wide sale reaches the fan tracking another date")
 	assert.Contains(t, fukuokaPushes[0].Body, "先着")
 }

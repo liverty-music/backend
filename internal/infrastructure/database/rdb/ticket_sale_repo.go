@@ -35,7 +35,7 @@ type rowQuerier interface {
 // the instants are computed in Go.
 const ticketSaleColumns = `
 	ts.id, ts.series_id, ts.name, ts.method, ts.time_zone, ts.local_start_time, ts.local_end_time,
-	ts.verification_requirement, ts.find_time, ts.result_date
+	ts.verification_requirement, ts.find_time, ts.result_date, ts.series_wide
 `
 
 // saleStartInstant and saleEndInstant are the instants of a sale's window as
@@ -117,16 +117,17 @@ const (
 	// returned. A known discovered sale with the same series, method and start
 	// date in the sale's time zone (uq_ticket_sales_discovered_convergence)
 	// gets the new name, time zone and times and keeps its id, series, method
-	// and find_time. It takes the new result date when there is one; otherwise
+	// find_time, series_wide and, through the events it names, its events
+	// (ticketSaleTakeDiscoveredQuery decides when it takes the found ones). It takes the new result date when there is one; otherwise
 	// it keeps the stored one while it is no earlier than the local day of the
 	// new end time, and clears it once a later end time makes it impossible.
 	// xmax = 0 is true only for a freshly inserted row.
 	ticketSaleUpsertDiscoveredQuery = `
 		INSERT INTO ticket_sales (
 			id, series_id, name, method, time_zone, local_start_time, local_end_time,
-			verification_requirement, find_time, result_date
+			verification_requirement, find_time, result_date, series_wide
 		)
-		SELECT $1, s.id, $3, $4, $5, $6, $7, 0, NOW(), $8::date
+		SELECT $1, s.id, $3, $4, $5, $6, $7, 0, NOW(), $8::date, $9
 		FROM series s WHERE s.id = $2 AND s.organizer_id IS NULL
 		ON CONFLICT (series_id, method, sale_start_local_date) WHERE find_time IS NOT NULL DO UPDATE
 		SET name             = EXCLUDED.name,
@@ -138,6 +139,16 @@ const (
 		        WHEN ticket_sales.result_date >= EXCLUDED.local_end_time::date THEN ticket_sales.result_date
 		    END
 		RETURNING id, (xmax = 0) AS inserted
+	`
+	// ticketSaleTakeDiscoveredQuery makes the known discovered sale $1, when it
+	// is for no event (not series-wide and naming no event), take the
+	// series-wide attribute $2 of the sale found again, and returns its id
+	// only then. The caller stores the events the found sale names.
+	ticketSaleTakeDiscoveredQuery = `
+		UPDATE ticket_sales ts SET series_wide = $2
+		WHERE ts.id = $1 AND NOT ts.series_wide
+		  AND NOT EXISTS (SELECT 1 FROM ticket_sale_events tse WHERE tse.ticket_sale_id = ts.id)
+		RETURNING ts.id
 	`
 	// ticketSaleEventsOfSalesQuery returns the events the sales in $1 name.
 	ticketSaleEventsOfSalesQuery = `
@@ -247,8 +258,10 @@ func (r *TicketSaleRepository) ListDueForDraw(ctx context.Context, now time.Time
 
 // UpsertDiscovered stores a discovered sale, converging on the known
 // discovered sale with the same series, method and start date in the sale's
-// time zone. A new sale names the events the found sale names; a known sale
-// keeps the events it has.
+// time zone. A new sale names the events the found sale names, or is
+// series-wide as it is; a known sale keeps the events it names and whether it
+// is series-wide, except that a sale that is for no event takes the found
+// sale's.
 //
 // # Announces
 //
@@ -294,6 +307,7 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 		entity.CivilTime(found.SaleStartTime, found.Location()),
 		entity.CivilTime(found.SaleEndTime, found.Location()),
 		found.ResultDate,
+		found.SeriesWide,
 	).Scan(&id, &inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", entity.UpsertOutcomeSkipped, apperr.New(codes.FailedPrecondition,
@@ -302,22 +316,38 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	if err != nil {
 		return "", entity.UpsertOutcomeSkipped, toAppErr(err, "failed to upsert discovered ticket sale", attrs...)
 	}
-	outcome := entity.UpsertOutcomeUpdated
-	if inserted {
-		outcome = entity.UpsertOutcomeInserted
-		if len(found.EventIDs) > 0 && len(ownEvents) == 0 {
-			// Every event the sale named is gone; the insert is rolled back.
-			r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale whose named events no longer exist", attrs...)
-			return "", entity.UpsertOutcomeSkipped, nil
-		}
-		if err := r.storeAndAnnounceNew(ctx, tx, id, found.SeriesID, ownEvents, attrs); err != nil {
-			return "", entity.UpsertOutcomeSkipped, err
-		}
+	outcome, err := r.storeEvents(ctx, tx, id, inserted, found, ownEvents, attrs)
+	if err != nil || outcome == entity.UpsertOutcomeSkipped {
+		return "", entity.UpsertOutcomeSkipped, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return "", entity.UpsertOutcomeSkipped, toAppErr(err, "failed to commit discovered sale upsert", attrs...)
 	}
 	return entity.TicketSaleID(id), outcome, nil
+}
+
+// storeEvents stores what the found sale says the sale id is for, in the
+// transaction of the upsert, and returns the outcome: Inserted after it stores
+// and announces a new sale, Skipped when every event a new sale named is gone
+// (the insert is rolled back), and Updated for a known sale, which takes the
+// found sale's events and attribute only when it is for no event.
+func (r *TicketSaleRepository) storeEvents(ctx context.Context, tx pgx.Tx, id string, inserted bool, found *entity.DiscoveredTicketSale, ownEvents []string, attrs []slog.Attr) (entity.UpsertOutcome, error) {
+	if !inserted {
+		if found.SeriesWide || len(ownEvents) > 0 {
+			if err := takeDiscovered(ctx, tx, id, found, ownEvents, attrs); err != nil {
+				return entity.UpsertOutcomeSkipped, err
+			}
+		}
+		return entity.UpsertOutcomeUpdated, nil
+	}
+	if len(found.EventIDs) > 0 && len(ownEvents) == 0 {
+		r.db.logger.Info(ctx, "ticket_sale_repo: skipping discovered sale whose named events no longer exist", attrs...)
+		return entity.UpsertOutcomeSkipped, nil
+	}
+	if err := r.storeAndAnnounceNew(ctx, tx, id, found.SeriesID, ownEvents, attrs); err != nil {
+		return entity.UpsertOutcomeSkipped, err
+	}
+	return entity.UpsertOutcomeInserted, nil
 }
 
 // checkDiscovered validates the found sale before anything is read or written.
@@ -335,6 +365,28 @@ func (r *TicketSaleRepository) checkDiscovered(ctx context.Context, found *entit
 		return true, nil
 	}
 	return false, found.Validate(now)
+}
+
+// takeDiscovered gives the known discovered sale id what the found sale says
+// it is for when the known sale is for no event, which deleting or merging away
+// every event it named leaves: it becomes series-wide when the found sale is,
+// or names the events the found sale names, which are the ones that still
+// exist. A sale that names events or is series-wide keeps them.
+func takeDiscovered(ctx context.Context, tx pgx.Tx, id string, found *entity.DiscoveredTicketSale, ownEvents []string, attrs []slog.Attr) error {
+	var taken string
+	err := tx.QueryRow(ctx, ticketSaleTakeDiscoveredQuery, id, found.SeriesWide).Scan(&taken)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return toAppErr(err, "failed to give a discovered sale the events it is for", attrs...)
+	}
+	for _, eventID := range ownEvents {
+		if _, err := tx.Exec(ctx, ticketSaleEventInsertQuery, id, eventID, found.SeriesID); err != nil {
+			return toAppErr(err, "failed to insert the discovered sale's event", append(attrs, slog.String("event_id", eventID))...)
+		}
+	}
+	return nil
 }
 
 // storeAndAnnounceNew stores the events of the newly inserted discovered sale
@@ -532,7 +584,7 @@ func scanTicketSale(row pgx.Row) (*entity.TicketSale, error) {
 	)
 	if err := row.Scan(
 		&id, &s.SeriesID, &s.Name, &method, &s.TimeZone, &localStart, &localEnd,
-		&verifReq, &discoveredAt, &resultDate,
+		&verifReq, &discoveredAt, &resultDate, &s.SeriesWide,
 	); err != nil {
 		return nil, err
 	}

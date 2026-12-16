@@ -878,6 +878,9 @@ func TestTicketSaleSearcher_Events(t *testing.T) {
 		name   string
 		answer map[string]any
 		want   []string
+		// wide is whether the sale is series-wide: it names none of the given
+		// events, or every one of them.
+		wide bool
 	}{
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Presale for two cities"
@@ -889,16 +892,19 @@ func TestTicketSaleSearcher_Events(t *testing.T) {
 			// @spec components/entity/ticket-sale/search-published-sales "Pages do not say"
 			name:   "Pages do not say",
 			answer: withEvents(sale()),
+			wide:   true,
 		},
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Pages say every show"
 			name:   "Pages say every show",
 			answer: withEvents(sale(), spEventFukuoka, spEventMiyagi, spEventKanagawa),
+			wide:   true,
 		},
 		{
 			// @spec components/entity/ticket-sale/search-published-sales "Event not given"
 			name:   "Event not given",
 			answer: withEvents(sale(), spEventOtherB),
+			wide:   true,
 		},
 		{
 			name:   "an event of another series is ignored beside a given one",
@@ -921,6 +927,8 @@ func TestTicketSaleSearcher_Events(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 1, "a sale is never dropped for its events")
 			assert.Equal(t, tt.want, got[0].EventIDs)
+			assert.Equal(t, tt.wide, got[0].SeriesWide, "series-wide exactly when it names no event")
+			assert.NoError(t, got[0].Validate(time.Now()), "a sale never both names events and is series-wide")
 		})
 	}
 }

@@ -317,7 +317,7 @@ func TestTicketSaleRepository_ListDueForDraw(t *testing.T) {
 	_, err := db.Pool.Exec(ctx, `UPDATE ticket_sales SET time_zone = 'America/New_York',
 		local_start_time = '2026-10-30 12:00', local_end_time = '2026-11-01 01:30' WHERE id = $1`, string(repeatedHour))
 	require.NoError(t, err)
-	discoveredID, _, err := repo.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{
+	discoveredID, _, err := repo.UpsertDiscovered(ctx, &entity.DiscoveredTicketSale{SeriesWide: true,
 		TimeZone: "Asia/Tokyo",
 		SeriesID: seedSeriesOnly(t, db, "Discovered Tour"), Name: "オフィシャル先行", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: saleWindowStart, SaleEndTime: closedAt.Add(-time.Hour),

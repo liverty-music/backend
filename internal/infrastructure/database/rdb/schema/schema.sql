@@ -709,8 +709,9 @@ COMMENT ON INDEX idx_identity_verifications_user_id IS 'Optimizes lookup of a us
 -- Organizer's sale (find_time IS NULL) has a verification requirement and
 -- names the events it sells in ticket_sale_events; it sells every ticket stock
 -- of those events. A discovered sale (find_time IS NOT NULL) belongs to a
--- Series without an Organizer, names the events its pages say it is for (none
--- when they do not say: every event of its Series) and is only reported to fans.
+-- Series without an Organizer, either names the events its pages say it is for
+-- or is series_wide (the pages do not say, so it is for every event of its
+-- Series, one added later too), and is only reported to fans.
 -- Every sale has a name, a time zone and an end time. Re-discovery converges on
 -- (series_id, method, sale start date in the sale's time zone).
 CREATE TABLE IF NOT EXISTS ticket_sales (
@@ -725,6 +726,7 @@ CREATE TABLE IF NOT EXISTS ticket_sales (
     find_time            TIMESTAMPTZ,
     sale_start_local_date    DATE GENERATED ALWAYS AS (local_start_time::date) STORED,
     result_date              DATE,
+    series_wide              BOOLEAN     NOT NULL DEFAULT false,
     CONSTRAINT chk_ticket_sales_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_ticket_sales_name_len CHECK (char_length(name) BETWEEN 1 AND 100),
     CONSTRAINT chk_ticket_sales_method CHECK (method IN (1, 2)),
@@ -732,10 +734,11 @@ CREATE TABLE IF NOT EXISTS ticket_sales (
     CONSTRAINT chk_ticket_sales_whole_minutes CHECK (extract(second FROM local_start_time) = 0 AND extract(second FROM local_end_time) = 0),
     CONSTRAINT chk_ticket_sales_verification_requirement CHECK (verification_requirement BETWEEN 0 AND 2),
     CONSTRAINT chk_ticket_sales_discovered CHECK (find_time IS NULL OR verification_requirement = 0),
-    CONSTRAINT chk_ticket_sales_result_date CHECK (result_date IS NULL OR (find_time IS NOT NULL AND method = 2 AND result_date >= local_end_time::date))
+    CONSTRAINT chk_ticket_sales_result_date CHECK (result_date IS NULL OR (find_time IS NOT NULL AND method = 2 AND result_date >= local_end_time::date)),
+    CONSTRAINT chk_ticket_sales_series_wide CHECK (NOT series_wide OR find_time IS NOT NULL)
 );
 
-COMMENT ON TABLE ticket_sales IS 'One sale opportunity (受付) over the events of one Series: a name, an allocation method and a window. An Organizer''s sale (find_time NULL) also has a verification requirement and names its events in ticket_sale_events; it sells every ticket stock of those events. A discovered sale (find_time set) belongs to a Series without an Organizer, names the events its pages say it is for (none when they do not say, which makes it a sale for every event of its Series) and is only reported to fans. A closed Organizer''s lottery is drawn once none of its lottery entries is Entered.';
+COMMENT ON TABLE ticket_sales IS 'One sale opportunity (受付) over the events of one Series: a name, an allocation method and a window. An Organizer''s sale (find_time NULL) also has a verification requirement and names its events in ticket_sale_events; it sells every ticket stock of those events. A discovered sale (find_time set) belongs to a Series without an Organizer, either names the events its pages say it is for or is series-wide (series_wide), a sale for every event of its Series, and is only reported to fans. A closed Organizer''s lottery is drawn once none of its lottery entries is Entered.';
 COMMENT ON COLUMN ticket_sales.id IS 'Unique ticket sale identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN ticket_sales.series_id IS 'The Series whose events the sale offers tickets for';
 COMMENT ON COLUMN ticket_sales.name IS 'Sale name shown to fans and Organizers (1-100 characters), e.g. ファンクラブ先行 or 一般発売; a discovered sale takes the name its page gives it';
@@ -747,6 +750,7 @@ COMMENT ON COLUMN ticket_sales.verification_requirement IS '本人確認 require
 COMMENT ON COLUMN ticket_sales.find_time IS 'When discovery first stored the sale; set on insert and never updated. NULL exactly on an Organizer''s sale. The reminder scan uses it as the first-sight guard: a stage whose anchor is before find_time is not sent.';
 COMMENT ON COLUMN ticket_sales.sale_start_local_date IS 'Calendar date of local_start_time in the sale''s time zone; part of the discovered-sale convergence key';
 COMMENT ON COLUMN ticket_sales.result_date IS 'Calendar day (a date without a zone) on which a discovered lottery''s results are announced, as its pages state it; no earlier than the local date of local_end_time. NULL when the pages do not state it, and always NULL on a first-come sale and on an Organizer''s sale. Anchors the RESULT_DAY reminder.';
+COMMENT ON COLUMN ticket_sales.series_wide IS 'True when the sale is for every event of its Series, one added later too: a discovered sale whose pages do not say which events it is for. Such a sale names no event in ticket_sale_events, and a sale that names events is never series-wide. Always false on an Organizer''s sale. Never changed by deleting or merging an event: a discovered sale that names no event and is not series-wide is for no event.';
 
 CREATE INDEX IF NOT EXISTS idx_ticket_sales_series_id ON ticket_sales(series_id);
 COMMENT ON INDEX idx_ticket_sales_series_id IS 'Optimizes listing the sales of a Series';
@@ -757,14 +761,15 @@ COMMENT ON INDEX uq_ticket_sales_discovered_convergence IS 'One discovered sale 
 
 -- Ticket sale events: the events a ticket sale is for. An Organizer's sale
 -- sells every ticket stock of these events, including a stock created while it
--- runs; a discovered sale names the events its pages say it is for, or none.
+-- runs; a discovered sale names the events its pages say it is for, or none
+-- (series-wide, or left for no event when the events it named are gone).
 CREATE TABLE IF NOT EXISTS ticket_sale_events (
     ticket_sale_id UUID NOT NULL REFERENCES ticket_sales(id) ON DELETE CASCADE,
     event_id       UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
     PRIMARY KEY (ticket_sale_id, event_id)
 );
 
-COMMENT ON TABLE ticket_sale_events IS 'The events a ticket sale is for, each an event of the sale''s Series (checked by the application): the events an Organizer''s sale sells, at least one per Organizer''s sale, and the events a discovered sale''s pages say it is for. A discovered sale whose pages do not say has none, which makes it a sale for every event of its Series.';
+COMMENT ON TABLE ticket_sale_events IS 'The events a ticket sale is for, each an event of the sale''s Series (checked by the application): the events an Organizer''s sale sells, at least one per Organizer''s sale, and the events a discovered sale''s pages say it is for. A series-wide discovered sale names none; a discovered sale that names none and is not series-wide is for no event.';
 COMMENT ON COLUMN ticket_sale_events.ticket_sale_id IS 'The sale, an Organizer''s or a discovered one';
 COMMENT ON COLUMN ticket_sale_events.event_id IS 'An event the sale is for; on an Organizer''s sale every ticket stock of it is sold by the sale';
 

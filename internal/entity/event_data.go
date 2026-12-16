@@ -258,13 +258,10 @@ func SumSeriesEvents(series []*DiscoveredSeries) int {
 type TicketSaleDiscoveredData struct {
 	// TicketSaleID is the id of the newly created discovered TicketSale.
 	TicketSaleID string
-	// SeriesID is the sale's series. When the sale names no event, the
-	// announcement resolves its audience from the Tracking ticket journeys on
-	// this series' events.
+	// SeriesID is the sale's series. The announcement reads the sale by its id
+	// and resolves its audience from the Tracking ticket journeys on the
+	// events the sale names, or on this series' events when it is series-wide.
 	SeriesID string
-	// EventIDs are the events the sale names. When there are some, the
-	// audience is the fans with a Tracking journey on one of them.
-	EventIDs []string
 	// Method is the sale's TicketSaleMethod value; the announcement copy
 	// depends on it.
 	Method int16

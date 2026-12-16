@@ -1304,18 +1304,6 @@ const (
 		SELECT EXISTS (SELECT 1 FROM ticket_sales ts WHERE ts.series_id = $2)
 			AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = $2 AND e.id <> $1)
 	`
-	// mergeSourceIsOnlyEventOfSaleQuery reports whether a discovered ticket
-	// sale names the source ($1) and no other event.
-	mergeSourceIsOnlyEventOfSaleQuery = `
-		SELECT EXISTS (
-			SELECT 1 FROM ticket_sale_events tse
-			JOIN ticket_sales ts ON ts.id = tse.ticket_sale_id AND ts.find_time IS NOT NULL
-			WHERE tse.event_id = $1
-			  AND NOT EXISTS (
-				SELECT 1 FROM ticket_sale_events other
-				WHERE other.ticket_sale_id = tse.ticket_sale_id AND other.event_id <> $1)
-		)
-	`
 	// mergePerformersQuery adds the source's performers to the target.
 	mergePerformersQuery = `
 		INSERT INTO concert_artists (event_id, artist_id)
@@ -1331,8 +1319,9 @@ const (
 	`
 	// mergeTicketSaleLinksQuery moves the source's links to ticket sales to
 	// the target, except a discovered sale's link when the target belongs to
-	// another Series than the sale's: that link is dropped with the source
-	// (the check refuses a merge that would drop a sale's only event).
+	// another Series than the sale's: that link is dropped with the source,
+	// and a sale left naming no event is for no event (it is not made
+	// series-wide).
 	mergeTicketSaleLinksQuery = `
 		INSERT INTO ticket_sale_events (ticket_sale_id, event_id)
 		SELECT tse.ticket_sale_id, $2 FROM ticket_sale_events tse
@@ -1369,8 +1358,6 @@ func (r *ConcertRepository) Merge(ctx context.Context, sourceID, targetID string
 	}
 	if err := source.CheckMergeInto(target, func() (bool, error) {
 		return lastOfSeriesWithSale(ctx, tx, source, attrs)
-	}, func() (bool, error) {
-		return onlyEventOfDiscoveredSale(ctx, tx, source, attrs)
 	}); err != nil {
 		return err
 	}
@@ -1415,18 +1402,6 @@ func lastOfSeriesWithSale(ctx context.Context, tx pgx.Tx, source *entity.Event, 
 		return false, toAppErr(err, "failed to check the merged event's series", attrs...)
 	}
 	return sellsAlone, nil
-}
-
-// onlyEventOfDiscoveredSale reports whether a discovered ticket sale names the
-// locked source and no other event, the store fact of check 5 of
-// [entity.Event.CheckMergeInto]. A sale link written for the source after the
-// merge's lock waits for it (foreign key), so the answer holds until commit.
-func onlyEventOfDiscoveredSale(ctx context.Context, tx pgx.Tx, source *entity.Event, attrs []slog.Attr) (bool, error) {
-	var only bool
-	if err := tx.QueryRow(ctx, mergeSourceIsOnlyEventOfSaleQuery, source.ID).Scan(&only); err != nil {
-		return false, toAppErr(err, "failed to check the discovered sales that name the merged event", attrs...)
-	}
-	return only, nil
 }
 
 // lockMergedEvents locks and reads the source and target of a merge. It fails

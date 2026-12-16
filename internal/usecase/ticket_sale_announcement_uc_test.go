@@ -11,6 +11,7 @@ import (
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,7 @@ import (
 type announcementTestDeps struct {
 	userRepo    *entitymocks.MockUserRepository
 	journeyRepo *entitymocks.MockTicketJourneyRepository
+	saleRepo    *entitymocks.MockTicketSaleRepository
 	publisher   *ucmocks.MockWorkflows
 	uc          usecase.TicketSaleAnnouncementUseCase
 }
@@ -29,11 +31,13 @@ func newAnnouncementTestDeps(t *testing.T) *announcementTestDeps {
 	d := &announcementTestDeps{
 		userRepo:    entitymocks.NewMockUserRepository(t),
 		journeyRepo: entitymocks.NewMockTicketJourneyRepository(t),
+		saleRepo:    entitymocks.NewMockTicketSaleRepository(t),
 		publisher:   ucmocks.NewMockWorkflows(t),
 	}
 	d.uc = usecase.NewTicketSaleAnnouncementUseCase(
 		d.userRepo,
 		d.journeyRepo,
+		d.saleRepo,
 		d.publisher,
 		newTestLogger(t),
 	)
@@ -72,6 +76,17 @@ func discoveredLottery() entity.TicketSaleDiscoveredData {
 	}
 }
 
+// seriesWideSale is sale-1 as a series-wide discovered sale of series-1.
+func seriesWideSale() *entity.TicketSale {
+	found := time.Date(2026, 10, 1, 21, 0, 0, 0, announcementJST)
+	return &entity.TicketSale{ID: "sale-1", SeriesID: "series-1", FindTime: &found, SeriesWide: true}
+}
+
+// saleIs makes the announcement read the given sale as sale-1.
+func (d *announcementTestDeps) saleIs(sale *entity.TicketSale) {
+	d.saleRepo.EXPECT().Get(anyCtx, entity.TicketSaleID("sale-1")).Return(sale, nil)
+}
+
 func trackers(userEvents ...string) []*entity.SeriesTracker {
 	out := make([]*entity.SeriesTracker, 0, len(userEvents)/2)
 	for i := 0; i+1 < len(userEvents); i += 2 {
@@ -91,6 +106,7 @@ func TestAnnounceDiscoveredSale_OneRequestPerRecipient(t *testing.T) {
 	ctx := context.Background()
 
 	d := newAnnouncementTestDeps(t)
+	d.saleIs(seriesWideSale())
 	d.journeyRepo.EXPECT().
 		ListUserIDsTrackingSeries(ctx, "series-1").
 		Return(trackers("fan-a", "event-osaka", "fan-b", "event-tokyo"), nil).
@@ -125,8 +141,10 @@ func TestAnnounceDiscoveredSale_NamedEventsAreTheAudience(t *testing.T) {
 	ctx := context.Background()
 
 	d := newAnnouncementTestDeps(t)
-	data := discoveredLottery()
-	data.EventIDs = []string{"event-miyagi", "event-kanagawa"}
+	named := seriesWideSale()
+	named.SeriesWide = false
+	named.EventIDs = []string{"event-miyagi", "event-kanagawa"}
+	d.saleIs(named)
 	// The series' trackers are not read: only fans tracking a named event are.
 	d.journeyRepo.EXPECT().
 		ListUserIDsTrackingEvents(ctx, []string{"event-miyagi", "event-kanagawa"}).
@@ -135,7 +153,51 @@ func TestAnnounceDiscoveredSale_NamedEventsAreTheAudience(t *testing.T) {
 	d.userRepo.EXPECT().Get(ctx, "fan-a").Return(&entity.User{ID: "fan-a", PreferredLanguage: "ja"}, nil).Once()
 	expectAnnouncementRequested(d.publisher, "fan-a", "event-miyagi")
 
-	require.NoError(t, d.uc.AnnounceDiscoveredSale(ctx, data))
+	require.NoError(t, d.uc.AnnounceDiscoveredSale(ctx, discoveredLottery()))
+}
+
+// @spec components/usecase/ticket-sale/announce-discovered-sale "Series-wide sale reaches the whole series"
+func TestAnnounceDiscoveredSale_SeriesWideReachesTheWholeSeries(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	d := newAnnouncementTestDeps(t)
+	d.saleIs(seriesWideSale())
+	// Both fans come from the series' list, whichever date each tracks.
+	d.journeyRepo.EXPECT().
+		ListUserIDsTrackingSeries(ctx, "series-1").
+		Return(trackers("fan-a", "event-miyagi", "fan-b", "event-fukuoka"), nil).
+		Once()
+	d.userRepo.EXPECT().Get(ctx, "fan-a").Return(&entity.User{ID: "fan-a", PreferredLanguage: "ja"}, nil).Once()
+	d.userRepo.EXPECT().Get(ctx, "fan-b").Return(&entity.User{ID: "fan-b", PreferredLanguage: "ja"}, nil).Once()
+	expectAnnouncementRequested(d.publisher, "fan-a", "event-miyagi")
+	expectAnnouncementRequested(d.publisher, "fan-b", "event-fukuoka")
+
+	require.NoError(t, d.uc.AnnounceDiscoveredSale(ctx, discoveredLottery()))
+}
+
+// @spec components/usecase/ticket-sale/announce-discovered-sale "Sale for no event"
+func TestAnnounceDiscoveredSale_SaleForNoEventReachesNobody(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	d := newAnnouncementTestDeps(t)
+	forNoEvent := seriesWideSale()
+	forNoEvent.SeriesWide = false
+	d.saleIs(forNoEvent)
+	// No list of fans is read and nothing is started: the mocks fail on a call.
+
+	require.NoError(t, d.uc.AnnounceDiscoveredSale(ctx, discoveredLottery()))
+}
+
+func TestAnnounceDiscoveredSale_SaleGone_NoOp(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	d := newAnnouncementTestDeps(t)
+	d.saleRepo.EXPECT().Get(anyCtx, entity.TicketSaleID("sale-1")).Return(nil, apperr.New(codes.NotFound, "ticket sale not found"))
+
+	require.NoError(t, d.uc.AnnounceDiscoveredSale(ctx, discoveredLottery()))
 }
 
 // @spec components/usecase/ticket-sale/announce-discovered-sale "Profile unreadable"
@@ -144,6 +206,7 @@ func TestAnnounceDiscoveredSale_HydrationError_SkipsButContinues(t *testing.T) {
 	ctx := context.Background()
 
 	d := newAnnouncementTestDeps(t)
+	d.saleIs(seriesWideSale())
 	d.journeyRepo.EXPECT().
 		ListUserIDsTrackingSeries(ctx, "series-1").
 		Return(trackers("user-broken", "event-1", "user-ja", "event-1"), nil).
@@ -164,6 +227,7 @@ func TestAnnounceDiscoveredSale_EmptyAudience_NoOp(t *testing.T) {
 	ctx := context.Background()
 
 	d := newAnnouncementTestDeps(t)
+	d.saleIs(seriesWideSale())
 	d.journeyRepo.EXPECT().
 		ListUserIDsTrackingSeries(ctx, "series-1").
 		Return(nil, nil).
@@ -192,6 +256,7 @@ func TestAnnounceDiscoveredSale_RequestFails(t *testing.T) {
 	ctx := context.Background()
 
 	d := newAnnouncementTestDeps(t)
+	d.saleIs(seriesWideSale())
 	d.journeyRepo.EXPECT().
 		ListUserIDsTrackingSeries(ctx, "series-1").
 		Return(trackers("user-1", "e", "user-2", "e", "user-3", "e"), nil).
@@ -280,10 +345,10 @@ func TestAnnouncementMessage(t *testing.T) {
 			f := newSubjectFixture(t)
 			journeys := entitymocks.NewMockTicketJourneyRepository(t)
 			journeys.EXPECT().ListUserIDsTrackingSeries(ctx, "series-1").Return(trackers("fan-1", "event-1"), nil).Once()
-			uc := usecase.NewTicketSaleAnnouncementUseCase(f.users, journeys, f.workflows, newTestLogger(t))
+			uc := usecase.NewTicketSaleAnnouncementUseCase(f.users, journeys, f.ticketSales, f.workflows, newTestLogger(t))
 			f.fanReadable(fan)
 			f.ticketSales.EXPECT().Get(mock.Anything, entity.TicketSaleID("sale-1")).
-				Return(&entity.TicketSale{ID: "sale-1", Method: tt.method, SaleStartTime: tt.start}, nil).Once()
+				Return(&entity.TicketSale{ID: "sale-1", SeriesID: "series-1", SeriesWide: true, Method: tt.method, SaleStartTime: tt.start}, nil).Twice()
 			concert := renderedConcert("event-1")
 			concert.Series.Title = tt.tour
 			f.concertsReadable(concert)

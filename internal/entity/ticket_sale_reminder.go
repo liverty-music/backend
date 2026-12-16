@@ -73,23 +73,30 @@ func (s ReminderStage) Anchor(sale *TicketSale) (anchor time.Time, ok bool) {
 	}
 }
 
-// ReminderAudience is whose reminders a sale is about: the fans tracking the
-// sale's Series, or the fans tracking the events the sale names.
+// ReminderAudience is whose reminders and announcement a sale is about: the
+// fans tracking the sale's Series, or the fans tracking the events the sale
+// names. Both are empty for a sale that is for no event.
 type ReminderAudience struct {
 	// SeriesID is the Series whose trackers are reminded; empty when EventIDs
-	// is the audience.
+	// is the audience or when nobody is.
 	SeriesID string
 	// EventIDs are the events whose trackers are reminded; empty when SeriesID
-	// is the audience.
+	// is the audience or when nobody is.
 	EventIDs []string
 }
 
-// ReminderAudience returns whom the sale's reminders go to: the fans tracking
-// an event the sale names, because it may cover only some events of the tour;
-// for a discovered sale that names no event, every fan tracking an event of its
-// Series, since its pages did not say which events it covers.
+// IsEmpty reports whether the audience is nobody.
+func (a ReminderAudience) IsEmpty() bool {
+	return a.SeriesID == "" && len(a.EventIDs) == 0
+}
+
+// ReminderAudience returns whom the sale's reminders and announcement go to:
+// the fans tracking an event the sale names, because it may cover only some
+// events of the tour; for a series-wide sale, every fan tracking an event of
+// its Series; for a discovered sale that names no event and is not
+// series-wide, nobody, because it is for no event.
 func (s *TicketSale) ReminderAudience() ReminderAudience {
-	if s.IsDiscovered() && len(s.EventIDs) == 0 {
+	if s.SeriesWide {
 		return ReminderAudience{SeriesID: s.SeriesID}
 	}
 	return ReminderAudience{EventIDs: s.EventIDs}
