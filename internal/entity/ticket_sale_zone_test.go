@@ -166,7 +166,6 @@ func TestTicketSale_CheckTimeZoneOfEvents(t *testing.T) {
 func TestTicketSale_IsSameDiscoveredSaleAbroad(t *testing.T) {
 	t.Parallel()
 
-	// @spec components/entity/ticket-sale/upsert-discovered "Late-evening sale abroad keeps its date"
 	taipei := wallZone(t, "Asia/Taipei")
 	stored := discoveredSale(entity.TicketSaleMethodLottery, time.Date(2026, 11, 1, 23, 30, 0, 0, taipei), time.Date(2026, 11, 8, 23, 30, 0, 0, taipei))
 	stored.TimeZone = "Asia/Taipei"
@@ -194,7 +193,6 @@ func TestTicketSale_IsSameDiscoveredSaleAbroad(t *testing.T) {
 func TestTicketSale_MergeDiscoveredResultDate(t *testing.T) {
 	t.Parallel()
 
-	// @spec components/entity/ticket-sale/upsert-discovered "A later end time clears an impossible result date"
 	stored := discoveredSale(entity.TicketSaleMethodLottery, oct(5, 18, 0), oct(20, 23, 59))
 	stored.ResultDate = day(time.October, 22)
 	again := &entity.DiscoveredTicketSale{
@@ -206,13 +204,11 @@ func TestTicketSale_MergeDiscoveredResultDate(t *testing.T) {
 	assert.Nil(t, merged.ResultDate, "the stored result date is before the new end date")
 	assert.Equal(t, "オフィシャル先行", merged.Name)
 
-	// @spec components/entity/ticket-sale/upsert-discovered "Re-discovery without a result date keeps the stored one"
 	again.SaleEndTime = oct(21, 23, 59)
 	merged = stored.MergeDiscovered(again)
 	require.NotNil(t, merged.ResultDate)
 	assert.True(t, merged.ResultDate.Equal(*day(time.October, 22)))
 
-	// @spec components/entity/ticket-sale/upsert-discovered "Re-discovery adds a result date"
 	again.ResultDate = day(time.November, 3)
 	merged = stored.MergeDiscovered(again)
 	assert.True(t, merged.ResultDate.Equal(*day(time.November, 3)))

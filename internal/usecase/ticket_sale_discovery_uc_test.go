@@ -188,7 +188,6 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 			},
 		},
 		{
-			// @spec components/usecase/ticket-sale/discover-for-artist "First-come sale until sold out has opened"
 			name: "First-come sale until sold out has opened",
 			setup: func(m *discoveryMocks) {
 				m.concerts(upcomingConcert("series-a", "Tour A", nextMonth))

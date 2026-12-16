@@ -22,6 +22,12 @@ import (
 //   - fanVisibleCondition against Event.IsPubliclyVisible,
 //   - catalogEventCondition against Event.IsInCatalog,
 //   - seriesPublishStateColumn against DerivePublishState.
+//
+// @spec components/entity/event "Discovered event is visible"
+// @spec components/entity/event "Published event of a public series is visible"
+// @spec components/entity/event "Published event of an unlisted series is not visible"
+// @spec components/entity/event "Cancelled date is not visible"
+// @spec components/entity/event "Draft date of a published tour is not visible"
 func TestEventConditionsParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -107,6 +113,11 @@ func TestEventConditionsParity(t *testing.T) {
 	assert.Len(t, byID, 7, "every combination was seeded")
 
 	t.Run("the derived publish state of a series", func(t *testing.T) {
+		// @spec components/entity/series "Published tour with a draft date"
+		// @spec components/entity/series "One date cancelled"
+		// @spec components/entity/series "Every published date cancelled"
+		// @spec components/entity/series "Only drafts"
+		// @spec components/entity/series "Discovered series has no publish state"
 		// Every non-empty set of event states of a first-party series, and a
 		// discovered series.
 		sets := [][]entity.PublishState{

@@ -152,13 +152,11 @@ func TestResaleListing_IsWithdrawableAt(t *testing.T) {
 
 	t.Run("open listing", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/entity/resale-listing "Open listing"
 		assert.True(t, listed.IsWithdrawableAt(at(12, 0, 0), deadline))
 	})
 
 	t.Run("expired listing", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/entity/resale-listing "Expired listing"
 		assert.False(t, listed.IsWithdrawableAt(deadline, deadline))
 	})
 }

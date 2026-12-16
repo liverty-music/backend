@@ -115,15 +115,6 @@ func (t *Ticket) BelongsTo(userID UserID) bool {
 	return t.UserID == userID
 }
 
-// Validate reports whether the ticket is a covered ticket: its face states
-// that resale without consent is prohibited.
-func (t *Ticket) Validate() error {
-	if !t.ResaleWithoutConsentProhibited {
-		return apperr.New(codes.InvalidArgument, "a ticket must state that resale without consent is prohibited")
-	}
-	return nil
-}
-
 // TicketFace is what a Ticket's face shows: the resale notice, the event, and
 // the eligible person — the Ticket's user — with the full name and phone
 // number the User records when the face is read. No seat is assigned.

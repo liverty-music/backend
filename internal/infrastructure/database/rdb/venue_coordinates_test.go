@@ -170,6 +170,7 @@ func TestVenueRepository_ClearExpiredCoordinates(t *testing.T) {
 
 	// @spec components/entity/venue/clear-expired-coordinates "Expired coordinates removed"
 	// @spec components/entity/venue/clear-expired-coordinates "Recent coordinates kept"
+	// @spec components/entity/venue "Recent coordinates"
 	t.Run("remove coordinates older than 30 days and keep the rest", func(t *testing.T) {
 		t.Parallel()
 		repo := rdb.NewVenueRepository(newTestDB(t))
@@ -196,6 +197,8 @@ func TestVenueRepository_ClearExpiredCoordinates(t *testing.T) {
 	})
 
 	// @spec components/entity/venue/clear-expired-coordinates "Coordinates on either side of 28 days"
+	// @spec components/entity/venue "Coordinates older than 28 days"
+	// @spec components/entity/venue "Coordinates 27 days old"
 	t.Run("remove coordinates 29 days old and keep those 27 days old", func(t *testing.T) {
 		t.Parallel()
 		repo := rdb.NewVenueRepository(newTestDB(t))

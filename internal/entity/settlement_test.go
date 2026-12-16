@@ -196,36 +196,16 @@ func TestSettlement_ReleasePlan(t *testing.T) {
 func TestSettlement_Status(t *testing.T) {
 	t.Parallel()
 
-	for status, want := range map[entity.SettlementStatus]struct{ claimable, reversible, reversed bool }{
-		entity.SettlementStatusHeld:      {claimable: true, reversible: true},
-		entity.SettlementStatusReleasing: {},
-		entity.SettlementStatusReleased:  {reversible: true},
-		entity.SettlementStatusReversed:  {reversed: true},
+	for status, reversed := range map[entity.SettlementStatus]bool{
+		entity.SettlementStatusHeld:      false,
+		entity.SettlementStatusReleasing: false,
+		entity.SettlementStatusReleased:  false,
+		entity.SettlementStatusReversed:  true,
 	} {
 		s := &entity.Settlement{Status: status}
-		assert.Equal(t, want.claimable, s.CanBeClaimed(), status.String())
-		assert.Equal(t, want.reversible, s.CanBeReversed(), status.String())
-		assert.Equal(t, want.reversed, s.IsReversed(), status.String())
+		assert.Equal(t, reversed, s.IsReversed(), status.String())
 		assert.True(t, status.IsValid(), status.String())
 	}
-}
-
-func TestSettlement_ReleasedOnlyFromHeld(t *testing.T) {
-	t.Parallel()
-
-	t.Run("a reversed settlement is not releasable", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/settlement "Reversed settlement"
-		assert.False(t, (&entity.Settlement{Status: entity.SettlementStatusReversed}).CanBeClaimed())
-	})
-
-	t.Run("a releasing settlement is neither claimed again nor reversed", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/settlement "Releasing settlement"
-		s := &entity.Settlement{Status: entity.SettlementStatusReleasing}
-		assert.False(t, s.CanBeClaimed())
-		assert.False(t, s.CanBeReversed())
-	})
 }
 
 func TestIsReleaseEligible_Disputes(t *testing.T) {

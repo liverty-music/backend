@@ -518,6 +518,7 @@ func TestUserRepository_CreateHome(t *testing.T) {
 	})
 	t.Run("Area without a reference point", func(t *testing.T) {
 		// @spec components/entity/user/create "Area without a reference point"
+		// @spec components/entity/user "Area without a reference point"
 		_, err := db.Pool.Exec(ctx, `INSERT INTO areas (code, kind, country_code, name_en) VALUES ('XA', 'country', 'XA', 'Nowhere')`)
 		require.NoError(t, err)
 		params := newTestUser("ext-ch-2", "ch2@example.com", "CH2")
@@ -526,6 +527,17 @@ func TestUserRepository_CreateHome(t *testing.T) {
 		user, err := repo.Create(ctx, params)
 		require.NoError(t, err)
 		assert.Equal(t, &entity.Home{CountryCode: "XA", Level1: "XA"}, user.Home)
+	})
+	t.Run("Prefecture with a reference point", func(t *testing.T) {
+		// @spec components/entity/user "Prefecture with a reference point"
+		params := newTestUser("ext-ch-4", "ch4@example.com", "CH4")
+		params.Home = &entity.Home{CountryCode: "JP", Level1: "JP-40"}
+
+		user, err := repo.Create(ctx, params)
+
+		require.NoError(t, err)
+		require.NotNil(t, user.Home.ReferencePoint)
+		assert.Equal(t, areaPoint(t, db, "JP-40"), user.Home.ReferencePoint)
 	})
 	t.Run("Level 1 that is no first-level Area", func(t *testing.T) {
 		// @spec components/entity/user/create "Level 1 that is no first-level Area"

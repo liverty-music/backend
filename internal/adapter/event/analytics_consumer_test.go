@@ -388,7 +388,6 @@ var paidCheckoutProps = usecase.AnalyticsProperties{
 	"checkout_id":  "checkout-1",
 }
 
-// @spec components/usecase/order/fulfill-payment "Paid checkout"
 func TestAnalyticsConsumer_HandleOrderPaid_PaidCheckout(t *testing.T) {
 	t.Parallel()
 
@@ -474,8 +473,6 @@ func TestAnalyticsConsumer_HandleOrderPaid_Source(t *testing.T) {
 // with the same uuid, event name, timestamp and distinct_id as duplicates and
 // keeps one (posthog.com/docs/data/events, "Event deduplication"), so one
 // order-paid signal is recorded for the Order, at its pay time.
-//
-// @spec components/usecase/order/fulfill-payment "Announcement handled twice"
 func TestAnalyticsConsumer_HandleOrderPaid_HandledTwice(t *testing.T) {
 	t.Parallel()
 

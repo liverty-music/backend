@@ -142,28 +142,24 @@ func TestEvent_IsPubliclyVisible(t *testing.T) {
 		want   bool
 	}{
 		{
-			// @spec components/entity/event "Discovered event is visible"
 			name:   "return true for an event of a discovered series",
 			event:  eventAt(testVenueA, nil, nil),
 			series: &entity.Series{},
 			want:   true,
 		},
 		{
-			// @spec components/entity/event "Published event of a public series is visible"
 			name:   "return true for a PUBLISHED event of a PUBLIC series",
 			event:  eventAt(testVenueA, nil, new(entity.PublishStatePublished)),
 			series: public,
 			want:   true,
 		},
 		{
-			// @spec components/entity/event "Published event of an unlisted series is not visible"
 			name:   "return false for a PUBLISHED event of an UNLISTED series",
 			event:  eventAt(testVenueA, nil, new(entity.PublishStatePublished)),
 			series: unlisted,
 			want:   false,
 		},
 		{
-			// @spec components/entity/event "Cancelled date is not visible"
 			name:   "return false for a CANCELLED event of a PUBLIC series",
 			event:  eventAt(testVenueA, nil, new(entity.PublishStateCancelled)),
 			series: public,
@@ -179,7 +175,6 @@ func TestEvent_IsPubliclyVisible(t *testing.T) {
 
 	t.Run("show only the PUBLISHED date of a PUBLIC tour with a DRAFT date", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/entity/event "Draft date of a published tour is not visible"
 		published := eventAt(testVenueA, nil, new(entity.PublishStatePublished))
 		draft := eventAt(testVenueB, nil, new(entity.PublishStateDraft))
 		assert.True(t, published.IsPubliclyVisible(public))

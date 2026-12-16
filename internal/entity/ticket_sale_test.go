@@ -296,7 +296,6 @@ func TestTicketSale_Validate_Kind(t *testing.T) {
 			},
 		},
 		{
-			// @spec components/entity/ticket-sale "Sale found by discovery"
 			// @spec components/entity/ticket-sale "Discovered lottery longer than 14 days"
 			// @spec components/entity/ticket-sale "Series-wide discovered sale"
 			name: "series-wide discovered sale",

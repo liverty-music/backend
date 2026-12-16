@@ -191,6 +191,7 @@ func TestOrderUseCase_Refund_ReleasedSettlement(t *testing.T) {
 		t.Run("fail with Internal and move no money for a "+status.String()+" settlement", func(t *testing.T) {
 			t.Parallel()
 			// @spec components/usecase/order/refund "Payout already released"
+			// @spec components/entity/settlement "Releasing settlement"
 			order := paidOrder("order-released", 10000, "pi_released", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
 			f := newRefundFixture(t)
 			f.reads(order)

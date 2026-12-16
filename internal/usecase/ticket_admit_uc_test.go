@@ -385,7 +385,6 @@ func TestTicketUseCase_Admit_Tickets(t *testing.T) {
 
 	t.Run("two tickets admitted in one scan", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/ticket/admit "Two tickets admitted in one scan"
 		f := newAdmitFixture(t)
 		f.expectScannerAndEvent()
 		f.expectFanKey()

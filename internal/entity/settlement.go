@@ -170,18 +170,6 @@ func (s *Settlement) IsReversed() bool {
 	return s.Status == SettlementStatusReversed
 }
 
-// CanBeClaimed reports whether a release may claim the Settlement: only a Held
-// one is released.
-func (s *Settlement) CanBeClaimed() bool {
-	return s.Status == SettlementStatusHeld
-}
-
-// CanBeReversed reports whether the Settlement may become Reversed from its
-// status: a Releasing one may not until its release has ended.
-func (s *Settlement) CanBeReversed() bool {
-	return s.Status == SettlementStatusHeld || s.Status == SettlementStatusReleased
-}
-
 // DisputeShares is what is left of a Settlement and its Order's claim after the
 // settled partial Disputes.
 type DisputeShares struct {

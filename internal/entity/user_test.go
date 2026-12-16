@@ -97,24 +97,6 @@ func TestHome_NamesFirstLevelArea(t *testing.T) {
 	}
 }
 
-func TestHomeOf_ReferencePoint(t *testing.T) {
-	t.Parallel()
-
-	t.Run("Prefecture with a reference point", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/user "Prefecture with a reference point"
-		fukuoka := &entity.Coordinates{Latitude: 33.6064, Longitude: 130.4181}
-		home := entity.HomeOf(&entity.Area{Code: "JP-40", Kind: entity.AreaKindSubdivision, CountryCode: "JP", NameEN: "Fukuoka", ReferencePoint: fukuoka})
-		assert.Equal(t, &entity.Home{CountryCode: "JP", Level1: "JP-40", ReferencePoint: fukuoka}, home)
-	})
-	t.Run("Area without a reference point", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/user "Area without a reference point"
-		home := entity.HomeOf(&entity.Area{Code: "HK", Kind: entity.AreaKindCountry, CountryCode: "HK", NameEN: "Hong Kong"})
-		assert.Nil(t, home.ReferencePoint)
-	})
-}
-
 func TestValidatePersonalDetails(t *testing.T) {
 	t.Parallel()
 

@@ -278,12 +278,6 @@ func (v *Venue) CheckCoordinates() error {
 	return nil
 }
 
-// CoordinatesExpired reports whether the coordinates were fetched more than
-// [CoordinatesMaxAge] before now.
-func (v *Venue) CoordinatesExpired(now time.Time) bool {
-	return v.CoordinatesFetchTime != nil && now.Sub(*v.CoordinatesFetchTime) > CoordinatesMaxAge
-}
-
 // Location returns the venue's time zone, loaded from the binary's embedded
 // zone data; nil when the venue has none or the name is unknown.
 func (v *Venue) Location() *time.Location {

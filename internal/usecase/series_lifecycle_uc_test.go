@@ -788,7 +788,6 @@ func TestSeriesUseCase_Publish_Lifecycle(t *testing.T) {
 	t.Run("give an UNLISTED draft a share token with the publish, announce nothing and still report the publish", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/series/publish "Unlisted publish"
-		// @spec components/usecase/series/publish "Unlisted publish reported"
 		d := newAuthoringDeps(t)
 		s := lifecycleSeries(entity.SeriesVisibilityUnlisted)
 		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
@@ -901,7 +900,6 @@ func TestSeriesUseCase_Cancel_Lifecycle(t *testing.T) {
 	t.Run("cancel every PUBLISHED event of a tour and announce them together", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/series/cancel "Cancel a published concert"
-		// @spec components/usecase/series/cancel "Cancelled tour"
 		d := newAuthoringDeps(t)
 		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
 			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(eventsIn(entity.PublishStatePublished, 3), nil), nil).Once()
@@ -913,7 +911,6 @@ func TestSeriesUseCase_Cancel_Lifecycle(t *testing.T) {
 	t.Run("discard an all-DRAFT series and announce nothing", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/series/cancel "Cancel a draft"
-		// @spec components/usecase/series/cancel "Draft discarded silently"
 		d := newAuthoringDeps(t)
 		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
 			Return(lifecycleSeries(entity.SeriesVisibilityPublic), concertsOf(eventsIn(entity.PublishStateDraft, 2), nil), nil).Once()

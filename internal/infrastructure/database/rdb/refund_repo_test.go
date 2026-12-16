@@ -94,6 +94,17 @@ func refundedOf(t *testing.T, db *rdb.Database, mark int64, id entity.OrderID) [
 		func(o *entityv1.Order) bool { return o.GetId().GetValue() == string(id) })
 }
 
+// @spec components/entity/ticket "Resale flag cannot be false"
+func TestTickets_ResaleFlagCannotBeFalse(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	p := seedRefundablePurchase(t, db, 1)
+
+	_, err := db.Pool.Exec(context.Background(), `UPDATE tickets SET resale_without_consent_prohibited = FALSE WHERE id = $1`, string(p.tickets[0]))
+
+	assert.ErrorContains(t, err, "chk_tickets_resale_prohibited")
+}
+
 func TestRefundRepository_CommitRefund(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
