@@ -29,9 +29,13 @@ type DiscoveredTicketSale struct {
 	// ResultDate is the calendar day on which a lottery's results are
 	// announced, as [TicketSale.ResultDate]. Nil when the pages do not say.
 	ResultDate *time.Time
-	// EventIDs are the events of its Series the pages say the sale is for. Empty
-	// when the pages do not say, which means every event of the Series.
+	// EventIDs are the events of its Series the pages say the sale is for.
+	// Empty when the sale is SeriesWide.
 	EventIDs []string
+	// SeriesWide is true when the pages do not say which events the sale is
+	// for, so it is for every event of its Series ([TicketSale.SeriesWide]).
+	// A sale that names events is not series-wide.
+	SeriesWide bool
 }
 
 // DiscoveredSaleTimeZone returns the time zone of a sale found on an artist's
@@ -92,6 +96,7 @@ func (d *DiscoveredTicketSale) TicketSale(discovered time.Time) *TicketSale {
 		FindTime:      &discovered,
 		ResultDate:    d.ResultDate,
 		EventIDs:      slices.Clone(d.EventIDs),
+		SeriesWide:    d.SeriesWide,
 	}
 	return sale
 }
@@ -244,8 +249,8 @@ type TicketSaleSearcher interface {
 	// SearchPublishedSales issues a single search for the artist in the input
 	// and returns the sales that have not ended, each attributed to one of the
 	// input's series and naming the events of that series its pages say it is
-	// for, or none when they do not say or name every event given. Every
-	// returned sale passes [DiscoveredTicketSale.Validate].
+	// for, or is series-wide when they do not say, name no event given, or name
+	// every event given. Every returned sale passes [DiscoveredTicketSale.Validate].
 	//
 	// An empty result with a nil error means the search succeeded and found no
 	// sale. No series given returns no sales without searching.

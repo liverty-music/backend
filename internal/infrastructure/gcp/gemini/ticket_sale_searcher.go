@@ -321,7 +321,7 @@ func (s *TicketSaleSearcher) keepValidSales(
 			resultDates++
 		}
 		// A sale that names every event given is not unread, though it is
-		// stored naming none (ownEventIDs), so count before that normalization.
+		// stored series-wide (namedEvents), so count before that normalization.
 		if len(ownEvents(p.EventIDs, series[c.SeriesID])) == 0 {
 			unreadEvents++
 		}
@@ -614,7 +614,7 @@ func validatePublishedSale(
 	if reason := c.FoundReason(now, sr); reason != "" {
 		return nil, reason, ""
 	}
-	c.EventIDs = ownEventIDs(p.EventIDs, sr)
+	c.EventIDs, c.SeriesWide = namedEvents(p.EventIDs, sr)
 	c.ResultDate, resultDateReason = publishedResultDate(p.ResultDate, c)
 	return c, "", resultDateReason
 }
@@ -638,16 +638,17 @@ func ownEvents(ids []string, sr *entity.SalesSeriesRef) []string {
 	return out
 }
 
-// ownEventIDs returns the events a sale is stored as naming: those of ownEvents.
-// When they are every event given with sr the result is empty: a sale naming
-// no event is for every event of its Series, and storing a row per event would
-// leave an event added later out.
-func ownEventIDs(ids []string, sr *entity.SalesSeriesRef) []string {
+// namedEvents returns the events a sale is stored as naming: those of
+// ownEvents, and whether the sale is series-wide instead. It is series-wide,
+// and names no event, when the pages name none of the events given with sr, or
+// every one of them: a sale for every event of its Series is stored as such,
+// because a row per event would leave an event added later out.
+func namedEvents(ids []string, sr *entity.SalesSeriesRef) (named []string, seriesWide bool) {
 	out := ownEvents(ids, sr)
-	if len(out) == len(sr.Events) {
-		return nil
+	if len(out) == 0 || len(out) == len(sr.Events) {
+		return nil, true
 	}
-	return out
+	return out, false
 }
 
 // publishedSaleTime reads a sale's wall-clock time (YYYY-MM-DDTHH:MM, seconds

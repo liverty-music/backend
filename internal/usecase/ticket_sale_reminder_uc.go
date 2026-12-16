@@ -121,10 +121,13 @@ var reminderStages = []entity.ReminderStage{
 
 // listTrackers lists the fans to remind of a sale, each with the event the
 // reminder links them to: the fans tracking an event the sale names, because
-// it may cover only some events of the tour, and for a discovered sale that
-// names no event every fan tracking an event of its series.
+// it may cover only some events of the tour, for a series-wide sale every fan
+// tracking an event of its series, and nobody for a sale that is for no event.
 func (uc *ticketSaleReminderUseCase) listTrackers(ctx context.Context, sale *entity.TicketSale) ([]*entity.SeriesTracker, error) {
 	audience := sale.ReminderAudience()
+	if audience.IsEmpty() {
+		return nil, nil
+	}
 	if audience.SeriesID != "" {
 		return uc.journeyRepo.ListUserIDsTrackingSeries(ctx, audience.SeriesID)
 	}

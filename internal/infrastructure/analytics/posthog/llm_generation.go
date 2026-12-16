@@ -116,8 +116,8 @@ type SaleParseResult struct {
 	// DroppedResultDates counts, per reason, the result dates discarded from
 	// sales that were kept without one.
 	DroppedResultDates map[string]int
-	// UnreadEvents counts the kept sales that name no event, because the pages
-	// do not say which events they are for.
+	// UnreadEvents counts the kept sales that are series-wide because the
+	// pages do not say which events they are for.
 	UnreadEvents int
 }
 

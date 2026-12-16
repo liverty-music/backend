@@ -96,7 +96,7 @@ func TestReceivers_Protobuf(t *testing.T) {
 		// The fans' Deliver workflows are named after the sale, so the
 		// second delivery notifies no one again (AnnounceDiscoveredSale).
 		announcements.EXPECT().AnnounceDiscoveredSale(anyCtx, entity.TicketSaleDiscoveredData{
-			TicketSaleID: "sale-1", SeriesID: "series-1", EventIDs: []string{"event-1", "event-2"},
+			TicketSaleID: "sale-1", SeriesID: "series-1",
 			Method: int16(entity.TicketSaleMethodLottery), SaleStartTime: start,
 		}).Return(nil).Twice()
 		consumer := event.NewTicketSaleAnnouncementConsumer(announcements, newTestLogger(t))

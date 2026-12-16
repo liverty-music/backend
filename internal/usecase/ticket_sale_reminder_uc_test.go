@@ -57,6 +57,7 @@ func TestScheduledFireTime(t *testing.T) {
 		SaleStartTime: jstAt(2026, 10, 5, 18, 0),
 		SaleEndTime:   jstAt(2026, 10, 22, 23, 59),
 		FindTime:      new(saleFarPast),
+		SeriesWide:    true,
 	}
 	// firstCome opens 6 Oct 19:00 JST and closes 10 Oct 23:59.
 	firstCome := &entity.TicketSale{
@@ -64,6 +65,7 @@ func TestScheduledFireTime(t *testing.T) {
 		SaleStartTime: jstAt(2026, 10, 6, 19, 0),
 		SaleEndTime:   jstAt(2026, 10, 10, 23, 59),
 		FindTime:      new(saleFarPast),
+		SeriesWide:    true,
 	}
 
 	tests := []struct {
@@ -316,6 +318,7 @@ func TestReminderMessage_LinksToTheTrackedEvent(t *testing.T) {
 		SaleStartTime: now.Add(-10 * time.Minute),
 		SaleEndTime:   now.AddDate(0, 0, 10),
 		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "user-001", PreferredLanguage: "ja", TimeZone: noonZone(now)}
 	scan := newScanDeps(t, now, sale)
@@ -437,6 +440,7 @@ func TestScanDueReminders_FirstComeAboutToOpen(t *testing.T) {
 		ID: "sale-fc", SeriesID: "series-fc", Method: entity.TicketSaleMethodFirstCome,
 		SaleStartTime: now.Add(20 * time.Minute), // anchor 10 minutes ago
 		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "ja", TimeZone: noonZone(now)}
 
@@ -458,6 +462,7 @@ func TestScanDueReminders_FirstComeAlreadyOpen(t *testing.T) {
 		ID: "sale-fc", SeriesID: "series-fc", Method: entity.TicketSaleMethodFirstCome,
 		SaleStartTime: now.Add(-5 * time.Minute), // opened 5 minutes ago
 		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "ja", TimeZone: noonZone(now)}
 
@@ -481,6 +486,7 @@ func TestScanDueReminders_LotteryOpens(t *testing.T) {
 		SaleStartTime: now.Add(-10 * time.Minute),
 		SaleEndTime:   now.AddDate(0, 0, 10),
 		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
 
@@ -503,6 +509,7 @@ func TestScanDueReminders_AlreadySentStageIsNotRepublished(t *testing.T) {
 		SaleStartTime: now.Add(-10 * time.Minute),
 		SaleEndTime:   now.AddDate(0, 0, 10),
 		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
 
@@ -528,6 +535,7 @@ func TestScanDueReminders_ExpiredStagesAreSkipped(t *testing.T) {
 		SaleStartTime: now.AddDate(0, 0, -30),
 		SaleEndTime:   now.AddDate(0, 0, -20),
 		FindTime:      new(now.AddDate(0, 0, -60)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: "Asia/Tokyo"}
 
@@ -550,6 +558,7 @@ func TestScanDueReminders_FanNoLongerListed(t *testing.T) {
 		SaleStartTime: now.AddDate(0, 0, -5),
 		SaleEndTime:   now.Add(12 * time.Hour),
 		FindTime:      new(now.AddDate(0, 0, -30)),
+		SeriesWide:    true,
 	}
 
 	d := newScanDeps(t, now, sale)
@@ -571,17 +580,20 @@ func TestScanDueReminders_EvaluatesEachListedSale(t *testing.T) {
 	broken := &entity.TicketSale{
 		ID: "sale-broken", SeriesID: "series-broken", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.Add(-10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
-		FindTime: new(now.AddDate(0, 0, -3)),
+		FindTime:   new(now.AddDate(0, 0, -3)),
+		SeriesWide: true,
 	}
 	inThreeDays := &entity.TicketSale{
 		ID: "sale-3d", SeriesID: "series-3d", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.AddDate(0, 0, 3), SaleEndTime: now.AddDate(0, 0, 10),
-		FindTime: new(now.AddDate(0, 0, -1)),
+		FindTime:   new(now.AddDate(0, 0, -1)),
+		SeriesWide: true,
 	}
 	open := &entity.TicketSale{
 		ID: "sale-open", SeriesID: "series-open", Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: now.Add(-10 * time.Minute), SaleEndTime: now.AddDate(0, 0, 10),
-		FindTime: new(now.AddDate(0, 0, -3)),
+		FindTime:   new(now.AddDate(0, 0, -3)),
+		SeriesWide: true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
 
@@ -694,6 +706,28 @@ func TestScanDueReminders_DiscoveredSaleForSomeEvents(t *testing.T) {
 	assert.Equal(t, 1, published)
 }
 
+// @spec components/usecase/ticket-sale/scan-due-reminders "Sale for no event"
+func TestScanDueReminders_SaleForNoEventReachesNobody(t *testing.T) {
+	t.Parallel()
+
+	now := reminderNow
+	// Discovered, names no event and is not series-wide: the events it named
+	// were deleted.
+	sale := &entity.TicketSale{
+		ID: "sale-none", SeriesID: "series-none", Method: entity.TicketSaleMethodLottery,
+		SaleStartTime: now.Add(-10 * time.Minute),
+		SaleEndTime:   now.AddDate(0, 0, 10),
+		FindTime:      new(now.AddDate(0, 0, -3)),
+	}
+
+	// No list of fans is read, and nothing is requested: the mocks fail on a call.
+	d := newScanDeps(t, now, sale)
+
+	published, err := d.uc.ScanDueReminders(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 0, published)
+}
+
 // TestReminderWorkflowID shows how the deliver-reminder starts are named: a
 // run repeated within the same 15-minute period names the same workflow, so
 // the reminder runs once, and the next period's run names a new one, so a
@@ -737,6 +771,7 @@ func TestScanDueReminders_MilestonePastAtDiscovery(t *testing.T) {
 		SaleStartTime: now.Add(-2 * time.Hour),
 		SaleEndTime:   now.AddDate(0, 0, 10),
 		FindTime:      new(now.Add(-time.Hour)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
 
@@ -781,6 +816,7 @@ func TestScanDueReminders_SentStagesUnreadable(t *testing.T) {
 		SaleStartTime: now.Add(-10 * time.Minute),
 		SaleEndTime:   now.AddDate(0, 0, 10),
 		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
 	}
 	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
 

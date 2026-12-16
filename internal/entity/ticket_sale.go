@@ -89,8 +89,8 @@ const (
 //     events it sells; it sells every [TicketStock] of those events.
 //   - A discovered sale (Series without an Organizer, FindTime set) was
 //     found on the artist's official pages and is only reported to fans. It
-//     names the events of its Series its pages say it is for, or none when
-//     they do not say, which makes it a sale for every event of its Series.
+//     names the events of its Series its pages say it is for, or, when they
+//     do not say, is series-wide: for every event of its Series ([TicketSale.SeriesWide]).
 //
 // Mirrors liverty_music.entity.v1.TicketSale, which carries an Organizer's
 // sale only.
@@ -123,10 +123,16 @@ type TicketSale struct {
 	FindTime *time.Time
 	// EventIDs are the events the sale is for, each an event of its Series and
 	// each named once. An Organizer's sale names at least one: the events it
-	// sells. A discovered sale names the events its pages say it is for, or
-	// none when they do not say, which makes it a sale for every event of its
-	// Series (see [TicketSale.IsFor]).
+	// sells. A discovered sale names the events its pages say it is for, or is
+	// [TicketSale.SeriesWide]; it never does both. A discovered sale that names
+	// none and is not series-wide is for no event: it is what deleting or
+	// merging away all the events it named leaves (see [TicketSale.IsFor]).
 	EventIDs []string
+	// SeriesWide is true on a discovered sale whose pages do not say which
+	// events it is for, so it is for every event of its Series, one added
+	// later too. It names no event, and an Organizer's sale is never
+	// series-wide. Deleting or merging an event never changes it.
+	SeriesWide bool
 	// ResultDate is the calendar day on which a discovered lottery's results
 	// are announced, a date without a zone: its year, month and day, at
 	// midnight UTC. It is no earlier than the local date of SaleEndTime in
@@ -157,13 +163,14 @@ func (s *TicketSale) IsDiscovered() bool {
 }
 
 // IsFor reports whether the sale is for the event of the given id in the given
-// Series: it names the event, or it is a discovered sale of that Series that
-// names no event.
+// Series: it names the event, or it is series-wide and the event belongs to the
+// sale's Series. A discovered sale that names no event and is not series-wide
+// is for no event.
 func (s *TicketSale) IsFor(eventID, seriesID string) bool {
 	if slices.Contains(s.EventIDs, eventID) {
 		return true
 	}
-	return s.IsDiscovered() && len(s.EventIDs) == 0 && s.SeriesID == seriesID
+	return s.SeriesWide && s.SeriesID == seriesID
 }
 
 // Validate reports whether the sale follows the TicketSale rules for its kind:
@@ -219,6 +226,9 @@ func (s *TicketSale) validateDiscovered() error {
 	if s.VerificationRequirement != VerificationRequirementNone {
 		return apperr.New(codes.InvalidArgument, "a discovered sale has no verification requirement")
 	}
+	if s.SeriesWide && len(s.EventIDs) > 0 {
+		return apperr.New(codes.InvalidArgument, "a series-wide sale names no event")
+	}
 	if s.ResultDate == nil {
 		return nil
 	}
@@ -234,6 +244,9 @@ func (s *TicketSale) validateDiscovered() error {
 // validateOrganizers checks what only an Organizer's sale must hold: no
 // result date, and at least one event.
 func (s *TicketSale) validateOrganizers() error {
+	if s.SeriesWide {
+		return apperr.New(codes.InvalidArgument, "an Organizer's sale is never series-wide")
+	}
 	if s.ResultDate != nil {
 		return apperr.New(codes.InvalidArgument, "an Organizer's sale has no result date")
 	}
@@ -547,7 +560,8 @@ func (s *TicketSale) NamesEvent(eventID string) bool {
 //
 // Every read that returns a sale returns the events it names: an Organizer's
 // sale names at least one, a discovered sale names the events its pages say it
-// is for, or none, which makes it a sale for every event of its series.
+// is for, or none (a series-wide sale, or one left for no event). The
+// series-wide attribute is read with the sale.
 //
 // Interfaces are defined where consumed (AGENTS.md rule).
 type TicketSaleRepository interface {

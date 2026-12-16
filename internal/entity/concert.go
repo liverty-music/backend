@@ -823,9 +823,9 @@ type ConcertRepository interface {
 	//  - FailedPrecondition: either has a publish state (an Organizer's
 	//    event), or the source is the last event of its Series and that
 	//    Series has a TicketSale: removing the source would leave the sales
-	//    on a Series without events; or the target belongs to another Series
-	//    and a discovered TicketSale names the source as its only event, which
-	//    the merge would turn into a sale for every event of its Series.
+	//    on a Series without events. A discovered TicketSale that names the
+	//    source as its only event is left for no event; it does not become
+	//    series-wide.
 	//  - Unavailable: another change is writing the source's Series. Nothing
 	//    changes.
 	Merge(ctx context.Context, sourceID, targetID string) error

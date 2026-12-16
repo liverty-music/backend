@@ -147,7 +147,7 @@ func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 		// The TICKET_SALE.discovered consumer's use case. AnnounceDiscoveredSale
 		// starts a deliver-notification workflow per recipient, so it depends on
 		// Workflows, not NotificationUseCase.
-		ticketSaleAnnounce: usecase.NewTicketSaleAnnouncementUseCase(b.userRepo, b.ticketJourneyRepo, b.workflows, logger),
+		ticketSaleAnnounce: usecase.NewTicketSaleAnnouncementUseCase(b.userRepo, b.ticketJourneyRepo, rdb.NewTicketSaleRepository(b.db, newOutbox(logger)), b.workflows, logger),
 		ticketSaleDiscover: discoveryUC,
 		// The consumer's UserUseCase starts the verification and passkey change
 		// emails, which the workflow worker sends; it never deletes users.

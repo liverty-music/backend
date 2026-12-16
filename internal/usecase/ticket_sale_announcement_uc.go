@@ -2,28 +2,35 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 )
 
 // TicketSaleAnnouncementUseCase announces newly discovered ticket sales to the
-// fans tracking their series. An Organizer's sale is never announced.
+// fans tracking the events they are for. An Organizer's sale is never
+// announced.
 type TicketSaleAnnouncementUseCase interface {
 	// AnnounceDiscoveredSale requests an announcement of the given discovered
-	// sale for each fan tracking its series, naming the sale and the tour and
-	// linking to the fan's tracked event.
+	// sale for each fan tracking an event the sale names, or an event of its
+	// series when the sale is series-wide, naming the sale and the tour and
+	// linking to the fan's tracked event. The sale is read by its id, so the
+	// events it names now decide the audience.
 	//
-	// A request without a series is a no-op (nil error). Only infrastructure
-	// failures return a non-nil error.
+	// A request without a series, a sale that no longer exists and a sale that
+	// is for no event are no-ops (nil error). Only infrastructure failures
+	// return a non-nil error.
 	AnnounceDiscoveredSale(ctx context.Context, data entity.TicketSaleDiscoveredData) error
 }
 
 type ticketSaleAnnouncementUseCase struct {
 	userRepo    entity.UserRepository
 	journeyRepo entity.TicketJourneyRepository
+	saleRepo    entity.TicketSaleRepository
 	workflows   Workflows
 	logger      *logging.Logger
 }
@@ -35,12 +42,14 @@ var _ TicketSaleAnnouncementUseCase = (*ticketSaleAnnouncementUseCase)(nil)
 func NewTicketSaleAnnouncementUseCase(
 	userRepo entity.UserRepository,
 	journeyRepo entity.TicketJourneyRepository,
+	saleRepo entity.TicketSaleRepository,
 	workflows Workflows,
 	logger *logging.Logger,
 ) *ticketSaleAnnouncementUseCase {
 	return &ticketSaleAnnouncementUseCase{
 		userRepo:    userRepo,
 		journeyRepo: journeyRepo,
+		saleRepo:    saleRepo,
 		workflows:   workflows,
 		logger:      logger,
 	}
@@ -56,16 +65,29 @@ func (uc *ticketSaleAnnouncementUseCase) AnnounceDiscoveredSale(ctx context.Cont
 	}
 
 	// The audience is every fan with a Tracking journey on an event the sale
-	// names, or on an event of the series when it names none, each with the
-	// event the announcement links them to.
-	var (
-		trackers []*entity.SeriesTracker
-		err      error
-	)
-	if len(data.EventIDs) > 0 {
-		trackers, err = uc.journeyRepo.ListUserIDsTrackingEvents(ctx, data.EventIDs)
+	// names, or on an event of the series when it is series-wide, each with
+	// the event the announcement links them to; nobody when it is for no event.
+	// The sale is read now: the announcement does not say whether it is
+	// series-wide, and an event it named may have been deleted since.
+	sale, err := uc.saleRepo.Get(ctx, entity.TicketSaleID(data.TicketSaleID))
+	if errors.Is(err, apperr.ErrNotFound) {
+		uc.logger.Warn(ctx, "ticket_sale_announcement: the sale no longer exists, skipping",
+			slog.String("ticket_sale_id", data.TicketSaleID),
+		)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("ticket_sale_announcement: read the sale: %w", err)
+	}
+	audience := sale.ReminderAudience()
+	if audience.IsEmpty() {
+		return nil
+	}
+	var trackers []*entity.SeriesTracker
+	if audience.SeriesID != "" {
+		trackers, err = uc.journeyRepo.ListUserIDsTrackingSeries(ctx, audience.SeriesID)
 	} else {
-		trackers, err = uc.journeyRepo.ListUserIDsTrackingSeries(ctx, data.SeriesID)
+		trackers, err = uc.journeyRepo.ListUserIDsTrackingEvents(ctx, audience.EventIDs)
 	}
 	if err != nil {
 		return fmt.Errorf("ticket_sale_announcement: list tracking users: %w", err)

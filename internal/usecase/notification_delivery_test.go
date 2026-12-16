@@ -64,7 +64,9 @@ func TestAnnounceDiscoveredSale_SameSaleTwice(t *testing.T) {
 	userRepo := entitymocks.NewMockUserRepository(t)
 	journeyRepo := entitymocks.NewMockTicketJourneyRepository(t)
 	w := ucmocks.NewMockWorkflows(t)
-	uc := usecase.NewTicketSaleAnnouncementUseCase(userRepo, journeyRepo, w, newTestLogger(t))
+	saleRepo := entitymocks.NewMockTicketSaleRepository(t)
+	saleRepo.EXPECT().Get(ctx, entity.TicketSaleID("sale-1")).Return(seriesWideSale(), nil).Twice()
+	uc := usecase.NewTicketSaleAnnouncementUseCase(userRepo, journeyRepo, saleRepo, w, newTestLogger(t))
 
 	journeyRepo.EXPECT().ListUserIDsTrackingSeries(ctx, "series-1").
 		Return([]*entity.SeriesTracker{{UserID: "user-1", EventID: "event-1"}}, nil).Twice()
