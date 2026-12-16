@@ -388,6 +388,7 @@ func TestStripeOrderPayments_CreateRefund_Purpose(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/order/create-refund "Inquiry refund, then the cancellation refund"
 		stub := newAPIStub()
+		stub.on("GET /v1/refunds", http.StatusOK, stripeList())
 		stub.on("POST /v1/refunds", http.StatusOK, map[string]any{"id": "re_1", "object": "refund"})
 		orders := payment.NewStripeOrderPaymentsForTest("sk_test_stub", stub.serve(t), mustLogger(t))
 
@@ -408,6 +409,7 @@ func TestStripeOrderPayments_CreateRefund_Purpose(t *testing.T) {
 	t.Run("a refund of a disputed charge is refused", func(t *testing.T) {
 		t.Parallel()
 		stub := newAPIStub()
+		stub.on("GET /v1/refunds", http.StatusOK, stripeList())
 		stub.on("POST /v1/refunds", http.StatusBadRequest, stripeErrorBody("invalid_request_error", "charge_disputed"))
 		orders := payment.NewStripeOrderPaymentsForTest("sk_test_stub", stub.serve(t), mustLogger(t))
 
@@ -503,6 +505,47 @@ func TestStripeSettlementPayouts_ReversePayout(t *testing.T) {
 	})
 }
 
+func TestStripeSettlementPayouts_CreatePayout_Repeated(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	params := entity.PayoutParams{
+		SettlementID: "settlement-1", PayeeProviderAccountID: "acct_1", ProviderChargeID: "ch_1", Amount: 9000, Currency: "JPY",
+	}
+	transfer := func(id, charge string) map[string]any {
+		return map[string]any{"id": id, "object": "transfer", "amount": 9000, "destination": "acct_1", "source_transaction": charge}
+	}
+	const create = "POST /v1/transfers"
+	payouts := func(t *testing.T, stub *apiStub) *payment.StripeSettlementPayouts {
+		return payment.NewStripeSettlementPayoutsForTest("sk_test_stub", stub.serve(t), mustLogger(t))
+	}
+
+	t.Run("the charge was already paid to the payee", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/settlement/create-payout "Repeated payout"
+		stub := newAPIStub()
+		stub.on("GET /v1/transfers", http.StatusOK, stripeList(transfer("tr_other", "ch_2"), transfer("tr_1", "ch_1")))
+
+		id, err := payouts(t, stub).CreatePayout(ctx, params)
+
+		require.NoError(t, err)
+		assert.Equal(t, "tr_1", id)
+		assert.Empty(t, stub.sent(create))
+	})
+
+	t.Run("the payee was paid only for other charges", func(t *testing.T) {
+		t.Parallel()
+		stub := newAPIStub()
+		stub.on("GET /v1/transfers", http.StatusOK, stripeList(transfer("tr_other", "ch_2")))
+		stub.on(create, http.StatusOK, transfer("tr_1", "ch_1"))
+
+		id, err := payouts(t, stub).CreatePayout(ctx, params)
+
+		require.NoError(t, err)
+		assert.Equal(t, "tr_1", id)
+		assert.Len(t, stub.sent(create), 1)
+	})
+}
+
 func TestStripeMoneyErrors(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -517,6 +560,8 @@ func TestStripeMoneyErrors(t *testing.T) {
 			t.Parallel()
 			stub := newAPIStub()
 			body := stripeErrorBody("api_error", "")
+			stub.on("GET /v1/transfers", status, body)
+			stub.on("GET /v1/refunds", status, body)
 			stub.on("POST /v1/transfers", status, body)
 			stub.on("GET /v1/transfers/tr_1/reversals", status, body)
 			stub.on("POST /v1/refunds", status, body)
