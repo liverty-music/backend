@@ -81,7 +81,7 @@ Migration workflow (local generation, operator deployment, kustomization update)
 
 ### Durable workflows
 
-A process that must survive a stopped process is a workflow, not a sweeper: a usecase method `func(ctx context.Context, f usecase.Flow, in In) (Out, error)` whose ordered steps run through `f.Step` (or `usecase.Step`), registered by a stable name with `workflow.Register` in the workflow worker (`cmd/worker`). Other workloads only start, signal and await workflows through `usecase.Workflows`. The engine is DBOS Transact (`internal/infrastructure/workflow`); usecases never import it. A resumed run replays the recorded results of completed steps, so it must take the same path as the first run:
+A process that must survive a stopped process is a workflow, not a sweeper: a usecase method `func(ctx context.Context, f usecase.Flow, in In) (Out, error)` whose ordered steps run through `f.Step` (or `usecase.Step`), registered by a stable name with `workflow.Register` in the workflow worker (`cmd/worker`). Other workloads only start, signal and await workflows through `usecase.Workflows`. The engine is DBOS Transact (`internal/infrastructure/workflow`); usecases never import it. General DBOS guidance comes from DBOS's official `dbos-golang` skill (`.claude/skills/dbos-golang`, pinned in `skills-lock.json`; update it with `npx skills update dbos-golang`, never by hand), and the rules below are this repository's choices on top of it. A resumed run replays the recorded results of completed steps, so it must take the same path as the first run:
 
 - Read every value that can change between runs (the clock, new ids, random numbers, rows) inside a step, never in the workflow body.
 - Keep step names stable; a step is matched by its position and name.
