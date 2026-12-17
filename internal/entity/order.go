@@ -789,15 +789,6 @@ type OrderRepository interface {
 	//  - Internal: database query failure.
 	GetByLotteryEntryID(ctx context.Context, lotteryEntryID LotteryEntryID) (*Order, error)
 
-	// GetByCheckoutID returns the Order the given Checkout names, in any
-	// status.
-	//
-	// # Possible errors
-	//
-	//  - NotFound: no Checkout has the id.
-	//  - Internal: database query failure.
-	GetByCheckoutID(ctx context.Context, checkoutID CheckoutID) (*Order, error)
-
 	// GetByProviderPaymentID returns the Order whose Payment.ProviderPaymentID
 	// matches the given pi_ value. Used by the Stripe webhook service to resolve
 	// a dispute's charge → provider payment ID → Order without exposing repo access
@@ -808,15 +799,6 @@ type OrderRepository interface {
 	//  - NotFound: no Order exists for the given provider payment ID.
 	//  - Internal: database query failure.
 	GetByProviderPaymentID(ctx context.Context, providerPaymentID string) (*Order, error)
-
-	// ListByUser returns every Paid or Refunded Order whose user is the given
-	// User; Pending and Void Orders are not returned. It returns an empty slice
-	// when the User bought nothing.
-	//
-	// # Possible errors
-	//
-	//  - Internal: database query failure.
-	ListByUser(ctx context.Context, userID UserID) ([]*Order, error)
 
 	// ListByEvent returns every Paid or Refunded Order whose TicketStock is of
 	// the given Event, oldest pay time first; Pending and Void Orders are not

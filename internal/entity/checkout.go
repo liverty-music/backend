@@ -355,15 +355,6 @@ type CheckoutRepository interface {
 	//  - Internal: database failure.
 	Get(ctx context.Context, id CheckoutID) (*Checkout, error)
 
-	// GetByCardAuthorizationID returns the Checkout whose Order's card
-	// authorization has the given id.
-	//
-	// # Possible errors
-	//
-	//  - NotFound: there is none.
-	//  - Internal: database failure.
-	GetByCardAuthorizationID(ctx context.Context, cardAuthorizationID string) (*Checkout, error)
-
 	// ListByUser returns every Checkout whose Order's user is the user, in
 	// every status and for every TicketStock, newest first. It returns an
 	// empty slice when there is none.

@@ -138,61 +138,6 @@ func orderIDs(orders []*entity.Order) []entity.OrderID {
 	return ids
 }
 
-func TestOrderRepository_ListByUser(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-
-	ctx := context.Background()
-	repo := rdb.NewOrderRepository(db)
-
-	t.Run("paid and refunded orders", func(t *testing.T) {
-		// @spec components/entity/order/list-by-user "Paid and refunded orders"
-		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
-		userID := nextFan(t, db)
-		paid := insertCheckoutOrder(t, db, f, orderSeed{user: userID, status: entity.OrderStatusPaid, payAt: issuedTicketsTime},
-			entity.CheckoutStatusCompleted, issuedTicketsTime)
-		refunded := seedPaidOrder(t, db, f, string(userID), 1, issuedTicketsTime.Add(time.Hour))
-		_, err := db.Pool.Exec(ctx, `UPDATE orders SET status = 2 WHERE id = $1`, string(refunded))
-		require.NoError(t, err)
-		seedPaidOrder(t, db, f, seedFanUser(t, db), 1, issuedTicketsTime) // another user's
-
-		got, err := repo.ListByUser(ctx, userID)
-
-		require.NoError(t, err)
-		require.Len(t, got, 2)
-		assert.Equal(t, paid, got[0].CheckoutID)
-		assert.Equal(t, entity.OrderStatusPaid, got[0].Status)
-		assert.Equal(t, refunded, got[1].ID)
-		assert.Equal(t, entity.OrderStatusRefunded, got[1].Status)
-		for _, o := range got {
-			assert.Equal(t, userID, o.UserID)
-		}
-	})
-
-	t.Run("applications not bought", func(t *testing.T) {
-		// @spec components/entity/order/list-by-user "Applications not bought"
-		f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
-		userID := nextFan(t, db)
-		seedLotteryEntryWithState(t, db, f, string(userID), entity.LotteryEntryStateEntered, 2)
-		insertCheckoutOrder(t, db, f, orderSeed{user: userID, status: entity.OrderStatusVoid},
-			entity.CheckoutStatusExpired, saleWindowStart)
-
-		got, err := repo.ListByUser(ctx, userID)
-
-		require.NoError(t, err)
-		assert.Empty(t, got)
-	})
-
-	t.Run("no orders", func(t *testing.T) {
-		// @spec components/entity/order/list-by-user "No orders"
-		got, err := repo.ListByUser(ctx, entity.UserID(entity.NewID()))
-
-		require.NoError(t, err)
-		assert.Empty(t, got)
-		assert.NotNil(t, got)
-	})
-}
-
 func TestOrderRepository_GetByLotteryEntryID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -233,49 +178,6 @@ func TestOrderRepository_GetByLotteryEntryID(t *testing.T) {
 	t.Run("unknown entry", func(t *testing.T) {
 		// @spec components/entity/order/get-by-lottery-entry-id "Unknown entry"
 		_, err := repo.GetByLotteryEntryID(ctx, entity.LotteryEntryID(entity.NewID()))
-
-		assert.ErrorIs(t, err, apperr.ErrNotFound)
-	})
-}
-
-func TestOrderRepository_GetByCheckoutID(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-	ctx := context.Background()
-	repo := rdb.NewOrderRepository(db)
-	checkouts := rdb.NewCheckoutRepository(db, testOutbox)
-	issuance := rdb.NewIssuanceRepository(db, testOutbox)
-	start := saleWindowStart.Add(time.Hour)
-
-	t.Run("paid checkout", func(t *testing.T) {
-		// @spec components/entity/order/get-by-checkout-id "Paid checkout"
-		c := completedCheckout(t, db, checkouts, issuance, start)
-
-		got, err := repo.GetByCheckoutID(ctx, c.ID)
-
-		require.NoError(t, err)
-		assert.Equal(t, c.OrderID, got.ID)
-		assert.Equal(t, entity.OrderStatusPaid, got.Status)
-		assert.Equal(t, c.ID, got.CheckoutID)
-		assert.Equal(t, c.Order.UserID, got.UserID)
-		assert.Empty(t, got.LotteryEntryID)
-	})
-
-	t.Run("checkout not paid", func(t *testing.T) {
-		// @spec components/entity/order/get-by-checkout-id "Checkout not paid"
-		c := heldCheckout(t, db, checkouts, 1)
-
-		got, err := repo.GetByCheckoutID(ctx, c.ID)
-
-		require.NoError(t, err)
-		assert.Equal(t, c.OrderID, got.ID)
-		assert.Equal(t, entity.OrderStatusPending, got.Status)
-		assert.Equal(t, c.ID, got.CheckoutID)
-	})
-
-	t.Run("unknown checkout", func(t *testing.T) {
-		// @spec components/entity/order/get-by-checkout-id "Unknown checkout"
-		_, err := repo.GetByCheckoutID(ctx, entity.CheckoutID(entity.NewID()))
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
