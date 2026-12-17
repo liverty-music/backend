@@ -61,6 +61,21 @@ func newSettlementFixtureWith(t *testing.T, disputeBuffer time.Duration, now fun
 	return f
 }
 
+// sweepFlow is an inlineFlow whose starts go to the fixture's workflows.
+type sweepFlow struct {
+	inlineFlow
+	workflows usecase.Workflows
+}
+
+func (f *sweepFlow) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
+	return f.workflows.Start(ctx, workflow, id, input, opts...)
+}
+
+// sweep runs the payout sweep once.
+func (f *settlementFixture) sweep(ctx context.Context) error {
+	return f.uc.ReleaseDueSettlements(ctx, &sweepFlow{workflows: f.workflows})
+}
+
 // noReleasing makes no Settlement Releasing, on every run.
 func (f *settlementFixture) noReleasing() {
 	f.settlements.EXPECT().ListReleasing(mock.Anything).Return(nil, nil).Maybe()
@@ -177,7 +192,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
 		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
 		f.claimsAndStarts(t, s)
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 
 		require.Len(t, f.releases, 1)
 		assert.Equal(t, order.ID, f.releases[0].OrderID)
@@ -205,7 +220,22 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
 		f.undisputed(s.OrderID)
 		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		assert.ErrorIs(t, f.sweep(ctx), apperr.ErrInternal, "the run fails after the others")
+
+		f.assertNotClaimed(t)
+		f.assertNotPaidOut(t)
+	})
+
+	t.Run("fail a settlement whose account status cannot be read", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/settlement/release-due-settlements "Account status cannot be read"
+		f, s, _ := due(t)
+		f.undisputed(s.OrderID)
+		f.accounts.EXPECT().GetByOrganizerID(mock.Anything, "org-1").Return(activeAccount(), nil).Once()
+		f.accounts.EXPECT().GetStatus(mock.Anything, "acct_1").
+			Return(entity.PayoutOnboardingStatusUnspecified, apperr.New(codes.Unavailable, "provider down")).Once()
+
+		assert.ErrorIs(t, f.sweep(ctx), apperr.ErrInternal)
 
 		f.assertNotClaimed(t)
 		f.assertNotPaidOut(t)
@@ -220,7 +250,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
 		f.settlements.EXPECT().Claim(mock.Anything, s.ID, mock.Anything).
 			Return(apperr.New(codes.FailedPrecondition, "not held")).Once()
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 
 		assert.Empty(t, f.releases)
 	})
@@ -235,7 +265,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
 		f.settlements.EXPECT().ListHeld(mock.Anything).Return(nil, nil).Once()
 		f.startsRelease(t)
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 
 		assert.Equal(t, []usecase.ReleaseSettlementRequest{{OrderID: s.OrderID, ReleaseClaim: "claim-1"}}, f.releases)
 	})
@@ -259,8 +289,9 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
 			Return(apperr.New(codes.Unavailable, "database down")).Once()
 		f.claimsAndStarts(t, other)
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		err := f.sweep(ctx)
 
+		assert.ErrorIs(t, err, apperr.ErrInternal, "the run fails after the others")
 		require.Len(t, f.releases, 1)
 		assert.Equal(t, other.OrderID, f.releases[0].OrderID)
 	})
@@ -270,7 +301,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayOut(t *testing.T) {
 		f := newSettlementFixture(t, 7*24*time.Hour, time.Now)
 		f.settlements.EXPECT().ListReleasing(mock.Anything).Return(nil, apperr.New(codes.Unavailable, "database down")).Once()
 
-		assert.ErrorIs(t, f.uc.ReleaseDueSettlements(ctx), apperr.ErrUnavailable)
+		assert.ErrorIs(t, f.sweep(ctx), apperr.ErrUnavailable)
 	})
 }
 
@@ -284,7 +315,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayoutAccount(t *testing.T) {
 		f.undisputed(s.OrderID)
 		f.accounts.EXPECT().GetByOrganizerID(mock.Anything, "org-1").Return(nil, apperr.New(codes.NotFound, "no account")).Once()
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+		require.NoError(t, f.sweep(context.Background()))
 
 		f.assertNotClaimed(t)
 	})
@@ -299,7 +330,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_PayoutAccount(t *testing.T) {
 			account.Status = status
 			f.account(account, status)
 
-			require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+			require.NoError(t, f.sweep(context.Background()))
 
 			f.assertNotClaimed(t)
 		})
@@ -317,7 +348,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_Disputed(t *testing.T) {
 		f.disputes.EXPECT().ListByOrder(mock.Anything, s.OrderID).
 			Return([]*entity.Dispute{{Status: entity.DisputeStatusContested}}, nil).Once()
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 
 		f.assertNotClaimed(t)
 	})
@@ -329,7 +360,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_Disputed(t *testing.T) {
 		f.disputes.EXPECT().ListByOrder(mock.Anything, s.OrderID).
 			Return([]*entity.Dispute{{Status: entity.DisputeStatusLost}}, nil).Once()
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 
 		f.assertNotClaimed(t)
 	})
@@ -345,9 +376,9 @@ func TestSettlementUseCase_ReleaseDueSettlements_Disputed(t *testing.T) {
 		f.account(activeAccount(), entity.PayoutOnboardingStatusActive)
 		f.claimsAndStarts(t, s)
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 		assert.Empty(t, f.releases)
-		require.NoError(t, f.uc.ReleaseDueSettlements(ctx))
+		require.NoError(t, f.sweep(ctx))
 		assert.Len(t, f.releases, 1)
 	})
 }
@@ -405,7 +436,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_ReleaseGate(t *testing.T) {
 
 			var started int
 			for run := range tc.startTimes {
-				require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+				require.NoError(t, f.sweep(context.Background()))
 				assert.Equal(t, tc.wantClaimed[run], len(f.releases) > started, "run %d", run+1)
 				started = len(f.releases)
 			}
@@ -439,7 +470,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_CancelledEvent(t *testing.T) {
 		// The Organizer's payout account is Active, and the run never reads it:
 		// the strict mocks fail on any payment provider call.
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+		require.NoError(t, f.sweep(context.Background()))
 
 		f.assertNotClaimed(t)
 		assert.Equal(t, entity.SettlementStatusHeld, s.Status)
@@ -454,7 +485,7 @@ func TestSettlementUseCase_ReleaseDueSettlements_CancelledEvent(t *testing.T) {
 			&entity.Order{ID: "order-gone"})
 		f.events.EXPECT().Get(mock.Anything, "event-gone").Return(nil, apperr.New(codes.NotFound, "event not found")).Once()
 
-		require.NoError(t, f.uc.ReleaseDueSettlements(context.Background()))
+		require.NoError(t, f.sweep(context.Background()))
 		f.assertNotClaimed(t)
 	})
 }

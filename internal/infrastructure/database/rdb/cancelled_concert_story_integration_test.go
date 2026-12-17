@@ -268,6 +268,16 @@ func (s *cancelledConcertStory) refundAll() {
 	s.deliver(entity.SubjectOrderRefunded, s.consumer.HandleOrderRefunded, usecase.WorkflowNotifyOrderRefunded+":", entity.NotificationTypeOrderRefunded)
 }
 
+// sweepFlow is an inlineFlow whose starts go to the story's workflows.
+type sweepFlow struct {
+	inlineFlow
+	workflows usecase.Workflows
+}
+
+func (f sweepFlow) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
+	return f.workflows.Start(ctx, workflow, id, input, opts...)
+}
+
 // releaseDue runs the payout sweep, wired as the worker wires it, 8 days after
 // the event's start.
 func (s *cancelledConcertStory) releaseDue() {
@@ -291,7 +301,7 @@ func (s *cancelledConcertStory) releaseDue() {
 		Clock:           func() time.Time { return instant.Add(8 * 24 * time.Hour) },
 		Logger:          logger,
 	})
-	require.NoError(s.t, sweep.ReleaseDueSettlements(s.ctx))
+	require.NoError(s.t, sweep.ReleaseDueSettlements(s.ctx, sweepFlow{workflows: s.client}))
 }
 
 // settlementStatuses returns the status of each Order's Settlement.

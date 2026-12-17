@@ -14,25 +14,34 @@ const WorkflowReleaseDueSettlements = "release-due-settlements"
 // 0 of every fifth minute (a cron expression with seconds).
 const ReleaseDueSettlementsSchedule = "0 */5 * * * *"
 
+// releaseDueSettlementsPatch is the patch under which the sweep runs in steps.
+const releaseDueSettlementsPatch = "settlement-step-per-settlement"
+
 // ReleaseDueSettlementsWorkflow returns the workflow method the worker
 // schedules as [WorkflowReleaseDueSettlements]: it runs
-// [SettlementUseCase.ReleaseDueSettlements] as one step.
+// [SettlementUseCase.ReleaseDueSettlements], a step for the work lists and one
+// for each held Settlement. A run started before that runs
+// [SettlementUseCase.ReleaseDueSettlementsInOneStep].
 //
-// The sweep reads the Settlements, claims them and starts their releases, so it
-// runs inside a step, never in the workflow body. Running it again is safe: a
-// Settlement is claimed once ([entity.SettlementRepository.Claim]) and a
-// release runs once per claim, so nothing pays without a claim. The step
-// sequence is unchanged from the sweep that paid in one step, so no patch is
-// needed. A failure of a work list is returned as it is, which ends the run and
-// reports it to an admin; the next tick sweeps again.
+// Running a step again is safe: a Settlement is claimed once
+// ([entity.SettlementRepository.Claim]) and a release runs once per claim, so
+// nothing pays without a claim. A failed run is reported to an admin; the next
+// tick sweeps again.
 //
 // It replaces the sweeper that ran in every fan API process (OpenSpec change
 // add-prod-preview-release, design D10): the worker is the only process that
 // runs schedules.
 func ReleaseDueSettlementsWorkflow(uc SettlementUseCase) func(context.Context, Flow, time.Time) (struct{}, error) {
 	return func(ctx context.Context, f Flow, _ time.Time) (struct{}, error) {
-		return Step(ctx, f, "release due settlements", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.ReleaseDueSettlements(ctx)
-		})
+		patched, err := f.Patched(ctx, releaseDueSettlementsPatch)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if !patched {
+			return Step(ctx, f, "release due settlements", func(ctx context.Context) (struct{}, error) {
+				return struct{}{}, uc.ReleaseDueSettlementsInOneStep(ctx)
+			})
+		}
+		return struct{}{}, uc.ReleaseDueSettlements(ctx, f)
 	}
 }
