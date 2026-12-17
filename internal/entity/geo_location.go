@@ -1,12 +1,6 @@
 package entity
 
-import (
-	"math"
-	"regexp"
-
-	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
-)
+import "math"
 
 // GeoLocation is the reference of a location search: a first-level Area and,
 // when the Area has one, its reference point. HOME is the Area; NEARBY is
@@ -18,25 +12,6 @@ type GeoLocation struct {
 	// Point is the Area's reference point; nil when the Area has none, and
 	// then nothing is NEARBY.
 	Point *Coordinates
-}
-
-// firstLevelCodeRe is the form of a first-level Area code.
-var firstLevelCodeRe = regexp.MustCompile(`^[A-Z]{2}(-[A-Z0-9]{1,3})?$`)
-
-// Validate checks the GeoLocation: an admin area in the form of a
-// first-level Area code, and a point within range when there is one.
-//
-// # Possible errors
-//
-//   - InvalidArgument: the admin area or the point is malformed.
-func (g *GeoLocation) Validate() error {
-	if !firstLevelCodeRe.MatchString(g.AdminArea) {
-		return apperr.New(codes.InvalidArgument, "the admin area must be a first-level Area code")
-	}
-	if g.Point != nil && (g.Point.Latitude < -90 || g.Point.Latitude > 90 || g.Point.Longitude < -180 || g.Point.Longitude > 180) {
-		return apperr.New(codes.InvalidArgument, "the point is out of range")
-	}
-	return nil
 }
 
 // LocationOf returns the GeoLocation of a first-level Area.

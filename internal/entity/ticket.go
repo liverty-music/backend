@@ -59,8 +59,8 @@ func (s TicketStatus) IsValid() bool {
 //   - (ii)  it names the event (date and venue, via EventID) and the eligible
 //     person, who is the Ticket's user, with no seat assigned;
 //   - (iii) it shows the user's full name and phone number as the User
-//     currently records them (本人確認), read when the face is shown
-//     ([Ticket.Face]); nothing is copied onto the Ticket.
+//     currently records them (本人確認), read from the User when the face is
+//     shown; nothing is copied onto the Ticket.
 //
 // Mirrors liverty_music.entity.v1.Ticket.
 type Ticket struct {
@@ -113,36 +113,6 @@ func NewIssuedTicket(order *Order, eventID, identityVerificationID string, now t
 // BelongsTo reports whether the ticket is bound to the user's account.
 func (t *Ticket) BelongsTo(userID UserID) bool {
 	return t.UserID == userID
-}
-
-// TicketFace is what a Ticket's face shows: the resale notice, the event, and
-// the eligible person — the Ticket's user — with the full name and phone
-// number the User records when the face is read. No seat is assigned.
-type TicketFace struct {
-	// ResaleWithoutConsentProhibited is the resale notice; always true for a
-	// valid Ticket.
-	ResaleWithoutConsentProhibited bool
-	// EventID is the event the ticket admits to.
-	EventID string
-	// UserID is the eligible person's account.
-	UserID UserID
-	// FullName is the user's full name; nil when not given yet.
-	FullName *string
-	// PhoneNumber is the user's phone number in E.164 form; nil when not
-	// given yet.
-	PhoneNumber *string
-}
-
-// Face returns the ticket's face for user, the Ticket's user, with the full
-// name and phone number user currently records.
-func (t *Ticket) Face(user *User) TicketFace {
-	return TicketFace{
-		ResaleWithoutConsentProhibited: t.ResaleWithoutConsentProhibited,
-		EventID:                        t.EventID,
-		UserID:                         t.UserID,
-		FullName:                       user.FullName,
-		PhoneNumber:                    user.PhoneNumber,
-	}
 }
 
 // IsAdmissible reports whether the ticket can be admitted: it is Issued and

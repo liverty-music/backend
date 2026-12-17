@@ -1544,9 +1544,6 @@ func TestUserUseCase_Update(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, &tt.wantName, got.FullName)
-			// The faces of the fan's Tickets read the User's current values.
-			face := (&entity.Ticket{UserID: entity.UserID(got.ID), ResaleWithoutConsentProhibited: true}).Face(got)
-			assert.Equal(t, &tt.wantName, face.FullName)
 		})
 	}
 }

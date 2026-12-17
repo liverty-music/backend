@@ -748,13 +748,13 @@ func TestLotteryStory_DemandWithinQuantity(t *testing.T) {
 	require.Len(t, tickets, 2)
 	user, err := s.userRepo.Get(s.ctx, string(fan))
 	require.NoError(t, err)
+	assert.Equal(t, new(storyFanName), user.FullName)
+	assert.Equal(t, new(storyFanPhone), user.PhoneNumber)
 	for _, tk := range tickets {
 		assert.Equal(t, entity.TicketStatusIssued, tk.Status)
-		face := tk.Face(user)
-		assert.Equal(t, new(storyFanName), face.FullName)
-		assert.Equal(t, new(storyFanPhone), face.PhoneNumber)
-		assert.Equal(t, s.eventID, face.EventID)
-		assert.True(t, face.ResaleWithoutConsentProhibited)
+		assert.Equal(t, fan, tk.UserID)
+		assert.Equal(t, s.eventID, tk.EventID)
+		assert.True(t, tk.ResaleWithoutConsentProhibited)
 	}
 	order, err := s.orderRepo.GetByLotteryEntryID(s.ctx, entry.ID)
 	require.NoError(t, err)

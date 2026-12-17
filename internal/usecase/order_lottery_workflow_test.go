@@ -366,8 +366,7 @@ func TestOrderUseCase_Issue(t *testing.T) {
 		require.Len(t, issuedTickets, 2)
 		for _, tk := range issuedTickets {
 			assert.Equal(t, "identity-verification-1", tk.IdentityVerificationID)
-			face := tk.Face(&entity.User{ID: "user-1", FullName: new("山田 太郎"), PhoneNumber: new("+819012345678")})
-			assert.Equal(t, new("山田 太郎"), face.FullName, "the face shows the user's own full name")
+			assert.Equal(t, entity.UserID("user-1"), tk.UserID, "the ticket is bound to the entry's fan")
 		}
 	})
 
