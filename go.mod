@@ -34,6 +34,7 @@ require (
 	buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261215102315-7c09cb6a4380.2
 	buf.build/gen/go/pocketsign/apis/connectrpc/go/v2 v2.0.1-20261013105838-b6e033b1b614.1
 	buf.build/gen/go/pocketsign/apis/protocolbuffers/go v1.36.12-20261013105838-b6e033b1b614.2
+	buf.build/go/protovalidate v1.4.1
 	cloud.google.com/go/cloudsqlconn v1.27.2
 	cloud.google.com/go/storage v1.71.1
 	connectrpc.com/authn v0.2.0
@@ -106,7 +107,6 @@ require (
 	buf.build/go/bufplugin v0.11.1 // indirect
 	buf.build/go/bufprivateusage v0.1.0 // indirect
 	buf.build/go/interrupt v1.1.0 // indirect
-	buf.build/go/protovalidate v1.4.1 // indirect
 	buf.build/go/protoyaml v0.8.0 // indirect
 	buf.build/go/spdx v0.3.0 // indirect
 	buf.build/go/standard v0.1.1-0.20261123142522-61705666d6b1 // indirect

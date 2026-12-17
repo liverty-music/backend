@@ -49,6 +49,20 @@ type firstComeStory struct {
 	stockRepo *rdb.TicketStockRepository
 }
 
+// boughtOrders returns the fan's Paid and Refunded orders of the story's event.
+func (s *firstComeStory) boughtOrders(fan entity.UserID) []*entity.Order {
+	s.t.Helper()
+	all, err := s.orderRepo.ListByEvent(s.ctx, s.eventID)
+	require.NoError(s.t, err)
+	var out []*entity.Order
+	for _, o := range all {
+		if o.UserID == fan {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // newFirstComeStory skips unless the Stripe test API is available, and seeds the Organizer's event as newLotteryStory does.
 func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 	t.Helper()
@@ -290,11 +304,9 @@ func TestFirstComeStory_LastTicketTwoFans(t *testing.T) {
 	assert.Equal(t, int64(3000), s.paymentIntent(authorization).AmountReceived)
 
 	// -- the other fan is not charged: no Order, no Ticket, nothing held --
-	orders, err := s.orderRepo.ListByUser(s.ctx, fans[loser])
-	require.NoError(t, err)
-	assert.Empty(t, orders, "the other fan has no Order to charge")
+	assert.Empty(t, s.boughtOrders(fans[loser]), "the other fan has no Order to charge")
 	assert.Empty(t, s.eventTickets(fans[loser]))
-	_, err = s.checkouts.Start(s.ctx, fans[loser], stock.ID, 1, nil)
+	_, err := s.checkouts.Start(s.ctx, fans[loser], stock.ID, 1, nil)
 	assert.ErrorIs(t, err, apperr.ErrResourceExhausted, "the stock stays sold out")
 }
 
@@ -415,8 +427,7 @@ func TestFirstComeStory_DoubleTapEverywhere(t *testing.T) {
 
 	pi := s.paymentIntent(authorization)
 	assert.Equal(t, int64(6000), pi.AmountReceived, "charged once")
-	all, err := s.orderRepo.ListByUser(s.ctx, fan)
-	require.NoError(t, err)
+	all := s.boughtOrders(fan)
 	require.Len(t, all, 1, "one Order")
 	assert.Equal(t, entity.OrderStatusPaid, all[0].Status)
 	s.assertTicketsOf(fan, stock.ID, 2)

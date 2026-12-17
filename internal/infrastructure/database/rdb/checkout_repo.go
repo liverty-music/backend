@@ -42,8 +42,7 @@ const checkoutSelect = `
 `
 
 const (
-	checkoutGetQuery                      = checkoutSelect + ` WHERE c.id = $1`
-	checkoutGetByCardAuthorizationIDQuery = checkoutSelect + ` WHERE o.card_authorization_id = $1`
+	checkoutGetQuery = checkoutSelect + ` WHERE c.id = $1`
 	// checkoutListByUserQuery orders newest first by the UUIDv7 id.
 	checkoutListByUserQuery = checkoutSelect + ` WHERE o.user_id = $1 ORDER BY c.id DESC`
 	// checkoutHeldOfUserQuery locks the user's Held checkouts of the stock,
@@ -285,16 +284,6 @@ func (r *CheckoutRepository) Get(ctx context.Context, id entity.CheckoutID) (*en
 	c, err := scanCheckout(r.db.Pool.QueryRow(ctx, checkoutGetQuery, string(id)))
 	if err != nil {
 		return nil, toAppErr(err, "failed to get checkout", slog.String("checkout_id", string(id)))
-	}
-	return c, nil
-}
-
-// GetByCardAuthorizationID returns the checkout whose order has the given card
-// authorization.
-func (r *CheckoutRepository) GetByCardAuthorizationID(ctx context.Context, cardAuthorizationID string) (*entity.Checkout, error) {
-	c, err := scanCheckout(r.db.Pool.QueryRow(ctx, checkoutGetByCardAuthorizationIDQuery, cardAuthorizationID))
-	if err != nil {
-		return nil, toAppErr(err, "failed to get checkout by card authorization", slog.String("card_authorization_id", cardAuthorizationID))
 	}
 	return c, nil
 }

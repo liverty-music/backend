@@ -157,7 +157,7 @@ func TestIssuanceRepository_Issue(t *testing.T) {
 
 		require.NoError(t, issuance.Issue(ctx, order, issued, settlement))
 
-		got, err := orders.GetByCheckoutID(ctx, c.ID)
+		got, err := orders.Get(ctx, c.OrderID)
 		require.NoError(t, err)
 		assert.Equal(t, order.ID, got.ID)
 		assert.Equal(t, entity.OrderStatusPaid, got.Status)

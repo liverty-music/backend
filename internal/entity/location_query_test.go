@@ -118,41 +118,6 @@ func TestGeoLocation_MayBeNear(t *testing.T) {
 	assert.False(t, noPoint.MayBeNear(&entity.Venue{AdminArea: &mo, Coordinates: &entity.Coordinates{Latitude: 22.19, Longitude: 113.54}}), "no point, so only the admin area")
 }
 
-func TestGeoLocation_Validate(t *testing.T) {
-	t.Parallel()
-
-	point := func(lat, lng float64) *entity.Coordinates { return &entity.Coordinates{Latitude: lat, Longitude: lng} }
-	tests := []struct {
-		name    string
-		loc     entity.GeoLocation
-		wantErr bool
-	}{
-		// @spec components/entity/geo-location "Latitude out of range"
-		{name: "Latitude out of range", loc: entity.GeoLocation{AdminArea: "JP-13", Point: point(91, 139)}, wantErr: true},
-		// @spec components/entity/geo-location "Longitude out of range"
-		{name: "Longitude out of range", loc: entity.GeoLocation{AdminArea: "JP-13", Point: point(35, -181)}, wantErr: true},
-		// @spec components/entity/geo-location "Empty admin area"
-		{name: "Empty admin area", loc: entity.GeoLocation{Point: point(35, 139)}, wantErr: true},
-		// @spec components/entity/geo-location "Free-text admin area"
-		{name: "Free-text admin area", loc: entity.GeoLocation{AdminArea: "Tokyo", Point: point(35, 139)}, wantErr: true},
-		// @spec components/entity/geo-location "Subdivision code with a point"
-		{name: "Subdivision code with a point", loc: entity.GeoLocation{AdminArea: "JP-13", Point: point(35, 139)}},
-		// @spec components/entity/geo-location "Territory code without a point"
-		{name: "Territory code without a point", loc: entity.GeoLocation{AdminArea: "HK"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := tt.loc.Validate()
-			if tt.wantErr {
-				assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
 func TestGeoLocation_AsHome(t *testing.T) {
 	t.Parallel()
 

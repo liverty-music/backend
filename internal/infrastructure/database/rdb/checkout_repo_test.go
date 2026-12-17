@@ -838,33 +838,6 @@ func checkoutOrder(t *testing.T, db *rdb.Database, c *entity.Checkout, now time.
 	return order, tickets, settlement
 }
 
-func TestCheckoutRepository_GetByCardAuthorizationID(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
-	ctx := context.Background()
-
-	t.Run("charged checkout", func(t *testing.T) {
-		// @spec components/entity/checkout/get-by-card-authorization-id "Charged checkout"
-		c := heldCheckout(t, db, repo, 1)
-		ref := newCardAuthorizationID(db)
-		require.NoError(t, repo.SetCardAuthorization(ctx, c.ID, ref))
-
-		got, err := repo.GetByCardAuthorizationID(ctx, ref)
-
-		require.NoError(t, err)
-		assert.Equal(t, c.ID, got.ID)
-		assert.Equal(t, ref, got.Order.CardAuthorizationID)
-	})
-
-	t.Run("unknown card authorization", func(t *testing.T) {
-		// @spec components/entity/checkout/get-by-card-authorization-id "Unknown card authorization"
-		_, err := repo.GetByCardAuthorizationID(ctx, entity.NewID())
-
-		assert.ErrorIs(t, err, apperr.ErrNotFound)
-	})
-}
-
 func TestCheckoutRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)

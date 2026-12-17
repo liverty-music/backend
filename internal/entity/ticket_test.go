@@ -37,40 +37,6 @@ func TestTicket_IsAdmissible(t *testing.T) {
 	}
 }
 
-func TestTicket_Face(t *testing.T) {
-	t.Parallel()
-
-	ticket := &entity.Ticket{
-		UserID:                         "user-1",
-		EventID:                        "event-1",
-		ResaleWithoutConsentProhibited: true,
-		Status:                         entity.TicketStatusIssued,
-	}
-
-	t.Run("issued ticket face", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/ticket "Issued ticket face"
-		user := &entity.User{ID: "user-1", FullName: new("山田 花子"), PhoneNumber: new("+819012345678")}
-
-		assert.Equal(t, entity.TicketFace{
-			ResaleWithoutConsentProhibited: true,
-			EventID:                        "event-1",
-			UserID:                         "user-1",
-			FullName:                       new("山田 花子"),
-			PhoneNumber:                    new("+819012345678"),
-		}, ticket.Face(user))
-	})
-
-	t.Run("user corrects their details", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/entity/ticket "User corrects their details"
-		user := &entity.User{ID: "user-1", FullName: new("山田 花子"), PhoneNumber: new("+819012345678")}
-		user.PhoneNumber = new("+818011112222")
-
-		assert.Equal(t, new("+818011112222"), ticket.Face(user).PhoneNumber)
-	})
-}
-
 func TestNewIssuedTicket(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)

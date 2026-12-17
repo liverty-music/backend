@@ -38,9 +38,6 @@ const (
 	orderGetByLotteryEntryIDQuery = `
 		SELECT o.id FROM lottery_entries le JOIN orders o ON o.id = le.order_id WHERE le.id = $1
 	`
-	orderGetByCheckoutIDQuery = `
-		SELECT o.id FROM checkouts c JOIN orders o ON o.id = c.order_id WHERE c.id = $1
-	`
 	orderGetByProviderPaymentIDQuery = orderSelect + ` WHERE o.provider_payment_id = $1`
 	// orderMarkConfirmationSentQuery sets the confirmation-sent time only when
 	// it is unset, so a second call keeps the first time.
@@ -49,8 +46,6 @@ const (
 		WHERE id = $1 AND confirmation_send_time IS NULL
 	`
 	orderExistsQuery = `SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1)`
-	// orderListByUserQuery lists the user's Paid and Refunded orders.
-	orderListByUserQuery = orderSelect + ` WHERE o.user_id = $1 AND o.status IN (1, 2) ORDER BY o.pay_time, o.id`
 	// orderListByEventQuery takes the event as a one-element uuid array, the
 	// shape eventOrderIDsSubquery expects, and lists its Paid and Refunded
 	// orders.
@@ -116,12 +111,6 @@ func (r *OrderRepository) Get(ctx context.Context, id entity.OrderID) (*entity.O
 // status. Returns apperr.ErrNotFound when no entry has the id.
 func (r *OrderRepository) GetByLotteryEntryID(ctx context.Context, lotteryEntryID entity.LotteryEntryID) (*entity.Order, error) {
 	return r.getVia(ctx, orderGetByLotteryEntryIDQuery, string(lotteryEntryID), slog.String("lottery_entry_id", string(lotteryEntryID)))
-}
-
-// GetByCheckoutID returns the order the given checkout names, in any status.
-// Returns apperr.ErrNotFound when no checkout has the id.
-func (r *OrderRepository) GetByCheckoutID(ctx context.Context, checkoutID entity.CheckoutID) (*entity.Order, error) {
-	return r.getVia(ctx, orderGetByCheckoutIDQuery, string(checkoutID), slog.String("checkout_id", string(checkoutID)))
 }
 
 // getVia resolves the id of an order with query and reads the order.
@@ -203,29 +192,6 @@ func (r *OrderRepository) GetByProviderPaymentID(ctx context.Context, providerPa
 			slog.String("provider_payment_id", providerPaymentID))
 	}
 	return order, nil
-}
-
-// ListByUser returns the Paid and Refunded orders of the given user, oldest
-// first. Returns an empty slice when the user bought nothing.
-func (r *OrderRepository) ListByUser(ctx context.Context, userID entity.UserID) ([]*entity.Order, error) {
-	rows, err := r.db.Pool.Query(ctx, orderListByUserQuery, string(userID))
-	if err != nil {
-		return nil, toAppErr(err, "failed to list orders by user", slog.String("user_id", string(userID)))
-	}
-	defer rows.Close()
-
-	orders := []*entity.Order{}
-	for rows.Next() {
-		order, err := scanOrder(rows)
-		if err != nil {
-			return nil, toAppErr(err, "failed to scan order", slog.String("user_id", string(userID)))
-		}
-		orders = append(orders, order)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, toAppErr(err, "failed to iterate orders", slog.String("user_id", string(userID)))
-	}
-	return orders, nil
 }
 
 // ListByEvent returns the Paid and Refunded orders of the event's ticket
