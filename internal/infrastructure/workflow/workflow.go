@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 )
@@ -66,15 +67,24 @@ var (
 	stepMaxRetries    = 10000
 )
 
-// stepOptions are the options of every step a usecase runs.
-func stepOptions(name string) []dbos.StepOption {
+// stepOptions are the options of a step a usecase runs: the defaults above,
+// changed by the step's own settings.
+func stepOptions(name string, o usecase.StepOptions) []dbos.StepOption {
+	baseInterval := stepBaseInterval
+	if o.RetryInterval > 0 {
+		baseInterval = o.RetryInterval
+	}
+	maxRetries := stepMaxRetries
+	if o.MaxTries > 0 {
+		maxRetries = o.MaxTries - 1
+	}
 	return []dbos.StepOption{
 		dbos.WithStepName(name),
 		dbos.WithStepRetryPredicate(isTransient),
-		dbos.WithStepBaseInterval(stepBaseInterval),
+		dbos.WithStepBaseInterval(baseInterval),
 		dbos.WithStepBackoffFactor(stepBackoffFactor),
 		dbos.WithStepMaxInterval(stepMaxInterval),
-		dbos.WithStepMaxRetries(stepMaxRetries),
+		dbos.WithStepMaxRetries(maxRetries),
 	}
 }
 

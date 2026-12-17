@@ -1566,31 +1566,48 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 	})
 
 	// @spec components/usecase/user/create "Sending keeps failing"
-	t.Run("gives up after the first try and 3 retries", func(t *testing.T) {
+	t.Run("gives up after the first try and 3 retries, a minute apart at least", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Times(4)
 		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(apperr.New(codes.Unavailable, "postmark down")).Times(4)
-		f := &countingFlow{}
+		f := &retryingFlow{}
 
 		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
 
-		assert.NoError(t, err, "the User stays created; the send is given up")
-		assert.Equal(t, 3, f.waits, "a wait before each retry")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the run fails, which reports it; the User stays created")
+		assert.Equal(t, 4, f.tries)
+		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute)
 	})
 
-	t.Run("sends on a retry after a failure", func(t *testing.T) {
+	// @spec components/usecase/user/create "A send with an unknown outcome"
+	t.Run("sends on a retry after a temporary failure", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Twice()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(apperr.New(codes.DeadlineExceeded, "no answer")).Once()
 		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(nil).Once()
-		f := &countingFlow{}
+		f := &retryingFlow{}
 
 		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
 
 		assert.NoError(t, err)
-		assert.Equal(t, 1, f.waits)
+		assert.Equal(t, 2, f.tries)
+	})
+
+	t.Run("a run started before the patch replays its recorded tries and sends once", func(t *testing.T) {
+		t.Parallel()
+		d := newUserTestDeps(t)
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(nil).Once()
+		f := newReplayFlow()
+		f.beforePatch = true
+		f.recorded["send-1"] = []byte("false")
+
+		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
+
+		assert.NoError(t, err)
+		assert.Equal(t, []byte("true"), f.recorded["send-2"])
 	})
 
 	// @spec components/usecase/user/create "Verification not configured"
@@ -1630,15 +1647,4 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		assert.Equal(t, started[0].id, started[1].id)
 		assert.Equal(t, usecase.WorkflowSendVerification, started[0].workflow)
 	})
-}
-
-// countingFlow runs steps inline and counts the waits between them.
-type countingFlow struct {
-	inlineFlow
-	waits int
-}
-
-func (f *countingFlow) Recv(context.Context, string, time.Duration) ([]byte, bool, error) {
-	f.waits++
-	return nil, false, nil
 }

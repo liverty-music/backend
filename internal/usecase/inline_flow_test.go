@@ -27,7 +27,7 @@ type startCall struct {
 
 var _ usecase.Flow = (*inlineFlow)(nil)
 
-func (f *inlineFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func (f *inlineFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), _ ...usecase.StepOption) ([]byte, error) {
 	return fn(ctx)
 }
 
@@ -54,16 +54,17 @@ var errStopped = errors.New("test: the worker stopped")
 // the step named stopAt, before running it; clear stopAt and run the workflow
 // again with the same flow to resume it. Starts are recorded in started.
 type replayFlow struct {
-	recorded map[string][]byte
-	stopAt   string
-	started  []string
+	recorded    map[string][]byte
+	stopAt      string
+	started     []string
+	beforePatch bool
 }
 
 var _ usecase.Flow = (*replayFlow)(nil)
 
 func newReplayFlow() *replayFlow { return &replayFlow{recorded: map[string][]byte{}} }
 
-func (f *replayFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func (f *replayFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), _ ...usecase.StepOption) ([]byte, error) {
 	if out, ok := f.recorded[name]; ok {
 		return out, nil
 	}
@@ -87,6 +88,6 @@ func (f *replayFlow) Recv(context.Context, string, time.Duration) ([]byte, bool,
 	return nil, false, nil
 }
 
-func (f *replayFlow) Patched(context.Context, string) (bool, error) { return true, nil }
+func (f *replayFlow) Patched(context.Context, string) (bool, error) { return !f.beforePatch, nil }
 
 func (f *replayFlow) DeprecatePatch(context.Context, string) error { return nil }

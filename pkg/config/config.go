@@ -127,8 +127,9 @@ type WorkerConfig struct {
 
 // Validate checks the worker configuration: the base and GCP settings, and
 // outside local the NATS URL, the VAPID keys, the identity service, the
-// issuer, the GCP project, the Gemini key, the Stripe secret key and the
-// emails' Reply-To address. The Stripe secret key must be of the mode
+// issuer, the GCP project, the Gemini key, the Stripe secret key, and the
+// emails' Reply-To address and mail service token, without which no
+// verification email is sent. The Stripe secret key must be of the mode
 // STRIPE_MODE declares.
 func (c *WorkerConfig) Validate() error {
 	if err := c.BaseConfig.Validate(); err != nil {
@@ -152,6 +153,7 @@ func (c *WorkerConfig) Validate() error {
 		envVar{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
 		envVar{"OIDC_ISSUER_URL", c.ZitadelDomain},
 		envVar{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},
+		envVar{"POSTMARK_SERVER_TOKEN", c.Postmark.ServerToken},
 		envVar{"VAPID_PRIVATE_KEY", c.VAPID.PrivateKey},
 		envVar{"VAPID_PUBLIC_KEY", c.VAPID.PublicKey},
 		envVar{"STRIPE_SECRET_KEY", c.StripeSecretKey},

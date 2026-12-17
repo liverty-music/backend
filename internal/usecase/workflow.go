@@ -20,9 +20,10 @@ import (
 // first one are in backend/AGENTS.md, "Durable workflows".
 type Flow interface {
 	// Step runs fn once to completion; a resumed run returns the recorded result.
-	// A step that fails with Unavailable or DeadlineExceeded is tried again, at
-	// doubling intervals of at most an hour, until the workflow's deadline.
-	Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error)
+	// A step that fails with Unavailable or DeadlineExceeded is tried again,
+	// after 1 second and then at doubling intervals of at most an hour, until
+	// the workflow's deadline; opts change that policy.
+	Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error)
 	// Start starts the named workflow with input, once per id; opts set the deadline, delay and queue.
 	Start(ctx context.Context, workflow, id string, input any, opts ...StartOption) error
 	// Recv waits for a signal sent to this workflow, up to timeout. The bool is
@@ -106,8 +107,45 @@ func NewStartOptions(opts ...StartOption) StartOptions {
 	return o
 }
 
+// StepOptions are the retry settings of one step; build them with
+// NewStepOptions.
+type StepOptions struct {
+	// RetryInterval is the wait before the first retry; zero means 1 second.
+	// The waits after it double.
+	RetryInterval time.Duration
+	// MaxTries limits the tries, the first included; zero means no limit but
+	// the workflow's deadline. A stopped process starts counting again.
+	MaxTries int
+}
+
+// StepOption sets one of the StepOptions.
+type StepOption func(*StepOptions)
+
+// WithRetryInterval sets the wait before the first retry of the step.
+func WithRetryInterval(d time.Duration) StepOption {
+	return func(o *StepOptions) { o.RetryInterval = d }
+}
+
+// WithMaxTries limits the tries of the step, the first included.
+func WithMaxTries(n int) StepOption {
+	return func(o *StepOptions) { o.MaxTries = n }
+}
+
+// NewStepOptions applies opts in order.
+func NewStepOptions(opts ...StepOption) StepOptions {
+	var o StepOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
+// emailRetryInterval is the first wait of a send of an email: at least one
+// minute after DBOS shortens it by up to 5 percent.
+const emailRetryInterval = 64 * time.Second
+
 // Step runs fn as the step name of f and returns its result, recorded as JSON.
-func Step[R any](ctx context.Context, f Flow, name string, fn func(context.Context) (R, error)) (R, error) {
+func Step[R any](ctx context.Context, f Flow, name string, fn func(context.Context) (R, error), opts ...StepOption) (R, error) {
 	var out R
 	raw, err := f.Step(ctx, name, func(ctx context.Context) ([]byte, error) {
 		v, err := fn(ctx)
@@ -115,7 +153,7 @@ func Step[R any](ctx context.Context, f Flow, name string, fn func(context.Conte
 			return nil, err
 		}
 		return json.Marshal(v)
-	})
+	}, opts...)
 	if err != nil {
 		return out, err
 	}

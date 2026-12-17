@@ -340,8 +340,16 @@ func (_c *MockFlow_Start_Call) RunAndReturn(run func(ctx context.Context, workfl
 }
 
 // Step provides a mock function for the type MockFlow
-func (_mock *MockFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
-	ret := _mock.Called(ctx, name, fn)
+func (_mock *MockFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	// usecase.StepOption
+	_va := make([]any, len(opts))
+	for _i := range opts {
+		_va[_i] = opts[_i]
+	}
+	var _ca []any
+	_ca = append(_ca, ctx, name, fn)
+	_ca = append(_ca, _va...)
+	ret := _mock.Called(_ca...)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Step")
@@ -349,18 +357,18 @@ func (_mock *MockFlow) Step(ctx context.Context, name string, fn func(context.Co
 
 	var r0 []byte
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(context.Context) ([]byte, error)) ([]byte, error)); ok {
-		return returnFunc(ctx, name, fn)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(context.Context) ([]byte, error), ...usecase.StepOption) ([]byte, error)); ok {
+		return returnFunc(ctx, name, fn, opts...)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(context.Context) ([]byte, error)) []byte); ok {
-		r0 = returnFunc(ctx, name, fn)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(context.Context) ([]byte, error), ...usecase.StepOption) []byte); ok {
+		r0 = returnFunc(ctx, name, fn, opts...)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]byte)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, func(context.Context) ([]byte, error)) error); ok {
-		r1 = returnFunc(ctx, name, fn)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, func(context.Context) ([]byte, error), ...usecase.StepOption) error); ok {
+		r1 = returnFunc(ctx, name, fn, opts...)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -376,11 +384,13 @@ type MockFlow_Step_Call struct {
 //   - ctx context.Context
 //   - name string
 //   - fn func(context.Context) ([]byte, error)
-func (_e *MockFlow_Expecter) Step(ctx any, name any, fn any) *MockFlow_Step_Call {
-	return &MockFlow_Step_Call{Call: _e.mock.On("Step", ctx, name, fn)}
+//   - opts ...usecase.StepOption
+func (_e *MockFlow_Expecter) Step(ctx any, name any, fn any, opts ...any) *MockFlow_Step_Call {
+	return &MockFlow_Step_Call{Call: _e.mock.On("Step",
+		append([]any{ctx, name, fn}, opts...)...)}
 }
 
-func (_c *MockFlow_Step_Call) Run(run func(ctx context.Context, name string, fn func(context.Context) ([]byte, error))) *MockFlow_Step_Call {
+func (_c *MockFlow_Step_Call) Run(run func(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption)) *MockFlow_Step_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -394,10 +404,19 @@ func (_c *MockFlow_Step_Call) Run(run func(ctx context.Context, name string, fn 
 		if args[2] != nil {
 			arg2 = args[2].(func(context.Context) ([]byte, error))
 		}
+		var arg3 []usecase.StepOption
+		variadicArgs := make([]usecase.StepOption, len(args)-3)
+		for i, a := range args[3:] {
+			if a != nil {
+				variadicArgs[i] = a.(usecase.StepOption)
+			}
+		}
+		arg3 = variadicArgs
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3...,
 		)
 	})
 	return _c
@@ -408,7 +427,7 @@ func (_c *MockFlow_Step_Call) Return(bytes []byte, err error) *MockFlow_Step_Cal
 	return _c
 }
 
-func (_c *MockFlow_Step_Call) RunAndReturn(run func(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error)) *MockFlow_Step_Call {
+func (_c *MockFlow_Step_Call) RunAndReturn(run func(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error)) *MockFlow_Step_Call {
 	_c.Call.Return(run)
 	return _c
 }

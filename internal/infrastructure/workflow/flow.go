@@ -38,7 +38,9 @@ func (f *flow) dbosContext(ctx context.Context) dbos.Context {
 // Step runs fn as a DBOS step with the step defaults, in a span named after
 // the step. A stopping worker starts no attempt and waits for the running
 // ones to be recorded ([Runtime.Close]).
-func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	o := usecase.NewStepOptions(opts...)
+	tries := 0
 	// entered is held from an attempt until DBOS has recorded its result,
 	// which RunAsStep does after the function returns.
 	entered := false
@@ -57,9 +59,11 @@ func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) (
 			}
 			entered = true
 		}
+		tries++
 		defer func() {
-			// A step waiting to be tried again is not running.
-			if isTransient(attemptErr) {
+			// A step waiting to be tried again is not running. After the last
+			// try DBOS still records the failure, so the gate is kept.
+			if isTransient(attemptErr) && (o.MaxTries == 0 || tries < o.MaxTries) {
 				f.steps.leave()
 				entered = false
 			}
@@ -80,7 +84,7 @@ func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) (
 			span.SetStatus(codes.Error, err.Error())
 		}
 		return out, storable(err)
-	}, stepOptions(name)...)
+	}, stepOptions(name, o)...)
 	return out, toAppErr(err, "workflow step "+name)
 }
 

@@ -92,12 +92,16 @@ const WorkflowSendVerification = "send-verification"
 // send the verification email: the first try and 3 retries.
 const sendVerificationAttempts = 4
 
-// sendVerificationRetryWait is how long RunSendVerification waits before it
-// tries again.
+// sendVerificationStepPatch is the patch under which RunSendVerification sends
+// in one step that the runtime retries.
+const sendVerificationStepPatch = "send-verification-step-retry"
+
+// sendVerificationRetryWait is how long a run started before
+// sendVerificationStepPatch waits before it tries again.
 const sendVerificationRetryWait = time.Minute
 
-// sendVerificationTopic is the topic RunSendVerification waits on between
-// tries; no message is ever sent to it.
+// sendVerificationTopic is the topic such a run waits on between tries; no
+// message is ever sent to it.
 const sendVerificationTopic = "send-verification-retry"
 
 // StartSendVerification implements [UserUseCase].
@@ -109,10 +113,26 @@ func (uc *userUseCase) StartSendVerification(ctx context.Context, announcementID
 	return nil
 }
 
-// RunSendVerification implements [UserUseCase]. Each try is a step of its
-// own whose failure is recorded, not returned, so a failed send is tried
-// again a minute later instead of at once, and given up after the last try.
+// RunSendVerification implements [UserUseCase]. A send that fails with
+// Unavailable or DeadlineExceeded is tried again, a minute later at first, and
+// given up after the last try; any other failure ends the run at once.
 func (uc *userUseCase) RunSendVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error) {
+	patched, err := f.Patched(ctx, sendVerificationStepPatch)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if !patched {
+		return uc.runSendVerificationLoop(ctx, f, in)
+	}
+	return Step(ctx, f, "send", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.sendVerification(ctx, in.UserID)
+	}, WithRetryInterval(emailRetryInterval), WithMaxTries(sendVerificationAttempts))
+}
+
+// runSendVerificationLoop is the path of a run started before
+// sendVerificationStepPatch: each try is a step of its own whose failure is
+// recorded, not returned.
+func (uc *userUseCase) runSendVerificationLoop(ctx context.Context, f Flow, in UserRequest) (struct{}, error) {
 	for attempt := 1; attempt <= sendVerificationAttempts; attempt++ {
 		sent, err := Step(ctx, f, fmt.Sprintf("send-%d", attempt), func(ctx context.Context) (bool, error) {
 			if err := uc.sendVerification(ctx, in.UserID); err != nil {

@@ -364,7 +364,7 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 // starts nothing; the removal uses no other part of a Flow.
 type inlineSteps struct{ usecase.Flow }
 
-func (inlineSteps) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func (inlineSteps) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), _ ...usecase.StepOption) ([]byte, error) {
 	return fn(ctx)
 }
 

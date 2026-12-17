@@ -157,7 +157,7 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 // first run with no recorded step does.
 type inlineFlow struct{}
 
-func (inlineFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func (inlineFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), _ ...usecase.StepOption) ([]byte, error) {
 	return fn(ctx)
 }
 

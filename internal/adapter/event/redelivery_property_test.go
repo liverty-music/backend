@@ -2,6 +2,7 @@ package event_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -63,12 +64,19 @@ func (w *onceWorkflows) startedIDs() map[string]bool {
 	return maps.Clone(w.started)
 }
 
-// inlineFlow runs a workflow's steps at once as a first run does; a wait
-// ends with its timeout, since no test sends a signal.
+// inlineFlow runs a workflow's steps at once as a first run does, trying a
+// step that fails with Unavailable again up to its limit of tries; a wait ends
+// with its timeout, since no test sends a signal.
 type inlineFlow struct{}
 
-func (inlineFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
-	return fn(ctx)
+func (inlineFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	o := usecase.NewStepOptions(opts...)
+	for tries := 1; ; tries++ {
+		out, err := fn(ctx)
+		if !errors.Is(err, apperr.ErrUnavailable) || tries >= o.MaxTries {
+			return out, err
+		}
+	}
 }
 
 func (inlineFlow) Start(context.Context, string, string, any, ...usecase.StartOption) error {
@@ -146,7 +154,7 @@ func runUserCreated(t *testing.T, rt *rapid.T, sc userScenario, deliveries int) 
 		}
 		if failsLeft > 0 {
 			failsLeft--
-			return apperr.New(codes.Internal, "verification email cannot be sent")
+			return apperr.New(codes.Unavailable, "verification email cannot be sent")
 		}
 		state.Emails++
 		return nil
@@ -156,8 +164,10 @@ func runUserCreated(t *testing.T, rt *rapid.T, sc userScenario, deliveries int) 
 	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, verifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, nil, newTestLogger(t))
 	workflows.run = func(ctx context.Context, workflow, _ string, input any) error {
 		require.Equal(rt, usecase.WorkflowSendVerification, workflow)
-		_, err := uc.RunSendVerification(ctx, inlineFlow{}, input.(usecase.UserRequest))
-		return err
+		// A run that fails is reported for an admin; the announcement that
+		// started it is handled all the same.
+		_, _ = uc.RunSendVerification(ctx, inlineFlow{}, input.(usecase.UserRequest))
+		return nil
 	}
 	consumer := event.NewUserConsumer(uc, newTestLogger(t))
 
