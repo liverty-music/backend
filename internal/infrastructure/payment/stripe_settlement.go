@@ -144,7 +144,7 @@ func (p *StripeSettlementPayouts) CreatePayout(ctx context.Context, params entit
 	list.Limit = new(int64(100))
 	for transfer, err := range p.client.V1Transfers.List(ctx, list).All(ctx) {
 		if err != nil {
-			return "", toMoneyAppErr(ctx, err, "failed to list the payee's transfers", p.logger)
+			return "", toRetriedReadAppErr(ctx, err, "failed to list the payee's transfers", p.logger)
 		}
 		if transfer.SourceTransaction != nil && transfer.SourceTransaction.ID == params.ProviderChargeID {
 			return transfer.ID, nil
@@ -285,7 +285,7 @@ func (p *StripePayoutAccounts) Create(ctx context.Context, organizerID string, c
 func (p *StripePayoutAccounts) GetStatus(ctx context.Context, providerAccountID string) (entity.PayoutOnboardingStatus, error) {
 	acct, err := p.client.V1Accounts.GetByID(ctx, providerAccountID, nil)
 	if err != nil {
-		return entity.PayoutOnboardingStatusUnspecified, toPaymentAppErr(ctx, err, "failed to retrieve connected account", p.logger)
+		return entity.PayoutOnboardingStatusUnspecified, toRetriedReadAppErr(ctx, err, "failed to retrieve connected account", p.logger)
 	}
 
 	return mapAccountStatus(acct), nil
@@ -427,7 +427,7 @@ func (p *StripeOrderPayments) refundCarrying(ctx context.Context, chargeID strin
 	list.Limit = new(int64(100))
 	for refund, err := range p.client.V1Refunds.List(ctx, list).All(ctx) {
 		if err != nil {
-			return "", toMoneyAppErr(ctx, err, "failed to list the charge's refunds", p.logger)
+			return "", toRetriedReadAppErr(ctx, err, "failed to list the charge's refunds", p.logger)
 		}
 		if refund.Status != stripe.RefundStatusFailed && refund.Status != stripe.RefundStatusCanceled &&
 			hasMetadata(refund.Metadata, metadata) {
@@ -471,7 +471,7 @@ func (p *StripeSettlementPayouts) ReversePayout(ctx context.Context, params enti
 	list.Limit = new(int64(100))
 	for reversal, err := range p.client.V1TransferReversals.List(ctx, list).All(ctx) {
 		if err != nil {
-			return "", toMoneyAppErr(ctx, err, "failed to list the transfer's reversals", p.logger)
+			return "", toRetriedReadAppErr(ctx, err, "failed to list the transfer's reversals", p.logger)
 		}
 		if reversal.Metadata[reversalMetadataKey] == key {
 			return reversal.ID, nil

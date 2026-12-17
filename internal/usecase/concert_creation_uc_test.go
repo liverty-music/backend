@@ -1274,3 +1274,23 @@ func foundAs(events []*entity.Event, artistIDs ...string) []*entity.Concert {
 	}
 	return concerts
 }
+
+// A spent request limit of the place catalog fails the step as Unavailable,
+// so the workflow tries it again.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "Place search limit spent"
+func TestRunCreateFromDiscovered_PlaceSearchLimit(t *testing.T) {
+	t.Parallel()
+	h := newCreationHarness(t)
+	h.findsNoArtistEvents(1)
+	h.place.EXPECT().SearchPlace(mock.Anything, "Venue A", "JP-13").
+		Return(nil, apperr.New(codes.ResourceExhausted, "google maps places search failed")).Once()
+	data := entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{{
+		Title: "Show", Type: entity.SeriesTypeSingle,
+		Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)}},
+	}}}
+
+	_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, data)
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
+}

@@ -359,7 +359,9 @@ type EmailVerifier interface {
 	//
 	//  - FailedPrecondition: the User's email is already verified; nothing is
 	//    sent.
-	//  - Internal: the code cannot be issued or the email cannot be sent.
+	//  - Unavailable: the identity provider cannot be reached or the email cannot
+	//    be handed to the mail service.
+	//  - Internal: any other failure to issue or send.
 	SendVerification(ctx context.Context, user *User) error
 
 	// ResendVerification sends a verification email with a fresh code, even
@@ -369,6 +371,8 @@ type EmailVerifier interface {
 	//
 	//  - FailedPrecondition: the User's email is already verified; nothing is
 	//    sent.
+	//  - Unavailable: the identity provider cannot be reached or the email cannot
+	//    be handed to the mail service.
 	//  - Internal: any other failure to issue or send.
 	ResendVerification(ctx context.Context, user *User) error
 }
@@ -444,6 +448,8 @@ type PasskeyRegistrationLinkSender interface {
 	//  - FailedPrecondition: the identity's address is not verified; nothing
 	//    is sent.
 	//  - NotFound: the user's identity no longer exists.
+	//  - Unavailable: the identity provider cannot be reached or the email cannot
+	//    be handed to the mail service.
 	//  - Internal: any other failure to send.
 	SendPasskeyRegistrationLink(ctx context.Context, user *User) error
 }

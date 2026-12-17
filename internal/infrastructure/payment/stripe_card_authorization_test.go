@@ -589,3 +589,31 @@ func TestStripeCardAuthorizationProvider_ResaleEntry(t *testing.T) {
 		assert.NoError(t, got.Confirm(got.Purchase, 10000), "American Express is accepted for a resale entry")
 	})
 }
+
+// A card authorization request Stripe did not process is retried by a
+// workflow, whatever status says so.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "Payment provider limits the rate"
+func TestStripeCardAuthorizationProvider_TemporaryFailures(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusConflict} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			failed := &stubResponse{status: status, body: stripeErrorBody("api_error", "")}
+			requires := ok(paymentIntentBody("requires_capture", 1000, "jpy", "visa"))
+			ctx := context.Background()
+
+			_, err := newStubRepo(t, &stripeStub{create: failed}, payment.LotteryCardAuthorizationPolicy).
+				Create(ctx, entity.CardAuthorizationPurchase{Purpose: entity.CardAuthorizationPurposeLotteryEntry}, 1000)
+			assert.ErrorIs(t, err, apperr.ErrUnavailable, "create")
+
+			_, err = newStubRepo(t, &stripeStub{retrieve: failed}, payment.LotteryCardAuthorizationPolicy).Get(ctx, "pi_stub")
+			assert.ErrorIs(t, err, apperr.ErrUnavailable, "get")
+
+			err = newStubRepo(t, &stripeStub{cancel: failed, retrieve: requires}, payment.LotteryCardAuthorizationPolicy).
+				Release(ctx, "pi_stub")
+			assert.ErrorIs(t, err, apperr.ErrUnavailable, "release")
+		})
+	}
+}

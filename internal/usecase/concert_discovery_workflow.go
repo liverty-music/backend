@@ -100,7 +100,8 @@ func discoveryWorkflowID(artistID string, searchTime time.Time) string {
 // part of it is safe to repeat.
 func (uc *concertCreationUseCase) RunCreateFromDiscovered(ctx context.Context, f Flow, in entity.ConcertDiscoveredData) (struct{}, error) {
 	return Step(ctx, f, "create", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.CreateFromDiscovered(ctx, in)
+		// A spent request limit of the place catalog passes.
+		return struct{}{}, retryable(uc.CreateFromDiscovered(ctx, in))
 	})
 }
 

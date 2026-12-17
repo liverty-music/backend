@@ -2,7 +2,6 @@ package mail
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -61,31 +60,23 @@ func newPostmarkEmailVerificationSender(codes EmailVerificationCodeIssuer, fanWe
 }
 
 // SendVerification implements [entity.EmailVerifier]. An address that is
-// already verified is FailedPrecondition; any other failure is Internal.
+// already verified is FailedPrecondition; any other failure keeps the code of
+// the identity provider or the mail service.
 func (s *PostmarkEmailVerificationSender) SendVerification(ctx context.Context, user *entity.User) error {
-	attrs := slog.String("user_id", user.ID)
 	address, code, err := s.codes.IssueEmailVerificationCode(ctx, user.ProviderUserID)
 	if err != nil {
-		// Checked before wrapping: apperr.Wrap keeps only the original cause,
-		// so the FailedPrecondition code would not survive it.
-		if errors.Is(err, apperr.ErrFailedPrecondition) {
-			return err
-		}
-		return apperr.Wrap(err, codes.Internal, "email verification code cannot be issued", attrs)
+		return err
 	}
 	return s.send(ctx, user, address, code)
 }
 
 // ResendVerification implements [entity.EmailVerifier]. An address that is
-// already verified is FailedPrecondition; any other failure is Internal.
+// already verified is FailedPrecondition; any other failure keeps the code of
+// the identity provider or the mail service.
 func (s *PostmarkEmailVerificationSender) ResendVerification(ctx context.Context, user *entity.User) error {
-	attrs := slog.String("user_id", user.ID)
 	address, code, err := s.codes.ReissueEmailVerificationCode(ctx, user.ProviderUserID)
 	if err != nil {
-		if errors.Is(err, apperr.ErrFailedPrecondition) {
-			return err
-		}
-		return apperr.Wrap(err, codes.Internal, "email verification code cannot be issued", attrs)
+		return err
 	}
 	return s.send(ctx, user, address, code)
 }
@@ -101,7 +92,7 @@ func (s *PostmarkEmailVerificationSender) send(ctx context.Context, user *entity
 	subject, body := emailVerificationEmail(user.EmailLanguage(), link)
 	if err := s.post(ctx, address, subject, body, emailVerificationTag,
 		map[string]string{"user_id": user.ID}, attrs); err != nil {
-		return apperr.Wrap(err, codes.Internal, "verification email cannot be sent", attrs)
+		return err
 	}
 	return nil
 }

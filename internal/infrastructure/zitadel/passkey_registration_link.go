@@ -75,6 +75,7 @@ func NewPasskeyRegistrationLinkIssuerWithClient(client PasskeyRegistrationLinkCl
 // # Possible errors
 //
 //   - NotFound: the identity does not exist (or is not a human identity).
+//   - Unavailable: Zitadel cannot be reached or limits the rate.
 //   - Internal: any other failure, including an identity with no organization.
 func (i *PasskeyRegistrationLinkIssuer) GetIdentityEmail(ctx context.Context, providerUserID string) (*entity.IdentityEmail, error) {
 	attrs := slog.String("provider_user_id", providerUserID)
@@ -83,7 +84,7 @@ func (i *PasskeyRegistrationLinkIssuer) GetIdentityEmail(ctx context.Context, pr
 		if isNotFound(err) {
 			return nil, apperr.Wrap(err, codes.NotFound, "identity not found", attrs)
 		}
-		return nil, apperr.Wrap(err, codes.Internal, "get zitadel user", attrs)
+		return nil, apperr.Wrap(err, failureCode(err, codes.Internal), "get zitadel user", attrs)
 	}
 	user := resp.GetUser()
 	human := user.GetHuman()
@@ -109,6 +110,7 @@ func (i *PasskeyRegistrationLinkIssuer) GetIdentityEmail(ctx context.Context, pr
 // # Possible errors
 //
 //   - NotFound: the identity does not exist.
+//   - Unavailable: Zitadel cannot be reached or limits the rate.
 //   - Internal: any other failure.
 func (i *PasskeyRegistrationLinkIssuer) CreatePasskeyRegistrationLink(ctx context.Context, providerUserID, organization string) (string, error) {
 	attrs := slog.String("provider_user_id", providerUserID)
@@ -122,7 +124,7 @@ func (i *PasskeyRegistrationLinkIssuer) CreatePasskeyRegistrationLink(ctx contex
 		if isNotFound(err) {
 			return "", apperr.Wrap(err, codes.NotFound, "identity not found", attrs)
 		}
-		return "", apperr.Wrap(err, codes.Internal, "create passkey registration link", attrs)
+		return "", apperr.Wrap(err, failureCode(err, codes.Internal), "create passkey registration link", attrs)
 	}
 	code := created.GetCode()
 	if code.GetId() == "" || code.GetCode() == "" {

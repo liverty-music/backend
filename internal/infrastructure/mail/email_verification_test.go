@@ -101,14 +101,14 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 	})
 
 	// @spec components/entity/user/send-verification "Sending fails"
-	t.Run("a rejected email is Internal", func(t *testing.T) {
+	t.Run("an email the mail service cannot take is Unavailable", func(t *testing.T) {
 		t.Parallel()
 		issuer := issues(t, nil)
 		sender, _ := newEmailVerificationSender(t, issuer, &stubPostmark{status: http.StatusInternalServerError})
 
 		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
 
-		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
 	// @spec components/entity/user/send-verification "Already verified"
@@ -124,7 +124,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		assert.Empty(t, stub.sent)
 	})
 
-	t.Run("a code that cannot be issued at sign-up is Internal", func(t *testing.T) {
+	t.Run("an unreachable identity service at sign-up is Unavailable", func(t *testing.T) {
 		t.Parallel()
 		issuer := issues(t, apperr.New(codes.Unavailable, "identity service down"))
 		stub := &stubPostmark{status: http.StatusOK}
@@ -132,7 +132,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 
 		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
 
-		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, stub.sent)
 	})
 
@@ -149,7 +149,8 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		// @spec components/entity/user/resend-verification "Already verified"
 		{name: "an already verified address sends nothing and is FailedPrecondition", issueErr: apperr.New(codes.FailedPrecondition, "email is already verified"), wantErr: apperr.ErrFailedPrecondition},
 		// @spec components/entity/user/resend-verification "Other failure"
-		{name: "any other failure is Internal", issueErr: apperr.New(codes.Unavailable, "identity service down"), wantErr: apperr.ErrInternal},
+		{name: "any other failure is Internal", issueErr: apperr.New(codes.Internal, "identity service failed"), wantErr: apperr.ErrInternal},
+		{name: "an unreachable identity service is Unavailable", issueErr: apperr.New(codes.Unavailable, "identity service down"), wantErr: apperr.ErrUnavailable},
 	}
 	for _, tt := range resendTests {
 		t.Run(tt.name, func(t *testing.T) {

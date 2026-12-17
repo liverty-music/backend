@@ -3,9 +3,11 @@ package webpush
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -76,12 +78,36 @@ func (s *Sender) Send(_ context.Context, payload []byte, sub *entity.PushSubscri
 			if body := httpx.CaptureResponseBody(resp.Body); body != "" {
 				attrs = append(attrs, slog.String("responseBody", body))
 			}
-			return apperr.New(codes.Internal, fmt.Sprintf("push service returned status %d", resp.StatusCode), attrs...)
+			return apperr.New(statusCode(resp.StatusCode), fmt.Sprintf("push service returned status %d", resp.StatusCode), attrs...)
 		}
 	}
 
 	if err != nil {
-		return apperr.Wrap(err, codes.Internal, "send push notification")
+		return apperr.Wrap(err, sendCode(err), "send push notification")
 	}
 	return nil
+}
+
+// statusCode maps a push service's error status: a rate limit or a server
+// error is temporary.
+func statusCode(status int) codes.Code {
+	if status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
+		return codes.Unavailable
+	}
+	return codes.Internal
+}
+
+// sendCode maps a send that got no answer: a request that could not be sent
+// or was not answered in time is temporary; anything else, such as a
+// subscription with unusable keys, is not.
+func sendCode(err error) codes.Code {
+	urlErr, ok := errors.AsType[*url.Error](err)
+	switch {
+	case !ok:
+		return codes.Internal
+	case urlErr.Timeout():
+		return codes.DeadlineExceeded
+	default:
+		return codes.Unavailable
+	}
 }

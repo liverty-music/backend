@@ -88,6 +88,13 @@ func TestEmailVerifier_IssueEmailVerificationCode(t *testing.T) {
 			wantErr: apperr.ErrUnavailable,
 		},
 		{
+			name: "a rate-limited Zitadel is Unavailable",
+			setup: func(c *mocks.MockEmailCodeClient) {
+				c.EXPECT().GetUserByID(mock.Anything, mock.Anything).Return(nil, grpcstatus.Error(grpccodes.ResourceExhausted, "too many requests")).Once()
+			},
+			wantErr: apperr.ErrUnavailable,
+		},
+		{
 			name: "a failure to issue is Internal",
 			setup: func(c *mocks.MockEmailCodeClient) {
 				c.EXPECT().GetUserByID(mock.Anything, mock.Anything).Return(identity("fan@example.com", false), nil).Once()
