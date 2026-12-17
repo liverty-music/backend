@@ -1507,7 +1507,8 @@ CREATE TABLE IF NOT EXISTS areas (
     CONSTRAINT chk_areas_kind CHECK (kind IN ('subdivision', 'country', 'region')),
     CONSTRAINT chk_areas_code CHECK ((kind = 'subdivision' AND code ~ '^[A-Z]{2}-[A-Z0-9]{1,3}$') OR (kind = 'country' AND code ~ '^[A-Z]{2}$') OR (kind = 'region' AND code ~ '^[A-Z]{2}-[A-Z]{4,}$')),
     CONSTRAINT chk_areas_country CHECK (left(code, 2) = country_code),
-    CONSTRAINT chk_areas_reference_point CHECK ((reference_latitude IS NULL) = (reference_longitude IS NULL) AND (reference_latitude IS NULL) = (reference_point_source IS NULL))
+    CONSTRAINT chk_areas_reference_point CHECK ((reference_latitude IS NULL) = (reference_longitude IS NULL) AND (reference_latitude IS NULL) = (reference_point_source IS NULL)),
+    CONSTRAINT chk_areas_region CHECK (kind <> 'region' OR (parent_code IS NULL AND replaced_by_code IS NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_areas_name_en ON areas (lower(name_en));
@@ -1535,7 +1536,9 @@ CREATE TABLE IF NOT EXISTS area_memberships (
     member_code TEXT NOT NULL,
     member_first_level BOOLEAN NOT NULL DEFAULT TRUE CHECK (member_first_level),
     PRIMARY KEY (region_code, member_code),
-    CONSTRAINT fk_area_memberships_member FOREIGN KEY (member_code, member_first_level) REFERENCES areas (code, is_first_level)
+    CONSTRAINT fk_area_memberships_member FOREIGN KEY (member_code, member_first_level) REFERENCES areas (code, is_first_level),
+    -- chk_areas_country makes the first two letters of a code its country.
+    CONSTRAINT chk_area_memberships_country CHECK (left(region_code, 2) = left(member_code, 2))
 );
 
 COMMENT ON TABLE area_memberships IS 'The first-level areas each region groups (JP-KANTO contains JP-13); a region is a grouping, not an administrative parent';
