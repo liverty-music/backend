@@ -497,15 +497,15 @@ func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string
 // authoring surface; a background re-discovery would only produce noisy
 // duplicate-detection conflicts and consume external API quota for no net
 // gain. When the organizer is deactivated, IsArtistRepresentedByActiveOrganizer
-// returns false and discovery resumes automatically. A failure to check is
-// non-fatal: it is logged and discovery proceeds rather than being silently
-// blocked.
+// returns false and discovery resumes automatically. A failure to check is an
+// error: no search is made without knowing.
 //
 // Otherwise the stored concert search decides: skip if recently completed,
 // recently found a new concert, or currently pending.
 func (uc *concertUseCase) skipSearch(ctx context.Context, artistID string) (bool, error) {
-	if uc.isRepresented(ctx, artistID) {
-		return true, nil
+	represented, err := uc.isRepresented(ctx, artistID)
+	if err != nil || represented {
+		return represented, err
 	}
 
 	concertSearch, err := uc.concertSearchRepo.GetByArtistID(ctx, artistID)
@@ -545,26 +545,21 @@ func (uc *concertUseCase) skipSearch(ctx context.Context, artistID string) (bool
 }
 
 // isRepresented reports whether an active organizer represents the artist,
-// and logs why discovery leaves it out. A failure to check is logged and
-// reported as not represented.
-func (uc *concertUseCase) isRepresented(ctx context.Context, artistID string) bool {
+// and logs why discovery leaves it out.
+func (uc *concertUseCase) isRepresented(ctx context.Context, artistID string) (bool, error) {
 	if uc.organizerRepo == nil {
-		return false
+		return false, nil
 	}
 	represented, err := uc.organizerRepo.IsArtistRepresentedByActiveOrganizer(ctx, artistID)
 	if err != nil {
-		uc.logger.Warn(ctx, "failed to check organizer representation for discovery exclusion",
-			slog.String("artist_id", artistID),
-			slog.Any("error", err),
-		)
-		return false
+		return false, fmt.Errorf("check organizer representation of artist %s: %w", artistID, err)
 	}
 	if represented {
 		uc.logger.Debug(ctx, "skipping discovery for organizer-represented artist",
 			slog.String("artist_id", artistID),
 		)
 	}
-	return represented
+	return represented, nil
 }
 
 // SearchNewConcertsOnFirstFollow triggers concert discovery for an artist the
@@ -594,13 +589,14 @@ func (uc *concertUseCase) SearchNewConcertsOnFirstFollow(ctx context.Context, ar
 // Failure is non-fatal and only logged: the new concerts were already handed
 // on, so a missed last_find_time update merely lets the next CronJob tick
 // re-search this artist sooner than the discoveryWindow would otherwise allow.
-func (uc *concertUseCase) markSearchFound(ctx context.Context, artistID string) {
+func (uc *concertUseCase) markSearchFound(ctx context.Context, artistID string) error {
 	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusUpdateTimeout)
 	defer cancel()
 
 	if err := uc.concertSearchRepo.MarkFound(updateCtx, artistID); err != nil {
-		uc.logger.Error(ctx, "failed to mark search as found", err, slog.String("artist_id", artistID))
+		return fmt.Errorf("mark the concert search of artist %s as found: %w", artistID, err)
 	}
+	return nil
 }
 
 // List returns every published concert for admin catalog management. Read logic
