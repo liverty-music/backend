@@ -49,14 +49,7 @@ func (uc *passkeyUseCase) StartRecordChange(ctx context.Context, change entity.U
 func (uc *passkeyUseCase) RunRecordChange(ctx context.Context, f Flow, in entity.UserPasskeyChangedData) (struct{}, error) {
 	switch entity.PasskeyChangeKind(in.Kind) {
 	case entity.PasskeyChangeRemoved:
-		if _, err := Step(ctx, f, "await-added", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.awaitAdded(ctx, in.ProviderPasskeyID)
-		}); err != nil {
-			return struct{}{}, err
-		}
-		return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.RecordChange(ctx, in)
-		})
+		return uc.recordRemoval(ctx, f, in)
 	case entity.PasskeyChangeAdded:
 	default:
 		return struct{}{}, apperr.New(codes.InvalidArgument, "unknown kind of passkey change", slog.String("kind", in.Kind))
@@ -88,6 +81,31 @@ func (uc *passkeyUseCase) RunRecordChange(ctx context.Context, f Flow, in entity
 	}
 }
 
+// recordRemoval removes the removed passkey once the run of its addition has
+// ended.
+func (uc *passkeyUseCase) recordRemoval(ctx context.Context, f Flow, in entity.UserPasskeyChangedData) (struct{}, error) {
+	patched, err := f.Patched(ctx, "passkey-await-in-body")
+	if err != nil {
+		return struct{}{}, err
+	}
+	// Waiting for a run is an operation of the engine, which a step must
+	// not make. It records nothing, so a resumed run waits again for a
+	// run that has already ended.
+	if patched {
+		err = uc.awaitAdded(ctx, in.ProviderPasskeyID)
+	} else {
+		_, err = Step(ctx, f, "await-added", func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, uc.awaitAdded(ctx, in.ProviderPasskeyID)
+		})
+	}
+	if err != nil {
+		return struct{}{}, err
+	}
+	return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.RecordChange(ctx, in)
+	})
+}
+
 // awaitAdded waits for the record-passkey-change run of the addition of
 // providerPasskeyID to end, so a removal is never followed by that addition
 // storing the Passkey. A passkey whose addition was never seen has no run.
@@ -99,17 +117,18 @@ func (uc *passkeyUseCase) awaitAdded(ctx context.Context, providerPasskeyID stri
 	case ctx.Err() != nil:
 		// This run was cancelled: DBOS decides.
 		return err
-	case errors.Is(err, ErrWorkflowFailed):
-		// The addition's run ended with a failure, whatever its code, so it
-		// stores nothing.
+	case errors.Is(err, ErrWorkflowFailed), errors.Is(err, apperr.ErrCanceled):
+		// The addition's run failed, whatever its code, or was cancelled, so
+		// it stores nothing.
 		return nil
 	case errors.Is(err, apperr.ErrAborted):
 		// Another execution owns this run: DBOS decides.
 		return err
 	case errors.Is(err, apperr.ErrDeadlineExceeded), errors.Is(err, apperr.ErrUnavailable):
+		// The addition has not ended, so it may still store the Passkey.
 		return apperr.Wrap(err, codes.Unavailable, "wait for the addition of the passkey", slog.String("provider_passkey_id", providerPasskeyID))
 	default:
-		// The addition's run was cancelled, so it stores nothing.
-		return nil
+		// Whether the addition has ended is unknown.
+		return apperr.Wrap(err, codes.Internal, "wait for the addition of the passkey", slog.String("provider_passkey_id", providerPasskeyID))
 	}
 }

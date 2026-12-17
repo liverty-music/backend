@@ -225,14 +225,59 @@ func TestPasskeyUseCase_RunRecordChange(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("a removal tries again while the addition has not ended", func(t *testing.T) {
+	t.Run("a removal fails while the addition has not ended", func(t *testing.T) {
 		t.Parallel()
 		d := newPasskeyTestDeps(t, time.Second)
 		d.expectAwaitAddition(apperr.New(codes.DeadlineExceeded, "still running"))
 
 		_, err := d.uc.RunRecordChange(ctx, &inlineFlow{}, entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"})
 
-		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the step is tried again")
+		// The strict passkey repository mock fails the test if anything is removed.
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	t.Run("a removal does not go on when the addition's run cannot be looked up", func(t *testing.T) {
+		t.Parallel()
+		d := newPasskeyTestDeps(t, time.Second)
+		d.expectAwaitAddition(apperr.New(codes.Internal, "find workflow"))
+
+		// The strict passkey repository mock fails the test if anything is removed.
+		_, err := d.uc.RunRecordChange(ctx, &inlineFlow{}, entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"})
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
+
+	t.Run("a removal waits outside any step", func(t *testing.T) {
+		t.Parallel()
+		d := newPasskeyTestDeps(t, time.Second)
+		d.expectAwaitAddition(nil)
+		d.passkeys.EXPECT().Delete(mock.Anything, "token-1").Return(nil).Once()
+		f := newReplayFlow()
+
+		_, err := d.uc.RunRecordChange(ctx, f, entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"})
+
+		require.NoError(t, err)
+		assert.NotContains(t, f.recorded, "await-added")
+		assert.Contains(t, f.recorded, "remove")
+	})
+
+	t.Run("a removal started before the wait left its step replays it", func(t *testing.T) {
+		t.Parallel()
+		d := newPasskeyTestDeps(t, time.Second)
+		d.expectAwaitAddition(nil)
+		d.passkeys.EXPECT().Delete(mock.Anything, "token-1").Return(nil).Once()
+		change := entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"}
+		f := newReplayFlow()
+		f.beforePatch, f.stopAt = true, "remove"
+
+		_, err := d.uc.RunRecordChange(ctx, f, change)
+		require.ErrorIs(t, err, errStopped)
+		f.stopAt = ""
+		// The recorded step is not run again: Await is expected once.
+		_, err = d.uc.RunRecordChange(ctx, f, change)
+
+		require.NoError(t, err)
+		assert.Contains(t, f.recorded, "await-added")
 	})
 
 	t.Run("a removal whose addition was cancelled removes at once", func(t *testing.T) {
