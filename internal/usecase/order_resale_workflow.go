@@ -210,7 +210,7 @@ func (uc *orderUseCase) refundWholeCharge(ctx context.Context, orderID entity.Or
 
 // revertResaleWin makes the Won entry Lost with the reason in its own step.
 func (uc *orderUseCase) revertResaleWin(ctx context.Context, f Flow, entryID entity.ResaleEntryID, reason entity.ResaleEntryLostReason) error {
-	_, err := Step(ctx, f, "revert win", func(ctx context.Context) (struct{}, error) {
+	_, err := Transaction(ctx, f, "revert win", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.resaleEntryRepo.RevertWin(ctx, entryID, reason)
 	})
 	return err

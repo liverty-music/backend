@@ -337,7 +337,7 @@ func (uc *checkoutUseCase) AuthorizeCard(ctx context.Context, userID entity.User
 
 // Expire implements [CheckoutUseCase].
 func (uc *checkoutUseCase) Expire(ctx context.Context, f Flow, in ExpireRequest) (struct{}, error) {
-	return Step(ctx, f, "release", func(ctx context.Context) (struct{}, error) {
+	return Transaction(ctx, f, "release", func(ctx context.Context) (struct{}, error) {
 		_, err := uc.checkoutRepo.Release(ctx, in.CheckoutID, in.HoldExpireTime)
 		return struct{}{}, err
 	})

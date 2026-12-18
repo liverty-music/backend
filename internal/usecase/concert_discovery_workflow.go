@@ -134,7 +134,7 @@ func (uc *concertCreationUseCase) ScheduleEmptySeriesRemoval(ctx context.Context
 // an hour, during which the run keeps its place on the discovery queue. A run
 // that still fails ends, and the next day's run removes the Series.
 func (uc *concertCreationUseCase) RunRemoveEmptyDiscoveredSeries(ctx context.Context, f Flow, scheduled time.Time) (struct{}, error) {
-	return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
+	return Transaction(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.RemoveEmptyDiscoveredSeries(ctx, scheduled)
 	}, WithRetryInterval(emptySeriesRetryInterval), WithMaxTries(emptySeriesMaxTries))
 }

@@ -189,3 +189,57 @@ func TestRuntime_ScheduledRunEndsByItsTimeout(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, context.DeadlineExceeded, "the await did not time out: the run ended")
 }
+
+// A step recorded by a function step replays under the same name as a
+// transaction step, so a workflow that moves a database-only step to
+// Transaction needs no Patched: a run recorded before keeps its result.
+func TestRuntime_RunRecordedAsAStepReplaysAsATransactionStep(t *testing.T) {
+	dsn, pool, count := writtenRows(t)
+	ctx := context.Background()
+
+	secondStarted := make(chan struct{}, 1)
+	var transactions atomic.Int32
+	before := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		first, err := usecase.Step(ctx, f, "first", func(ctx context.Context) (string, error) {
+			return in + "-first", insertOne(ctx, pool)
+		})
+		if err != nil {
+			return "", err
+		}
+		return usecase.Step(ctx, f, "second", func(ctx context.Context) (string, error) {
+			secondStarted <- struct{}{}
+			<-ctx.Done()
+			return first, ctx.Err()
+		})
+	}
+	after := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		first, err := usecase.Transaction(ctx, f, "first", func(ctx context.Context) (string, error) {
+			transactions.Add(1)
+			return in + "-first", insertOne(ctx, pool)
+		})
+		if err != nil {
+			return "", err
+		}
+		return usecase.Step(ctx, f, "second", func(context.Context) (string, error) { return first + "-second", nil })
+	}
+
+	old := startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "moved", before) })
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "moved", "recorded-as-a-step", "in", usecase.WithTimeout(time.Hour)))
+	waitFor(t, secondStarted, "the second step to start")
+	workflow.ShortenDrain(old, time.Second)
+	require.NoError(t, old.Close())
+
+	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "moved", after) })
+	var got string
+	require.NoError(t, client.Await(ctx, "recorded-as-a-step", waitLimit, &got))
+
+	assert.Equal(t, "in-first-second", got)
+	assert.Zero(t, transactions.Load(), "the recorded step does not run again")
+	assert.Equal(t, 1, count())
+}
+
+func insertOne(ctx context.Context, pool *rdb.TracedPool) error {
+	_, err := pool.Exec(ctx, "INSERT INTO written VALUES ('one')")
+	return err
+}

@@ -108,7 +108,7 @@ func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletio
 			return struct{}{}, err
 		}
 	}
-	if _, err := Step(ctx, f, "remove-user", func(ctx context.Context) (struct{}, error) {
+	if _, err := Transaction(ctx, f, "remove-user", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.removeUser(ctx, in.UserID)
 	}); err != nil {
 		return struct{}{}, err
@@ -137,7 +137,7 @@ func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletio
 
 // RunForgetRemovedIdentity implements [UserUseCase].
 func (uc *userUseCase) RunForgetRemovedIdentity(ctx context.Context, f Flow, providerUserID string) (struct{}, error) {
-	return Step(ctx, f, "forget", func(ctx context.Context) (struct{}, error) {
+	return Transaction(ctx, f, "forget", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.userRepo.ForgetRemovedIdentity(ctx, providerUserID)
 	})
 }

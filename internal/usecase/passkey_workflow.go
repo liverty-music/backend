@@ -64,7 +64,7 @@ func (uc *passkeyUseCase) RunRecordChange(ctx context.Context, f Flow, in entity
 		return struct{}{}, err
 	}
 	for look := 1; ; look++ {
-		waiting, err := Step(ctx, f, fmt.Sprintf("record-%d", look), func(ctx context.Context) (bool, error) {
+		waiting, err := Transaction(ctx, f, fmt.Sprintf("record-%d", look), func(ctx context.Context) (bool, error) {
 			err := uc.RecordChange(ctx, in)
 			if !errors.Is(err, ErrPasskeyAccountPending) {
 				return false, err
@@ -105,7 +105,7 @@ func (uc *passkeyUseCase) recordRemoval(ctx context.Context, f Flow, in entity.U
 	if err != nil {
 		return struct{}{}, err
 	}
-	return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
+	return Transaction(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.RecordChange(ctx, in)
 	})
 }

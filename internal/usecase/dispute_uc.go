@@ -245,6 +245,15 @@ func disputeStep[R any](ctx context.Context, f Flow, name string, fn func(contex
 	})
 }
 
+// disputeTransaction runs fn as the transaction step name, retrying a rate
+// limit too.
+func disputeTransaction[R any](ctx context.Context, f Flow, name string, fn func(context.Context) (R, error)) (R, error) {
+	return Transaction(ctx, f, name, func(ctx context.Context) (R, error) {
+		out, err := fn(ctx)
+		return out, retryable(err)
+	})
+}
+
 func (uc *disputeUseCase) sync(ctx context.Context, f Flow, name string, orderID entity.OrderID, providerDisputeID string) (syncedDispute, error) {
 	return disputeStep(ctx, f, name, func(ctx context.Context) (syncedDispute, error) {
 		d, escalated, err := uc.Disputes.Sync(ctx, orderID, providerDisputeID)
@@ -389,7 +398,7 @@ func (uc *disputeUseCase) answer(ctx context.Context, f Flow, orderID entity.Ord
 	if decision.Response == entity.DisputeResponseAccept {
 		return uc.accept(ctx, f, orderID, d, round)
 	}
-	if _, err := disputeStep(ctx, f, fmt.Sprintf("cancel listings %d", round), func(ctx context.Context) (int, error) {
+	if _, err := disputeTransaction(ctx, f, fmt.Sprintf("cancel listings %d", round), func(ctx context.Context) (int, error) {
 		return uc.Listings.CancelListedByOrder(ctx, orderID)
 	}); err != nil {
 		return err
@@ -444,7 +453,7 @@ func (uc *disputeUseCase) accept(ctx context.Context, f Flow, orderID entity.Ord
 			return err
 		}
 	}
-	_, err := disputeStep(ctx, f, fmt.Sprintf("accept %d", round), func(ctx context.Context) (struct{}, error) {
+	_, err := disputeTransaction(ctx, f, fmt.Sprintf("accept %d", round), func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Disputes.Accept(ctx, d.ID)
 	})
 	if errors.Is(err, apperr.ErrFailedPrecondition) {
