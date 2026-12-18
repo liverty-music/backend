@@ -136,10 +136,11 @@ func NewReminderOutcome(delivered, noSubscription bool) ReminderOutcome {
 	return ReminderOutcomeFailed
 }
 
-// IsSent reports whether the reminder counts as sent, so the next scan does
-// not request it again: it was delivered, or the fan has no subscription (a
-// retry would find none). A failed one is left unsent, and the next scan
-// requests it again while its stage is due.
+// IsSent reports whether the reminder counts as sent: it was delivered, or the
+// fan has no subscription (a retry would find none). A failed one is left
+// unsent, and nothing delivers it again: its workflow is named after the fan,
+// the sale and the stage, so a later scan that finds the stage still due
+// starts nothing new.
 func (o ReminderOutcome) IsSent() bool {
 	return o == ReminderOutcomeDelivered || o == ReminderOutcomeNoSubscription
 }
