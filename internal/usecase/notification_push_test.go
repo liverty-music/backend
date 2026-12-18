@@ -316,3 +316,20 @@ func newDeliveryFlow(f *subjectFixture) *deliveryFlow {
 		}).Maybe()
 	return flow
 }
+
+// A browser that stays down for the whole day ends its own run, not the
+// delivery that awaits it: the delivery's timeout is longer than the sends'.
+func TestRunDeliver_SendsEndBeforeTheDelivery(t *testing.T) {
+	t.Parallel()
+	d := newDelivering(t)
+	d.recordsAs("notif-1")
+	d.subscriptions("https://push/1")
+	d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+
+	_, err := d.deliver(context.Background())
+
+	require.NoError(t, err)
+	require.Len(t, d.flow.starts, 1)
+	assert.Equal(t, usecase.ExportedMessageTimeout, d.flow.starts[0].options.Timeout)
+	assert.Greater(t, usecase.ExportedDeliverTimeout, usecase.ExportedMessageTimeout+time.Minute)
+}

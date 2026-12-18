@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 )
@@ -21,6 +22,12 @@ type DeliverRequest struct {
 	// Subject names the records the notification is about.
 	Subject entity.NotificationSubject `json:"subject"`
 }
+
+// deliverTimeout is the timeout of a deliver-notification run: the day its
+// sends are tried, as send-push has, plus an hour for the steps before them, so
+// a browser that stays down for the whole day ends its own run and not this
+// one, which then still reports the outcome.
+const deliverTimeout = messageTimeout + time.Hour
 
 // deliverWorkflowID names a deliver-notification workflow after its business
 // key, so a repeated request with the same key starts nothing new.
@@ -55,5 +62,5 @@ func (uc *notificationUseCase) RunDeliver(ctx context.Context, f Flow, in Delive
 
 // startDeliver starts the deliver-notification workflow id for the request.
 func (uc *notificationUseCase) startDeliver(ctx context.Context, id string, req DeliverRequest) error {
-	return uc.workflows.Start(ctx, WorkflowDeliverNotification, id, req, WithTimeout(messageTimeout))
+	return uc.workflows.Start(ctx, WorkflowDeliverNotification, id, req, WithTimeout(deliverTimeout))
 }
