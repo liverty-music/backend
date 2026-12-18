@@ -70,3 +70,8 @@ func StoredMessage(err error) string { return storable(err).Error() }
 
 // ToAppErr is toAppErr for the tests.
 func ToAppErr(err error, msg string) error { return toAppErr(err, msg) }
+
+// ScheduledTimeout exposes scheduledTimeout.
+func ScheduledTimeout(scheduled time.Time, timeout time.Duration, now time.Time) time.Duration {
+	return scheduledTimeout(scheduled, timeout, now)
+}
