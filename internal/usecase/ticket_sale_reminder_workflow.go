@@ -76,7 +76,7 @@ func (uc *ticketSaleReminderDeliveryUseCase) RunDeliverReminder(ctx context.Cont
 		// Delivered, or the fan has no push device and a retry would find none:
 		// record it as sent. A failure to record is tried again, and is not a
 		// reason to deliver again.
-		if _, err := Step(ctx, f, "record sent", func(ctx context.Context) (struct{}, error) {
+		if _, err := Transaction(ctx, f, "record sent", func(ctx context.Context) (struct{}, error) {
 			return struct{}{}, uc.reminderRepo.RecordSent(ctx, in.UserID, saleID, stage)
 		}); err != nil {
 			return struct{}{}, err

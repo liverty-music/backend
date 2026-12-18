@@ -415,7 +415,8 @@ func TestDeliver_OneOfTwoBrowsersAccepts(t *testing.T) {
 	assert.Equal(t, usecase.DeliveryOutcome{NotificationID: "id-partial", Status: usecase.DeliveryStatusDelivered}, outcome)
 }
 
-// @spec components/usecase/notification/deliver "Cancelled after one accepted send"
+// The path of a run started before deliver-notification sent to each browser
+// in its own workflow: it stops sending when it is cancelled.
 func TestDeliver_CancelledAfterOneAcceptedSend(t *testing.T) {
 	t.Parallel()
 

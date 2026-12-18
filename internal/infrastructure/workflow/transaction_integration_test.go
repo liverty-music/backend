@@ -48,7 +48,7 @@ func insertTwice(ctx context.Context, pool *rdb.TracedPool) error {
 	return tx.Commit(ctx)
 }
 
-// @spec components/infrastructure/backend/process/durable-workflows "Worker stops while a database write runs"
+// @spec components/infrastructure/backend/process/durable-workflows "Worker killed after a database write"
 func TestRuntime_WorkerStopsInATransactionStep(t *testing.T) {
 	dsn, pool, count := writtenRows(t)
 	ctx := context.Background()
@@ -85,6 +85,7 @@ func TestRuntime_WorkerStopsInATransactionStep(t *testing.T) {
 	require.NoError(t, client.Await(ctx, "stopped-in-write", waitLimit, &got))
 
 	assert.Equal(t, 2, count(), "the two rows of one run")
+	assert.Equal(t, "in", got, "the result of the first run")
 }
 
 func TestRuntime_FailedTransactionStepLeavesNothingWritten(t *testing.T) {

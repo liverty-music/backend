@@ -35,6 +35,8 @@ type deliveryFlow struct {
 	// retry runs a step again while it fails with Unavailable or
 	// DeadlineExceeded, as the workflow runtime does.
 	retry bool
+	// startContexts are the contexts the starts were given.
+	startContexts []context.Context
 
 	mu   sync.Mutex
 	runs map[string]pushRun
@@ -55,6 +57,7 @@ func (f *deliveryFlow) Transaction(ctx context.Context, name string, fn func(con
 }
 
 func (f *deliveryFlow) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
+	f.startContexts = append(f.startContexts, ctx)
 	if err := f.inlineFlow.Start(ctx, workflow, id, input, opts...); err != nil {
 		return err
 	}
@@ -332,4 +335,61 @@ func TestRunDeliver_SendsEndBeforeTheDelivery(t *testing.T) {
 	require.Len(t, d.flow.starts, 1)
 	assert.Equal(t, usecase.ExportedMessageTimeout, d.flow.starts[0].options.Timeout)
 	assert.Greater(t, usecase.ExportedDeliverTimeout, usecase.ExportedMessageTimeout+time.Minute)
+}
+
+// The sends outlive the delivery: each is started with a context that its
+// cancellation does not end.
+//
+// @spec components/usecase/notification/deliver "Cancelled after one accepted send"
+func TestRunDeliver_SendsOutliveTheDelivery(t *testing.T) {
+	t.Parallel()
+	d := newDelivering(t)
+	d.recordsAs("notif-1")
+	d.subscriptions("https://push/1", "https://push/2", "https://push/3")
+	d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(3)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	_, err := d.deliver(ctx)
+	cancel()
+
+	require.NoError(t, err)
+	require.Len(t, d.flow.startContexts, 3)
+	for _, started := range d.flow.startContexts {
+		assert.NoError(t, started.Err(), "a cancelled delivery does not cancel a send that started")
+	}
+}
+
+// Each fan's notification is a workflow of its own: one whose record cannot be
+// stored is tried again and delays no other.
+//
+// @spec components/usecase/notification/deliver "Recording fails for one request"
+func TestRunDeliver_RecordingFailsForOneRequest(t *testing.T) {
+	t.Parallel()
+	f := newSubjectFixture(t)
+	for _, fan := range []string{"fan-1", "fan-2", "fan-3"} {
+		f.fanReadable(renderedFan(fan, "ja"))
+		s := sub(fan, "https://push/"+fan)
+		s.ID = "sub-" + fan
+		f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{fan}).Return([]*entity.PushSubscription{s}, nil)
+		f.sendAccepted("https://push/" + fan)
+	}
+	f.artists.EXPECT().Get(mock.Anything, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Vaundy"}, nil).Maybe()
+	f.concertsReadable(renderedConcert("event-1"))
+	f.notifs.EXPECT().Create(mock.Anything, mock.MatchedBy(func(n *entity.Notification) bool { return n.UserID == "fan-2" })).
+		Return(apperr.New(codes.Unavailable, "db down")).Once()
+	f.notifs.EXPECT().Create(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, n *entity.Notification) error { n.ID = "notif-" + n.UserID; return nil }).Times(3)
+
+	for _, fan := range []string{"fan-1", "fan-2", "fan-3"} {
+		flow := newDeliveryFlow(f)
+		flow.retry = true
+		id, err := f.uc.RunDeliver(context.Background(), flow, usecase.DeliverRequest{
+			UserID:  fan,
+			Type:    entity.NotificationTypeNewConcerts,
+			Subject: entity.NotificationSubject{ArtistID: "artist-1", EventIDs: []string{"event-1"}},
+		})
+		require.NoError(t, err, fan)
+		assert.Equal(t, "notif-"+fan, id)
+	}
+	assert.Len(t, f.outcomes(), 3)
 }

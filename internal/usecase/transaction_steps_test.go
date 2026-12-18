@@ -12,8 +12,8 @@ import (
 // A step that writes only the product database is a transaction step: its
 // writes and the record of the step commit together, so a worker stopped
 // between the two does not write twice.
-//
-// @spec components/infrastructure/backend/process/durable-workflows "Worker killed after a database write"
+// The runtime test that kills a worker in such a step is
+// TestRuntime_WorkerStopsInATransactionStep.
 func TestDatabaseOnlySteps_AreTransactions(t *testing.T) {
 	t.Parallel()
 	steps := map[string][]string{
