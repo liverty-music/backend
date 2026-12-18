@@ -3,11 +3,13 @@ package workflow
 import (
 	"encoding/gob"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/stripe/stripe-go/v87"
 )
 
 // runFailure is the failure of a step or a run in the form DBOS can store: it
@@ -57,5 +59,20 @@ func storable(err error) error {
 	if appErr, ok := errors.AsType[*apperr.AppErr](err); ok {
 		code = appErr.Code
 	}
-	return &runFailure{Code: code, Message: err.Error(), cause: err}
+	return &runFailure{Code: code, Message: message(err), cause: err}
+}
+
+// message is the text of err that may be stored and exported. A Stripe error
+// prints as its whole JSON, which holds the object it failed on, a
+// PaymentIntent with its client secret among them, so only its type, code,
+// HTTP status and request id are kept.
+func message(err error) string {
+	text := err.Error()
+	stripeErr, ok := errors.AsType[*stripe.Error](err)
+	if !ok {
+		return text
+	}
+	kept := fmt.Sprintf("stripe error: type=%s code=%s status=%d request_id=%s",
+		stripeErr.Type, stripeErr.Code, stripeErr.HTTPStatusCode, stripeErr.RequestID)
+	return strings.ReplaceAll(text, stripeErr.Error(), kept)
 }

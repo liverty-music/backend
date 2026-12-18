@@ -206,8 +206,9 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	defer span.End()
 	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database}, in)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		kept := storable(err)
+		span.RecordError(kept)
+		span.SetStatus(codes.Error, kept.Error())
 	}
 	return out, storable(err)
 }

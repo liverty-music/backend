@@ -132,8 +132,9 @@ func (g *gatedStep) attempt(stepCtx, fnCtx context.Context, fn func(context.Cont
 	defer span.End()
 	out, err := fn(spanCtx)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		kept := storable(err)
+		span.RecordError(kept)
+		span.SetStatus(codes.Error, kept.Error())
 	}
 	return out, storable(err)
 }

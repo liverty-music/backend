@@ -64,3 +64,6 @@ func ReadOwnStatusAsBefore() (restore func()) {
 	ownStatusAsBefore = true
 	return func() { ownStatusAsBefore = false }
 }
+
+// StoredMessage returns the text DBOS would store for err.
+func StoredMessage(err error) string { return storable(err).Error() }
