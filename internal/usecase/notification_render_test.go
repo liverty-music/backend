@@ -157,8 +157,8 @@ func (f *subjectFixture) push(t *testing.T, req usecase.DeliverRequest) *entity.
 	f.recordsAs("notif-" + req.UserID)
 	f.browsers(req.UserID, "https://push/"+req.UserID)
 	var raw []byte
-	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, msg []byte, _ *entity.PushSubscription) error {
+	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, msg []byte, _ string, _ *entity.PushSubscription) error {
 			raw = msg
 			return nil
 		}).Once()

@@ -198,7 +198,7 @@ func (uc *ticketSaleReminderUseCase) remindAudience(
 				continue
 			}
 
-			if !uc.startReminder(ctx, sale, user, stage, r.linkEventID, now, expiry, attrs) {
+			if !uc.startReminder(ctx, sale, user, stage, r.linkEventID, expiry, attrs) {
 				continue
 			}
 			// RecordSent is intentionally NOT called here: the delivery use
@@ -213,14 +213,15 @@ func (uc *ticketSaleReminderUseCase) remindAudience(
 
 // startReminder starts the delivery of the stage's reminder to user, which
 // ends by the expiry of the stage, and reports whether it started.
-func (uc *ticketSaleReminderUseCase) startReminder(ctx context.Context, sale *entity.TicketSale, user *entity.User, stage entity.ReminderStage, linkEventID string, now, expiry time.Time, attrs []slog.Attr) bool {
+func (uc *ticketSaleReminderUseCase) startReminder(ctx context.Context, sale *entity.TicketSale, user *entity.User, stage entity.ReminderStage, linkEventID string, expiry time.Time, attrs []slog.Attr) bool {
 	data := entity.TicketSaleReminderDueData{
 		UserID:       user.ID,
 		TicketSaleID: string(sale.ID),
 		Stage:        int16(stage),
 		LinkEventID:  linkEventID,
+		ExpireTime:   expiry,
 	}
-	if err := uc.workflows.Start(ctx, WorkflowDeliverReminder, reminderWorkflowID(data, now), data, WithDeadline(expiry)); err != nil {
+	if err := uc.workflows.Start(ctx, WorkflowDeliverReminder, reminderWorkflowID(data), data, WithDeadline(expiry)); err != nil {
 		uc.logger.Error(ctx, "ticket_sale_reminder: start failed", err,
 			append(attrs, slog.String("user_id", user.ID), slog.Int("stage", int(stage)))...)
 		return false

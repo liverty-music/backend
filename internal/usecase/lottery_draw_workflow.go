@@ -75,7 +75,7 @@ func (uc *lotteryEntryUseCase) Draw(ctx context.Context, f Flow, saleID entity.T
 		return 0, nil
 	}
 
-	if _, err := Step(ctx, f, "persist outcome", func(ctx context.Context) (struct{}, error) {
+	if _, err := Transaction(ctx, f, "persist outcome", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.entryRepo.PersistDrawOutcome(ctx, saleID, orders)
 	}); err != nil {
 		return 0, err

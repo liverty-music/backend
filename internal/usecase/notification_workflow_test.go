@@ -51,7 +51,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		f := newConcertsFor(t, "fan-1")
 		stored := delivered(f, "fan-1")
 
-		id, err := f.uc.RunDeliver(ctx, &inlineFlow{}, request("fan-1"))
+		id, err := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-1"))
 
 		require.NoError(t, err)
 		assert.Equal(t, "notif-fan-1", id)
@@ -70,7 +70,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		f.concertsReadable(renderedConcert("event-1"))
 		stored := delivered(f, "fan-1")
 
-		_, err := f.uc.RunDeliver(ctx, &inlineFlow{}, usecase.DeliverRequest{
+		_, err := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, usecase.DeliverRequest{
 			UserID:  "fan-1",
 			Type:    entity.NotificationTypeTicketSaleAnnouncement,
 			Subject: entity.NotificationSubject{TicketSaleID: "sale-1", EventID: "event-1"},
@@ -97,9 +97,9 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 			f.sendAccepted("https://push/" + fan)
 		}
 
-		_, err1 := f.uc.RunDeliver(ctx, &inlineFlow{}, request("fan-1"))
-		_, err2 := f.uc.RunDeliver(ctx, &inlineFlow{}, request("fan-2"))
-		_, err3 := f.uc.RunDeliver(ctx, &inlineFlow{}, request("fan-3"))
+		_, err1 := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-1"))
+		_, err2 := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-2"))
+		_, err3 := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-3"))
 
 		assert.NoError(t, err1)
 		assert.ErrorIs(t, err2, apperr.ErrUnavailable, "the failed workflow is run again")
@@ -112,7 +112,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		f.fanReadable(renderedFan("fan-1", "ja"))
 		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(nil, apperr.New(codes.NotFound, "order not found")).Once()
 
-		id, err := f.uc.RunDeliver(ctx, &inlineFlow{}, usecase.DeliverRequest{
+		id, err := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, usecase.DeliverRequest{
 			UserID: "fan-1", Type: entity.NotificationTypeConcertCancelled, Subject: entity.NotificationSubject{OrderID: "order-1"},
 		})
 

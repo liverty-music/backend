@@ -95,7 +95,7 @@ type storySend struct {
 	payload entity.NotificationPayload
 }
 
-func (s *storyPush) Send(_ context.Context, payload []byte, sub *entity.PushSubscription) error {
+func (s *storyPush) Send(_ context.Context, payload []byte, _ string, sub *entity.PushSubscription) error {
 	var p entity.NotificationPayload
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err
@@ -244,7 +244,7 @@ func newStoryDeps(t *testing.T, db *rdb.Database) *storyDeps {
 		FollowRepo:  subjects.Follows,
 	}, subjects)
 	d.reminder = usecase.NewTicketSaleReminderDeliveryUseCase(
-		rdb.NewTicketSaleReminderRepository(db), d.notifs, pushSubs, d.push, subjects, storyMetrics{}, logger)
+		rdb.NewTicketSaleReminderRepository(db), d.notifs, pushSubs, d.push, subjects, d.wf, storyMetrics{}, logger)
 	return d
 }
 

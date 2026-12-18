@@ -245,6 +245,15 @@ func disputeStep[R any](ctx context.Context, f Flow, name string, fn func(contex
 	})
 }
 
+// disputeTransaction runs fn as the transaction step name, retrying a rate
+// limit too.
+func disputeTransaction[R any](ctx context.Context, f Flow, name string, fn func(context.Context) (R, error)) (R, error) {
+	return Transaction(ctx, f, name, func(ctx context.Context) (R, error) {
+		out, err := fn(ctx)
+		return out, retryable(err)
+	})
+}
+
 func (uc *disputeUseCase) sync(ctx context.Context, f Flow, name string, orderID entity.OrderID, providerDisputeID string) (syncedDispute, error) {
 	return disputeStep(ctx, f, name, func(ctx context.Context) (syncedDispute, error) {
 		d, escalated, err := uc.Disputes.Sync(ctx, orderID, providerDisputeID)
@@ -389,7 +398,7 @@ func (uc *disputeUseCase) answer(ctx context.Context, f Flow, orderID entity.Ord
 	if decision.Response == entity.DisputeResponseAccept {
 		return uc.accept(ctx, f, orderID, d, round)
 	}
-	if _, err := disputeStep(ctx, f, fmt.Sprintf("cancel listings %d", round), func(ctx context.Context) (int, error) {
+	if _, err := disputeTransaction(ctx, f, fmt.Sprintf("cancel listings %d", round), func(ctx context.Context) (int, error) {
 		return uc.Listings.CancelListedByOrder(ctx, orderID)
 	}); err != nil {
 		return err
@@ -444,9 +453,7 @@ func (uc *disputeUseCase) accept(ctx context.Context, f Flow, orderID entity.Ord
 			return err
 		}
 	}
-	_, err := disputeStep(ctx, f, fmt.Sprintf("accept %d", round), func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.Disputes.Accept(ctx, d.ID)
-	})
+	err := uc.recordAccepted(ctx, f, d, round)
 	if errors.Is(err, apperr.ErrFailedPrecondition) {
 		return uc.answerAgain(ctx, f, orderID, d, round, err)
 	}
@@ -589,13 +596,7 @@ func (uc *disputeUseCase) SubmitEvidence(ctx context.Context, f Flow, req Submit
 				evidenceWorkflowID(d.ProviderDisputeID, *d.EvidenceDueTime)+":review", until, decision.Now)
 		}
 	}
-	_, err = disputeStep(ctx, f, "submit", func(ctx context.Context) (struct{}, error) {
-		evidence, err := uc.evidence(ctx, req.OrderID)
-		if err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, uc.Disputes.SubmitEvidence(ctx, d.ID, evidence)
-	})
+	err = uc.submit(ctx, f, req.OrderID, d)
 	if !errors.Is(err, apperr.ErrFailedPrecondition) {
 		return struct{}{}, err
 	}
@@ -741,4 +742,68 @@ func (uc *disputeUseCase) evidenceRefunds(ctx context.Context, orderID entity.Or
 		out = append(out, entity.DisputeEvidenceRefund{Amount: ownRefund.Amount, Time: ownRefund.RefundTime})
 	}
 	return out, nil
+}
+
+// disputeSplitPatch guards the split of the accept and submit steps into a
+// provider call and a database write.
+const disputeSplitPatch = "dispute-provider-and-database-steps"
+
+// recordAccepted concedes the chargeback at the provider and records the
+// dispute Accepted, as two steps: a worker stopped after the concession
+// repeats only the cheap read of the second. A run started before the split
+// has one step.
+func (uc *disputeUseCase) recordAccepted(ctx context.Context, f Flow, d entity.Dispute, round int) error {
+	patched, err := f.Patched(ctx, disputeSplitPatch)
+	if err != nil {
+		return err
+	}
+	name := fmt.Sprintf("accept %d", round)
+	if !patched {
+		_, err := disputeStep(ctx, f, name, func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, uc.Disputes.Accept(ctx, d.ID)
+		})
+		return err
+	}
+	if _, err := disputeStep(ctx, f, fmt.Sprintf("concede %d", round), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.Disputes.Concede(ctx, d.ID)
+	}); err != nil {
+		return err
+	}
+	_, err = disputeTransaction(ctx, f, name, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.Disputes.RecordAccepted(ctx, d.ID)
+	})
+	return err
+}
+
+// submit sends the evidence to the provider and records the dispute Contested,
+// as two steps. A run started before the split has one step.
+func (uc *disputeUseCase) submit(ctx context.Context, f Flow, orderID entity.OrderID, d entity.Dispute) error {
+	patched, err := f.Patched(ctx, disputeSplitPatch)
+	if err != nil {
+		return err
+	}
+	if !patched {
+		_, err := disputeStep(ctx, f, "submit", func(ctx context.Context) (struct{}, error) {
+			evidence, err := uc.evidence(ctx, orderID)
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, uc.Disputes.SubmitEvidence(ctx, d.ID, evidence)
+		})
+		return err
+	}
+	inquiry, err := disputeStep(ctx, f, "send evidence", func(ctx context.Context) (bool, error) {
+		evidence, err := uc.evidence(ctx, orderID)
+		if err != nil {
+			return false, err
+		}
+		return uc.Disputes.SendEvidence(ctx, d.ID, evidence)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = disputeTransaction(ctx, f, "record contested", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.Disputes.RecordContested(ctx, d.ID, inquiry)
+	})
+	return err
 }

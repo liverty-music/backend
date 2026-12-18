@@ -318,7 +318,7 @@ func (s *lotteryStory) newPool() *pgxpool.Pool {
 	s.t.Helper()
 	// At most 4 connections, as newTestDB: the default is one per CPU, and
 	// the stories that run together would pass the server's max_connections.
-	pool, err := pgxpool.New(s.ctx, databaseOf(s.t, s.db).URL("")+"&pool_max_conns=4")
+	pool, err := pgxpool.New(s.ctx, databaseOf(s.t, s.db).URL("app")+"&pool_max_conns=4")
 	require.NoError(s.t, err)
 	s.t.Cleanup(pool.Close)
 	return pool

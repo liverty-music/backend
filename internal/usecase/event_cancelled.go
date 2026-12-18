@@ -94,7 +94,7 @@ func (uc *notificationUseCase) RunNotifyEventCancelled(ctx context.Context, f Fl
 			UserID:  msg.UserID,
 			Type:    entity.NotificationTypeConcertCancelled,
 			Subject: entity.NotificationSubject{OrderID: in.OrderID},
-		}, WithTimeout(messageTimeout))
+		}, WithTimeout(deliverTimeout))
 }
 
 // cancellationContent is everything the cancellation copy shows.

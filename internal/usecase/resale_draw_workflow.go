@@ -69,7 +69,7 @@ func (uc *resaleEntryUseCase) DrawResale(ctx context.Context, f Flow, at time.Ti
 
 // DrawStock implements [ResaleEntryUseCase].
 func (uc *resaleEntryUseCase) DrawStock(ctx context.Context, f Flow, in ResaleStockDraw) (int, error) {
-	outcome, err := Step(ctx, f, "draw", func(ctx context.Context) (resaleDrawCounts, error) {
+	outcome, err := Transaction(ctx, f, "draw", func(ctx context.Context) (resaleDrawCounts, error) {
 		stock, err := uc.stockRepo.Get(ctx, in.StockID, in.At)
 		if err != nil {
 			return resaleDrawCounts{}, err

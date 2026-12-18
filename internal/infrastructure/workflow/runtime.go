@@ -172,6 +172,14 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 	return toAppErr(err, "register the workflow queue "+name)
 }
 
+// RegisterRateLimitedQueue registers the named queue, starting at most limit
+// of its workflows in each period across workers, however many are still
+// running. Its settings live only here, as for [Runtime.RegisterQueue].
+func (r *Runtime) RegisterRateLimitedQueue(name string, limit int, period time.Duration) error {
+	_, err := dbos.RegisterQueue(r.ctx, name, dbos.WithRateLimiter(&dbos.RateLimiter{Limit: limit, Period: period}))
+	return toAppErr(err, "register the workflow queue "+name)
+}
+
 // Start enqueues the named workflow once per id, as [Client.Start] does, for
 // a step of a scheduled workflow that starts others.
 func (r *Runtime) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {

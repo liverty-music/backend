@@ -198,7 +198,7 @@ func (uc *orderUseCase) issueEntry(ctx context.Context, f Flow, entryID entity.L
 		if outcome.ConcertCancelled {
 			reason, why = entity.LotteryEntryLostReasonConcertCancelled, "the concert was cancelled before the charge"
 		}
-		if _, err := Step(ctx, f, "revert win", func(ctx context.Context) (struct{}, error) {
+		if _, err := Transaction(ctx, f, "revert win", func(ctx context.Context) (struct{}, error) {
 			return struct{}{}, uc.entryRepo.RevertWin(ctx, entryID, reason)
 		}); err != nil {
 			return IssueResult{}, err
@@ -284,7 +284,7 @@ func (uc *orderUseCase) issueCaptured(ctx context.Context, f Flow, plan issuePla
 		return IssueResult{}, false, err
 	}
 
-	outcome, err := Step(ctx, f, "issue", func(ctx context.Context) (issued, error) {
+	outcome, err := Transaction(ctx, f, "issue", func(ctx context.Context) (issued, error) {
 		order, err := uc.orderRepo.Get(ctx, plan.OrderID)
 		if err != nil {
 			return issued{}, err

@@ -975,7 +975,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 	t.Run("the workflow processes both series of the search", func(t *testing.T) {
 		t.Parallel()
 		h := newCreationHarness(t)
-		h.findsNoArtistEvents(2)
+		h.findsNoArtistEvents(4)
 		h.createsSeries(2)
 		for _, v := range []string{"Venue A", "Venue B"} {
 			h.resolvesPlace(v, &entity.VenuePlace{ProviderUserID: "place-" + v, Name: v})
@@ -992,6 +992,72 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Len(t, h.createCalls, 2, "one Concert.Create per series")
+	})
+
+	oneSeries := func() entity.ConcertDiscoveredData {
+		return entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{
+			{Title: "Show", Type: entity.SeriesTypeSingle, Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start}}},
+		}}
+	}
+
+	// The place catalog is asked in a step of its own and the writes follow in
+	// one transaction step: a stop between them looks nothing up again.
+	t.Run("a stop before the writes does not ask the place catalog again", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(2)
+		h.createsSeries(1)
+		h.resolvesPlace("Venue A", &entity.VenuePlace{ProviderUserID: "place-A", Name: "Venue A"})
+		h.createsVenue("place-A", "Venue A")
+		h.slotsFree(1)
+		h.publishes(1)
+		f := newReplayFlow()
+		f.stopAt = "create"
+
+		_, stopped := h.uc.RunCreateFromDiscovered(ctx, f, oneSeries())
+		f.stopAt = ""
+		_, err := h.uc.RunCreateFromDiscovered(ctx, f, oneSeries())
+
+		require.ErrorIs(t, stopped, errStopped)
+		require.NoError(t, err)
+		assert.Contains(t, f.recorded, "look up the places")
+	})
+
+	// A place that no step looked up is staged for review, not looked up inside
+	// the transaction.
+	t.Run("the writes look nothing up", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		// The lookup step saw a stored event of the venue, so asked nothing;
+		// the writes find none.
+		stored := &entity.Concert{LocalDate: day, ListedVenueName: new("Venue A"), VenueID: "venue-1"}
+		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return([]*entity.Concert{stored}, nil).Once()
+		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Once()
+		h.createsSeries(1)
+		h.stages(1)
+
+		_, err := h.uc.RunCreateFromDiscovered(ctx, &inlineFlow{}, oneSeries())
+
+		require.NoError(t, err)
+	})
+
+	t.Run("a run started before the split creates in one step", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(1)
+		h.createsSeries(1)
+		h.resolvesPlace("Venue A", &entity.VenuePlace{ProviderUserID: "place-A", Name: "Venue A"})
+		h.createsVenue("place-A", "Venue A")
+		h.slotsFree(1)
+		h.publishes(1)
+		f := newReplayFlow()
+		f.beforePatch = true
+
+		_, err := h.uc.RunCreateFromDiscovered(ctx, f, oneSeries())
+
+		require.NoError(t, err)
+		assert.Contains(t, f.recorded, "create")
+		assert.NotContains(t, f.recorded, "look up the places")
 	})
 }
 

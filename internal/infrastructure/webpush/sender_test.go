@@ -62,6 +62,11 @@ func TestSender_Send(t *testing.T) {
 			wantErr:    apperr.ErrNotFound,
 		},
 		{
+			name:       "return ErrNotFound when server returns 404 Not Found",
+			statusCode: http.StatusNotFound,
+			wantErr:    apperr.ErrNotFound,
+		},
+		{
 			name:       "return ErrUnavailable when server returns 500",
 			statusCode: http.StatusInternalServerError,
 			wantErr:    apperr.ErrUnavailable,
@@ -121,7 +126,7 @@ func TestSender_Send(t *testing.T) {
 			sender := webpush.NewSender(testVAPIDPublic, testVAPIDPrivate, testVAPIDContact)
 			sub := testSubscription(t, server.URL)
 
-			err := sender.Send(context.Background(), []byte("test payload"), sub)
+			err := sender.Send(context.Background(), []byte("test payload"), "ticket-sale-1", sub)
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
@@ -151,10 +156,35 @@ func TestSender_Send_DeliveryHeaders(t *testing.T) {
 	sender := webpush.NewSender("testPublic", "testKey", "mailto:test@example.com")
 	sub := testSubscription(t, server.URL)
 
-	err := sender.Send(context.Background(), []byte("test payload"), sub)
+	err := sender.Send(context.Background(), []byte("test payload"), "ticket-sale-1", sub)
 	assert.NoError(t, err)
 	assert.Equal(t, "86400", gotTTL, "TTL header must be 24h, not the 0 default")
 	assert.Equal(t, "high", gotUrgency, "Urgency header must be high")
+}
+
+// TestSender_Send_Topic asserts a send carries the Topic header of its grouping
+// tag: the same tag always gives the same topic, a different tag another, and
+// the value fits RFC 8030 section 5.4 (at most 32 characters of the URL-safe
+// base64 alphabet), so a send made twice replaces the undelivered first.
+func TestSender_Send_Topic(t *testing.T) {
+	sender := webpush.NewSender("testPublic", "testKey", "mailto:test@example.com")
+	var got []string
+	recorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Topic"))
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer recorder.Close()
+
+	for _, tag := range []string{"ticket-sale-1", "ticket-sale-1", "ticket-sale-2"} {
+		require.NoError(t, sender.Send(context.Background(), []byte("p"), tag, testSubscription(t, recorder.URL)))
+	}
+
+	require.Len(t, got, 3)
+	assert.Equal(t, got[0], got[1], "one tag, one topic")
+	assert.NotEqual(t, got[0], got[2], "another tag, another topic")
+	for _, topic := range got {
+		assert.Regexp(t, `^[A-Za-z0-9_-]{32}$`, topic)
+	}
 }
 
 // TestSender_Send_VAPIDSubject asserts the subject of the VAPID token is the
@@ -171,7 +201,7 @@ func TestSender_Send_VAPIDSubject(t *testing.T) {
 			defer server.Close()
 
 			sender := webpush.NewSender("testPublic", "testKey", contact)
-			require.NoError(t, sender.Send(context.Background(), []byte("test payload"), testSubscription(t, server.URL)))
+			require.NoError(t, sender.Send(context.Background(), []byte("test payload"), "ticket-sale-1", testSubscription(t, server.URL)))
 
 			// "vapid t=<header>.<claims>.<signature>, k=<key>"
 			token, _, _ := strings.Cut(strings.TrimPrefix(authorization, "vapid t="), ",")
@@ -194,7 +224,7 @@ func TestSender_Send_Unreachable(t *testing.T) {
 	server.Close()
 
 	err := webpush.NewSender("testPublic", "testKey", "mailto:test@example.com").
-		Send(context.Background(), []byte("test payload"), sub)
+		Send(context.Background(), []byte("test payload"), "ticket-sale-1", sub)
 
 	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }

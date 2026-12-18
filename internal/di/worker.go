@@ -111,7 +111,9 @@ func registerWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.Wo
 	if err != nil {
 		return fmt.Errorf("load Asia/Tokyo time zone: %w", err)
 	}
-	registerNotificationWorkflows(rt, cfg, db, outbox, japanTime, logger)
+	if err := registerNotificationWorkflows(ctx, rt, cfg, db, outbox, japanTime, logger); err != nil {
+		return err
+	}
 	if err := registerAccountWorkflows(ctx, rt, cfg, db, outbox, japanTime, logger); err != nil {
 		return err
 	}
@@ -170,7 +172,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		searchFreshness(&cfg.GCP), time.Now,
 		logger,
 	)
-	if err := rt.RegisterQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueConcurrency); err != nil {
+	if err := rt.RegisterRateLimitedQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueStarts, usecase.ConcertSearchQueuePeriod); err != nil {
 		return err
 	}
 	workflow.Register(rt, usecase.WorkflowSearchConcerts, concerts.RunSearch)
@@ -236,7 +238,11 @@ func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig,
 // read, email through Postmark (a no-op sender reporting Unavailable without
 // a token), then Deliver. The worker refunds nothing, so the Order's payment
 // provider part is the no-op.
-func registerNotificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location, logger *logging.Logger) {
+func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location, logger *logging.Logger) error {
+	workflows, err := provideWorkflows(ctx, db, logger)
+	if err != nil {
+		return err
+	}
 	var orderMailer entity.OrderMailer = mail.NewNoopOrderMailer(logger)
 	orderRepo := repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger))
 	if pm := cfg.Postmark; pm.ServerToken != "" {
@@ -257,7 +263,7 @@ func registerNotificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfi
 		rdb.NewNotificationRepository(db),
 		rdb.NewPushSubscriptionRepository(db, outbox),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
-		nil, infratelemetry.NewBusinessMetrics(), logger,
+		workflows, infratelemetry.NewBusinessMetrics(), logger,
 		usecase.OrderConfirmationDeps{
 			Now:      time.Now,
 			Orders:   orderRepo,
@@ -269,6 +275,7 @@ func registerNotificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfi
 		}, usecase.NewConcertsDeps{}, subjects,
 	)
 	workflow.Register(rt, usecase.WorkflowDeliverNotification, notifications.RunDeliver)
+	workflow.Register(rt, usecase.WorkflowSendPush, notifications.RunSendPush)
 	workflow.Register(rt, usecase.WorkflowNotifyEventCancelled, notifications.RunNotifyEventCancelled)
 	workflow.Register(rt, usecase.WorkflowNotifyOrderRefunded, notifications.RunNotifyOrderRefunded)
 
@@ -277,10 +284,11 @@ func registerNotificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfi
 		rdb.NewNotificationRepository(db),
 		rdb.NewPushSubscriptionRepository(db, outbox),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
-		subjects,
+		subjects, workflows,
 		infratelemetry.NewBusinessMetrics(), logger,
 	)
 	workflow.Register(rt, usecase.WorkflowDeliverReminder, reminders.RunDeliverReminder)
+	return nil
 }
 
 // registerAccountWorkflows registers the workflows of a fan's account. The

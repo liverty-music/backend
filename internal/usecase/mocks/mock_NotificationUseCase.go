@@ -518,6 +518,78 @@ func (_c *MockNotificationUseCase_RunNotifyOrderRefunded_Call) RunAndReturn(run 
 	return _c
 }
 
+// RunSendPush provides a mock function for the type MockNotificationUseCase
+func (_mock *MockNotificationUseCase) RunSendPush(ctx context.Context, f usecase.Flow, in usecase.SendPushRequest) (usecase.PushSendOutcome, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSendPush")
+	}
+
+	var r0 usecase.PushSendOutcome
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.SendPushRequest) (usecase.PushSendOutcome, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.SendPushRequest) usecase.PushSendOutcome); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(usecase.PushSendOutcome)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.SendPushRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationUseCase_RunSendPush_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSendPush'
+type MockNotificationUseCase_RunSendPush_Call struct {
+	*mock.Call
+}
+
+// RunSendPush is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.SendPushRequest
+func (_e *MockNotificationUseCase_Expecter) RunSendPush(ctx any, f any, in any) *MockNotificationUseCase_RunSendPush_Call {
+	return &MockNotificationUseCase_RunSendPush_Call{Call: _e.mock.On("RunSendPush", ctx, f, in)}
+}
+
+func (_c *MockNotificationUseCase_RunSendPush_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.SendPushRequest)) *MockNotificationUseCase_RunSendPush_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.SendPushRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.SendPushRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendPush_Call) Return(pushSendOutcome usecase.PushSendOutcome, err error) *MockNotificationUseCase_RunSendPush_Call {
+	_c.Call.Return(pushSendOutcome, err)
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendPush_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.SendPushRequest) (usecase.PushSendOutcome, error)) *MockNotificationUseCase_RunSendPush_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SendEventCancelled provides a mock function for the type MockNotificationUseCase
 func (_mock *MockNotificationUseCase) SendEventCancelled(ctx context.Context, eventID string) error {
 	ret := _mock.Called(ctx, eventID)

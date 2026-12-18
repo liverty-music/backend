@@ -3,6 +3,8 @@ package webpush
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -50,7 +52,7 @@ func NewSender(vapidPublicKey, vapidPrivateKey, vapidContact string) *Sender {
 }
 
 // Send delivers the payload to the given push subscription endpoint.
-func (s *Sender) Send(_ context.Context, payload []byte, sub *entity.PushSubscription) error {
+func (s *Sender) Send(_ context.Context, payload []byte, tag string, sub *entity.PushSubscription) error {
 	resp, err := wpush.SendNotification(payload, &wpush.Subscription{
 		Endpoint: sub.Endpoint,
 		Keys: wpush.Keys{
@@ -65,12 +67,15 @@ func (s *Sender) Send(_ context.Context, payload []byte, sub *entity.PushSubscri
 		// URL, so an address is passed without it.
 		Subscriber: strings.TrimPrefix(s.vapidContact, "mailto:"),
 		TTL:        pushTTLSeconds,
+		Topic:      topicOf(tag),
 		Urgency:    wpush.UrgencyHigh,
 	})
 
 	if resp != nil {
 		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode == http.StatusGone {
+		// 404 and 410 both say the subscription is gone (RFC 8030 section 7.2;
+		// FCM answers 404 for an unregistered one).
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusNotFound {
 			return apperr.New(codes.NotFound, "push subscription is no longer valid")
 		}
 		if resp.StatusCode >= http.StatusBadRequest {
@@ -86,6 +91,19 @@ func (s *Sender) Send(_ context.Context, payload []byte, sub *entity.PushSubscri
 		return apperr.Wrap(err, sendCode(err), "send push notification")
 	}
 	return nil
+}
+
+// topicOf returns the Topic header value of a grouping tag. The header takes
+// at most 32 characters of the URL-safe base64 alphabet (RFC 8030 section
+// 5.4), and a tag is longer and holds other characters, so the topic is the
+// first 24 bytes of the tag's SHA-256 digest, encoded without padding: 32
+// characters. An empty tag has no topic.
+func topicOf(tag string) string {
+	if tag == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(tag))
+	return base64.RawURLEncoding.EncodeToString(sum[:24])
 }
 
 // statusCode maps a push service's error status: a rate limit or a server

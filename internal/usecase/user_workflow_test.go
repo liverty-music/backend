@@ -36,6 +36,11 @@ func (f *retryingFlow) Step(ctx context.Context, _ string, fn func(context.Conte
 	}
 }
 
+// Transaction is a step that tries again, as in the workflow runtime.
+func (f *retryingFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
 func TestUserUseCase_RunReissueEmailVerification(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

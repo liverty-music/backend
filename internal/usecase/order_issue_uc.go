@@ -211,7 +211,7 @@ func (uc *orderUseCase) issueCheckout(ctx context.Context, f Flow, checkoutID en
 	// stock's lock, never the placement time or a time read before that lock:
 	// a hold that lapsed while Issue waited in the queue or for the lock may
 	// have had its tickets sold to another fan.
-	commit, err := Step(ctx, f, "commit", func(ctx context.Context) (checkoutCommit, error) {
+	commit, err := Transaction(ctx, f, "commit", func(ctx context.Context) (checkoutCommit, error) {
 		outcome, err := uc.checkoutRepo.Commit(ctx, checkoutID)
 		if err != nil || outcome == entity.CommitOutcomeNotHeld {
 			return checkoutCommit{}, err
@@ -238,7 +238,7 @@ func (uc *orderUseCase) issueCheckout(ctx context.Context, f Flow, checkoutID en
 			return IssueResult{}, err
 		}
 		if !charged {
-			if _, err := Step(ctx, f, "revert commit", func(ctx context.Context) (struct{}, error) {
+			if _, err := Transaction(ctx, f, "revert commit", func(ctx context.Context) (struct{}, error) {
 				return struct{}{}, uc.checkoutRepo.RevertCommit(ctx, checkoutID)
 			}); err != nil {
 				return IssueResult{}, err
@@ -247,7 +247,7 @@ func (uc *orderUseCase) issueCheckout(ctx context.Context, f Flow, checkoutID en
 				slog.String("order_id", string(plan.OrderID)))
 			return IssueResult{OrderID: plan.OrderID}, nil
 		}
-		if _, err := Step(ctx, f, "record capture", func(ctx context.Context) (struct{}, error) {
+		if _, err := Transaction(ctx, f, "record capture", func(ctx context.Context) (struct{}, error) {
 			return struct{}{}, uc.checkoutRepo.RecordCapture(ctx, checkoutID, uc.clock())
 		}); err != nil {
 			return IssueResult{}, err

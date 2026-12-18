@@ -353,7 +353,7 @@ func (uc *disputeUseCase) settleWhole(ctx context.Context, f Flow, read int, fac
 	default:
 		return unexpectedSettlement(s)
 	}
-	_, err := disputeStep(ctx, f, fmt.Sprintf("record the refund %d", read), func(ctx context.Context) (struct{}, error) {
+	_, err := disputeTransaction(ctx, f, fmt.Sprintf("record the refund %d", read), func(ctx context.Context) (struct{}, error) {
 		c := commit
 		c.RefundTime = uc.Clock()
 		return struct{}{}, uc.Refunds.CommitRefund(ctx, c)
@@ -415,7 +415,7 @@ func (uc *disputeUseCase) reverse(ctx context.Context, f Flow, id entity.Settlem
 }
 
 func (uc *disputeUseCase) markSettled(ctx context.Context, f Flow, id entity.DisputeID, reversalIDs []string) error {
-	_, err := disputeStep(ctx, f, "mark the dispute settled", func(ctx context.Context) (struct{}, error) {
+	_, err := disputeTransaction(ctx, f, "mark the dispute settled", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Disputes.MarkSettled(ctx, id, uc.Clock(), reversalIDs)
 	})
 	return err

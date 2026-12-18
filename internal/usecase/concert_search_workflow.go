@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,14 +20,20 @@ import (
 // WorkflowSearchConcerts is the registered name of ConcertUseCase.RunSearch.
 const WorkflowSearchConcerts = "search-concerts"
 
-// ConcertSearchQueue is the queue every search-concerts run waits on. Its
-// concurrency caps how many attempts call the external search at once across
-// the platform; an attempt waiting to retry is delayed, not running, so it
-// holds no place.
+// ConcertSearchQueue is the queue every search-concerts run waits on. Its rate
+// limiter lets at most ConcertSearchQueueStarts runs start in each
+// ConcertSearchQueuePeriod across the platform. The limit is on starts, not on
+// running runs, so a run waiting to retry its search delays no later one for
+// longer than a period.
 const (
-	ConcertSearchQueue            = "concert-search"
-	ConcertSearchQueueConcurrency = 8
+	ConcertSearchQueue       = "concert-search"
+	ConcertSearchQueueStarts = 8
+	ConcertSearchQueuePeriod = time.Minute
 )
+
+// searchRetryTries is more tries of the search step than the window allows
+// (the 20 hours hold fewer than 30), so the window ends the retries.
+const searchRetryTries = 40
 
 const (
 	// searchWindow is how long after its search time a search may keep trying.
@@ -136,15 +143,26 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 		return uc.endSearch(ctx, f, in, searchEnd{Called: calledBefore})
 	}
 
-	call, err := Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
-		return uc.searchOnce(ctx, in)
-	})
+	patched, err := f.Patched(ctx, "search-step-retry")
+	if err != nil {
+		return struct{}{}, err
+	}
+	var call searchCall
+	if patched {
+		call, err = uc.searchWithRetries(ctx, f, in)
+	} else {
+		call, err = Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
+			return uc.searchOnce(ctx, in)
+		})
+	}
 	if err != nil {
 		return struct{}{}, err
 	}
 	called := calledBefore || call.Called
 
-	if call.Busy {
+	// A run started before the step retried hands a busy search to its next
+	// attempt.
+	if call.Busy && !patched {
 		delay := retryDelay(in.Attempt)
 		if call.EndTime.Add(delay).Before(in.SearchTime.Add(searchWindow)) {
 			next := in
@@ -407,29 +425,96 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 // searched for the whole search window. Nothing else is recorded until then.
 // A search that ended as failed ends the run with an error.
 func (uc *concertUseCase) endSearch(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) (struct{}, error) {
-	if _, err := Step(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
-		outcome, metric, status := concertSearchOutcomeFound, "success", entity.ConcertSearchStatusCompleted
-		switch {
-		case end.Failed:
-			outcome, metric, status = concertSearchOutcomeFailed, "error", entity.ConcertSearchStatusFailed
-		case end.EventCount == 0:
-			outcome, metric = concertSearchOutcomeNothingNew, "zero_results"
-		}
-		if err := uc.concertSearchRepo.UpdateStatus(ctx, in.ArtistID, in.SearchTime, status); err != nil {
-			return struct{}{}, fmt.Errorf("update the concert search status to %s: %w", status, err)
-		}
-		if end.Called || end.Failed {
-			uc.metrics.RecordConcertSearch(ctx, metric)
-		}
-		if end.Called {
-			uc.reportSearchOutcome(ctx, in, outcome, end)
-		}
-		return struct{}{}, nil
-	}); err != nil || !end.Failed {
+	patched, err := f.Patched(ctx, "search-end-steps")
+	if err != nil {
+		return struct{}{}, err
+	}
+	if patched {
+		err = uc.recordEnd(ctx, f, in, end)
+	} else {
+		_, err = Step(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, uc.updateSearchStatus(ctx, in, end, true)
+		})
+	}
+	if err != nil || !end.Failed {
 		return struct{}{}, err
 	}
 	return struct{}{}, apperr.New(codes.Internal, "the concert search failed",
 		slog.String("artist_id", in.ArtistID), slog.String("error_kind", end.ErrorKind))
+}
+
+// signalMark is the id and the time of the signal of a search, recorded before
+// the signal is sent so that a repeated send is the same event: the analytics
+// service keeps one event for an id.
+type signalMark struct {
+	ID   string    `json:"id"`
+	Time time.Time `json:"time"`
+}
+
+// recordEnd stores the status of the ended search in a transaction step and,
+// when the search called the searcher, sends its signal in a step of its own,
+// under an id recorded before.
+func (uc *concertUseCase) recordEnd(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) error {
+	if _, err := Transaction(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.updateSearchStatus(ctx, in, end, false)
+	}); err != nil {
+		return err
+	}
+	// The counter moves outside the transaction: a retried transaction step
+	// would count the search again.
+	if _, err := Step(ctx, f, "count the search", func(ctx context.Context) (struct{}, error) {
+		uc.countSearch(ctx, end)
+		return struct{}{}, nil
+	}); err != nil || !end.Called {
+		return err
+	}
+	mark, err := Step(ctx, f, "mark the signal", func(context.Context) (signalMark, error) {
+		return signalMark{ID: entity.NewID(), Time: uc.clock()}, nil
+	})
+	if err != nil {
+		return err
+	}
+	_, err = Step(ctx, f, "report the outcome", func(ctx context.Context) (struct{}, error) {
+		uc.reportSearchOutcome(ctx, in, end, &mark)
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// updateSearchStatus stores the status the search ended with and counts the
+// search. With signal true it also sends the signal of a search that called the
+// searcher, as the one step a run started before the split took.
+func (uc *concertUseCase) updateSearchStatus(ctx context.Context, in ConcertSearchAttempt, end searchEnd, signal bool) error {
+	status := entity.ConcertSearchStatusCompleted
+	if end.Failed {
+		status = entity.ConcertSearchStatusFailed
+	}
+	if err := uc.concertSearchRepo.UpdateStatus(ctx, in.ArtistID, in.SearchTime, status); err != nil {
+		return fmt.Errorf("update the concert search status to %s: %w", status, err)
+	}
+	if signal {
+		uc.countSearch(ctx, end)
+		if end.Called {
+			uc.reportSearchOutcome(ctx, in, end, nil)
+		}
+	}
+	return nil
+}
+
+// countSearch counts the search that ended as end says, when it called the
+// searcher or failed.
+func (uc *concertUseCase) countSearch(ctx context.Context, end searchEnd) {
+	if !end.Called && !end.Failed {
+		return
+	}
+	metric := "success"
+	switch {
+	case end.Failed:
+		metric = "error"
+	case end.EventCount == 0:
+		metric = "zero_results"
+	}
+	uc.metrics.RecordConcertSearch(ctx, metric)
 }
 
 // isTransient reports whether err is a failure that may pass: Unavailable or
@@ -439,8 +524,16 @@ func isTransient(err error) bool {
 }
 
 // reportSearchOutcome sends the concert.search.completed signal of a search
-// that ended with outcome.
-func (uc *concertUseCase) reportSearchOutcome(ctx context.Context, in ConcertSearchAttempt, outcome string, end searchEnd) {
+// that ended as end says, under the id and the time of mark; a nil mark is a
+// new event now.
+func (uc *concertUseCase) reportSearchOutcome(ctx context.Context, in ConcertSearchAttempt, end searchEnd, mark *signalMark) {
+	outcome := concertSearchOutcomeFound
+	switch {
+	case end.Failed:
+		outcome = concertSearchOutcomeFailed
+	case end.EventCount == 0:
+		outcome = concertSearchOutcomeNothingNew
+	}
 	props := AnalyticsProperties{
 		"artist_id":    in.ArtistID,
 		"trigger":      string(in.Trigger),
@@ -455,5 +548,41 @@ func (uc *concertUseCase) reportSearchOutcome(ctx context.Context, in ConcertSea
 		}
 		props["error_code"] = kind
 	}
-	sendSystemSignal(ctx, uc.analytics, uc.logger, EventConcertSearchCompleted, uc.clock(), props)
+	if mark == nil {
+		sendSystemSignal(ctx, uc.analytics, uc.logger, EventConcertSearchCompleted, uc.clock(), props)
+		return
+	}
+	sendSystemSignalAs(ctx, uc.analytics, uc.logger, EventConcertSearchCompleted, mark.ID, mark.Time, props)
+}
+
+// searchWithRetries is the search step of a run that retries it itself: a call
+// that fails with Unavailable or DeadlineExceeded fails the step, which is
+// tried again after 1 minute, doubling up to 1 hour, until the search window
+// has passed. The step then returns a busy result that ends the search as
+// failed, with the kind of the last failure. A try that ends the run with no
+// call (replaced, or too late) returns at once.
+func (uc *concertUseCase) searchWithRetries(ctx context.Context, f Flow, in ConcertSearchAttempt) (searchCall, error) {
+	// What the tries before saw, kept in memory: a restarted worker tries again
+	// from the first interval and may call once more.
+	var lastKind string
+	var called bool
+	call, err := Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
+		c, err := uc.searchOnce(ctx, in)
+		if err != nil {
+			return c, err
+		}
+		called = called || c.Called
+		if c.Busy && c.Called {
+			lastKind = c.ErrorKind
+			return searchCall{}, apperr.New(codes.Unavailable, "the concert search is busy: "+c.ErrorKind)
+		}
+		if c.Busy {
+			// Too late to call again: the search ends as failed with what the
+			// last call said.
+			c.ErrorKind = cmp.Or(lastKind, in.LastErrorKind)
+		}
+		c.Called = c.Called || called
+		return c, nil
+	}, WithRetryInterval(searchRetryDelay), WithMaxTries(searchRetryTries))
+	return call, err
 }

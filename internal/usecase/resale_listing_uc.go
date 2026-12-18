@@ -231,8 +231,78 @@ func (uc *resaleListingUseCase) StartRefundSold(ctx context.Context, listingID e
 		WithQueue(PaymentQueue), WithDeadline(uc.Clock().Add(paymentWorkflowDeadline)))
 }
 
-// RefundSold implements [ResaleListingUseCase].
+// refundSoldPatch guards the split of the refund step into three.
+const refundSoldPatch = "refund-sold-split"
+
+// refundPlan is what the read step of RefundSold records: whether the listing
+// needs a refund and what to refund.
+type refundPlan struct {
+	Needs            bool           `json:"needs,omitempty"`
+	OrderID          entity.OrderID `json:"order_id,omitempty"`
+	ProviderChargeID string         `json:"provider_charge_id,omitempty"`
+	Amount           int64          `json:"amount,omitempty"`
+}
+
+// RefundSold implements [ResaleListingUseCase]. The refund is three steps,
+// each with one effect: read what to refund, create the refund at the payment
+// provider, and record it in one transaction with the step.
 func (uc *resaleListingUseCase) RefundSold(ctx context.Context, f Flow, listingID entity.ResaleListingID) (struct{}, error) {
+	patched, err := f.Patched(ctx, refundSoldPatch)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if !patched {
+		return uc.refundSoldInOneStep(ctx, f, listingID)
+	}
+	plan, err := Step(ctx, f, "read", func(ctx context.Context) (refundPlan, error) {
+		return uc.planRefund(ctx, listingID)
+	})
+	if err != nil || !plan.Needs {
+		return struct{}{}, err
+	}
+	refundID, err := Step(ctx, f, "create refund", func(ctx context.Context) (string, error) {
+		return uc.Orders.CreateRefund(ctx, entity.RefundParams{
+			OrderID:          plan.OrderID,
+			ResaleListingID:  listingID,
+			ProviderChargeID: plan.ProviderChargeID,
+			Amount:           plan.Amount,
+		})
+	})
+	if err != nil {
+		return struct{}{}, err
+	}
+	// ResaleListing.RecordRefund announces the refund, which the sold email is
+	// sent from.
+	return Transaction(ctx, f, "record refund", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.Listings.RecordRefund(ctx, listingID, refundID, uc.Clock())
+	})
+}
+
+// planRefund reads the listing and, when it needs a refund, the Order and the
+// charge to refund.
+func (uc *resaleListingUseCase) planRefund(ctx context.Context, listingID entity.ResaleListingID) (refundPlan, error) {
+	l, err := uc.Listings.Get(ctx, listingID)
+	if err != nil {
+		return refundPlan{}, err
+	}
+	needs, err := l.NeedsRefund()
+	if err != nil || !needs {
+		return refundPlan{}, err
+	}
+	order, err := uc.Orders.Get(ctx, l.OrderID)
+	if err != nil {
+		return refundPlan{}, err
+	}
+	chargeID, err := uc.Orders.GetProviderChargeID(ctx, order.Payment.ProviderPaymentID)
+	if err != nil {
+		return refundPlan{}, err
+	}
+	return refundPlan{Needs: true, OrderID: order.ID, ProviderChargeID: chargeID, Amount: l.RefundAmount()}, nil
+}
+
+// refundSoldInOneStep is the refund of a run started before the split: read,
+// create and record in one step.
+func (uc *resaleListingUseCase) refundSoldInOneStep(ctx context.Context, f Flow, listingID entity.ResaleListingID) (struct{}, error) {
 	return Step(ctx, f, "refund", func(ctx context.Context) (struct{}, error) {
 		l, err := uc.Listings.Get(ctx, listingID)
 		if err != nil {

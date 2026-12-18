@@ -187,7 +187,7 @@ func (d notificationDeliveryDeps) dispatch(ctx context.Context, n *entity.Notifi
 			break
 		}
 
-		if err := d.sender.Send(ctx, payloadBytes, sub); err != nil {
+		if err := d.sender.Send(ctx, payloadBytes, payload.Tag, sub); err != nil {
 			if errors.Is(err, apperr.ErrNotFound) {
 				d.metrics.RecordPushSend(ctx, "gone")
 				// Scoped cleanup: delete only the dead (userID, endpoint) pair.

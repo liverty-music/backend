@@ -35,7 +35,9 @@ type searchWorker struct {
 }
 
 // startSearchWorker starts a worker whose external search runs search.
-func startSearchWorker(t *testing.T, search func(ctx context.Context, artistID string) error) *searchWorker {
+// The queue starts at most ConcertSearchQueueStarts runs in each period, which
+// the tests shorten from a minute.
+func startSearchWorker(t *testing.T, period time.Duration, search func(ctx context.Context, artistID string) error) *searchWorker {
 	t.Helper()
 	dsn := setupSystemDB(t)
 	w := &searchWorker{dsn: dsn, searchTime: time.Now().Truncate(time.Microsecond)}
@@ -71,7 +73,7 @@ func startSearchWorker(t *testing.T, search func(ctx context.Context, artistID s
 	uc := usecase.NewConcertUseCase(artists, concerts, nil, nil, nil, searches, candidates, rejected, searcher, nil, nil,
 		metrics, nil, usecase.SearchFreshness{CacheTTL: 24 * time.Hour, DiscoveryWindow: 14 * 24 * time.Hour}, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
-		require.NoError(t, rt.RegisterQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueConcurrency))
+		require.NoError(t, rt.RegisterRateLimitedQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueStarts, period))
 		workflow.Register(rt, usecase.WorkflowSearchConcerts, uc.RunSearch)
 	})
 	w.client = newClient(t, dsn)
@@ -109,10 +111,13 @@ func (w *searchWorker) runs(t *testing.T, status string) int {
 	return n
 }
 
-// @spec components/usecase/concert/search-new-concerts "Eight at once"
-func TestConcertSearch_EightAtOnce(t *testing.T) {
+// The queue lets 8 searches start in a period and the next 8 in the following one.
+//
+// @spec components/usecase/concert/search-new-concerts "Eight a minute"
+func TestConcertSearch_EightAPeriod(t *testing.T) {
+	const period = 6 * time.Second
 	release := make(chan struct{})
-	w := startSearchWorker(t, func(ctx context.Context, _ string) error {
+	w := startSearchWorker(t, period, func(ctx context.Context, _ string) error {
 		select {
 		case <-release:
 		case <-ctx.Done():
@@ -126,14 +131,19 @@ func TestConcertSearch_EightAtOnce(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool { return len(w.called()) == 8 }, waitLimit, 100*time.Millisecond)
-	assert.Never(t, func() bool { return len(w.called()) > 8 }, 3*time.Second, 100*time.Millisecond)
-	assert.Equal(t, 8, w.runs(t, "PENDING"), "calling")
-	assert.Equal(t, 12, w.runs(t, "ENQUEUED"), "waiting")
+	assert.Never(t, func() bool { return len(w.called()) > 8 }, period/2, 100*time.Millisecond, "the 9th waits for the next period")
+	require.Eventually(t, func() bool { return len(w.called()) == 16 }, waitLimit, 100*time.Millisecond)
+	assert.Never(t, func() bool { return len(w.called()) > 16 }, period/2, 100*time.Millisecond)
+	require.Eventually(t, func() bool { return len(w.called()) == 20 }, waitLimit, 100*time.Millisecond)
 }
 
-// @spec components/usecase/concert/search-new-concerts "Waiting retries hold no place"
-func TestConcertSearch_WaitingRetriesHoldNoPlace(t *testing.T) {
-	w := startSearchWorker(t, func(_ context.Context, artistID string) error {
+// A search that waits to retry holds no place: the ninth starts as soon as the
+// period of the first 8 has passed, while the 8 still wait.
+//
+// @spec components/usecase/concert/search-new-concerts "Waiting retries delay no one"
+func TestConcertSearch_WaitingRetriesDelayNoOne(t *testing.T) {
+	const period = 6 * time.Second
+	w := startSearchWorker(t, period, func(_ context.Context, artistID string) error {
 		if artistID == "ninth" {
 			return nil
 		}
@@ -142,20 +152,27 @@ func TestConcertSearch_WaitingRetriesHoldNoPlace(t *testing.T) {
 	for i := range 8 {
 		w.start(t, fmt.Sprintf("busy-%d", i))
 	}
-	// Each busy search ends its attempt and leaves the next one waiting.
-	require.Eventually(t, func() bool { return w.runs(t, "DELAYED") == 8 && w.runs(t, "SUCCESS") == 8 }, waitLimit, 100*time.Millisecond)
+	// Each busy search fails its step and waits for its retry, still PENDING.
+	require.Eventually(t, func() bool { return len(w.called()) == 8 }, waitLimit, 100*time.Millisecond)
 
 	ninth := w.start(t, "ninth")
 
-	// Well within the 1 minute the 8 retries wait.
+	// Well within the minute the 8 wait.
 	require.Eventually(t, func() bool { return workflowStatus(t, w.dsn, ninth) == "SUCCESS" }, 30*time.Second, 100*time.Millisecond)
 	assert.Contains(t, w.called(), "ninth")
-	assert.Equal(t, 8, w.runs(t, "DELAYED"))
+	assert.Equal(t, 8, w.runs(t, "PENDING"), "the 8 still wait to retry")
+}
+
+// The queue the worker registers is the one the scenarios describe.
+func TestConcertSearchQueue_StartsEightAMinute(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 8, usecase.ConcertSearchQueueStarts)
+	assert.Equal(t, time.Minute, usecase.ConcertSearchQueuePeriod)
 }
 
 // @spec components/usecase/concert/search-new-concerts "Same attempt started twice"
 func TestConcertSearch_SameAttemptStartedTwice(t *testing.T) {
-	w := startSearchWorker(t, func(context.Context, string) error { return nil })
+	w := startSearchWorker(t, time.Second, func(context.Context, string) error { return nil })
 
 	id := w.start(t, "artist-1")
 	require.Equal(t, id, w.start(t, "artist-1"))

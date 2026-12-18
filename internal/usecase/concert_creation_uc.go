@@ -130,50 +130,74 @@ const (
 // the batch leaves empty is removed by RemoveEmptyDiscoveredSeries a day
 // later, not here.
 func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data entity.ConcertDiscoveredData) (err error) {
-	// Batch-local place cache: (listed_venue_name, admin_area) → *VenuePlace.
-	// Avoids redundant Places API calls for the same venue within one batch,
-	// shared across every series of this artist's batch.
-	newPlaces := make(map[string]*entity.VenuePlace)
-	// Unknown-start events the batch has filled or matched, across all its
-	// series, so each takes at most one found start time.
-	claimed := make(map[string]*entity.TimeOfDay)
-	tally := &ingestTally{}
-
+	var tally ingestTally
 	// Every batch reports what it did, a failed one included with what it had
 	// done before failing. The message context carries the trace of the
 	// search that found the batch, so the signal joins that search's signals.
 	defer func() {
-		outcome := ingestOutcomeCompleted
-		if err != nil {
-			outcome = ingestOutcomeFailed
-		}
-		sendSystemSignal(ctx, uc.analytics, uc.logger, EventConcertIngestCompleted, uc.clock(), AnalyticsProperties{
-			"artist_id":       data.ArtistID,
-			"outcome":         outcome,
-			"published_count": tally.published,
-			"staged_count":    tally.staged,
-			"filled_count":    tally.filled,
-			"conflict_count":  tally.conflicts,
-		})
+		uc.reportIngest(ctx, data.ArtistID, err, tally, nil)
 	}()
+	tally, err = uc.ingest(ctx, data, make(map[string]*entity.VenuePlace))
+	return err
+}
 
+// reportIngest sends the concert.ingest.completed signal of a batch that ended
+// with err, under the id and the time of mark; a nil mark is a new event now.
+func (uc *concertCreationUseCase) reportIngest(ctx context.Context, artistID string, err error, tally ingestTally, mark *signalMark) {
+	outcome := ingestOutcomeCompleted
+	if err != nil {
+		outcome = ingestOutcomeFailed
+	}
+	props := AnalyticsProperties{
+		"artist_id":       artistID,
+		"outcome":         outcome,
+		"published_count": tally.published,
+		"staged_count":    tally.staged,
+		"filled_count":    tally.filled,
+		"conflict_count":  tally.conflicts,
+	}
+	if mark == nil {
+		sendSystemSignal(ctx, uc.analytics, uc.logger, EventConcertIngestCompleted, uc.clock(), props)
+		return
+	}
+	sendSystemSignalAs(ctx, uc.analytics, uc.logger, EventConcertIngestCompleted, mark.ID, mark.Time, props)
+}
+
+// ingest stores the batch and returns what it did, which is what it had done
+// before failing when it fails. places holds the places looked up so far.
+func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.ConcertDiscoveredData, places map[string]*entity.VenuePlace) (ingestTally, error) {
+	// Unknown-start events the batch has filled or matched, across all its
+	// series, so each takes at most one found start time.
+	claimed := make(map[string]*entity.TimeOfDay)
+	tally := &ingestTally{}
 	for _, series := range data.Series {
-		if series == nil || len(series.Events) == 0 {
+		if !storable(series) {
+			uc.logSkippedSeries(ctx, data.ArtistID, series)
 			continue
 		}
-		if series.Title == "" {
-			uc.logger.Warn(ctx, "skipping discovered series: empty title from Gemini",
-				slog.String("artist_id", data.ArtistID),
-				slog.Int("event_count", len(series.Events)),
-			)
-			continue
-		}
-
-		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, newPlaces, claimed, tally); err != nil {
-			return err
+		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, places, claimed, tally); err != nil {
+			return *tally, err
 		}
 	}
-	return nil
+	return *tally, nil
+}
+
+// storable reports whether the batch stores the discovered series: it has
+// events and a title.
+func storable(series *entity.DiscoveredSeries) bool {
+	return series != nil && len(series.Events) > 0 && series.Title != ""
+}
+
+// logSkippedSeries warns about a discovered series with events and no title;
+// one with no events is skipped without a word.
+func (uc *concertCreationUseCase) logSkippedSeries(ctx context.Context, artistID string, series *entity.DiscoveredSeries) {
+	if series == nil || len(series.Events) == 0 {
+		return
+	}
+	uc.logger.Warn(ctx, "skipping discovered series: empty title from Gemini",
+		slog.String("artist_id", artistID),
+		slog.Int("event_count", len(series.Events)),
+	)
 }
 
 // placedEvent is a discovered event of a series with its Venue decided.
@@ -301,6 +325,11 @@ func (uc *concertCreationUseCase) placeEvents(
 // finds or creates its Venue.
 func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity.DiscoveredSeries, ev *entity.DiscoveredEvent, newPlaces map[string]*entity.VenuePlace) (placedEvent, error) {
 	place, err := uc.resolvePlace(ctx, ev.ListedVenueName, ev.AdminArea, newPlaces)
+	if errors.Is(err, errPlaceNotRecorded) {
+		// The Artist's stored events changed after the places were looked up, so
+		// this event needs a place nobody looked up. An admin decides.
+		return placedEvent{ev: ev, unresolved: "venue not looked up"}, nil
+	}
 	if err != nil {
 		return placedEvent{}, fmt.Errorf("resolve venue %q: %w", ev.ListedVenueName, err)
 	}
@@ -614,6 +643,12 @@ func (uc *concertCreationUseCase) resolvePlace(
 	// Step 1: batch-local cache.
 	if p, ok := cache[venueKey(name, adminArea)]; ok {
 		return p, nil
+	}
+
+	// A transaction step looks nothing up: the places its run recorded are all
+	// it has.
+	if placesSealed(ctx) {
+		return nil, errPlaceNotRecorded
 	}
 
 	// Step 2: call Google Places API.

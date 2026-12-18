@@ -76,3 +76,10 @@ func ExportedDecideFoundEvent(found FoundEvent, artistEvents, venueEvents []*ent
 	}
 	return d.outcome.String(), eventID, sourceID
 }
+
+// ExportedDeliverTimeout and ExportedMessageTimeout expose the timeouts of a
+// deliver-notification run and of its send-push runs.
+const (
+	ExportedDeliverTimeout = deliverTimeout
+	ExportedMessageTimeout = messageTimeout
+)

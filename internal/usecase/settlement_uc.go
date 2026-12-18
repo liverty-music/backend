@@ -314,7 +314,7 @@ func (uc *settlementUseCase) Release(ctx context.Context, f Flow, in ReleaseSett
 		paid[i] = split
 	}
 
-	if _, err := Step(ctx, f, "mark released", func(ctx context.Context) (struct{}, error) {
+	if _, err := Transaction(ctx, f, "mark released", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Settlements.MarkReleased(ctx, s.ID, in.ReleaseClaim, chargeID, uc.Clock(), paid)
 	}); err != nil {
 		return struct{}{}, err
@@ -362,7 +362,7 @@ func (uc *settlementUseCase) handBack(ctx context.Context, f Flow, id entity.Set
 		!errors.Is(err, apperr.ErrPermissionDenied) {
 		return err
 	}
-	if _, unclaimErr := Step(ctx, f, "unclaim", func(ctx context.Context) (struct{}, error) {
+	if _, unclaimErr := Transaction(ctx, f, "unclaim", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Settlements.Unclaim(ctx, id, claim)
 	}); unclaimErr != nil {
 		return errors.Join(err, unclaimErr)

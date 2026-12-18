@@ -45,7 +45,7 @@ func (uc *notificationUseCase) RunNotifyOrderRefunded(ctx context.Context, f Flo
 			UserID:  msg.UserID,
 			Type:    entity.NotificationTypeOrderRefunded,
 			Subject: entity.NotificationSubject{OrderID: in.OrderID},
-		}, WithTimeout(messageTimeout))
+		}, WithTimeout(deliverTimeout))
 }
 
 // refundContent is everything the refund copy shows.
