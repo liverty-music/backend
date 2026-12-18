@@ -1030,7 +1030,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		h := newCreationHarness(t)
 		// The lookup step saw a stored event of the venue, so asked nothing;
 		// the writes find none.
-		stored := &entity.Concert{Event: entity.Event{LocalDate: day, ListedVenueName: new("Venue A"), VenueID: "venue-1"}}
+		stored := &entity.Concert{LocalDate: day, ListedVenueName: new("Venue A"), VenueID: "venue-1"}
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return([]*entity.Concert{stored}, nil).Once()
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Once()
 		h.createsSeries(1)
