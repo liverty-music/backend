@@ -1,7 +1,6 @@
 package event
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -11,8 +10,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/eventmsg"
-	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -35,15 +32,9 @@ func NewTicketJourneyTrackingConsumer(
 }
 
 // Handle processes a TICKET_JOURNEY.status_changed event. A failure is
-// returned so the router retries the message and, once the retries are
+// returned so the router redelivers the message and, once the retries are
 // exhausted, poison-queues and logs it; the journey was stored and answered
 // before this runs, so a failure here never reaches the fan.
-//
-// The search calls Gemini, which bills a search whether or not its answer
-// arrives in time, so a failure is never returned as Unavailable or
-// DeadlineExceeded: the router would deliver the message again every minute,
-// and a search that always times out would be paid for every minute. The
-// daily run searches the series again.
 func (h *TicketJourneyTrackingConsumer) Handle(msg *message.Message) error {
 	ctx := msg.Context()
 
@@ -70,10 +61,6 @@ func (h *TicketJourneyTrackingConsumer) Handle(msg *message.Message) error {
 		StatusSetBy: pb.TicketJourneySetByFromProto[journey.GetStatusSetBy()],
 	})
 	if err != nil {
-		if errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
-			// Text only: the router redelivers an error that wraps one of the two.
-			return apperr.New(codes.Internal, fmt.Sprintf("discover ticket sales on tracking of event %s: %v", eventID, err))
-		}
 		return fmt.Errorf("discover ticket sales on tracking of event %s: %w", eventID, err)
 	}
 	return nil
