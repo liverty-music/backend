@@ -3,7 +3,6 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -18,8 +17,7 @@ var lossMsg = entity.LotteryLossEmail{Subject: "チケット抽選の結果の�
 
 func newLotteryLossSender(t *testing.T, stub *stubPostmark) *mail.PostmarkLotteryLossSender {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	return mail.NewPostmarkLotteryLossSenderForTest(srv.URL, "server-token", logger)
@@ -41,6 +39,7 @@ func TestPostmarkLotteryLossSender_SendLossEmail(t *testing.T) {
 		assert.Equal(t, lossMsg.Subject, stub.sent[0]["Subject"])
 		assert.Equal(t, "lottery-loss", stub.sent[0]["Tag"])
 		assert.Equal(t, map[string]any{"lottery_entry_id": "entry-1", "email_id": "email-1"}, stub.sent[0]["Metadata"])
+		stub.requireFindable(t, "email-1")
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {

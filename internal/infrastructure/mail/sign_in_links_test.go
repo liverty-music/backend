@@ -33,8 +33,7 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 	t.Run("sends one Japanese email naming both Organizers, each with its own sign-in link", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusOK}
-		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-		t.Cleanup(srv.Close)
+		srv := stub.serve(t)
 
 		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
@@ -60,8 +59,7 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 	t.Run("fails with Unavailable when Postmark cannot take the email now", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusServiceUnavailable}
-		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-		t.Cleanup(srv.Close)
+		srv := stub.serve(t)
 
 		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
@@ -81,8 +79,7 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 	t.Run("fails with Internal when Postmark refuses the email on its merits", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusUnprocessableEntity}
-		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-		t.Cleanup(srv.Close)
+		srv := stub.serve(t)
 
 		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
@@ -93,14 +90,14 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 	t.Run("carries the Email id as metadata", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusOK}
-		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-		t.Cleanup(srv.Close)
+		srv := stub.serve(t)
 
 		id, err := newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers)
 
 		require.NoError(t, err)
 		assert.Equal(t, "msg-1", id, "the id Postmark gave the message")
 		assert.Equal(t, map[string]any{"email_id": "email-1"}, stub.sent[0]["Metadata"])
+		stub.requireFindable(t, "email-1")
 	})
 }
 

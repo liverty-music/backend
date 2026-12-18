@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -46,8 +45,7 @@ func reissues(t *testing.T, err error) *mailmocks.MockEmailVerificationCodeIssue
 
 func newEmailVerificationSender(t *testing.T, codes mail.EmailVerificationCodeIssuer, stub *stubPostmark) (*mail.PostmarkEmailVerificationSender, *bytes.Buffer) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logs := &bytes.Buffer{}
 	logger, err := logging.New(logging.WithWriter(logs))
 	require.NoError(t, err)
@@ -73,6 +71,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
 		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
+		stub.requireFindable(t, "email-1")
 		sent := stub.sent[0]
 		assert.Equal(t, "fan@example.com", sent["To"])
 		assert.Equal(t, "[Liverty Music] Verify your email address", sent["Subject"])

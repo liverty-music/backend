@@ -180,21 +180,32 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 	t.Run("run again after the email was sent", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-resale-entry-ended "Run again after the email was sent"
-		// The first run sends and records the email; the second reads the
-		// recorded send time and sends no second email (the mailer expects one
-		// send), and both start the same named Deliver.
+		// The run is taken up again after it sent the email: the engine
+		// replays the recorded steps, so the mailer (which expects one send)
+		// is not asked again.
 		f := newEndedFixture(t, open)
 		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		first, second := &inlineFlow{}, &inlineFlow{}
+		flow := newReplayFlow()
 
-		require.NoError(t, f.run(first))
+		require.NoError(t, f.run(flow))
+		require.NoError(t, f.run(flow))
+	})
+
+	t.Run("an entry with a send time sends no email", func(t *testing.T) {
+		t.Parallel()
+		// An entry sent under the old path carries its send time, so a run
+		// started after the change sends nothing.
+		f := newEndedFixture(t, open)
+		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
 		f.emailSent = new(endedNow)
-		require.NoError(t, f.run(second))
+		flow := &inlineFlow{}
 
-		pushOf(t, first, entity.NotificationTypeResaleEntryLapsed)
-		pushOf(t, second, entity.NotificationTypeResaleEntryLapsed)
+		require.NoError(t, f.run(flow))
+
+		f.mailer.AssertNotCalled(t, "SendEndedEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		pushOf(t, flow, entity.NotificationTypeResaleEntryLapsed)
 	})
 
 	t.Run("won but not charged while resale is open", func(t *testing.T) {

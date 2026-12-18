@@ -18,24 +18,21 @@ import (
 
 // retryingFlow runs a step again while it fails with Unavailable or
 // DeadlineExceeded, up to the step's limit of tries, as the workflow runtime
-// does. It counts the tries and keeps the step's options.
+// does. It keeps the step's options and counts the tries of each step; tries
+// is the largest count of any step.
 type retryingFlow struct {
 	inlineFlow
 	tries   int
 	options usecase.StepOptions
 }
 
-func (f *retryingFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
-	if name == "create email" {
-		// The transaction that creates the Email is not a try of the send.
-		return fn(ctx)
-	}
+func (f *retryingFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
 	f.options = usecase.NewStepOptions(opts...)
-	for {
-		f.tries++
+	for tries := 1; ; tries++ {
+		f.tries = max(f.tries, tries)
 		out, err := fn(ctx)
 		temporary := errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
-		if !temporary || f.tries == f.options.MaxTries {
+		if !temporary || tries == f.options.MaxTries {
 			return out, err
 		}
 	}

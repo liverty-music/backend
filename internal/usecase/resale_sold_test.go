@@ -139,19 +139,16 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 		assert.Equal(t, "[Liverty Music] Your ticket was resold", sent.Subject)
 	})
 
-	t.Run("listing announced twice", func(t *testing.T) {
+	t.Run("a listing with a send time sends no email", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/notification/send-resale-sold "Listing announced twice"
-		// The first run sends the email; the listing then carries its send
-		// time, so the second run sends nothing.
+		// A listing sold under the old path carries its send time, so a run
+		// started after the change sends nothing.
 		f := newResaleSoldFixture(t, "")
-		f.sends(func(entity.ResaleListingSoldEmail) (string, error) { return "msg-1", nil })
-
-		require.NoError(t, f.run(&inlineFlow{}))
 		f.emailSent = new(soldEmailNow)
+
 		require.NoError(t, f.run(&inlineFlow{}))
 
-		f.mailer.AssertNumberOfCalls(t, "SendSoldEmail", 1)
+		f.mailer.AssertNotCalled(t, "SendSoldEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("listing's user deleted", func(t *testing.T) {
@@ -194,8 +191,12 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 			entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), newTestLogger(t),
 			usecase.OrderConfirmationDeps{}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendResaleSold, "send-resale-sold:l-1",
-			usecase.ResaleSoldRequest{ResaleListingID: "l-1", UserID: "fan-1", OrderID: "order-1", EventID: "event-1"}, mock.Anything).Return(nil).Once()
+			usecase.ResaleSoldRequest{ResaleListingID: "l-1", UserID: "fan-1", OrderID: "order-1", EventID: "event-1"}, mock.Anything).Return(nil).Twice()
 
+		// @spec components/usecase/notification/send-resale-sold "Listing announced twice"
+		// Both deliveries start the same named workflow, which the runtime
+		// runs once.
+		require.NoError(t, uc.SendResaleSold(ctx, resaleRefunded))
 		require.NoError(t, uc.SendResaleSold(ctx, resaleRefunded))
 	})
 }

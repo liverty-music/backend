@@ -26,7 +26,6 @@ func TestOrganizerUseCase_SendSignInLinks(t *testing.T) {
 			usecase.SignInLinksRequest{Email: address}, mock.Anything).Return(nil).Times(times)
 	}
 
-	// @spec components/usecase/organizer/send-sign-in-links "Stopped while sending"
 	t.Run("answers by starting a workflow that survives a stop", func(t *testing.T) {
 		t.Parallel()
 		d := newOrganizerTestDeps(t)
@@ -133,18 +132,31 @@ func TestOrganizerUseCase_RunSendSignInLinks(t *testing.T) {
 	})
 
 	// @spec components/usecase/organizer/send-sign-in-links "Mail service unavailable"
-	t.Run("ends with the failure when the mail service refuses the email", func(t *testing.T) {
+	t.Run("answers the request, then ends the workflow with the failure when the mail service refuses the email", func(t *testing.T) {
 		t.Parallel()
 		d := newOrganizerTestDeps(t)
+		// The workflow runs after the request returned: Start records the run
+		// and its result, as the runtime does for the engine's report.
+		var runErr error
+		var started bool
+		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendSignInLinks, mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
+				started = true
+				in, ok := input.(usecase.SignInLinksRequest)
+				require.True(t, ok)
+				_, runErr = d.uc.RunSendSignInLinks(ctx, &inlineFlow{}, in)
+				return nil
+			}).Once()
 		d.orgRepo.EXPECT().ListByOwnerEmail(mock.Anything, email).Return([]*entity.Organizer{xx}, nil).Once()
 		d.email.creates(entity.EmailKindSignInLinks, "email-1")
 		d.email.notFound("email-1")
 		d.signInLinks.EXPECT().SendSignInLinks(mock.Anything, "email-1", email, sentTo).
 			Return("", apperr.New(codes.Internal, "sign-in links cannot be sent")).Once()
 
-		_, err := d.uc.RunSendSignInLinks(ctx, &inlineFlow{}, in)
+		d.uc.SendSignInLinks(ctx, email)
 
-		assert.ErrorIs(t, err, apperr.ErrInternal, "reported for an admin; the request already succeeded")
+		assert.True(t, started, "the request was answered by starting the workflow")
+		assert.ErrorIs(t, runErr, apperr.ErrInternal, "the workflow ends with the failure, which the engine reports for an admin")
 	})
 
 	t.Run("fails when the Organizers cannot be read", func(t *testing.T) {

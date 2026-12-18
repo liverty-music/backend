@@ -3,7 +3,6 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -64,8 +63,7 @@ func fanIdentity(address string, verified bool) *userpb.User {
 
 func newPasskeyLinkSender(t *testing.T, idp *fakeIdentityProvider, stub *stubPostmark) *mail.PostmarkPasskeyRegistrationLinkSender {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	codes, err := infrazitadel.NewPasskeyRegistrationLinkIssuerWithClient(idp, "https://auth.liverty-music.app", logger)
@@ -92,6 +90,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1, "one email")
 		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
+		stub.requireFindable(t, "email-1")
 		sent := stub.sent[0]
 		assert.Equal(t, "fan@example.com", sent["To"])
 		assert.Equal(t, "【Liverty Music】新しいパスキーの登録", sent["Subject"])

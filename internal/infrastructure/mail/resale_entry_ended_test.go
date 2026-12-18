@@ -3,7 +3,6 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -18,8 +17,7 @@ var endedMsg = entity.ResaleEntryEndedEmail{Subject: "公式リセールの申�
 
 func newResaleEntryEndedSender(t *testing.T, stub *stubPostmark) *mail.PostmarkResaleEntryEndedSender {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	return mail.NewPostmarkResaleEntryEndedSenderForTest(srv.URL, "server-token", logger)
@@ -41,6 +39,7 @@ func TestPostmarkResaleEntryEndedSender_SendEndedEmail(t *testing.T) {
 		assert.Equal(t, endedMsg.Subject, stub.sent[0]["Subject"])
 		assert.Equal(t, "resale-entry-ended", stub.sent[0]["Tag"])
 		assert.Equal(t, map[string]any{"resale_entry_id": "entry-1", "email_id": "email-1"}, stub.sent[0]["Metadata"])
+		stub.requireFindable(t, "email-1")
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {

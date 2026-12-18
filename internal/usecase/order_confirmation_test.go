@@ -258,31 +258,22 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		assert.Equal(t, "resale_win", msg.Data[entity.NotificationDataKeyType])
 	})
 
-	t.Run("order announced twice", func(t *testing.T) {
+	t.Run("an order with a send time sends no email", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/notification/send-order-confirmation "Order announced twice"
-		// The first run sends the email; the Order then carries its send
-		// time, so the second run sends nothing.
+		// An Order confirmed under the old path carries its send time, so a
+		// run started after the change sends nothing.
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("checkout")
-		var sent *time.Time
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).
-			RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) {
-				read := *order
-				read.ConfirmationSendTime = sent
-				return &read, nil
-			}).Twice()
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Twice()
-		f.sends(plainSend)
+		order.ConfirmationSendTime = new(confirmNow)
+		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
+		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Maybe()
 
 		require.NoError(t, f.run(&inlineFlow{}, data))
-		sent = new(confirmNow)
-		require.NoError(t, f.run(&inlineFlow{}, data))
 
-		f.mailer.AssertNumberOfCalls(t, "SendConfirmationEmail", 1)
+		f.mailer.AssertNotCalled(t, "SendConfirmationEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
-	t.Run("paid announcement delivered twice", func(t *testing.T) {
+	t.Run("both runs name the same push workflow", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-order-confirmation "Paid announcement delivered twice"
 		// Both runs name the same push workflow, which the runtime starts once.
@@ -349,8 +340,12 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		f := newConfirmationFixture(t)
 		_, data := confirmedOrder("checkout")
 		f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowSendOrderConfirmation, "send-order-confirmation:order-1",
-			usecase.OrderConfirmationRequest{OrderID: "order-1", UserID: "fan-1", EventID: "event-1", TicketCount: 2}, mock.Anything).Return(nil).Once()
+			usecase.OrderConfirmationRequest{OrderID: "order-1", UserID: "fan-1", EventID: "event-1", TicketCount: 2}, mock.Anything).Return(nil).Twice()
 
+		// @spec components/usecase/notification/send-order-confirmation "Order announced twice"
+		// Both deliveries start the same named workflow, which the runtime
+		// runs once.
+		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
 		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
 	})
 }

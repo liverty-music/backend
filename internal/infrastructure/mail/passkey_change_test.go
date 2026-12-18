@@ -3,7 +3,6 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -17,8 +16,7 @@ import (
 
 func newPasskeyChangeSender(t *testing.T, stub *stubPostmark) *mail.PostmarkPasskeyChangeSender {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	japanTime, err := time.LoadLocation("Asia/Tokyo")
@@ -46,6 +44,7 @@ func TestPostmarkPasskeyChangeSender_SendPasskeyChangeEmail(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1, "one email")
 		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
+		stub.requireFindable(t, "email-1")
 		sent := stub.sent[0]
 		assert.Equal(t, "fan@example.com", sent["To"])
 		assert.Equal(t, "passkey-change", sent["Tag"])

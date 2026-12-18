@@ -155,26 +155,19 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		assert.Contains(t, mail.Subject, "win was cancelled")
 	})
 
-	t.Run("loss announced twice", func(t *testing.T) {
+	t.Run("an entry with a send time sends no email", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/notification/send-lottery-loss "Loss announced twice"
-		// The first run sends the email; the entry then carries the email's
-		// send time, so the second run, which the runtime starts only when the
-		// first has ended, sends nothing. Its push has the first one's name,
-		// which the runtime starts once.
+		// An entry sent under the old path carries its send time, so a run
+		// started after the change sends nothing.
 		f := newLossFixture(t)
-		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
-		var mail entity.LotteryLossEmail
-		f.sends(&mail)
-		first, second := &inlineFlow{}, &inlineFlow{}
-
-		require.NoError(t, f.run(first))
 		f.emailSent = new(lossNow)
-		require.NoError(t, f.run(second))
+		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
+		flow := &inlineFlow{}
 
-		f.mailer.AssertNumberOfCalls(t, "SendLossEmail", 1)
-		pushStarted(t, first)
-		pushStarted(t, second)
+		require.NoError(t, f.run(flow))
+
+		f.mailer.AssertNotCalled(t, "SendLossEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		pushStarted(t, flow)
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {
@@ -338,10 +331,14 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 
 	t.Run("SendLotteryLoss starts the workflow named after the entry", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/notification/send-lottery-loss "Loss announced twice"
+		// Both deliveries start the same named workflow, which the runtime
+		// runs once.
 		f := newLossFixture(t)
 		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendLotteryLoss, "send-lottery-loss:entry-1",
-			usecase.LotteryLossRequest{EntryID: "entry-1"}, mock.Anything).Return(nil).Once()
+			usecase.LotteryLossRequest{EntryID: "entry-1"}, mock.Anything).Return(nil).Twice()
 
+		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
 		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
 	})
 }
