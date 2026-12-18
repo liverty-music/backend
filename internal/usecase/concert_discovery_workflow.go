@@ -2,10 +2,13 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"time"
+
+	"github.com/pannpers/go-apperr/apperr"
 
 	"github.com/liverty-music/backend/internal/entity"
 )
@@ -98,15 +101,109 @@ func discoveryWorkflowID(artistID string, searchTime time.Time) string {
 	return WorkflowCreateFromDiscovered + ":" + artistID + ":" + strconv.FormatInt(searchTime.UnixMicro(), 10)
 }
 
-// RunCreateFromDiscovered is the create-from-discovered workflow: it
-// processes the search's batch through CreateFromDiscovered in one step. A
-// step that fails with Unavailable is tried again with the same batch; every
-// part of it is safe to repeat.
+// RunCreateFromDiscovered is the create-from-discovered workflow. It stores
+// the search's batch in steps of one effect each: it looks the venues up at
+// the place catalog, stores everything in one transaction step, and sends the
+// signal of the batch under an id recorded before. A step that fails with
+// Unavailable is tried again with the same batch. A run started before the
+// split has one step.
 func (uc *concertCreationUseCase) RunCreateFromDiscovered(ctx context.Context, f Flow, in entity.ConcertDiscoveredData) (struct{}, error) {
-	return Step(ctx, f, "create", func(ctx context.Context) (struct{}, error) {
+	patched, err := f.Patched(ctx, "create-from-discovered-steps")
+	if err != nil {
+		return struct{}{}, err
+	}
+	if !patched {
+		return Step(ctx, f, "create", func(ctx context.Context) (struct{}, error) {
+			// A spent request limit of the place catalog passes.
+			return struct{}{}, retryable(uc.CreateFromDiscovered(ctx, in))
+		})
+	}
+	answers, err := Step(ctx, f, "look up the places", func(ctx context.Context) ([]placeAnswer, error) {
 		// A spent request limit of the place catalog passes.
-		return struct{}{}, retryable(uc.CreateFromDiscovered(ctx, in))
+		answers, err := uc.lookUpPlaces(ctx, in)
+		return answers, retryable(err)
 	})
+	if err != nil {
+		return struct{}{}, err
+	}
+	tally, stored := Transaction(ctx, f, "create", func(ctx context.Context) (ingestSummary, error) {
+		tally, err := uc.ingest(sealPlaces(ctx), in, placesOf(answers))
+		return summaryOf(tally), err
+	})
+	if errors.Is(stored, apperr.ErrAborted) || errors.Is(stored, apperr.ErrCanceled) {
+		// A conflict or a cancellation of this run is the engine's to handle.
+		return struct{}{}, stored
+	}
+	mark, err := Step(ctx, f, "mark the signal", func(context.Context) (signalMark, error) {
+		return signalMark{ID: entity.NewID(), Time: uc.clock()}, nil
+	})
+	if err != nil {
+		return struct{}{}, err
+	}
+	if _, err := Step(ctx, f, "report the batch", func(ctx context.Context) (struct{}, error) {
+		uc.reportIngest(ctx, in.ArtistID, stored, tally.tally(), &mark)
+		return struct{}{}, nil
+	}); err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, stored
+}
+
+// placeAnswer is what the place catalog said of one venue of a batch, recorded
+// by the step that asked: Found is false when it knew no place.
+type placeAnswer struct {
+	Key         string   `json:"key"`
+	Found       bool     `json:"found,omitempty"`
+	ProviderID  string   `json:"provider_id,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Latitude    *float64 `json:"latitude,omitempty"`
+	Longitude   *float64 `json:"longitude,omitempty"`
+	CountryCode string   `json:"country_code,omitempty"`
+	AdminArea   *string  `json:"admin_area,omitempty"`
+}
+
+func answerOf(key string, p *entity.VenuePlace) placeAnswer {
+	if p == nil {
+		return placeAnswer{Key: key}
+	}
+	a := placeAnswer{Key: key, Found: true, ProviderID: p.ProviderUserID, Name: p.Name, CountryCode: p.CountryCode, AdminArea: p.AdminArea}
+	if p.Coordinates != nil {
+		a.Latitude, a.Longitude = &p.Coordinates.Latitude, &p.Coordinates.Longitude
+	}
+	return a
+}
+
+// placesOf returns the places the answers record, by key.
+func placesOf(answers []placeAnswer) map[string]*entity.VenuePlace {
+	places := make(map[string]*entity.VenuePlace, len(answers))
+	for _, a := range answers {
+		if !a.Found {
+			places[a.Key] = nil
+			continue
+		}
+		p := &entity.VenuePlace{ProviderUserID: a.ProviderID, Name: a.Name, CountryCode: a.CountryCode, AdminArea: a.AdminArea}
+		if a.Latitude != nil && a.Longitude != nil {
+			p.Coordinates = &entity.Coordinates{Latitude: *a.Latitude, Longitude: *a.Longitude}
+		}
+		places[a.Key] = p
+	}
+	return places
+}
+
+// ingestSummary is what a batch did, as the transaction step records it.
+type ingestSummary struct {
+	Published int `json:"published,omitempty"`
+	Staged    int `json:"staged,omitempty"`
+	Filled    int `json:"filled,omitempty"`
+	Conflicts int `json:"conflicts,omitempty"`
+}
+
+func summaryOf(t ingestTally) ingestSummary {
+	return ingestSummary{Published: t.published, Staged: t.staged, Filled: t.filled, Conflicts: t.conflicts}
+}
+
+func (s ingestSummary) tally() ingestTally {
+	return ingestTally{published: s.Published, staged: s.Staged, filled: s.Filled, conflicts: s.Conflicts}
 }
 
 // RemoveEmptyDiscoveredSeries implements [ConcertCreationUseCase].
@@ -137,4 +234,68 @@ func (uc *concertCreationUseCase) RunRemoveEmptyDiscoveredSeries(ctx context.Con
 	return Transaction(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.RemoveEmptyDiscoveredSeries(ctx, scheduled)
 	}, WithRetryInterval(emptySeriesRetryInterval), WithMaxTries(emptySeriesMaxTries))
+}
+
+// errPlaceNotRecorded is the answer of a lookup that a transaction step may
+// not make.
+var errPlaceNotRecorded = errors.New("the place was not looked up")
+
+type sealedPlacesKey struct{}
+
+// sealPlaces returns a context in which resolvePlace looks nothing up: a
+// transaction step holds a database transaction and calls nothing outside it.
+func sealPlaces(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sealedPlacesKey{}, true)
+}
+
+func placesSealed(ctx context.Context) bool {
+	sealed, _ := ctx.Value(sealedPlacesKey{}).(bool)
+	return sealed
+}
+
+// lookUpPlaces asks the place catalog for the venue of every event of the
+// batch that the Artist's stored events do not already place, once for each
+// venue name and area, and returns the answers. It reads the database and
+// writes nothing.
+func (uc *concertCreationUseCase) lookUpPlaces(ctx context.Context, data entity.ConcertDiscoveredData) ([]placeAnswer, error) {
+	places := make(map[string]*entity.VenuePlace)
+	var answers []placeAnswer
+	for _, series := range data.Series {
+		if !storable(series) {
+			continue
+		}
+		artistEvents, err := uc.findArtistEvents(ctx, data.ArtistID, series.Events)
+		if err != nil {
+			return nil, fmt.Errorf("find events of %q: %w", series.Title, err)
+		}
+		for _, ev := range series.Events {
+			name, ok := venueToLookUp(ev, artistEvents)
+			if !ok {
+				continue
+			}
+			key := venueKey(name, ev.AdminArea)
+			if _, done := places[key]; done {
+				continue
+			}
+			place, err := uc.resolvePlace(ctx, name, ev.AdminArea, places)
+			if err != nil {
+				return nil, fmt.Errorf("resolve venue %q: %w", name, err)
+			}
+			places[key] = place
+			answers = append(answers, answerOf(key, place))
+		}
+	}
+	return answers, nil
+}
+
+// venueToLookUp returns the normalized venue name of the event when the place
+// catalog is to be asked for it: it has a name, an area and a time zone, and
+// none of the Artist's stored events on its date is listed under the name.
+func venueToLookUp(ev *entity.DiscoveredEvent, artistEvents []*entity.Concert) (string, bool) {
+	name := entity.NormalizeVenueName(ev.ListedVenueName)
+	if name == "" || ev.AdminArea == nil || ev.TimeZone == nil {
+		return "", false
+	}
+	known := firstOf(artistEvents, func(e *entity.Concert) bool { return e.LocalDate.Equal(ev.LocalDate) && e.ListedUnder(name) })
+	return name, known == nil
 }
