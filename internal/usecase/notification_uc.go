@@ -53,6 +53,13 @@ type NotificationUseCase interface {
 	// ([WorkflowDeliverNotification]) instead of calling Deliver.
 	RunDeliver(ctx context.Context, f Flow, in DeliverRequest) (string, error)
 
+	// RunSendPush is the send-push workflow: it sends one rendered message to
+	// one browser of a fan, started by RunDeliver once for each browser, and
+	// returns whether the push service accepted it or the browser is gone. A
+	// temporary failure is tried again until the workflow's deadline; any
+	// other failure ends the workflow and is reported for an admin.
+	RunSendPush(ctx context.Context, f Flow, in SendPushRequest) (PushSendOutcome, error)
+
 	// MarkRead marks the (userID, notificationID) notification as read. It is
 	// idempotent and user-scoped: marking another user's notification is rejected.
 	//

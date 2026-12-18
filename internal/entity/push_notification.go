@@ -63,11 +63,15 @@ func NewNotificationPayload(title, body, url, tag string) *NotificationPayload {
 // PushNotificationSender sends Web Push notifications to browser endpoints.
 // Implementations handle VAPID signing, encryption, and HTTP delivery.
 type PushNotificationSender interface {
-	// Send delivers the payload to the given push subscription endpoint.
+	// Send delivers the payload to the given push subscription endpoint. tag is
+	// the payload's grouping tag: the send is made so that the push service
+	// keeps only the latest undelivered message of that tag (the Web Push Topic
+	// header, RFC 8030 section 5.4), so a send made twice reaches the browser
+	// once.
 	//
 	// # Possible errors
 	//
 	//   - NotFound: the subscription endpoint is no longer valid (e.g., HTTP 410 Gone).
 	//   - Internal: delivery failure (network error, encryption failure, etc.).
-	Send(ctx context.Context, payload []byte, sub *PushSubscription) error
+	Send(ctx context.Context, payload []byte, tag string, sub *PushSubscription) error
 }

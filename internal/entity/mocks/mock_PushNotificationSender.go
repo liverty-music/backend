@@ -48,16 +48,16 @@ func (_m *MockPushNotificationSender) EXPECT() *MockPushNotificationSender_Expec
 }
 
 // Send provides a mock function for the type MockPushNotificationSender
-func (_mock *MockPushNotificationSender) Send(ctx context.Context, payload []byte, sub *entity.PushSubscription) error {
-	ret := _mock.Called(ctx, payload, sub)
+func (_mock *MockPushNotificationSender) Send(ctx context.Context, payload []byte, tag string, sub *entity.PushSubscription) error {
+	ret := _mock.Called(ctx, payload, tag, sub)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Send")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, []byte, *entity.PushSubscription) error); ok {
-		r0 = returnFunc(ctx, payload, sub)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []byte, string, *entity.PushSubscription) error); ok {
+		r0 = returnFunc(ctx, payload, tag, sub)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -72,12 +72,13 @@ type MockPushNotificationSender_Send_Call struct {
 // Send is a helper method to define mock.On call
 //   - ctx context.Context
 //   - payload []byte
+//   - tag string
 //   - sub *entity.PushSubscription
-func (_e *MockPushNotificationSender_Expecter) Send(ctx any, payload any, sub any) *MockPushNotificationSender_Send_Call {
-	return &MockPushNotificationSender_Send_Call{Call: _e.mock.On("Send", ctx, payload, sub)}
+func (_e *MockPushNotificationSender_Expecter) Send(ctx any, payload any, tag any, sub any) *MockPushNotificationSender_Send_Call {
+	return &MockPushNotificationSender_Send_Call{Call: _e.mock.On("Send", ctx, payload, tag, sub)}
 }
 
-func (_c *MockPushNotificationSender_Send_Call) Run(run func(ctx context.Context, payload []byte, sub *entity.PushSubscription)) *MockPushNotificationSender_Send_Call {
+func (_c *MockPushNotificationSender_Send_Call) Run(run func(ctx context.Context, payload []byte, tag string, sub *entity.PushSubscription)) *MockPushNotificationSender_Send_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -87,14 +88,19 @@ func (_c *MockPushNotificationSender_Send_Call) Run(run func(ctx context.Context
 		if args[1] != nil {
 			arg1 = args[1].([]byte)
 		}
-		var arg2 *entity.PushSubscription
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(*entity.PushSubscription)
+			arg2 = args[2].(string)
+		}
+		var arg3 *entity.PushSubscription
+		if args[3] != nil {
+			arg3 = args[3].(*entity.PushSubscription)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -105,7 +111,7 @@ func (_c *MockPushNotificationSender_Send_Call) Return(err error) *MockPushNotif
 	return _c
 }
 
-func (_c *MockPushNotificationSender_Send_Call) RunAndReturn(run func(ctx context.Context, payload []byte, sub *entity.PushSubscription) error) *MockPushNotificationSender_Send_Call {
+func (_c *MockPushNotificationSender_Send_Call) RunAndReturn(run func(ctx context.Context, payload []byte, tag string, sub *entity.PushSubscription) error) *MockPushNotificationSender_Send_Call {
 	_c.Call.Return(run)
 	return _c
 }

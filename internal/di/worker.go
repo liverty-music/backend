@@ -269,6 +269,7 @@ func registerNotificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfi
 		}, usecase.NewConcertsDeps{}, subjects,
 	)
 	workflow.Register(rt, usecase.WorkflowDeliverNotification, notifications.RunDeliver)
+	workflow.Register(rt, usecase.WorkflowSendPush, notifications.RunSendPush)
 	workflow.Register(rt, usecase.WorkflowNotifyEventCancelled, notifications.RunNotifyEventCancelled)
 	workflow.Register(rt, usecase.WorkflowNotifyOrderRefunded, notifications.RunNotifyOrderRefunded)
 

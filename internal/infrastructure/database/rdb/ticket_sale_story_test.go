@@ -95,7 +95,7 @@ type storySend struct {
 	payload entity.NotificationPayload
 }
 
-func (s *storyPush) Send(_ context.Context, payload []byte, sub *entity.PushSubscription) error {
+func (s *storyPush) Send(_ context.Context, payload []byte, _ string, sub *entity.PushSubscription) error {
 	var p entity.NotificationPayload
 	if err := json.Unmarshal(payload, &p); err != nil {
 		return err

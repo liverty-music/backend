@@ -82,8 +82,8 @@ func newConcertsFixture(t *testing.T) (*subjectFixture, usecase.DeliverRequest) 
 // capturePushes accepts each send and appends the pushed message to the result.
 func (f *subjectFixture) capturePushes(times int) *[]*capturedPush {
 	pushed := &[]*capturedPush{}
-	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, msg []byte, s *entity.PushSubscription) error {
+	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, msg []byte, _ string, s *entity.PushSubscription) error {
 			*pushed = append(*pushed, &capturedPush{raw: msg, endpoint: s.Endpoint})
 			return nil
 		}).Times(times)
@@ -99,14 +99,14 @@ type capturedPush struct {
 // sendFails makes the send to the endpoint fail with err.
 func (f *subjectFixture) sendFails(endpoint string, err error) {
 	f.sender.EXPECT().
-		Send(mock.Anything, mock.Anything, mock.MatchedBy(func(s *entity.PushSubscription) bool { return s.Endpoint == endpoint })).
+		Send(mock.Anything, mock.Anything, mock.Anything, mock.MatchedBy(func(s *entity.PushSubscription) bool { return s.Endpoint == endpoint })).
 		Return(err).Once()
 }
 
 // sendAccepted makes the send to the endpoint succeed.
 func (f *subjectFixture) sendAccepted(endpoint string) {
 	f.sender.EXPECT().
-		Send(mock.Anything, mock.Anything, mock.MatchedBy(func(s *entity.PushSubscription) bool { return s.Endpoint == endpoint })).
+		Send(mock.Anything, mock.Anything, mock.Anything, mock.MatchedBy(func(s *entity.PushSubscription) bool { return s.Endpoint == endpoint })).
 		Return(nil).Once()
 }
 
@@ -426,8 +426,8 @@ func TestDeliver_CancelledAfterOneAcceptedSend(t *testing.T) {
 	t.Cleanup(cancel)
 	// The first send is accepted and cancels the request; a second send would
 	// fail the mock.
-	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(context.Context, []byte, *entity.PushSubscription) error {
+	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, []byte, string, *entity.PushSubscription) error {
 			cancel()
 			return nil
 		}).Once()

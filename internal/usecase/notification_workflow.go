@@ -28,18 +28,29 @@ func deliverWorkflowID(typ entity.NotificationType, parts ...string) string {
 	return "deliver:" + string(typ) + ":" + strings.Join(parts, ":")
 }
 
-// RunDeliver is the deliver-notification workflow: it renders, records and
-// delivers the notification through Deliver in one step, and returns the
-// Notification's id, empty when its subject no longer exists. A step that
-// fails with Unavailable (the Notification cannot be recorded) is tried again.
+// RunDeliver is the deliver-notification workflow. It renders the message
+// (step), records the Notification (transaction), lists the fan's browsers
+// (step), starts one send-push workflow for each browser and awaits them
+// (step), so one browser that is down delays no other, and reports the outcome
+// (step). It returns the Notification's id, empty when its subject no longer
+// exists. A step that fails with Unavailable (the Notification cannot be
+// recorded) is tried again.
 func (uc *notificationUseCase) RunDeliver(ctx context.Context, f Flow, in DeliverRequest) (string, error) {
-	return Step(ctx, f, "deliver", func(ctx context.Context) (string, error) {
-		outcome, err := uc.Deliver(ctx, in)
-		if err != nil {
-			return "", err
-		}
-		return outcome.NotificationID, nil
-	})
+	patched, err := f.Patched(ctx, "deliver-to-each-browser")
+	if err != nil {
+		return "", err
+	}
+	if !patched {
+		// A run started before the change delivers in one step.
+		return Step(ctx, f, "deliver", func(ctx context.Context) (string, error) {
+			outcome, err := uc.Deliver(ctx, in)
+			if err != nil {
+				return "", err
+			}
+			return outcome.NotificationID, nil
+		})
+	}
+	return uc.deliverToEachBrowser(ctx, f, in)
 }
 
 // startDeliver starts the deliver-notification workflow id for the request.
