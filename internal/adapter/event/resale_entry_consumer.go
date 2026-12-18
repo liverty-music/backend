@@ -4,11 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	"github.com/ThreeDotsLabs/watermill/message"
-	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 
 	"github.com/liverty-music/backend/internal/adapter/pb"
@@ -34,10 +32,6 @@ type ResaleEntryConsumer struct {
 	notificationUC usecase.NotificationUseCase
 	logger         *logging.Logger
 }
-
-// endedEmailRetryDelay is how long an ended message waits for the mail
-// service after it was unavailable.
-const endedEmailRetryDelay = time.Minute
 
 // NewResaleEntryConsumer creates a new ResaleEntryConsumer.
 func NewResaleEntryConsumer(orderUC usecase.OrderUseCase, notificationUC usecase.NotificationUseCase, logger *logging.Logger) *ResaleEntryConsumer {
@@ -95,18 +89,15 @@ func (h *ResaleEntryConsumer) HandleStartWorkflow(msg *message.Message) error {
 
 // HandleSendResaleEntryEnded sends a Lapsed or Lost entry's ended email and
 // push; its durable receives RESALE_ENTRY.lapsed and RESALE_ENTRY.lost only.
-// While the mail service is unavailable the message is delivered again after
-// endedEmailRetryDelay, as often as it takes: the entry is announced once, so
-// this delivery is the only way the fan is told.
+// While the mail service is unavailable the router delivers the message again
+// after a minute, as often as it takes: the entry is announced once, so this
+// delivery is the only way the fan is told.
 func (h *ResaleEntryConsumer) HandleSendResaleEntryEnded(msg *message.Message) error {
 	entry, err := h.parse(msg)
 	if err != nil {
 		return err
 	}
 	if err := h.notificationUC.SendResaleEntryEnded(msg.Context(), entry.ID); err != nil {
-		if errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
-			return eventmsg.RedeliverLater(msg, err, endedEmailRetryDelay)
-		}
 		return fmt.Errorf("send the ended notice of resale entry %s: %w", entry.ID, err)
 	}
 	return nil

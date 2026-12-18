@@ -53,7 +53,7 @@ func expectNotificationRequested(t *testing.T, publisher *ucmocks.MockWorkflows,
 		Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.MatchedBy(func(data usecase.DeliverRequest) bool {
 			return data.UserID == userID && data.Type == typ &&
 				data.Subject.ArtistID == "artist-1" && slices.Equal(data.Subject.EventIDs, []string{"c1"})
-		})).
+		}), mock.Anything).
 		Return(nil).
 		Once()
 }
@@ -577,7 +577,7 @@ func TestPushSubscriptionUseCase_NotifyNewConcerts(t *testing.T) {
 				// The second publish fails; no request is expected for user-3,
 				// so a third publish would fail the mock.
 				d.publisher.EXPECT().
-					Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.MatchedBy(func(data usecase.DeliverRequest) bool { return data.UserID == "user-2" })).
+					Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.MatchedBy(func(data usecase.DeliverRequest) bool { return data.UserID == "user-2" }), mock.Anything).
 					Return(apperr.ErrInternal).
 					Once()
 			},
@@ -874,7 +874,7 @@ func TestNotifyNewConcerts_RequestFailsForOneFollower(t *testing.T) {
 	started := map[string]bool{}
 	failed := false
 	publishErr := apperr.ErrInternal
-	d.publisher.EXPECT().Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything).
+	d.publisher.EXPECT().Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
 			if id == "deliver:new_concerts:user-2:announcement-1" && !failed {
 				failed = true

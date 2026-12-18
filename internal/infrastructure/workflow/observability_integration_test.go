@@ -37,7 +37,7 @@ func TestRuntime_StepSpanContinuesTheStartersTrace(t *testing.T) {
 	client := newClient(t, dsn)
 
 	ctx, caller := otel.Tracer("test").Start(context.Background(), "caller")
-	require.NoError(t, client.Start(ctx, "traced", "traced-run", ""))
+	require.NoError(t, client.Start(ctx, "traced", "traced-run", "", usecase.WithTimeout(time.Hour)))
 	caller.End()
 	var got string
 	require.NoError(t, client.Await(context.Background(), "traced-run", waitLimit, &got))
@@ -85,7 +85,7 @@ func TestRuntime_ScheduledRunTraces(t *testing.T) {
 			return 0, err
 		}
 		if found {
-			if err := f.Start(ctx, "draw", "draw:"+at.Format(time.RFC3339Nano), "sale"); err != nil {
+			if err := f.Start(ctx, "draw", "draw:"+at.Format(time.RFC3339Nano), "sale", usecase.WithTimeout(time.Hour)); err != nil {
 				return 0, err
 			}
 		}
@@ -98,7 +98,7 @@ func TestRuntime_ScheduledRunTraces(t *testing.T) {
 	}
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		// A yearly schedule, so only the triggered runs happen in the test.
-		workflow.RegisterSchedule(rt, "draw-due-sales", "0 0 0 1 1 *", scheduled)
+		workflow.RegisterSchedule(rt, "draw-due-sales", "0 0 0 1 1 *", time.Hour, scheduled)
 		workflow.Register(rt, "draw", draw)
 	})
 	client := newClient(t, dsn)
@@ -159,4 +159,61 @@ func TestRuntime_ScheduledRunTraces(t *testing.T) {
 		require.NotNil(t, step)
 		assert.Equal(t, run.SpanContext().TraceID(), step.SpanContext().TraceID(), "the draw's steps are in its trace")
 	})
+}
+
+// A run taken up again reads how often it has run at the time, not what the
+// first execution read.
+//
+// Not parallel: the recorder replaces the global tracer provider.
+func TestRuntime_TakenUpRunReadsItsAttemptCount(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var stopping atomic.Bool
+	stopping.Store(true)
+	started := make(chan struct{}, 1)
+	oneStep := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		return usecase.Step(ctx, f, "only", func(ctx context.Context) (string, error) {
+			if stopping.Load() {
+				started <- struct{}{}
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			return in, nil
+		})
+	}
+	register := func(rt *workflow.Runtime) { workflow.Register(rt, "attempts", oneStep) }
+
+	old := startWorker(t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "attempts", "attempted-twice", "in", usecase.WithTimeout(time.Hour)))
+	waitFor(t, started, "the step to start")
+	workflow.ShortenDrain(old, time.Second)
+	require.NoError(t, old.Close())
+
+	stopping.Store(false)
+	startWorker(t, dsn, register)
+	var got string
+	require.NoError(t, client.Await(ctx, "attempted-twice", waitLimit, &got))
+
+	var attempts []int64
+	require.Eventually(t, func() bool {
+		attempts = nil
+		for _, span := range recorder.Ended() {
+			if span.Name() != "workflow attempts" {
+				continue
+			}
+			for _, a := range span.Attributes() {
+				if a.Key == "workflow.attempt" {
+					attempts = append(attempts, a.Value.AsInt64())
+				}
+			}
+		}
+		return len(attempts) == 2
+	}, waitLimit, 100*time.Millisecond, "one span for each execution")
+	assert.ElementsMatch(t, []int64{1, 2}, attempts)
 }

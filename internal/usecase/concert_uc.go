@@ -483,7 +483,7 @@ func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string
 	// checks the search window against the search time itself.
 	first := ConcertSearchAttempt{ArtistID: artistID, SearchTime: searchTime, Trigger: trigger, Attempt: 1}
 	if err := uc.workflows.Start(ctx, WorkflowSearchConcerts, searchAttemptID(artistID, searchTime, 1), first,
-		WithQueue(ConcertSearchQueue)); err != nil {
+		WithQueue(ConcertSearchQueue), WithTimeout(messageTimeout)); err != nil {
 		return fmt.Errorf("start the concert search: %w", err)
 	}
 	return nil

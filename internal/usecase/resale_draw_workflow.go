@@ -60,7 +60,7 @@ func (uc *resaleEntryUseCase) DrawResale(ctx context.Context, f Flow, at time.Ti
 	for _, id := range due {
 		// One workflow per stock and time: a stock whose draw fails is
 		// reported to an admin and never stops the others (design D4).
-		if err := f.Start(context.WithoutCancel(ctx), WorkflowDrawResaleStock, DrawResaleStockWorkflowID(id, at), ResaleStockDraw{StockID: id, At: at}); err != nil {
+		if err := f.Start(context.WithoutCancel(ctx), WorkflowDrawResaleStock, DrawResaleStockWorkflowID(id, at), ResaleStockDraw{StockID: id, At: at}, WithTimeout(moneyTimeout)); err != nil {
 			return 0, err
 		}
 	}

@@ -126,7 +126,7 @@ func (uc *ticketSaleAnnouncementUseCase) AnnounceDiscoveredSale(ctx context.Cont
 			UserID:  tr.UserID,
 			Type:    entity.NotificationTypeTicketSaleAnnouncement,
 			Subject: entity.NotificationSubject{TicketSaleID: data.TicketSaleID, EventID: tr.EventID},
-		}); err != nil {
+		}, WithTimeout(messageTimeout)); err != nil {
 			// Surface so the sale is announced again; the recipients already
 			// started are not started again.
 			return fmt.Errorf("ticket_sale_announcement: start the notification of user %s: %w", tr.UserID, err)

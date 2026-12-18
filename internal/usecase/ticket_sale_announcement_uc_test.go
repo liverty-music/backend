@@ -58,7 +58,7 @@ func announcementRequest(userID, eventID string) usecase.DeliverRequest {
 // sale-1 for the fan, linked to the event, named after the fan and the sale.
 func expectAnnouncementRequested(publisher *ucmocks.MockWorkflows, userID, eventID string) *mock.Call {
 	return publisher.EXPECT().
-		Start(anyCtx, usecase.WorkflowDeliverNotification, "deliver:ticket_sale_announcement:"+userID+":sale-1", announcementRequest(userID, eventID)).
+		Start(anyCtx, usecase.WorkflowDeliverNotification, "deliver:ticket_sale_announcement:"+userID+":sale-1", announcementRequest(userID, eventID), mock.Anything).
 		Return(nil).
 		Once()
 }
@@ -269,7 +269,7 @@ func TestAnnounceDiscoveredSale_RequestFails(t *testing.T) {
 	failed := false
 	started := map[string]bool{}
 	d.publisher.EXPECT().
-		Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything).
+		Start(anyCtx, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
 			if id == failing && !failed {
 				failed = true

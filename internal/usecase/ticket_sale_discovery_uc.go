@@ -8,6 +8,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -160,7 +161,7 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 		// Nothing is recorded, so the next daily run searches these series again.
 		uc.logger.Error(ctx, "ticket_sale_discovery: searcher failed for artist", err, attrs...)
 		uc.reportSearch(ctx, artist.ID, trigger, err, len(seriesRefs), 0, 0)
-		return 0, err
+		return 0, searchFailure(trigger, err)
 	}
 	uc.logger.Info(ctx, "ticket_sale_discovery: searcher returned sales",
 		append(attrs, slog.Int("series_count", len(seriesRefs)), slog.Int("count", len(found)))...)
@@ -176,6 +177,23 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 	uc.logger.Info(ctx, "ticket_sale_discovery: complete for artist",
 		append(attrs, slog.Int("series_count", len(seriesRefs)), slog.Int("new_sales", totalNew))...)
 	return totalNew, nil
+}
+
+// searchFailure is the error DiscoverForArtist returns for a failed search.
+// The search is started by the delivery of a message when a fan starts
+// tracking, and the router delivers a message again after a minute, as often
+// as it takes, when its handler fails with Unavailable or DeadlineExceeded.
+// Gemini bills a search whether or not its answer arrives in time, so a search
+// that always times out would be paid every minute: that failure is returned
+// as Internal text, which keeps the 3 tries of the router and the poison
+// queue, and the daily run searches the series again. A failure of the
+// database stays Unavailable and is delivered again later.
+func searchFailure(trigger DiscoveryTrigger, err error) error {
+	if trigger != DiscoveryTriggerTracking ||
+		(!errors.Is(err, apperr.ErrUnavailable) && !errors.Is(err, apperr.ErrDeadlineExceeded)) {
+		return err
+	}
+	return apperr.New(codes.Internal, "search the published ticket sales: "+err.Error())
 }
 
 // salesEventRef describes a concert as one event the searcher may name for a

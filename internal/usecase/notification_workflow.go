@@ -44,5 +44,5 @@ func (uc *notificationUseCase) RunDeliver(ctx context.Context, f Flow, in Delive
 
 // startDeliver starts the deliver-notification workflow id for the request.
 func (uc *notificationUseCase) startDeliver(ctx context.Context, id string, req DeliverRequest) error {
-	return uc.workflows.Start(ctx, WorkflowDeliverNotification, id, req)
+	return uc.workflows.Start(ctx, WorkflowDeliverNotification, id, req, WithTimeout(messageTimeout))
 }

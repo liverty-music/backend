@@ -70,7 +70,7 @@ func (uc *userUseCase) RunSendPasskeyRecoveryLink(ctx context.Context, f Flow, i
 // StartNotifyPasskeyChange implements [UserUseCase].
 func (uc *userUseCase) StartNotifyPasskeyChange(ctx context.Context, announcementID string, notice PasskeyChangeNotice) error {
 	if err := uc.workflows.Start(ctx, WorkflowNotifyPasskeyChange,
-		requestWorkflowID(WorkflowNotifyPasskeyChange, announcementID), notice); err != nil {
+		requestWorkflowID(WorkflowNotifyPasskeyChange, announcementID), notice, WithTimeout(messageTimeout)); err != nil {
 		return apperr.Wrap(err, codes.Unavailable, "start the passkey change email",
 			slog.String("user_id", notice.UserID), slog.String("kind", string(notice.Change.Kind)))
 	}
@@ -107,7 +107,7 @@ const sendVerificationTopic = "send-verification-retry"
 // StartSendVerification implements [UserUseCase].
 func (uc *userUseCase) StartSendVerification(ctx context.Context, announcementID, userID string) error {
 	if err := uc.workflows.Start(ctx, WorkflowSendVerification,
-		requestWorkflowID(WorkflowSendVerification, announcementID), UserRequest{UserID: userID}); err != nil {
+		requestWorkflowID(WorkflowSendVerification, announcementID), UserRequest{UserID: userID}, WithTimeout(messageTimeout)); err != nil {
 		return apperr.Wrap(err, codes.Unavailable, "start the verification email", slog.String("user_id", userID))
 	}
 	return nil

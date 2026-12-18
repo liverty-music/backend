@@ -53,7 +53,7 @@ func (uc *lotteryEntryUseCase) DrawDueSales(ctx context.Context, f Flow, at time
 		// One workflow per sale: a sale listed again while its draw runs, or
 		// after it failed, starts nothing; a failed draw is reported to an
 		// admin and never stops the others.
-		if err := f.Start(context.WithoutCancel(ctx), WorkflowDraw, DrawWorkflowID(id), id); err != nil {
+		if err := f.Start(context.WithoutCancel(ctx), WorkflowDraw, DrawWorkflowID(id), id, WithTimeout(moneyTimeout)); err != nil {
 			return 0, err
 		}
 	}

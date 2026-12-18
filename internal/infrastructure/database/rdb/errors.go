@@ -45,6 +45,11 @@ func toAppErr(err error, msg string, attrs ...slog.Attr) error {
 	return fmt.Errorf("%s: %w", msg, err)
 }
 
+// IsConnectionFailure reports whether err comes from failing to reach the
+// database, for code outside this package that talks to it through another
+// library (the workflow engine).
+func IsConnectionFailure(err error) bool { return isConnectionFailure(err) }
+
 // isConnectionFailure reports whether err comes from failing to reach the
 // database: the connection could not be made, or it broke while in use. A
 // call its caller cancelled is not one. A query the context ended is not one

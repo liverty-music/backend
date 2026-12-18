@@ -41,6 +41,10 @@ func (f *inlineFlow) Recv(context.Context, string, time.Duration) ([]byte, bool,
 	return nil, false, nil
 }
 
+func (f *inlineFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
 func (f *inlineFlow) Patched(context.Context, string) (bool, error) { return !f.beforePatch, nil }
 
 func (f *inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
@@ -86,6 +90,10 @@ func (f *replayFlow) Start(_ context.Context, _, id string, _ any, _ ...usecase.
 
 func (f *replayFlow) Recv(context.Context, string, time.Duration) ([]byte, bool, error) {
 	return nil, false, nil
+}
+
+func (f *replayFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
 }
 
 func (f *replayFlow) Patched(context.Context, string) (bool, error) { return !f.beforePatch, nil }

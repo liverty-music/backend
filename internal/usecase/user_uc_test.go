@@ -826,7 +826,7 @@ func newUserTestDepsWithWorkflows(t *testing.T) (*userTestDeps, *ucmocks.MockWor
 // userID.
 func expectResendStarted(workflows *ucmocks.MockWorkflows, userID string, times int) {
 	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything,
-		usecase.UserRequest{UserID: userID}).Return(nil).Times(times)
+		usecase.UserRequest{UserID: userID}, mock.Anything).Return(nil).Times(times)
 }
 
 // resendNow is the time the resend tests' clock reads.
@@ -888,7 +888,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 
 		d.repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
-		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything, mock.Anything).
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything, mock.Anything, mock.Anything).
 			Return(errors.New("database down")).Once()
 
 		err := d.uc.ResendEmailVerification(ctx, testResolveExtID)
@@ -935,7 +935,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		rateUser := &entity.User{ID: rateUserID, ProviderUserID: rateExtID}
 
 		d.repo.EXPECT().GetByProviderUserID(ctx, rateExtID).Return(rateUser, nil).Times(4)
-		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything, mock.Anything).
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything, mock.Anything, mock.Anything).
 			Return(errors.New("database down")).Times(3)
 
 		for range 3 {

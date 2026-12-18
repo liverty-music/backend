@@ -1,12 +1,14 @@
 package messaging
 
 import (
+	"errors"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/ThreeDotsLabs/watermill/message/router/middleware"
 	"github.com/liverty-music/backend/pkg/eventmsg"
+	"github.com/pannpers/go-apperr/apperr"
 	wotel "github.com/voi-oss/watermill-opentelemetry/pkg/opentelemetry"
 )
 
@@ -55,5 +57,31 @@ func NewRouter(wmLogger watermill.LoggerAdapter, poisonQueuePub message.Publishe
 	router.AddMiddleware(extractTraceContext)
 	router.AddMiddleware(wotel.Trace())
 
+	// Innermost, so the retry and poison queue middleware see its result: a
+	// handler that fails because the database or a service it calls is
+	// unavailable is delivered again later, not retried at once and not moved
+	// to the poison queue.
+	router.AddMiddleware(redeliverUnavailable)
+
 	return router, nil
+}
+
+// unavailableRedeliveryDelay is how long a message whose handler failed with
+// Unavailable or DeadlineExceeded waits for the next delivery.
+const unavailableRedeliveryDelay = time.Minute
+
+// redeliverUnavailable asks for a delivery after [unavailableRedeliveryDelay]
+// of a message whose handler fails with Unavailable or DeadlineExceeded, as
+// often as it takes: the failure is temporary, so the message is not lost to
+// the poison queue. A receiver whose work is not safe to repeat guards it
+// itself (backend/AGENTS.md, "Announcements").
+func redeliverUnavailable(h message.HandlerFunc) message.HandlerFunc {
+	return func(msg *message.Message) ([]*message.Message, error) {
+		out, err := h(msg)
+		if err != nil && !eventmsg.IsRedeliverLater(err) &&
+			(errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)) {
+			return out, eventmsg.RedeliverLater(msg, err, unavailableRedeliveryDelay)
+		}
+		return out, err
+	}
 }

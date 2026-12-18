@@ -412,7 +412,7 @@ func (uc *disputeUseCase) answer(ctx context.Context, f Flow, orderID entity.Ord
 // while the workflow that started it carries on.
 func (uc *disputeUseCase) startReview(ctx context.Context, f Flow, orderID entity.OrderID, d entity.Dispute) error {
 	return f.Start(context.WithoutCancel(ctx), WorkflowReviewDispute, reviewWorkflowID(d.ProviderDisputeID, *d.EvidenceDueTime),
-		ReviewDisputeRequest{OrderID: orderID, ProviderDisputeID: d.ProviderDisputeID})
+		ReviewDisputeRequest{OrderID: orderID, ProviderDisputeID: d.ProviderDisputeID}, WithTimeout(moneyTimeout))
 }
 
 // scheduleEvidence starts the evidence submission id to run at submit, or at

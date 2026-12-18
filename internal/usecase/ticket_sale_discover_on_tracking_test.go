@@ -173,7 +173,8 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 		m.search(series, nil, apperr.New(codes.Unavailable, "gemini unavailable"))
 
 		err := newUC(m, nil).DiscoverOnTracking(context.Background(), trackingJourney(entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan))
-		require.ErrorIs(t, err, apperr.ErrUnavailable)
+		require.ErrorContains(t, err, "gemini unavailable")
+		assert.ErrorIs(t, err, apperr.ErrInternal, "the router's retries alone process the change again")
 	})
 
 	// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
@@ -195,7 +196,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 		m.record(series, nil) // Once: the failed delivery recorded nothing, and the journey repository has no expectation.
 
 		journey := trackingJourney(entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan)
-		require.ErrorIs(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey), apperr.ErrUnavailable)
+		require.ErrorContains(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey), "gemini unavailable")
 		require.NoError(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey))
 		assert.Equal(t, entity.TicketJourneyStatusTracking, journey.Status, "the journey stays Tracking")
 	})
@@ -257,7 +258,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 			}).Maybe()
 
 		journey := trackingJourney(entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan)
-		require.ErrorIs(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey), apperr.ErrUnavailable)
+		require.ErrorContains(t, newUC(m, nil).DiscoverOnTracking(context.Background(), journey), "gemini unavailable")
 		assert.Equal(t, map[string]int{"A": 1, "B": 1}, searched)
 		assert.Contains(t, recorded, "series-a", "A's search is recorded")
 		assert.NotContains(t, recorded, "series-b", "B's failed search is not")

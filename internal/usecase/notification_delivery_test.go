@@ -43,9 +43,9 @@ func captureStarts(w *ucmocks.MockWorkflows) func() []workflowStart {
 		starts = append(starts, workflowStart{workflow: workflow, id: id, input: input})
 		return nil
 	}
-	// A start without an option and one with an option (a queue).
-	w.EXPECT().Start(mock.Anything, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(record).Maybe()
+	// A start with a timeout, and one with a timeout and a queue.
 	w.EXPECT().Start(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(record).Maybe()
+	w.EXPECT().Start(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(record).Maybe()
 	return func() []workflowStart {
 		mu.Lock()
 		defer mu.Unlock()
@@ -74,7 +74,7 @@ func TestAnnounceDiscoveredSale_SameSaleTwice(t *testing.T) {
 
 	// Both starts carry one id, so the workflow runtime runs one workflow:
 	// the recipient is notified once.
-	w.EXPECT().Start(ctx, usecase.WorkflowDeliverNotification, "deliver:ticket_sale_announcement:user-1:sale-1", mock.Anything).
+	w.EXPECT().Start(ctx, usecase.WorkflowDeliverNotification, "deliver:ticket_sale_announcement:user-1:sale-1", mock.Anything, mock.Anything).
 		Return(nil).Twice()
 
 	sale := entity.TicketSaleDiscoveredData{SeriesID: "series-1", TicketSaleID: "sale-1"}
@@ -109,7 +109,7 @@ func TestNotifyNewConcerts_SameConcertsTwice(t *testing.T) {
 	uc := newConcertsUC(t, ctx, w, 2)
 	// Both starts carry one id, so the workflow runtime runs one workflow:
 	// the follower is notified once.
-	w.EXPECT().Start(ctx, usecase.WorkflowDeliverNotification, "deliver:new_concerts:user-1:announcement-1", mock.Anything).
+	w.EXPECT().Start(ctx, usecase.WorkflowDeliverNotification, "deliver:new_concerts:user-1:announcement-1", mock.Anything, mock.Anything).
 		Return(nil).Twice()
 
 	data := usecase.ConcertCreatedData{ArtistID: "artist-1", ConcertIDs: []string{"c1"}, RequestID: "announcement-1"}
@@ -174,7 +174,7 @@ func TestNotifyNewConcerts_CountsOnlyTheGivenConcerts(t *testing.T) {
 		UserID:  "user-1",
 		Type:    entity.NotificationTypeNewConcerts,
 		Subject: entity.NotificationSubject{ArtistID: "artist-1", EventIDs: []string{"c1", "c2"}},
-	}).Return(nil).Once()
+	}, mock.Anything).Return(nil).Once()
 
 	require.NoError(t, uc.NotifyNewConcerts(ctx, usecase.ConcertCreatedData{ArtistID: "artist-1", ConcertIDs: []string{"c1", "c2"}, RequestID: "a-1"}))
 }

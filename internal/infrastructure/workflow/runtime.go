@@ -17,12 +17,14 @@ import (
 // Runtime runs workflows. Only the workflow worker builds one: register every
 // workflow and schedule on it, then call Launch.
 type Runtime struct {
-	ctx    dbos.Context
-	admin  *admin
-	logger *logging.Logger
+	// database runs the transaction steps.
+	database *dbos.DataSource
+	ctx      dbos.Context
+	admin    *admin
+	logger   *logging.Logger
 	// scheduled holds the scheduled usecase workflows by name, which the
 	// one registered scheduled workflow runs (ScheduledWorkflowName).
-	scheduled map[string]func(dbos.Context, time.Time) (any, error)
+	scheduled map[string]scheduledRun
 	schedules []dbos.ScheduleSpec
 	steps     *stepGate
 	// drainTimeout bounds how long Close waits for the running steps.
@@ -62,9 +64,14 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 	r := &Runtime{
 		ctx:          dctx,
 		logger:       logger,
-		scheduled:    map[string]func(dbos.Context, time.Time) (any, error){},
+		scheduled:    map[string]scheduledRun{},
 		steps:        &stepGate{},
 		drainTimeout: stepDrainTimeout,
+	}
+	// The system database is the product database, so a transaction step and
+	// its record are one transaction.
+	if r.database, err = dbos.NewDataSource(dctx, pool); err != nil {
+		return nil, toAppErr(err, "register the product database for transaction steps")
 	}
 	if _, err := dbos.RegisterQueue(dctx, DefaultQueue); err != nil {
 		return nil, toAppErr(err, "register the default workflow queue")
@@ -168,7 +175,7 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 // Start enqueues the named workflow once per id, as [Client.Start] does, for
 // a step of a scheduled workflow that starts others.
 func (r *Runtime) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
-	return start(r.ctx, ctx, workflow, id, input, opts...)
+	return start(r.ctx, ctx, false, workflow, id, input, opts...)
 }
 
 // registered adapts a usecase workflow method to DBOS. Each is registered as
@@ -176,9 +183,13 @@ func (r *Runtime) Start(ctx context.Context, workflow, id string, input any, opt
 // function by its symbol, and every adapter shares one symbol per type pair,
 // so the name is what tells them apart (dbos.WithInstance).
 type registered[In, Out any] struct {
-	name  string
-	steps *stepGate
-	fn    func(context.Context, usecase.Flow, In) (Out, error)
+	name string
+	// root is the runtime's context, which belongs to no run: a read through
+	// it records no step.
+	root     dbos.Context
+	steps    *stepGate
+	database *dbos.DataSource
+	fn       func(context.Context, usecase.Flow, In) (Out, error)
 }
 
 // ConfigName implements dbos.ConfiguredInstance.
@@ -187,29 +198,48 @@ func (w *registered[In, Out]) ConfigName() string { return w.name }
 // run is the DBOS workflow function: it starts the run span and calls the
 // usecase with a Flow of this run.
 func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
-	status, err := ownStatus(ctx)
+	status, err := ownStatus(ctx, w.root)
 	if err != nil {
 		return *new(Out), err
 	}
 	spanCtx, span := startRunSpan(ctx, status)
 	defer span.End()
-	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps}, in)
+	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database}, in)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		kept := storable(err)
+		span.RecordError(kept)
+		span.SetStatus(codes.Error, kept.Error())
 	}
 	return out, storable(err)
 }
 
+// ownStatusPatch guards the unrecorded status read: a run started before it
+// holds the listing as its first step, and keeps reading that record.
+const ownStatusPatch = "own-status-unrecorded"
+
+// ownStatusAsBefore makes a run read its status as before [ownStatusPatch].
+// It is a variable only so that a test can make such a run (export_test.go).
+var ownStatusAsBefore = false
+
 // ownStatus reads the status of the running workflow: its trace attributes
-// and how many times it has been run. The read is not a step, so a resumed
-// run sees its current attempt count.
-func ownStatus(ctx dbos.Context) (dbos.WorkflowStatus, error) {
+// and how many times it has been run. The read is made through root, so it is
+// not a step and a resumed run sees its current attempt count.
+func ownStatus(ctx, root dbos.Context) (dbos.WorkflowStatus, error) {
 	id, err := dbos.GetWorkflowID(ctx)
 	if err != nil {
 		return dbos.WorkflowStatus{}, toAppErr(err, "read the workflow id")
 	}
-	statuses, err := dbos.ListWorkflows(ctx,
+	reader := ctx
+	if !ownStatusAsBefore {
+		unrecorded, err := dbos.Patch(ctx, ownStatusPatch)
+		if err != nil {
+			return dbos.WorkflowStatus{}, toAppErr(err, "workflow patch "+ownStatusPatch)
+		}
+		if unrecorded {
+			reader = root
+		}
+	}
+	statuses, err := dbos.ListWorkflows(reader,
 		dbos.WithFilterWorkflowIDs(id),
 		dbos.WithFilterLoadInput(false),
 		dbos.WithFilterLoadOutput(false),
@@ -226,7 +256,7 @@ func ownStatus(ctx dbos.Context) (dbos.WorkflowStatus, error) {
 // Register registers fn as the workflow name. Call it before Launch, with the
 // same names on every start: a stored workflow is resumed by its name.
 func Register[In, Out any](r *Runtime, name string, fn func(context.Context, usecase.Flow, In) (Out, error)) {
-	w := &registered[In, Out]{name: name, steps: r.steps, fn: fn}
+	w := &registered[In, Out]{name: name, root: r.ctx, steps: r.steps, database: r.database, fn: fn}
 	r.admin.track(name)
 	dbos.RegisterWorkflow(r.ctx, w.run, dbos.WithInstance(w), dbos.WithWorkflowName(name))
 }
@@ -244,16 +274,22 @@ func Register[In, Out any](r *Runtime, name string, fn func(context.Context, use
 // every schedule runs the one workflow ScheduledWorkflowName, which calls fn
 // by the name the schedule carries. Its runs are named
 // sched-<name>-<time of the run>.
-func RegisterSchedule[Out any](r *Runtime, name, cron string, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
-	r.scheduled[name] = func(ctx dbos.Context, at time.Time) (any, error) {
-		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps}, at)
-	}
+func RegisterSchedule[Out any](r *Runtime, name, cron string, timeout time.Duration, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
+	r.scheduled[name] = scheduledRun{timeout: timeout, fn: func(ctx dbos.Context, at time.Time) (any, error) {
+		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps, database: r.database}, at)
+	}}
 	r.schedules = append(r.schedules, dbos.ScheduleSpec{
 		ScheduleName: name,
 		Schedule:     cron,
 		WorkflowName: ScheduledWorkflowName,
 		Context:      name,
 	})
+}
+
+// scheduledRun is a scheduled usecase workflow with the time one run may take.
+type scheduledRun struct {
+	timeout time.Duration
+	fn      func(dbos.Context, time.Time) (any, error)
 }
 
 // runScheduled is the DBOS workflow of every schedule: it runs the scheduled
@@ -263,9 +299,21 @@ func (r *Runtime) runScheduled(ctx dbos.Context, in dbos.ScheduledWorkflowInput)
 	if err != nil {
 		return nil, toAppErr(err, "read the schedule of the run")
 	}
-	fn, ok := r.scheduled[name]
+	run, ok := r.scheduled[name]
 	if !ok {
 		return nil, apperr.New(apperrcodes.NotFound, "no scheduled workflow is registered as "+name)
 	}
-	return fn(ctx, in.ScheduledTime)
+	// DBOS cannot store a deadline on a scheduled run, so the run ends itself:
+	// a step that still fails then ends the run in error, which is reported for
+	// an admin. The deadline is counted from the scheduled time, so a run that
+	// a restarted worker recovers does not get a fresh timeout.
+	ctx, cancel := dbos.WithTimeout(ctx, scheduledTimeout(in.ScheduledTime, run.timeout, time.Now()))
+	defer cancel()
+	return run.fn(ctx, in.ScheduledTime)
+}
+
+// scheduledTimeout is the time a scheduled run has left at now: its timeout
+// counted from its scheduled time, never negative.
+func scheduledTimeout(scheduled time.Time, timeout time.Duration, now time.Time) time.Duration {
+	return max(scheduled.Add(timeout).Sub(now), 0)
 }

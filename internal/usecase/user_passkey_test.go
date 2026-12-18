@@ -52,7 +52,7 @@ func TestUserUseCase_RequestPasskeyRecovery(t *testing.T) {
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().GetByEmail(mock.Anything, "fan@example.com").Return(passkeyFan, nil).Once()
 		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything,
-			usecase.UserRequest{UserID: "user-1"}).Return(nil).Once()
+			usecase.UserRequest{UserID: "user-1"}, mock.Anything).Return(nil).Once()
 
 		d.uc.RequestPasskeyRecovery(ctx, "fan@example.com")
 	})
@@ -62,7 +62,7 @@ func TestUserUseCase_RequestPasskeyRecovery(t *testing.T) {
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().GetByEmail(mock.Anything, "fan@example.com").Return(passkeyFan, nil).Twice()
 		var ids []string
-		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything).
+		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything, mock.Anything).
 			RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
 				ids = append(ids, id)
 				return nil
@@ -99,7 +99,7 @@ func TestUserUseCase_RequestPasskeyRecovery(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().GetByEmail(mock.Anything, "fan@example.com").Return(passkeyFan, nil).Once()
-		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything).
+		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.Unavailable, "database down")).Once()
 
 		d.uc.RequestPasskeyRecovery(ctx, "fan@example.com")
@@ -110,7 +110,7 @@ func TestUserUseCase_RequestPasskeyRecovery(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().GetByEmail(mock.Anything, mock.Anything).Return(passkeyFan, nil).Times(3)
-		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything).Return(nil).Times(3)
+		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(3)
 
 		d.uc.RequestPasskeyRecovery(ctx, "fan@example.com")
 		d.uc.RequestPasskeyRecovery(ctx, "Fan@Example.com")
@@ -141,7 +141,7 @@ func TestUserUseCase_RequestPasskeyRecovery(t *testing.T) {
 				assert.NoError(t, ctx.Err(), "the background lookup outlives the request")
 				return passkeyFan, nil
 			}).Once()
-		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything).Return(nil).Once()
+		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 		tasks[0]()
 	})
 }
@@ -312,7 +312,7 @@ func TestUserUseCase_RunNotifyPasskeyChange(t *testing.T) {
 		// The runtime runs one workflow per id: a start under an id it has
 		// seen runs nothing.
 		started := map[string]bool{}
-		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowNotifyPasskeyChange, mock.Anything, notice).
+		d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowNotifyPasskeyChange, mock.Anything, notice, mock.Anything).
 			RunAndReturn(func(ctx context.Context, _, id string, input any, _ ...usecase.StartOption) error {
 				if started[id] {
 					return nil

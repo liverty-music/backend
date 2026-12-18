@@ -42,7 +42,7 @@ func TestRuntime_StepLosesADeadlock(t *testing.T) {
 	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "issue", issue) })
 	client := newClient(t, dsn)
 
-	require.NoError(t, client.Start(ctx, "issue", "deadlock-once", ""))
+	require.NoError(t, client.Start(ctx, "issue", "deadlock-once", "", usecase.WithTimeout(time.Hour)))
 	var got string
 	require.NoError(t, client.Await(ctx, "deadlock-once", waitLimit, &got))
 

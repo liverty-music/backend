@@ -102,7 +102,7 @@ func (f *lossFixture) expectPush() *usecase.DeliverRequest {
 	want := usecase.DeliverRequest{
 		UserID: "fan-1", Type: entity.NotificationTypeLotteryLoss, Subject: entity.NotificationSubject{LotteryEntryID: "entry-1"},
 	}
-	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:lottery_loss:entry-1", want).
+	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:lottery_loss:entry-1", want, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
 			got = input.(usecase.DeliverRequest)
 			return nil
@@ -162,7 +162,7 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 				return nil
 			}).Once()
 		pushed := map[string]bool{}
-		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything).
+		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything, mock.Anything).
 			RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
 				pushed[id] = true
 				return nil

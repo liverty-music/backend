@@ -152,7 +152,7 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 			next.LastErrorKind = call.ErrorKind
 			return struct{}{}, f.Start(ctx, WorkflowSearchConcerts,
 				searchAttemptID(in.ArtistID, in.SearchTime, next.Attempt), next,
-				WithQueue(ConcertSearchQueue), WithDelay(delay))
+				WithQueue(ConcertSearchQueue), WithDelay(delay), WithTimeout(messageTimeout))
 		}
 	}
 	if call.ErrorKind != "" || call.Busy {
@@ -351,7 +351,9 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 	if err != nil {
 		return struct{}{}, err
 	}
-	var opts []StartOption
+	// The default queue and a timeout of a day: Start refuses a workflow with
+	// no deadline, and a timeout adds no step to the replay.
+	opts := []StartOption{WithTimeout(messageTimeout)}
 	if patched {
 		if opts, err = discoveryQueueStart(ctx, f, uc.clock); err != nil {
 			return struct{}{}, err

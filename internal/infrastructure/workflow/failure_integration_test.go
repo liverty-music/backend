@@ -43,7 +43,7 @@ func TestClient_AwaitKeepsTheCodeOfAFailedRun(t *testing.T) {
 		"refused-in-a-step":   apperr.ErrFailedPrecondition,
 		"refused-in-the-body": apperr.ErrAborted,
 	} {
-		require.NoError(t, client.Start(ctx, name, name, ""))
+		require.NoError(t, client.Start(ctx, name, name, "", usecase.WithTimeout(time.Hour)))
 		var got string
 		err := client.Await(ctx, name, waitLimit, &got)
 
@@ -52,7 +52,7 @@ func TestClient_AwaitKeepsTheCodeOfAFailedRun(t *testing.T) {
 		assert.True(t, needsAdmin(workflowStatus(t, dsn, name)), "%s is reported for an admin", name)
 	}
 
-	require.NoError(t, client.Start(ctx, "slow", "slow", ""))
+	require.NoError(t, client.Start(ctx, "slow", "slow", "", usecase.WithTimeout(time.Hour)))
 	var got string
 	err := client.Await(ctx, "slow", 200*time.Millisecond, &got)
 

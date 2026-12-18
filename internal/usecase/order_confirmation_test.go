@@ -102,7 +102,7 @@ func confirmedOrder(source string) (*entity.Order, entity.OrderPaidData) {
 func (f *confirmationFixture) expectPush(typ entity.NotificationType) *usecase.DeliverRequest {
 	var got usecase.DeliverRequest
 	want := usecase.DeliverRequest{UserID: "fan-1", Type: typ, Subject: entity.NotificationSubject{OrderID: "order-1"}}
-	f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:"+string(typ)+":order-1", want).
+	f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:"+string(typ)+":order-1", want, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
 			got = input.(usecase.DeliverRequest)
 			return nil
@@ -307,7 +307,7 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 				return nil
 			}).Once()
 		pushed := map[string]bool{}
-		f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything).
+		f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything, mock.Anything).
 			RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
 				pushed[id] = true
 				return nil

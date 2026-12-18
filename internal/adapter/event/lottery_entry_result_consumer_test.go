@@ -11,7 +11,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
@@ -142,7 +141,7 @@ func TestLotteryEntryResultConsumer_HandleSendLotteryLoss(t *testing.T) {
 			entity.SubjectLotteryEntryLost, entityv1.LotteryEntryLostReason_LOTTERY_ENTRY_LOST_REASON_NOT_DRAWN)))
 	})
 
-	t.Run("an unavailable mail service is delivered again later", func(t *testing.T) {
+	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		notifications.EXPECT().SendLotteryLoss(anyCtx, entity.LotteryEntryID("entry-1")).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
@@ -151,7 +150,7 @@ func TestLotteryEntryResultConsumer_HandleSendLotteryLoss(t *testing.T) {
 		err := consumer.HandleSendLotteryLoss(makeResultMsg(t, "announcement-1",
 			entity.SubjectLotteryEntryLost, entityv1.LotteryEntryLostReason_LOTTERY_ENTRY_LOST_REASON_NOT_DRAWN))
 
-		assert.True(t, eventmsg.IsRedeliverLater(err), "the message waits for a later delivery instead of the poison queue")
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
 	})
 }
 

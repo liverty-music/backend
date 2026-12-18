@@ -25,3 +25,15 @@ func boundTx(ctx context.Context) (pgx.Tx, bool) {
 	tx, ok := ctx.Value(boundTxKey{}).(pgx.Tx)
 	return tx, ok
 }
+
+// stepTxKey marks a bound transaction that a transaction begun under the
+// context joins.
+type stepTxKey struct{}
+
+// WithStepTx returns a context whose [TracedPool] queries run on tx, the
+// transaction of a workflow step. Unlike [withBoundTx], Begin joins it too, as
+// a savepoint, so everything a repository writes under the context is part of
+// the step's transaction.
+func WithStepTx(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(withBoundTx(ctx, tx), stepTxKey{}, true)
+}

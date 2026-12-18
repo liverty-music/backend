@@ -24,6 +24,11 @@ type Flow interface {
 	// after 1 second and then at doubling intervals of at most an hour, until
 	// the workflow's deadline; opts change that policy.
 	Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error)
+	// Transaction is Step for fn that writes only the product database: what fn
+	// writes through the repositories, with the context it is given, is
+	// committed together with the record of the step, so it happens once. A
+	// failed fn leaves nothing written. fn must not call another service.
+	Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error)
 	// Start starts the named workflow with input, once per id; opts set the deadline, delay and queue.
 	Start(ctx context.Context, workflow, id string, input any, opts ...StartOption) error
 	// Recv waits for a signal sent to this workflow, up to timeout. The bool is
@@ -71,8 +76,12 @@ type WorkflowStarter interface {
 // StartOptions are the settings of one Start; build them with NewStartOptions.
 type StartOptions struct {
 	// Deadline is when the workflow stops and is reported for an admin if it
-	// has not ended. Zero means no deadline.
+	// has not ended.
 	Deadline time.Time
+	// Timeout is how long after it starts running (after its Delay) the
+	// workflow may take, with the same end as Deadline. Every workflow has a
+	// Deadline or a Timeout; Start refuses one without.
+	Timeout time.Duration
 	// Delay is how long the workflow waits before it starts.
 	Delay time.Duration
 	// Queue is the queue the workflow runs on. Empty means the default queue.
@@ -87,6 +96,30 @@ type StartOption func(*StartOptions)
 func WithDeadline(deadline time.Time) StartOption {
 	return func(o *StartOptions) { o.Deadline = deadline }
 }
+
+// WithTimeout sets how long the workflow may run once it starts, so a caller
+// that has no clock, or that must not read it in a workflow body, still gives
+// the workflow an end. The deadline is stored with the workflow, so it holds
+// across restarts.
+func WithTimeout(d time.Duration) StartOption {
+	return func(o *StartOptions) { o.Timeout = d }
+}
+
+// Timeouts of the workflows that have no deadline of their own: an email or a
+// push is tried for a day, a workflow that moves money for a week.
+const (
+	messageTimeout = 24 * time.Hour
+	moneyTimeout   = 7 * 24 * time.Hour
+)
+
+// How long a run of a scheduled workflow may take. The runs of a schedule that
+// fires every minute or every five minutes can take an hour, because a run
+// that ends in error is reported for an admin and a database failover lasts
+// longer than a minute; the next run does the same work.
+const (
+	ScheduleTimeoutHourly = time.Hour
+	ScheduleTimeoutDaily  = 24 * time.Hour
+)
 
 // WithDelay starts the workflow after d instead of at once.
 func WithDelay(d time.Duration) StartOption {
@@ -161,6 +194,20 @@ func Step[R any](ctx context.Context, f Flow, name string, fn func(context.Conte
 		return out, apperr.Wrap(err, codes.Internal, "decode the result of step "+name)
 	}
 	return out, nil
+}
+
+// Transaction runs fn as the transaction step name of f and returns its
+// result, recorded as JSON.
+func Transaction[R any](ctx context.Context, f Flow, name string, fn func(context.Context) (R, error), opts ...StepOption) (R, error) {
+	return Step(ctx, transactionSteps{f}, name, fn, opts...)
+}
+
+// transactionSteps is a Flow whose steps are transactions.
+type transactionSteps struct{ Flow }
+
+// Step implements [Flow] with a transaction.
+func (t transactionSteps) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error) {
+	return t.Transaction(ctx, name, fn, opts...)
 }
 
 // Await waits up to timeout for the workflow id to end and returns its result.

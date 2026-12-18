@@ -9,7 +9,6 @@ import (
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
@@ -43,7 +42,7 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 		assert.Error(t, consumer.Handle(makeListingRefundedMsg(t)))
 	})
 
-	t.Run("an unavailable mail service is delivered again later", func(t *testing.T) {
+	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		consumer := event.NewResaleListingRefundedConsumer(notifications, newTestLogger(t))
@@ -51,7 +50,7 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 
 		err := consumer.Handle(makeListingRefundedMsg(t))
 
-		assert.True(t, eventmsg.IsRedeliverLater(err), "the message waits for a later delivery instead of the poison queue")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
 	})
 
 	t.Run("a malformed payload is rejected", func(t *testing.T) {

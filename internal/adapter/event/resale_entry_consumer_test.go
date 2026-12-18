@@ -17,7 +17,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 )
 
 // makeResaleEntryMsg builds a RESALE_ENTRY announcement id of entry-1, whose
@@ -108,7 +107,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded(t *testing.T) {
 		})
 	}
 
-	t.Run("an unavailable mail service is delivered again later", func(t *testing.T) {
+	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
@@ -116,14 +115,14 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded(t *testing.T) {
 
 		err := consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
 
-		assert.True(t, eventmsg.IsRedeliverLater(err), "the message waits for a later delivery instead of the poison queue")
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
 	})
 }
 
 func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 	t.Parallel()
 
-	t.Run("a mail service that timed out is delivered again later", func(t *testing.T) {
+	t.Run("a mail service that timed out is returned for the router to deliver again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.DeadlineExceeded, "postmark timed out")).Once()
@@ -131,7 +130,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 
 		err := consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLapsed, 0))
 
-		assert.True(t, eventmsg.IsRedeliverLater(err), "the message waits for a later delivery instead of the poison queue")
+		require.ErrorIs(t, err, apperr.ErrDeadlineExceeded, "the router delivers it again")
 	})
 
 	t.Run("any other error is returned as it is", func(t *testing.T) {
@@ -143,7 +142,6 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 		err := consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
 
 		require.ErrorIs(t, err, apperr.ErrNotFound)
-		assert.False(t, eventmsg.IsRedeliverLater(err), "only an unavailable or timed out mail service is waited for")
 	})
 }
 

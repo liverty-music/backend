@@ -508,6 +508,51 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		}}, signals.sent(usecase.EventTicketSaleSearchCompleted))
 	})
 
+	// A search that always times out would be paid every minute if the router
+	// delivered the message of a tracking again after each failure.
+	t.Run("a search of a tracking that is unavailable or too slow is not redelivered", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
+		for name, failure := range map[string]error{
+			"unavailable":       apperr.New(codes.Unavailable, "gemini unavailable"),
+			"deadline exceeded": apperr.New(codes.DeadlineExceeded, "gemini timed out"),
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				m := newDiscoveryMocks(t)
+				setup(m)
+				m.search(series, nil, failure)
+				analytics := ucmocks.NewMockAnalyticsClient(t)
+				captureAnalytics(analytics, nil)
+				uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
+					m.searcher, analytics, time.Now, newTestLogger(t))
+
+				_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerTracking)
+
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, apperr.ErrUnavailable)
+				assert.NotErrorIs(t, err, apperr.ErrDeadlineExceeded)
+				assert.ErrorIs(t, err, apperr.ErrInternal)
+				assert.ErrorContains(t, err, failure.Error())
+			})
+		}
+	})
+
+	t.Run("a search of the daily run that is unavailable stays unavailable", func(t *testing.T) {
+		t.Parallel()
+		m := newDiscoveryMocks(t)
+		setup(m)
+		m.search(series, nil, apperr.New(codes.Unavailable, "gemini unavailable"))
+		analytics := ucmocks.NewMockAnalyticsClient(t)
+		captureAnalytics(analytics, nil)
+		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
+			m.searcher, analytics, time.Now, newTestLogger(t))
+
+		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+
+		require.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
 	t.Run("failed search", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/ticket-sale/discover-for-artist "Search failed for a spent quota"

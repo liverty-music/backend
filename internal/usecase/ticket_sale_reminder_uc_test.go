@@ -324,7 +324,7 @@ func TestReminderMessage_LinksToTheTrackedEvent(t *testing.T) {
 	scan := newScanDeps(t, now, sale)
 	scan.audience(sale, user, "event-nov1", nil)
 	var due entity.TicketSaleReminderDueData
-	scan.pub.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverReminder, mock.Anything, mock.Anything).
+	scan.pub.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverReminder, mock.Anything, mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
 			due = input.(entity.TicketSaleReminderDueData)
 			return nil
@@ -426,6 +426,7 @@ func (d *scanDeps) recipient(sale *entity.TicketSale, user *entity.User, sent ma
 func (d *scanDeps) expectReminder(userID, saleID string, stage entity.ReminderStage, linkEventID string) {
 	d.pub.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverReminder, mock.Anything,
 		entity.TicketSaleReminderDueData{UserID: userID, TicketSaleID: saleID, Stage: int16(stage), LinkEventID: linkEventID},
+		mock.Anything,
 	).Return(nil).Once()
 }
 

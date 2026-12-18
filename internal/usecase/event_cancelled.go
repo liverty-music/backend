@@ -67,7 +67,7 @@ func (uc *notificationUseCase) SendEventCancelled(ctx context.Context, eventID s
 		// A failure to start one Order's notice does not stop the others; the
 		// repeated delivery starts only the ones that are missing.
 		if err := uc.workflows.Start(ctx, WorkflowNotifyEventCancelled,
-			orderNoticeWorkflowID(WorkflowNotifyEventCancelled, o.ID), OrderNotice{OrderID: string(o.ID)}); err != nil {
+			orderNoticeWorkflowID(WorkflowNotifyEventCancelled, o.ID), OrderNotice{OrderID: string(o.ID)}, WithTimeout(messageTimeout)); err != nil {
 			errs = append(errs, apperr.Wrap(err, codes.Unavailable, "start the cancellation notice",
 				slog.String("event_id", eventID), slog.String("order_id", string(o.ID))))
 		}
@@ -94,7 +94,7 @@ func (uc *notificationUseCase) RunNotifyEventCancelled(ctx context.Context, f Fl
 			UserID:  msg.UserID,
 			Type:    entity.NotificationTypeConcertCancelled,
 			Subject: entity.NotificationSubject{OrderID: in.OrderID},
-		})
+		}, WithTimeout(messageTimeout))
 }
 
 // cancellationContent is everything the cancellation copy shows.
