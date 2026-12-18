@@ -7,9 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
-
 	"github.com/liverty-music/backend/internal/entity"
 )
 
@@ -87,6 +84,13 @@ const RemoveEmptyDiscoveredSeriesSchedule = "0 0 4 * * *"
 // is far longer than any batch.
 const emptySeriesAge = 24 * time.Hour
 
+// The removal is tried 1, 3, 7, 15, 31 and 63 minutes after its first try,
+// so it is given up after an hour.
+const (
+	emptySeriesRetryInterval = time.Minute
+	emptySeriesMaxTries      = 7
+)
+
 // discoveryWorkflowID names the create-from-discovered workflow of one search:
 // the Artist and the search time of its ConcertSearch, so one search starts
 // it once.
@@ -126,16 +130,11 @@ func (uc *concertCreationUseCase) ScheduleEmptySeriesRemoval(ctx context.Context
 }
 
 // RunRemoveEmptyDiscoveredSeries implements [ConcertCreationUseCase]. A
-// failure ends the run, and the next day's run removes the Series. The step
-// reports Aborted, which is not retried: retries would keep the run on the
-// discovery queue and hold every batch behind it.
+// removal that fails with Unavailable or DeadlineExceeded is tried again for
+// an hour, during which the run keeps its place on the discovery queue. A run
+// that still fails ends, and the next day's run removes the Series.
 func (uc *concertCreationUseCase) RunRemoveEmptyDiscoveredSeries(ctx context.Context, f Flow, scheduled time.Time) (struct{}, error) {
 	return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
-		if err := uc.RemoveEmptyDiscoveredSeries(ctx, scheduled); err != nil {
-			// A new error, not a wrap: the cause must not match a retried code.
-			return struct{}{}, apperr.New(codes.Aborted, "the removal failed; the next day's run removes the Series",
-				slog.String("cause", err.Error()))
-		}
-		return struct{}{}, nil
-	})
+		return struct{}{}, uc.RemoveEmptyDiscoveredSeries(ctx, scheduled)
+	}, WithRetryInterval(emptySeriesRetryInterval), WithMaxTries(emptySeriesMaxTries))
 }

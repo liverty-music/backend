@@ -44,17 +44,18 @@ func TestConcertCreationUseCase_RemoveEmptyDiscoveredSeries(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the run fails; the next day's run removes them")
 	})
 
-	t.Run("a failed run is not retried", func(t *testing.T) {
+	// @spec components/usecase/series/remove-empty-discovered-series "Removal fails"
+	t.Run("tries a removal that cannot reach the database for an hour, then fails", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/series/remove-empty-discovered-series "Removal fails"
 		h := newCreationHarness(t)
-		h.series.EXPECT().DeleteOrphaned(mock.Anything, dayBefore).Return(0, apperr.New(codes.Unavailable, "database down")).Once()
+		h.series.EXPECT().DeleteOrphaned(mock.Anything, dayBefore).Return(0, apperr.New(codes.Unavailable, "database down")).Times(7)
+		f := &retryingFlow{}
 
-		_, err := h.uc.RunRemoveEmptyDiscoveredSeries(context.Background(), &inlineFlow{}, now)
+		_, err := h.uc.RunRemoveEmptyDiscoveredSeries(context.Background(), f, now)
 
-		require.ErrorIs(t, err, apperr.ErrAborted)
-		assert.NotErrorIs(t, err, apperr.ErrUnavailable, "a step retries Unavailable, which would hold the discovery queue")
-		assert.NotErrorIs(t, err, apperr.ErrDeadlineExceeded)
+		require.ErrorIs(t, err, apperr.ErrUnavailable)
+		assert.Equal(t, usecase.StepOptions{RetryInterval: time.Minute, MaxTries: 7}, f.options,
+			"6 waits of 1 minute doubling: 63 minutes")
 	})
 
 	t.Run("the schedule starts the removal on the discovery queue", func(t *testing.T) {
