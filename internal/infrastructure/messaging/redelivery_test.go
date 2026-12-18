@@ -82,7 +82,6 @@ func TestRedeliverLater(t *testing.T) {
 		assert.Empty(t, poison.published())
 	})
 
-	// @spec components/infrastructure/backend/process/durable-workflows "Email provider unavailable"
 	t.Run("a handler that fails with Unavailable or DeadlineExceeded is delivered again after a minute", func(t *testing.T) {
 		t.Parallel()
 		for name, failure := range map[string]error{

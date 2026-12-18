@@ -532,6 +532,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, apperr.ErrUnavailable)
 				assert.NotErrorIs(t, err, apperr.ErrDeadlineExceeded)
+				assert.ErrorIs(t, err, apperr.ErrInternal)
 				assert.ErrorContains(t, err, failure.Error())
 			})
 		}

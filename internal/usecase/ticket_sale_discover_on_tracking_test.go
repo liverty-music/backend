@@ -174,6 +174,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 
 		err := newUC(m, nil).DiscoverOnTracking(context.Background(), trackingJourney(entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan))
 		require.ErrorContains(t, err, "gemini unavailable")
+		assert.ErrorIs(t, err, apperr.ErrInternal, "the router's retries alone process the change again")
 	})
 
 	// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"

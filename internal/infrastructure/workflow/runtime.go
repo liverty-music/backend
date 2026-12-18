@@ -303,10 +303,17 @@ func (r *Runtime) runScheduled(ctx dbos.Context, in dbos.ScheduledWorkflowInput)
 	if !ok {
 		return nil, apperr.New(apperrcodes.NotFound, "no scheduled workflow is registered as "+name)
 	}
-	// DBOS cannot store a deadline on a scheduled run, so the run ends itself
-	// by its timeout: a step that still fails then ends the run in error, which
-	// is reported for an admin.
-	ctx, cancel := dbos.WithTimeout(ctx, run.timeout)
+	// DBOS cannot store a deadline on a scheduled run, so the run ends itself:
+	// a step that still fails then ends the run in error, which is reported for
+	// an admin. The deadline is counted from the scheduled time, so a run that
+	// a restarted worker recovers does not get a fresh timeout.
+	ctx, cancel := dbos.WithTimeout(ctx, scheduledTimeout(in.ScheduledTime, run.timeout, time.Now()))
 	defer cancel()
 	return run.fn(ctx, in.ScheduledTime)
+}
+
+// scheduledTimeout is the time a scheduled run has left at now: its timeout
+// counted from its scheduled time, never negative.
+func scheduledTimeout(scheduled time.Time, timeout time.Duration, now time.Time) time.Duration {
+	return max(scheduled.Add(timeout).Sub(now), 0)
 }
