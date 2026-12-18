@@ -1281,9 +1281,11 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
 	cfg.StripeSecretKey = "sk_test_x"
 	cfg.StripeMode = "test"
-	assert.EqualError(t, cfg.Validate(), "required outside local but not set: POSTMARK_REPLY_TO_ADDRESS")
+	// @spec components/infrastructure/backend/process/durable-workflows "Verification key missing in production"
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
 
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
+	cfg.Postmark.ServerToken = "server-token"
 	assert.NoError(t, cfg.Validate())
 }
 
@@ -1539,7 +1541,7 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 				Telemetry:          TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
 				NATS:               NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
 				GCP:                GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"},
-				IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app"},
+				IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app", ServerToken: "server-token"},
 				VAPID:           VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
 				StripeSecretKey: key,
 				StripeMode:      mode,

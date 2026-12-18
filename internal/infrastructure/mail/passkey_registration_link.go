@@ -25,7 +25,7 @@ type PasskeyRegistrationLinkIssuer interface {
 	// address and a link that registers a passkey for it without a sign-in.
 	// It fails with NotFound when the identity does not exist,
 	// FailedPrecondition when its address is not verified (nothing is
-	// issued) and Internal otherwise.
+	// issued) and the identity or mail service's code otherwise.
 	IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (address, link string, err error)
 }
 
@@ -66,7 +66,7 @@ func (s *PostmarkPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx 
 	subject, body := passkeyRegistrationLinkEmail(user.EmailLanguage(), link)
 	if err := s.post(ctx, address, subject, body, passkeyRegistrationLinkTag,
 		map[string]string{"user_id": user.ID}, attrs); err != nil {
-		return apperr.Wrap(err, codes.Internal, "passkey registration link cannot be sent", attrs)
+		return err
 	}
 	return nil
 }

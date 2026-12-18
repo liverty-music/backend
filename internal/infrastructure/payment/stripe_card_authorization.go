@@ -176,7 +176,7 @@ func (p *StripeCardAuthorizationProvider) Create(ctx context.Context, purchase e
 
 	pi, err := p.client.V1PaymentIntents.Create(ctx, params)
 	if err != nil {
-		return nil, toPaymentAppErr(ctx, err, "failed to create PaymentIntent", p.logger)
+		return nil, toCardAppErr(ctx, err, "failed to create PaymentIntent", p.logger)
 	}
 
 	p.logger.Info(ctx, "Stripe PaymentIntent created",
@@ -283,7 +283,7 @@ func (p *StripeCardAuthorizationProvider) Release(ctx context.Context, id string
 	case stripe.PaymentIntentStatusSucceeded:
 		return apperr.Wrap(cancelErr, codes.FailedPrecondition, "the card authorization has already been captured")
 	default:
-		return toPaymentAppErr(ctx, cancelErr, "failed to cancel PaymentIntent", p.logger)
+		return toCardAppErr(ctx, cancelErr, "failed to cancel PaymentIntent", p.logger)
 	}
 }
 
@@ -294,7 +294,7 @@ func (p *StripeCardAuthorizationProvider) retrieve(ctx context.Context, id strin
 	params.AddExpand("latest_charge")
 	pi, err := p.client.V1PaymentIntents.Retrieve(ctx, id, params)
 	if err != nil {
-		return nil, toPaymentAppErr(ctx, err, "failed to retrieve PaymentIntent", p.logger)
+		return nil, toCardAppErr(ctx, err, "failed to retrieve PaymentIntent", p.logger)
 	}
 	return pi, nil
 }
@@ -414,6 +414,24 @@ func isStripeNotFound(err error) bool {
 func isCardRefusal(err error) bool {
 	stripeErr, ok := errors.AsType[*stripe.Error](err)
 	return ok && (stripeErr.Type == stripe.ErrorTypeCard || stripeErr.HTTPStatusCode == http.StatusPaymentRequired)
+}
+
+// toCardAppErr maps a failed request on a card authorization as
+// [toPaymentAppErr] does, except that a rate limit (429), a 503 and a
+// conflict with another request in flight (409) are Unavailable, which a
+// workflow retries: Stripe did not process the request.
+func toCardAppErr(ctx context.Context, err error, msg string, logger *logging.Logger) error {
+	appErr := toPaymentAppErr(ctx, err, msg, logger)
+	stripeErr, ok := errors.AsType[*stripe.Error](err)
+	if !ok {
+		return appErr
+	}
+	switch stripeErr.HTTPStatusCode {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusConflict:
+		return apperr.Wrap(err, codes.Unavailable, msg)
+	default:
+		return appErr
+	}
 }
 
 // toPaymentAppErr maps a Stripe API error to an apperr-coded error. It delegates

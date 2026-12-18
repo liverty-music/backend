@@ -546,6 +546,47 @@ func TestStripeSettlementPayouts_CreatePayout_Repeated(t *testing.T) {
 	})
 }
 
+// @spec components/infrastructure/backend/process/durable-workflows "Payment provider limits the rate"
+func TestStripeReadErrors(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	for status, want := range map[int]error{
+		http.StatusTooManyRequests:     apperr.ErrUnavailable,
+		http.StatusServiceUnavailable:  apperr.ErrUnavailable,
+		http.StatusInternalServerError: apperr.ErrUnavailable,
+		http.StatusBadGateway:          apperr.ErrUnavailable,
+		http.StatusGatewayTimeout:      apperr.ErrDeadlineExceeded,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			stub := newAPIStub()
+			body := stripeErrorBody("api_error", "")
+			stub.on("GET /v1/transfers", status, body)
+			stub.on("GET /v1/refunds", status, body)
+			stub.on("GET /v1/transfers/tr_1/reversals", status, body)
+			stub.on("GET /v1/disputes/dp_1", status, body)
+			stub.on("GET /v1/accounts/acct_1", status, body)
+			url := stub.serve(t)
+			payouts := payment.NewStripeSettlementPayoutsForTest("sk_test_stub", url, mustLogger(t))
+			orders := payment.NewStripeOrderPaymentsForTest("sk_test_stub", url, mustLogger(t))
+			disputes := payment.NewStripeDisputesForTest("sk_test_stub", url, mustLogger(t))
+			accounts := payment.NewStripePayoutAccountsForTest("sk_test_stub", url, mustLogger(t))
+
+			_, err := payouts.CreatePayout(ctx, entity.PayoutParams{SettlementID: "s", PayeeProviderAccountID: "acct_1", ProviderChargeID: "ch_1", Amount: 1, Currency: "JPY"})
+			assert.ErrorIs(t, err, want, "list the transfers")
+			_, err = payouts.ReversePayout(ctx, entity.ReversePayoutParams{SettlementID: "s", ProviderPayoutID: "tr_1", Amount: 1})
+			assert.ErrorIs(t, err, want, "list the reversals")
+			_, err = orders.CreateRefund(ctx, entity.RefundParams{OrderID: "o", ProviderChargeID: "ch_1", Amount: 1})
+			assert.ErrorIs(t, err, want, "list the refunds")
+			_, err = disputes.Retrieve(ctx, "dp_1")
+			assert.ErrorIs(t, err, want, "retrieve the dispute")
+			_, err = accounts.GetStatus(ctx, "acct_1")
+			assert.ErrorIs(t, err, want, "read the account")
+		})
+	}
+}
+
 func TestStripeMoneyErrors(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -560,10 +601,12 @@ func TestStripeMoneyErrors(t *testing.T) {
 			t.Parallel()
 			stub := newAPIStub()
 			body := stripeErrorBody("api_error", "")
-			stub.on("GET /v1/transfers", status, body)
-			stub.on("GET /v1/refunds", status, body)
+			empty := map[string]any{"object": "list", "data": []any{}, "has_more": false}
+			stub.on("GET /v1/transfers", http.StatusOK, empty)
+			stub.on("GET /v1/refunds", http.StatusOK, empty)
 			stub.on("POST /v1/transfers", status, body)
-			stub.on("GET /v1/transfers/tr_1/reversals", status, body)
+			stub.on("GET /v1/transfers/tr_1/reversals", http.StatusOK, empty)
+			stub.on("POST /v1/transfers/tr_1/reversals", status, body)
 			stub.on("POST /v1/refunds", status, body)
 			url := stub.serve(t)
 			payouts := payment.NewStripeSettlementPayoutsForTest("sk_test_stub", url, mustLogger(t))

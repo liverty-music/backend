@@ -31,7 +31,8 @@ func tokenEndpoint(issuer string) string {
 // tokenRequestTimeout bounds one token request.
 const tokenRequestTimeout = 30 * time.Second
 
-// serverErrorTransport fails a request the server answers with a server error.
+// serverErrorTransport fails a request the server answers with a server error
+// or a rate limit.
 // The token source reports such an answer as a plain error that cannot be told
 // from a refused request; a failed round trip reaches the caller as a
 // *url.Error, as a request that could not be sent does.
@@ -45,7 +46,7 @@ func (t serverErrorTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode >= http.StatusInternalServerError {
+	if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("token endpoint answered %s", resp.Status)
 	}

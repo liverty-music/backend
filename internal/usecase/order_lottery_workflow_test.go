@@ -148,12 +148,32 @@ func TestOrderUseCase_Issue(t *testing.T) {
 			Return(apperr.New(codes.AlreadyExists, "already issued")).Once()
 		cardAuthorizations := capturing16000(t)
 		cardAuthorizations.EXPECT().Capture(mock.Anything, "pi_won_1").Return(nil).Once()
-		uc := newLotteryIssuanceUC(t, lotteryIssuanceDeps{issuanceRepo: issuanceRepo, cardAuthorizations: cardAuthorizations, clock: fixedClock(now)})
+		unpaid := wonEntry().Order
+		paid := wonEntry().Order
+		paid.Status = entity.OrderStatusPaid
+		orders := entitymocks.NewMockOrderRepository(t)
+		orders.EXPECT().Get(mock.Anything, unpaid.ID).Return(unpaid, nil).Twice()
+		orders.EXPECT().Get(mock.Anything, unpaid.ID).Return(paid, nil)
+		uc := newLotteryIssuanceUC(t, lotteryIssuanceDeps{issuanceRepo: issuanceRepo, cardAuthorizations: cardAuthorizations, clock: fixedClock(now), orderRepo: orders})
 
 		got, err := issueEntry(uc)
 
 		require.NoError(t, err)
 		assert.Equal(t, usecase.IssueResult{OrderID: "order-entry-1", Paid: true}, got, "the Order Paid by the other run")
+	})
+
+	t.Run("a record that exists while the Order is not Paid is a failure", func(t *testing.T) {
+		t.Parallel()
+		issuanceRepo := entitymocks.NewMockIssuanceRepository(t)
+		issuanceRepo.EXPECT().Issue(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Return(apperr.New(codes.AlreadyExists, "a ticket exists")).Once()
+		cardAuthorizations := capturing16000(t)
+		cardAuthorizations.EXPECT().Capture(mock.Anything, "pi_won_1").Return(nil).Once()
+		uc := newLotteryIssuanceUC(t, lotteryIssuanceDeps{issuanceRepo: issuanceRepo, cardAuthorizations: cardAuthorizations, clock: fixedClock(now)})
+
+		_, err := issueEntry(uc)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
 	})
 
 	t.Run("entry not won", func(t *testing.T) {

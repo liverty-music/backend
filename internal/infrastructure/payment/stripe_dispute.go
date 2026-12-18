@@ -34,7 +34,8 @@ func NewStripeDisputes(secretKey string, logger *logging.Logger) *StripeDisputes
 //
 //   - NotFound: Stripe has no dispute with the id.
 //   - Unavailable: Stripe cannot be reached.
-//   - Internal: the outcome is unknown, or a status this code does not know.
+//   - DeadlineExceeded: Stripe did not answer in time.
+//   - Internal: a status this code does not know.
 func (p *StripeDisputes) Retrieve(ctx context.Context, providerDisputeID string) (*entity.ProviderDispute, error) {
 	d, err := p.retrieve(ctx, providerDisputeID)
 	if err != nil {
@@ -134,7 +135,7 @@ func (p *StripeDisputes) SubmitEvidence(ctx context.Context, providerDisputeID s
 func (p *StripeDisputes) retrieve(ctx context.Context, providerDisputeID string) (*stripe.Dispute, error) {
 	d, err := p.client.V1Disputes.Retrieve(ctx, providerDisputeID, &stripe.DisputeRetrieveParams{})
 	if err != nil {
-		return nil, toMoneyAppErr(ctx, err, "failed to retrieve the dispute", p.logger)
+		return nil, toRetriedReadAppErr(ctx, err, "failed to retrieve the dispute", p.logger)
 	}
 	return d, nil
 }

@@ -866,8 +866,18 @@ func TestOrganizationRepository_Delete(t *testing.T) {
 			stub: &stubMgmt{removeOrgErr: grpcstatus.Error(grpccodes.NotFound, "org not found")},
 		},
 		{
-			name:    "returns Internal when the Organization cannot be removed",
+			name:    "returns Unavailable when Zitadel cannot be reached",
 			stub:    &stubMgmt{removeOrgErr: grpcstatus.Error(grpccodes.Unavailable, "zitadel down")},
+			wantErr: apperr.ErrUnavailable,
+		},
+		{
+			name:    "returns Unavailable when Zitadel limits the rate",
+			stub:    &stubMgmt{removeOrgErr: grpcstatus.Error(grpccodes.ResourceExhausted, "too many requests")},
+			wantErr: apperr.ErrUnavailable,
+		},
+		{
+			name:    "returns Internal when the Organization cannot be removed",
+			stub:    &stubMgmt{removeOrgErr: grpcstatus.Error(grpccodes.Internal, "boom")},
 			wantErr: apperr.ErrInternal,
 		},
 	}

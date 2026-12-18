@@ -162,3 +162,19 @@ func TestFanWebBaseURLFromIssuer(t *testing.T) {
 	_, err := infrazitadel.FanWebBaseURLFromIssuer("https://login.example.com")
 	assert.True(t, err != nil && strings.Contains(err.Error(), "auth."))
 }
+
+// A rate limit or an outage is Unavailable, which a workflow retries.
+func TestPasskeyRegistrationLinkIssuer_TemporaryFailures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	for _, code := range []grpccodes.Code{grpccodes.Unavailable, grpccodes.ResourceExhausted} {
+		failed := grpcstatus.Error(code, "later")
+		issuer := newIssuer(t, &stubPasskeyLinkClient{getErr: failed, createErr: failed})
+
+		_, err := issuer.GetIdentityEmail(ctx, "zitadel-fan-1")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "get %s", code)
+		_, err = issuer.CreatePasskeyRegistrationLink(ctx, "zitadel-fan-1", "org")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "create %s", code)
+	}
+}

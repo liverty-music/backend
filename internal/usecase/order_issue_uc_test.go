@@ -243,7 +243,7 @@ func TestOrderUseCase_ThroughSettlementRelease(t *testing.T) {
 	sweeper.account(&entity.PayoutAccount{OrganizerID: "organizer-1", Status: entity.PayoutOnboardingStatusActive}, entity.PayoutOnboardingStatusActive)
 	sweeper.claimsAndStarts(t, storedSettlement)
 
-	require.NoError(t, sweeper.uc.ReleaseDueSettlements(context.Background()))
+	require.NoError(t, sweeper.sweep(context.Background()))
 	require.Len(t, sweeper.releases, 1, "the settlement issuance created must be released once due")
 
 	claimed := *storedSettlement
@@ -309,7 +309,7 @@ func TestOrderUseCase_OrganizerPayoutReadinessNeverBlocksSale(t *testing.T) {
 	sweeper.startsAt(storedSettlement.EventID, new(now.Add(-8*24*time.Hour)))
 	sweeper.account(&entity.PayoutAccount{OrganizerID: "organizer-pending", Status: entity.PayoutOnboardingStatusPending}, entity.PayoutOnboardingStatusPending)
 
-	require.NoError(t, sweeper.uc.ReleaseDueSettlements(context.Background()))
+	require.NoError(t, sweeper.sweep(context.Background()))
 	// The Organizer's payout must stay Held while the account is Pending: no
 	// transfer, and the settlement is not marked Released.
 	sweeper.assertNotPaidOut(t)

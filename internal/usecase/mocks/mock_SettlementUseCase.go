@@ -120,16 +120,16 @@ func (_c *MockSettlementUseCase_Release_Call) RunAndReturn(run func(ctx context.
 }
 
 // ReleaseDueSettlements provides a mock function for the type MockSettlementUseCase
-func (_mock *MockSettlementUseCase) ReleaseDueSettlements(ctx context.Context) error {
-	ret := _mock.Called(ctx)
+func (_mock *MockSettlementUseCase) ReleaseDueSettlements(ctx context.Context, f usecase.Flow) error {
+	ret := _mock.Called(ctx, f)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ReleaseDueSettlements")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
-		r0 = returnFunc(ctx)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow) error); ok {
+		r0 = returnFunc(ctx, f)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -143,11 +143,68 @@ type MockSettlementUseCase_ReleaseDueSettlements_Call struct {
 
 // ReleaseDueSettlements is a helper method to define mock.On call
 //   - ctx context.Context
-func (_e *MockSettlementUseCase_Expecter) ReleaseDueSettlements(ctx any) *MockSettlementUseCase_ReleaseDueSettlements_Call {
-	return &MockSettlementUseCase_ReleaseDueSettlements_Call{Call: _e.mock.On("ReleaseDueSettlements", ctx)}
+//   - f usecase.Flow
+func (_e *MockSettlementUseCase_Expecter) ReleaseDueSettlements(ctx any, f any) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+	return &MockSettlementUseCase_ReleaseDueSettlements_Call{Call: _e.mock.On("ReleaseDueSettlements", ctx, f)}
 }
 
-func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) Run(run func(ctx context.Context)) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) Run(run func(ctx context.Context, f usecase.Flow)) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) Return(err error) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow) error) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ReleaseDueSettlementsInOneStep provides a mock function for the type MockSettlementUseCase
+func (_mock *MockSettlementUseCase) ReleaseDueSettlementsInOneStep(ctx context.Context) error {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReleaseDueSettlementsInOneStep")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReleaseDueSettlementsInOneStep'
+type MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call struct {
+	*mock.Call
+}
+
+// ReleaseDueSettlementsInOneStep is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockSettlementUseCase_Expecter) ReleaseDueSettlementsInOneStep(ctx any) *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call {
+	return &MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call{Call: _e.mock.On("ReleaseDueSettlementsInOneStep", ctx)}
+}
+
+func (_c *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call) Run(run func(ctx context.Context)) *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -160,12 +217,12 @@ func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) Run(run func(ctx con
 	return _c
 }
 
-func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) Return(err error) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+func (_c *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call) Return(err error) *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call {
 	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockSettlementUseCase_ReleaseDueSettlements_Call) RunAndReturn(run func(ctx context.Context) error) *MockSettlementUseCase_ReleaseDueSettlements_Call {
+func (_c *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call) RunAndReturn(run func(ctx context.Context) error) *MockSettlementUseCase_ReleaseDueSettlementsInOneStep_Call {
 	_c.Call.Return(run)
 	return _c
 }

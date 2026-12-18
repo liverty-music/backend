@@ -33,6 +33,11 @@ type EventOrganizerRepository interface {
 // the N Issued tickets and the Held Settlement for the Organizer at its fee
 // rate, and stores them through IssuanceRepository.Issue. When another run
 // made the Order Paid first, it re-reads and returns that Order.
+//
+// # Possible errors
+//
+//   - Internal: a record of the issuance already exists but the Order is not
+//     Paid, so nothing tells that the fan's tickets were issued.
 func (uc *orderUseCase) issueWith(ctx context.Context, order *entity.Order, eventID, organizerID string, platformFeeRateBps int, identityVerificationID string, captured *entity.CapturedPayment) (*entity.Order, error) {
 	now := uc.clock()
 	paid := *order
@@ -47,7 +52,15 @@ func (uc *orderUseCase) issueWith(ctx context.Context, order *entity.Order, even
 		if !errors.Is(err, apperr.ErrAlreadyExists) {
 			return nil, err
 		}
-		return uc.orderRepo.Get(ctx, order.ID)
+		stored, getErr := uc.orderRepo.Get(ctx, order.ID)
+		if getErr != nil {
+			return nil, getErr
+		}
+		if !stored.IsPaid() {
+			return nil, apperr.Wrap(err, codes.Internal, "a record of the issuance exists but the order is not paid",
+				slog.String("order_id", string(order.ID)))
+		}
+		return stored, nil
 	}
 
 	uc.logger.Info(ctx, "issued order and tickets",

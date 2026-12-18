@@ -15,18 +15,22 @@ import (
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
-// retryingFlow runs a step again while it fails with Unavailable, as the
-// workflow runtime does, and counts the tries.
+// retryingFlow runs a step again while it fails with Unavailable or
+// DeadlineExceeded, up to the step's limit of tries, as the workflow runtime
+// does. It counts the tries and keeps the step's options.
 type retryingFlow struct {
 	inlineFlow
-	tries int
+	tries   int
+	options usecase.StepOptions
 }
 
-func (f *retryingFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+func (f *retryingFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	f.options = usecase.NewStepOptions(opts...)
 	for {
 		f.tries++
 		out, err := fn(ctx)
-		if !errors.Is(err, apperr.ErrUnavailable) {
+		temporary := errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
+		if !temporary || f.tries == f.options.MaxTries {
 			return out, err
 		}
 	}

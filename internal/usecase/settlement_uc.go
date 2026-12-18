@@ -3,12 +3,14 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/analyticslog"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -20,17 +22,28 @@ import (
 // Reversed while its payout is under way, and every payout is recorded or left
 // for an admin to reconcile.
 type SettlementUseCase interface {
-	// ReleaseDueSettlements starts the release of every Releasing Settlement
-	// (which starts nothing when it already ran), then claims every Held
-	// Settlement that is eligible for release and whose Organizer is
-	// payout-active, and starts its release. A Settlement of a cancelled event
-	// or a disputed Order stays held. A failure of one Settlement is logged and
-	// skipped.
+	// ReleaseDueSettlements is the sweep, run in the steps of f. It starts the
+	// release of every Releasing Settlement (which starts nothing when it
+	// already ran), then, for each Held Settlement in a step of its own tried
+	// up to 3 times, claims it when it is eligible for release and its
+	// Organizer is payout-active, and starts its release. A Settlement of a
+	// cancelled event or a disputed Order stays held. A failure of one
+	// Settlement does not stop the others; the failures are returned together
+	// after them.
 	//
 	// # Possible errors
 	//
 	//  - Errors of listing the held or releasing settlements, unchanged.
-	ReleaseDueSettlements(ctx context.Context) error
+	//  - Internal: the release of at least one Settlement failed.
+	ReleaseDueSettlements(ctx context.Context, f Flow) error
+	// ReleaseDueSettlementsInOneStep is the sweep of a run started before
+	// ReleaseDueSettlements ran in steps: it starts the releases itself and
+	// skips a Settlement that fails.
+	//
+	// # Possible errors
+	//
+	//  - Errors of listing the held or releasing settlements, unchanged.
+	ReleaseDueSettlementsInOneStep(ctx context.Context) error
 	// Release is the workflow that pays out one claimed Settlement: it pays
 	// each split, once, and records the release. It ends without paying when
 	// the Settlement is no longer Releasing under the claim. A refusal before
@@ -94,8 +107,91 @@ func NewSettlementUseCase(d SettlementDeps) SettlementUseCase {
 	return &settlementUseCase{d}
 }
 
+// claimTries is how many times ReleaseDueSettlements tries to claim one
+// Settlement; the next run of the schedule tries it again.
+const claimTries = 3
+
+// dueSettlements is the recorded result of reading the sweep's work lists.
+type dueSettlements struct {
+	// Releasing are the releases claimed and maybe not started.
+	Releasing []ReleaseSettlementRequest
+	// Held are the Settlements to claim.
+	Held []entity.Settlement
+	// ReleaseDeadline is the deadline of every release the run starts.
+	ReleaseDeadline time.Time
+}
+
 // ReleaseDueSettlements implements [SettlementUseCase].
-func (uc *settlementUseCase) ReleaseDueSettlements(ctx context.Context) error {
+func (uc *settlementUseCase) ReleaseDueSettlements(ctx context.Context, f Flow) error {
+	due, err := Step(ctx, f, "list due settlements", uc.listDueSettlements)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	// stop reports whether err ends the whole run: the run lost its ownership
+	// or was cancelled, which the engine must see.
+	stop := func(err error) bool {
+		return errors.Is(err, apperr.ErrAborted) || errors.Is(err, apperr.ErrCanceled)
+	}
+	failed := func(orderID entity.OrderID, err error) {
+		uc.Logger.Warn(ctx, "payout sweep: failed to release settlement",
+			slog.String("order_id", string(orderID)), slog.Any("error", err))
+		failures = append(failures, fmt.Errorf("release the settlement of order %s: %w", orderID, err))
+	}
+	start := func(req ReleaseSettlementRequest) error {
+		return f.Start(ctx, WorkflowReleaseSettlement, releaseWorkflowID(req.ReleaseClaim), req,
+			WithQueue(PaymentQueue), WithDeadline(due.ReleaseDeadline))
+	}
+	for _, req := range due.Releasing {
+		if err := start(req); err != nil {
+			if stop(err) {
+				return err
+			}
+			failed(req.OrderID, err)
+		}
+	}
+	for _, s := range due.Held {
+		claim, err := Step(ctx, f, "claim settlement "+string(s.ID), func(ctx context.Context) (string, error) {
+			return uc.claimOne(ctx, &s)
+		}, WithMaxTries(claimTries))
+		if err == nil && claim != "" {
+			err = start(ReleaseSettlementRequest{OrderID: s.OrderID, ReleaseClaim: claim})
+		}
+		if err != nil {
+			if stop(err) {
+				return err
+			}
+			failed(s.OrderID, err)
+		}
+	}
+	if len(failures) > 0 {
+		return apperr.Wrap(errors.Join(failures...), codes.Internal,
+			fmt.Sprintf("%d settlements could not be released", len(failures)))
+	}
+	return nil
+}
+
+func (uc *settlementUseCase) listDueSettlements(ctx context.Context) (dueSettlements, error) {
+	releasing, err := uc.Settlements.ListReleasing(ctx)
+	if err != nil {
+		return dueSettlements{}, err
+	}
+	held, err := uc.Settlements.ListHeld(ctx)
+	if err != nil {
+		return dueSettlements{}, err
+	}
+	due := dueSettlements{ReleaseDeadline: uc.Clock().Add(releaseDeadline)}
+	for _, s := range releasing {
+		due.Releasing = append(due.Releasing, ReleaseSettlementRequest{OrderID: s.OrderID, ReleaseClaim: s.ReleaseClaim})
+	}
+	for _, s := range held {
+		due.Held = append(due.Held, *s)
+	}
+	return due, nil
+}
+
+// ReleaseDueSettlementsInOneStep implements [SettlementUseCase].
+func (uc *settlementUseCase) ReleaseDueSettlementsInOneStep(ctx context.Context) error {
 	releasing, err := uc.Settlements.ListReleasing(ctx)
 	if err != nil {
 		return err
@@ -113,7 +209,11 @@ func (uc *settlementUseCase) ReleaseDueSettlements(ctx context.Context) error {
 		return err
 	}
 	for _, s := range held {
-		if err := uc.claimOne(ctx, s); err != nil {
+		claim, err := uc.claimOne(ctx, s)
+		if err == nil && claim != "" {
+			err = uc.startRelease(ctx, s.OrderID, claim)
+		}
+		if err != nil {
 			uc.logSkipped(ctx, s, err)
 		}
 	}
@@ -134,23 +234,23 @@ func (uc *settlementUseCase) startRelease(ctx context.Context, orderID entity.Or
 		WithQueue(PaymentQueue), WithDeadline(uc.Clock().Add(releaseDeadline)))
 }
 
-// claimOne claims one held settlement and starts its release when it is
-// eligible and its Organizer is payout-active.
-func (uc *settlementUseCase) claimOne(ctx context.Context, s *entity.Settlement) error {
+// claimOne claims one held settlement when it is eligible and its Organizer
+// is payout-active, and returns the claim; "" when it was not claimed.
+func (uc *settlementUseCase) claimOne(ctx context.Context, s *entity.Settlement) (string, error) {
 	order, err := uc.Orders.Get(ctx, s.OrderID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	passed, err := uc.releaseGatePassed(ctx, s, uc.Clock())
 	if err != nil || !passed {
-		return err
+		return "", err
 	}
 	acct, err := uc.payoutActiveAccount(ctx, s)
 	if err != nil || acct == nil {
-		return err
+		return "", err
 	}
 	if err := s.ValidateSplits(order.Amount); err != nil {
-		return err
+		return "", err
 	}
 	claim := entity.NewID()
 	if err := uc.Settlements.Claim(ctx, s.ID, claim); err != nil {
@@ -158,11 +258,11 @@ func (uc *settlementUseCase) claimOne(ctx context.Context, s *entity.Settlement)
 			// No longer held, or its order is disputed now.
 			uc.Logger.Info(ctx, "payout sweep: settlement not claimed; skipping",
 				slog.String("settlement_id", string(s.ID)))
-			return nil
+			return "", nil
 		}
-		return err
+		return "", err
 	}
-	return uc.startRelease(ctx, s.OrderID, claim)
+	return claim, nil
 }
 
 // releaseRead is the recorded result of reading what a release pays.
@@ -322,9 +422,9 @@ func (uc *settlementUseCase) skipMissingEvent(ctx context.Context, s *entity.Set
 }
 
 // payoutActiveAccount returns the Organizer's payout account when its
-// transfers capability is active, refreshed from the provider (the cached
-// status when the refresh fails), and nil when the payout is withheld: no
-// account yet, or verification not complete.
+// transfers capability, refreshed from the provider, is active, and nil when
+// the payout is withheld: no account yet, or verification not complete. A
+// failed refresh is an error.
 func (uc *settlementUseCase) payoutActiveAccount(ctx context.Context, s *entity.Settlement) (*entity.PayoutAccount, error) {
 	acct, err := uc.PayoutAccounts.GetByOrganizerID(ctx, s.OrganizerID)
 	if err != nil {
@@ -342,12 +442,7 @@ func (uc *settlementUseCase) payoutActiveAccount(ctx context.Context, s *entity.
 	// Refresh capability status from the provider before deciding.
 	freshStatus, err := uc.PayoutAccounts.GetStatus(ctx, acct.ProviderAccountID)
 	if err != nil {
-		uc.Logger.Warn(ctx, "payout sweep: failed to refresh account status; using cached status",
-			slog.String("settlement_id", string(s.ID)),
-			slog.String("provider_account_id", acct.ProviderAccountID),
-			slog.Any("error", err),
-		)
-		freshStatus = acct.Status
+		return nil, err
 	}
 
 	if !freshStatus.IsPayoutEligible() {

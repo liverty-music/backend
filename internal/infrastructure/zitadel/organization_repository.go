@@ -145,7 +145,7 @@ func (p *OrganizationRepository) Create(ctx context.Context, shortName string) (
 			return "", apperr.Wrap(err, codes.AlreadyExists, "organization name already used",
 				slog.String("org_name", orgName))
 		}
-		return "", apperr.Wrap(err, codes.Internal, "add organization")
+		return "", apperr.Wrap(err, failureCode(err, codes.Internal), "add organization")
 	}
 	p.logger.Info(ctx, "organization created",
 		slog.String("short_name", shortName),
@@ -172,7 +172,7 @@ func (p *OrganizationRepository) GetByName(ctx context.Context, shortName string
 		},
 	})
 	if err != nil {
-		return "", apperr.Wrap(err, codes.Internal, "search organization by name")
+		return "", apperr.Wrap(err, failureCode(err, codes.Internal), "search organization by name")
 	}
 	for _, o := range resp.GetResult() {
 		if o.GetName() == orgName && o.GetState() != orgv2pb.OrganizationState_ORGANIZATION_STATE_REMOVED {
@@ -184,12 +184,13 @@ func (p *OrganizationRepository) GetByName(ctx context.Context, shortName string
 
 // EnsurePasskeyLoginPolicy sets the passkey-primary custom login policy on the
 // Organization providerOrganizerID, or updates the existing one to it. Every
-// failure is Internal.
+// failure is Internal, or Unavailable when Zitadel cannot be reached or limits
+// the rate.
 func (p *OrganizationRepository) EnsurePasskeyLoginPolicy(ctx context.Context, providerOrganizerID string) error {
 	// Management API calls for the Organization's own resources are scoped to
 	// the Organization.
 	if err := p.ensureLoginPolicy(middleware.SetOrgID(ctx, providerOrganizerID), providerOrganizerID); err != nil {
-		return apperr.Wrap(err, codes.Internal, "ensure passkey-primary login policy",
+		return apperr.Wrap(err, failureCode(err, codes.Internal), "ensure passkey-primary login policy",
 			slog.String("zitadel_org_id", providerOrganizerID))
 	}
 	return nil
@@ -203,7 +204,7 @@ func (p *OrganizationRepository) EnsureConsoleProjectGrant(ctx context.Context, 
 	// organizer-console project lives in the provisioner's org, so it is called
 	// without the Organization header.
 	if err := p.ensureProjectGrant(ctx, providerOrganizerID); err != nil {
-		return apperr.Wrap(err, codes.Internal, "ensure project grant",
+		return apperr.Wrap(err, failureCode(err, codes.Internal), "ensure project grant",
 			slog.String("zitadel_org_id", providerOrganizerID))
 	}
 	return nil
@@ -233,7 +234,7 @@ func (p *OrganizationRepository) EnsureOwnerIdentity(ctx context.Context, provid
 // counts as done. Every failure is Internal.
 func (p *OrganizationRepository) EnsureOwnerGrant(ctx context.Context, providerOrganizerID, ownerID string) error {
 	if err := p.ensureUserGrant(middleware.SetOrgID(ctx, providerOrganizerID), ownerID); err != nil {
-		return apperr.Wrap(err, codes.Internal, "ensure owner identity grant",
+		return apperr.Wrap(err, failureCode(err, codes.Internal), "ensure owner identity grant",
 			slog.String("zitadel_org_id", providerOrganizerID))
 	}
 	p.logger.Info(ctx, "organization owner granted",
@@ -267,7 +268,7 @@ func (p *OrganizationRepository) DeactivateIdentities(ctx context.Context, provi
 		},
 	})
 	if err != nil {
-		return apperr.Wrap(err, codes.Internal, "list users in organization")
+		return apperr.Wrap(err, failureCode(err, codes.Internal), "list users in organization")
 	}
 
 	for _, u := range resp.GetResult() {
@@ -280,7 +281,7 @@ func (p *OrganizationRepository) DeactivateIdentities(ctx context.Context, provi
 					// Already gone — idempotent, skip.
 					continue
 				}
-				return apperr.Wrap(err, codes.Internal, fmt.Sprintf("remove initial identity %s", u.GetId()))
+				return apperr.Wrap(err, failureCode(err, codes.Internal), fmt.Sprintf("remove initial identity %s", u.GetId()))
 			}
 			p.logger.Info(ctx, "initial identity removed",
 				slog.String("zitadel_org_id", providerOrganizerID),
@@ -298,7 +299,7 @@ func (p *OrganizationRepository) DeactivateIdentities(ctx context.Context, provi
 				// User is already inactive — idempotent, skip.
 				continue
 			}
-			return apperr.Wrap(err, codes.Internal, fmt.Sprintf("deactivate identity %s", u.GetId()))
+			return apperr.Wrap(err, failureCode(err, codes.Internal), fmt.Sprintf("deactivate identity %s", u.GetId()))
 		}
 		p.logger.Info(ctx, "identity deactivated",
 			slog.String("zitadel_org_id", providerOrganizerID),
@@ -321,7 +322,7 @@ func (p *OrganizationRepository) Delete(ctx context.Context, providerOrganizerID
 			p.logger.Info(ctx, "organization already removed", slog.String("zitadel_org_id", providerOrganizerID))
 			return nil
 		}
-		return apperr.Wrap(err, codes.Internal, fmt.Sprintf("remove organization %s", providerOrganizerID))
+		return apperr.Wrap(err, failureCode(err, codes.Internal), fmt.Sprintf("remove organization %s", providerOrganizerID))
 	}
 	p.logger.Info(ctx, "organization removed", slog.String("zitadel_org_id", providerOrganizerID))
 	return nil
@@ -469,7 +470,8 @@ func (p *OrganizationRepository) ensureProjectGrant(ctx context.Context, provide
 //
 // ctx carries no org header; the Organization-scoped calls derive their own.
 // Every returned error is an apperr: AlreadyExists or InvalidArgument when the
-// owner email itself is unusable, Internal otherwise.
+// owner email itself is unusable, Unavailable when Zitadel cannot be reached
+// or limits the rate, Internal otherwise.
 func (p *OrganizationRepository) ensureOwnerIdentity(ctx context.Context, providerOrganizerID, shortName, ownerEmail string) (string, error) {
 	orgCtx := middleware.SetOrgID(ctx, providerOrganizerID)
 	userID, err := p.ensureHumanUser(ctx, providerOrganizerID, shortName, ownerEmail)
@@ -518,7 +520,7 @@ func (p *OrganizationRepository) ensureOwnerIdentity(ctx context.Context, provid
 			)
 			return userID, nil
 		}
-		return "", apperr.Wrap(err, codes.Internal, "send owner invite")
+		return "", apperr.Wrap(err, failureCode(err, codes.Internal), "send owner invite")
 	}
 	p.logger.Info(orgCtx, "owner invite sent",
 		slog.String("user_id", userID),
@@ -586,7 +588,7 @@ func (p *OrganizationRepository) ensureHumanUser(ctx context.Context, providerOr
 		// email's domain is claimed by another org); retrying cannot help.
 		return "", apperr.Wrap(err, codes.InvalidArgument, "owner email was rejected by the identity provider")
 	default:
-		return "", apperr.Wrap(err, codes.Internal, "add owner user")
+		return "", apperr.Wrap(err, failureCode(err, codes.Internal), "add owner user")
 	}
 
 	users, lookupErr := p.listOrgUsersByEmail(ctx, providerOrganizerID, ownerEmail)
@@ -621,7 +623,7 @@ func (p *OrganizationRepository) listOrgUsersByEmail(ctx context.Context, orgID,
 		},
 	})
 	if err != nil {
-		return nil, apperr.Wrap(err, codes.Internal, "search users by owner email")
+		return nil, apperr.Wrap(err, failureCode(err, codes.Internal), "search users by owner email")
 	}
 	return resp.GetResult(), nil
 }

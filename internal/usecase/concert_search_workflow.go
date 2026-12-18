@@ -121,7 +121,8 @@ type searchEnd struct {
 // may still be searched, calls the external search once, and then either
 // starts the next attempt (the search was busy and there is time left), hands
 // the new concerts on to create-from-discovered, or records how the search
-// ended. Every outcome of the search is a successful run.
+// ended. A search that ends as failed ends the run with that failure, which an
+// admin is told about.
 func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearchAttempt) (struct{}, error) {
 	check, err := Step(ctx, f, "check", func(ctx context.Context) (searchCheck, error) {
 		return uc.checkSearch(ctx, in)
@@ -162,8 +163,8 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 
 // checkSearch reads the Artist's ConcertSearch and the Artist again, because
 // an attempt can run hours after the search was requested. A failure to check
-// the Artist's representation is logged and the search goes on, as in
-// SearchNewConcerts.
+// the Artist's representation is the step's error, so nothing is searched
+// without knowing.
 func (uc *concertUseCase) checkSearch(ctx context.Context, in ConcertSearchAttempt) (searchCheck, error) {
 	search, err := uc.concertSearchRepo.GetByArtistID(ctx, in.ArtistID)
 	if errors.Is(err, apperr.ErrNotFound) {
@@ -179,7 +180,14 @@ func (uc *concertUseCase) checkSearch(ctx context.Context, in ConcertSearchAttem
 	if err != nil {
 		return searchCheck{}, fmt.Errorf("failed to get artist: %w", err)
 	}
-	return searchCheck{Barred: !artist.IsActive() || uc.isRepresented(ctx, in.ArtistID)}, nil
+	if !artist.IsActive() {
+		return searchCheck{Barred: true}, nil
+	}
+	represented, err := uc.isRepresented(ctx, in.ArtistID)
+	if err != nil {
+		return searchCheck{}, err
+	}
+	return searchCheck{Barred: represented}, nil
 }
 
 // searchOnce reads what the search needs, calls the external search once and
@@ -371,13 +379,19 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 
 	// Record the discovery so the discoveryWindow skip suppresses redundant
 	// re-searches until the next announcement cycle is likely.
-	if _, err := Step(ctx, f, "hand-on", func(ctx context.Context) (struct{}, error) {
-		uc.markSearchFound(ctx, in.ArtistID)
-		return struct{}{}, nil
-	}); err != nil {
+	_, markErr := Step(ctx, f, "hand-on", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.markSearchFound(ctx, in.ArtistID)
+	})
+	if errors.Is(markErr, apperr.ErrAborted) || errors.Is(markErr, apperr.ErrCanceled) {
+		return struct{}{}, markErr
+	}
+	// The concerts are handed on, so the search is completed even when its
+	// discovery could not be recorded: left pending, it would keep the Artist
+	// from being searched.
+	if _, err := uc.endSearch(ctx, f, in, searchEnd{SeriesCount: len(call.Series), EventCount: events, Called: called}); err != nil {
 		return struct{}{}, err
 	}
-	return uc.endSearch(ctx, f, in, searchEnd{SeriesCount: len(call.Series), EventCount: events, Called: called})
+	return struct{}{}, markErr
 }
 
 // endSearch records the end of a search in one step: the ConcertSearch's
@@ -386,13 +400,12 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 // that has replaced this one is left alone (ConcertSearch.UpdateStatus). A
 // search that neither called the external search nor failed records no metric.
 //
-// A write cut short by the run's cancellation is the step's error too, for the
-// resumed run to record. A transient failure to write the status is the step's
-// error, so it is tried again: a ConcertSearch left pending would keep the Artist from being
-// searched for the whole search window. Nothing else is recorded until then,
-// and no failure to record changes the outcome.
+// A failure to write the status is the step's error: a transient one is tried
+// again, since a ConcertSearch left pending would keep the Artist from being
+// searched for the whole search window. Nothing else is recorded until then.
+// A search that ended as failed ends the run with an error.
 func (uc *concertUseCase) endSearch(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) (struct{}, error) {
-	return Step(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
+	if _, err := Step(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
 		outcome, metric, status := concertSearchOutcomeFound, "success", entity.ConcertSearchStatusCompleted
 		switch {
 		case end.Failed:
@@ -401,13 +414,7 @@ func (uc *concertUseCase) endSearch(ctx context.Context, f Flow, in ConcertSearc
 			outcome, metric = concertSearchOutcomeNothingNew, "zero_results"
 		}
 		if err := uc.concertSearchRepo.UpdateStatus(ctx, in.ArtistID, in.SearchTime, status); err != nil {
-			if isTransient(err) || ctx.Err() != nil {
-				return struct{}{}, err
-			}
-			uc.logger.Error(ctx, "failed to update the concert search status", err,
-				slog.String("artist_id", in.ArtistID),
-				slog.String("status", string(status)),
-			)
+			return struct{}{}, fmt.Errorf("update the concert search status to %s: %w", status, err)
 		}
 		if end.Called || end.Failed {
 			uc.metrics.RecordConcertSearch(ctx, metric)
@@ -416,7 +423,11 @@ func (uc *concertUseCase) endSearch(ctx context.Context, f Flow, in ConcertSearc
 			uc.reportSearchOutcome(ctx, in, outcome, end)
 		}
 		return struct{}{}, nil
-	})
+	}); err != nil || !end.Failed {
+		return struct{}{}, err
+	}
+	return struct{}{}, apperr.New(codes.Internal, "the concert search failed",
+		slog.String("artist_id", in.ArtistID), slog.String("error_kind", end.ErrorKind))
 }
 
 // isTransient reports whether err is a failure that may pass: Unavailable or

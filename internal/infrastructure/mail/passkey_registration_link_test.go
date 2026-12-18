@@ -149,14 +149,14 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		assert.Empty(t, stub.sent)
 	})
 
-	t.Run("fails with Internal when the email cannot be sent", func(t *testing.T) {
+	t.Run("fails with Unavailable when the email cannot be handed to the mail service", func(t *testing.T) {
 		t.Parallel()
 		idp := &fakeIdentityProvider{user: fanIdentity("fan@example.com", true)}
 		stub := &stubPostmark{status: http.StatusServiceUnavailable}
 
 		err := newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), fan)
 
-		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.NotContains(t, err.Error(), "SECRET", "the error never carries the code")
 	})
 }

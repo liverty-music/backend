@@ -77,6 +77,16 @@ func runAttempt(t *testing.T, d *concertTestDeps, in usecase.ConcertSearchAttemp
 	return f
 }
 
+// runFailingAttempt runs one search-concerts run of a search that ends as
+// failed and returns what it started.
+func runFailingAttempt(t *testing.T, d *concertTestDeps, in usecase.ConcertSearchAttempt) *inlineFlow {
+	t.Helper()
+	f := &inlineFlow{}
+	_, err := d.uc.RunSearch(context.Background(), f, in)
+	require.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
+	return f
+}
+
 // handedOn returns the number of events handed to the create-from-discovered
 // workflows f started.
 func handedOn(t *testing.T, f *inlineFlow) int {
@@ -218,19 +228,18 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 	})
 
 	// @spec components/usecase/concert/search-new-concerts "Representation check unavailable"
-	t.Run("searches when the representation check fails", func(t *testing.T) {
+	t.Run("does not search when the representation check fails", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
 		artist := searchedArtist()
 		organizers := mocks.NewMockOrganizerRepository(t)
-		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(false, apperr.ErrInternal).Once()
+		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(false, apperr.ErrUnavailable).Once()
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
-		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Once()
-		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(testSearchTime, nil).Once()
 
-		require.NoError(t, newUseCaseWithWorkflows(t, d, d.workflows, organizers).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+		err := newUseCaseWithWorkflows(t, d, d.workflows, organizers).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 
-		assert.Len(t, d.starts(), 1)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		assert.Empty(t, d.starts())
 	})
 }
 
@@ -409,7 +418,7 @@ func TestSearchNewConcerts_EndedArtist(t *testing.T) {
 // searchChain runs the attempts of one search, each after the delay it was
 // started with, until none starts another. The search answers every call with
 // answer. It returns the delays of the retries and the runs' last flow.
-func searchChain(t *testing.T, d *concertTestDeps, artist *entity.Artist, answer func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error)) (delays []time.Duration, last *inlineFlow) {
+func searchChain(t *testing.T, d *concertTestDeps, artist *entity.Artist, answer func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error)) (delays []time.Duration, last *inlineFlow, lastErr error) {
 	t.Helper()
 	in := firstAttempt(artist, usecase.SearchTriggerDaily)
 	d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, artist.ID).Return(&entity.ConcertSearch{
@@ -428,9 +437,15 @@ func searchChain(t *testing.T, d *concertTestDeps, artist *entity.Artist, answer
 		})
 
 	for attempt := in; ; {
-		f := runAttempt(t, d, attempt)
+		f := &inlineFlow{}
+		_, err := d.uc.RunSearch(context.Background(), f, attempt)
+		if len(f.starts) != 0 && f.starts[0].workflow == usecase.WorkflowSearchConcerts {
+			require.NoError(t, err)
+		} else {
+			last, lastErr = f, err
+		}
 		if len(f.starts) == 0 || f.starts[0].workflow != usecase.WorkflowSearchConcerts {
-			return delays, f
+			return delays, last, lastErr
 		}
 		require.Len(t, f.starts, 1)
 		next := f.starts[0]
@@ -458,7 +473,7 @@ func TestRunSearch_Retries(t *testing.T) {
 			expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
 			d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
 
-			delays, last := searchChain(t, d, artist, func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error) {
+			delays, last, err := searchChain(t, d, artist, func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error) {
 				if elapsed < 3*time.Hour {
 					return nil, busy
 				}
@@ -467,6 +482,7 @@ func TestRunSearch_Retries(t *testing.T) {
 
 			m := time.Minute
 			assert.Equal(t, []time.Duration{m, 2 * m, 4 * m, 8 * m, 16 * m, 32 * m, 60 * m, 60 * m}, delays)
+			require.NoError(t, err)
 			assert.Equal(t, 3, handedOn(t, last))
 			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
 			require.Len(t, sent, 1, "retried attempts send no signal of their own")
@@ -484,12 +500,13 @@ func TestRunSearch_Retries(t *testing.T) {
 			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 			start := time.Now()
 
-			delays, last := searchChain(t, d, artist, func(time.Duration) ([]*entity.DiscoveredSeries, error) {
+			delays, last, err := searchChain(t, d, artist, func(time.Duration) ([]*entity.DiscoveredSeries, error) {
 				return nil, busy
 			})
 
 			// 6 doubling waits (63 minutes), then hourly while the next
 			// attempt still starts within 20 hours.
+			assert.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
 			assert.Len(t, delays, 24)
 			assert.Equal(t, 19*time.Hour+3*time.Minute, time.Since(start), "the last attempt")
 			assert.Empty(t, last.starts)
@@ -513,7 +530,7 @@ func TestRunSearch_Retries(t *testing.T) {
 			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 
 			// The strict searcher mock fails the test if it is called.
-			f := runAttempt(t, d, in)
+			f := runFailingAttempt(t, d, in)
 
 			assert.Empty(t, f.starts)
 			assert.Empty(t, d.signals.sent(usecase.EventConcertSearchCompleted))
@@ -532,7 +549,7 @@ func TestRunSearch_Retries(t *testing.T) {
 			expectReads(d, artist, nil)
 			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 
-			runAttempt(t, d, in)
+			runFailingAttempt(t, d, in)
 
 			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
 			require.Len(t, sent, 1)
@@ -552,7 +569,7 @@ func TestRunSearch_Retries(t *testing.T) {
 			expectSearch(d, artist, in, nil, apperr.New(codes.DeadlineExceeded, "caller's context ended during the gemini concert search"))
 			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 
-			f := runAttempt(t, d, in)
+			f := runFailingAttempt(t, d, in)
 
 			assert.Empty(t, f.starts)
 			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
@@ -629,19 +646,19 @@ func TestRunSearch_ChecksAgain(t *testing.T) {
 		assert.Empty(t, d.signals.sent(usecase.EventConcertSearchCompleted))
 	})
 
-	t.Run("searches when the representation check fails", func(t *testing.T) {
+	t.Run("does not search when the representation check fails, and leaves the search as it is", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
 		artist := searchedArtist()
 		in := firstAttempt(artist, usecase.SearchTriggerDaily)
 		organizers := mocks.NewMockOrganizerRepository(t)
-		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(false, apperr.ErrInternal).Once()
-		expectSearch(d, artist, in, nil, nil)
-		expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
+		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(false, apperr.ErrUnavailable).Once()
+		expectCheck(d, artist, in)
 
+		// The strict searcher mock fails the test if it is called.
 		_, err := newUseCaseWithWorkflows(t, d, d.workflows, organizers).RunSearch(context.Background(), &inlineFlow{}, in)
 
-		require.NoError(t, err)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the step's error, which the engine retries")
 	})
 
 	// The strict mocks fail the test if anything is read further or written.
@@ -754,7 +771,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 		expectSearch(d, artist, in, nil, apperr.New(codes.PermissionDenied, "spend cap breached"))
 		expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 
-		f := runAttempt(t, d, in)
+		f := runFailingAttempt(t, d, in)
 
 		assert.Empty(t, f.starts, "no further attempt")
 		sent := d.signals.sent(usecase.EventConcertSearchCompleted)
@@ -771,7 +788,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 		expectSearch(d, artist, in, nil, errors.New("connection reset"))
 		expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 
-		runAttempt(t, d, in)
+		runFailingAttempt(t, d, in)
 
 		sent := d.signals.sent(usecase.EventConcertSearchCompleted)
 		require.Len(t, sent, 1)
@@ -790,7 +807,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 
 		_, err := d.uc.RunSearch(context.Background(), &failingStartFlow{err: apperr.New(codes.Unavailable, "database down")}, in)
 
-		require.NoError(t, err, "the outcome is the search's, not the run's")
+		require.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
 		sent := d.signals.sent(usecase.EventConcertSearchCompleted)
 		require.Len(t, sent, 1)
 		assert.Equal(t, "failed", sent[0]["outcome"])
@@ -834,7 +851,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 		d.artistRepo.EXPECT().Get(mock.Anything, artist.ID).Return(nil, apperr.ErrInternal).Once()
 		expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
 
-		runAttempt(t, d, in)
+		runFailingAttempt(t, d, in)
 
 		assert.Empty(t, d.signals.sent(usecase.EventConcertSearchCompleted))
 	})
@@ -878,7 +895,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 		assert.Len(t, d.signals.sent(usecase.EventConcertSearchCompleted), 1)
 	})
 
-	t.Run("a permanent failure to write the status keeps the outcome", func(t *testing.T) {
+	t.Run("a permanent failure to write the status ends the run with it", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
 		artist := searchedArtist()
@@ -887,9 +904,10 @@ func TestRunSearch_Outcome(t *testing.T) {
 		d.concertSearchRepo.EXPECT().UpdateStatus(mock.Anything, artist.ID, in.SearchTime, entity.ConcertSearchStatusCompleted).
 			Return(apperr.ErrInternal).Once()
 
-		runAttempt(t, d, in)
+		_, err := d.uc.RunSearch(context.Background(), &inlineFlow{}, in)
 
-		assert.Len(t, d.signals.sent(usecase.EventConcertSearchCompleted), 1)
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.Empty(t, d.signals.sent(usecase.EventConcertSearchCompleted))
 	})
 
 	// The strict mocks fail the test if the search is recorded as ended.
@@ -961,7 +979,13 @@ func TestRunSearch_Outcome(t *testing.T) {
 
 			_, err = uc.RunSearch(context.Background(), &inlineFlow{}, in)
 
-			require.NoError(t, err)
+			// A busy answer starts the next attempt; a permanent one ends the
+			// run as failed.
+			if tt.level == "ERROR" {
+				require.ErrorIs(t, err, apperr.ErrInternal)
+			} else {
+				require.NoError(t, err)
+			}
 			assert.Contains(t, logs.String(), `"level":"`+tt.level+`"`)
 			if tt.level != "ERROR" {
 				assert.NotContains(t, logs.String(), `"level":"ERROR"`)
@@ -989,6 +1013,22 @@ func TestRunSearch_Outcome(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, d.signals.sent(usecase.EventConcertSearchCompleted), 1)
 	})
+}
+
+func TestRunSearch_DiscoveryNotRecorded(t *testing.T) {
+	t.Parallel()
+	d := newConcertTestDeps(t)
+	artist := searchedArtist()
+	in := firstAttempt(artist, usecase.SearchTriggerDaily)
+	expectSearch(d, artist, in, newShows(), nil)
+	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(apperr.ErrUnavailable).Once()
+
+	// The search still ends, so it does not stay pending.
+	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
+
+	_, err := d.uc.RunSearch(context.Background(), &inlineFlow{}, in)
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }
 
 // handOnCase runs one attempt whose search answers scraped, against existing

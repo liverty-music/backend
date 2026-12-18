@@ -62,9 +62,20 @@ func TestSender_Send(t *testing.T) {
 			wantErr:    apperr.ErrNotFound,
 		},
 		{
-			name:       "return ErrInternal when server returns 500",
+			name:       "return ErrUnavailable when server returns 500",
 			statusCode: http.StatusInternalServerError,
-			wantErr:    apperr.ErrInternal,
+			wantErr:    apperr.ErrUnavailable,
+		},
+		{
+			// @spec components/infrastructure/backend/process/durable-workflows "Push service answers with a server error"
+			name:       "return ErrUnavailable when server returns 503",
+			statusCode: http.StatusServiceUnavailable,
+			wantErr:    apperr.ErrUnavailable,
+		},
+		{
+			name:       "return ErrUnavailable when server limits the rate",
+			statusCode: http.StatusTooManyRequests,
+			wantErr:    apperr.ErrUnavailable,
 		},
 		{
 			name:         "return ErrInternal with responseBody attr when server returns 400 with body",
@@ -175,4 +186,15 @@ func TestSender_Send_VAPIDSubject(t *testing.T) {
 			assert.Equal(t, contact, claims.Subject)
 		})
 	}
+}
+
+func TestSender_Send_Unreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	sub := testSubscription(t, server.URL)
+	server.Close()
+
+	err := webpush.NewSender("testPublic", "testKey", "mailto:test@example.com").
+		Send(context.Background(), []byte("test payload"), sub)
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }

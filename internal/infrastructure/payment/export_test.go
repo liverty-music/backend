@@ -24,6 +24,12 @@ func NewStripeSettlementPayoutsForTest(secretKey, apiURL string, logger *logging
 	return &StripeSettlementPayouts{newStripeConnectAt(secretKey, apiURL, logger)}
 }
 
+// NewStripePayoutAccountsForTest points the PayoutAccount's operations at a
+// stub Stripe API.
+func NewStripePayoutAccountsForTest(secretKey, apiURL string, logger *logging.Logger) *StripePayoutAccounts {
+	return &StripePayoutAccounts{newStripeConnectAt(secretKey, apiURL, logger)}
+}
+
 // NewStripeDisputesForTest points the Dispute's provider operations at a stub
 // Stripe API.
 func NewStripeDisputesForTest(secretKey, apiURL string, logger *logging.Logger) *StripeDisputes {
