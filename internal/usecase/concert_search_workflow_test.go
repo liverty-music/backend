@@ -696,7 +696,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, f.starts, 1)
-		assert.Equal(t, usecase.StartOptions{}, f.starts[0].options, "no deadline step, the default queue")
+		assert.Equal(t, usecase.StartOptions{Timeout: 24 * time.Hour}, f.starts[0].options, "no deadline step, the default queue, and the timeout every workflow needs")
 	})
 
 	// @spec components/usecase/concert/search-new-concerts "Two series found"

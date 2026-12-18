@@ -351,7 +351,9 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 	if err != nil {
 		return struct{}{}, err
 	}
-	var opts []StartOption
+	// The default queue and a timeout of a day: Start refuses a workflow with
+	// no deadline, and a timeout adds no step to the replay.
+	opts := []StartOption{WithTimeout(messageTimeout)}
 	if patched {
 		if opts, err = discoveryQueueStart(ctx, f, uc.clock); err != nil {
 			return struct{}{}, err
