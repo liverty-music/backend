@@ -88,6 +88,22 @@ func stepOptions(name string, o usecase.StepOptions) []dbos.StepOption {
 	}
 }
 
+// retryDelay is the wait after the try number try of a step, the schedule
+// [stepOptions] gives DBOS.
+func retryDelay(o usecase.StepOptions, try int) time.Duration {
+	delay := stepBaseInterval
+	if o.RetryInterval > 0 {
+		delay = o.RetryInterval
+	}
+	for range try - 1 {
+		if delay >= stepMaxInterval {
+			break
+		}
+		delay = time.Duration(float64(delay) * stepBackoffFactor)
+	}
+	return min(delay, stepMaxInterval)
+}
+
 // isTransient reports whether a failed step is tried again.
 func isTransient(err error) bool {
 	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)

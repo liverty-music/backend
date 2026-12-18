@@ -55,14 +55,31 @@ func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) (
 // Transaction runs fn as a step whose writes to the product database commit
 // together with the record of the step. The queries of fn's context run on the
 // step's transaction.
+//
+// DBOS waits between the tries of a step inside its transaction, so a try that
+// failed for a while is recorded as a step of its own, and the run waits
+// outside any transaction before the next. A conflict or a lost connection is
+// tried again by DBOS in a new transaction without a record.
 func (f *flow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
 	o := usecase.NewStepOptions(opts...)
-	gate := &gatedStep{steps: f.steps, name: name, maxTries: o.MaxTries}
+	for try := 1; ; try++ {
+		out, err := f.transact(ctx, name, fn)
+		if !isTransient(err) || try == o.MaxTries {
+			return out, toAppErr(err, "workflow transaction "+name)
+		}
+		if _, err := dbos.Sleep(f.dbosContext(ctx), retryDelay(o, try)); err != nil {
+			return nil, toAppErr(err, "wait to try the transaction "+name+" again")
+		}
+	}
+}
+
+// transact makes one try of a transaction step.
+func (f *flow) transact(ctx context.Context, name string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
+	gate := &gatedStep{steps: f.steps, name: name, maxTries: 1}
 	defer gate.recorded()
-	out, err := dbos.RunAsTransaction(f.dbosContext(ctx), f.database, func(stepCtx context.Context, tx dbos.Tx) ([]byte, error) {
+	return dbos.RunAsTransaction(f.dbosContext(ctx), f.database, func(stepCtx context.Context, tx dbos.Tx) ([]byte, error) {
 		return gate.attempt(stepCtx, rdb.WithStepTx(stepCtx, dbos.PgxTx(tx)), fn)
-	}, stepOptions(name, o)...)
-	return out, toAppErr(err, "workflow transaction "+name)
+	}, dbos.WithStepName(name))
 }
 
 // gatedStep holds the stop gate of one step.

@@ -109,3 +109,45 @@ func TestRuntime_FailedTransactionStepLeavesNothingWritten(t *testing.T) {
 	require.ErrorIs(t, err, apperr.ErrInternal)
 	assert.Equal(t, 0, count())
 }
+
+// A transaction step waiting to be tried again holds no transaction, which
+// would keep a connection and its locks for up to an hour.
+//
+// Not parallel: it changes the retry intervals of the process.
+func TestRuntime_TransactionStepWaitsOutsideATransaction(t *testing.T) {
+	defer workflow.ShortenStepRetries(3*time.Second, 3*time.Second)()
+	dsn, pool, count := writtenRows(t)
+	ctx := context.Background()
+
+	var tries atomic.Int32
+	failed := make(chan struct{}, 1)
+	write := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		return usecase.Transaction(ctx, f, "write", func(ctx context.Context) (string, error) {
+			if err := insertTwice(ctx, pool); err != nil {
+				return "", err
+			}
+			if tries.Add(1) == 1 {
+				failed <- struct{}{}
+				return "", apperr.New(codes.Unavailable, "busy")
+			}
+			return in, nil
+		})
+	}
+	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "wait", write) })
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "wait", "waits", "in"))
+	waitFor(t, failed, "the first try to fail")
+	time.Sleep(time.Second)
+
+	// The step's transaction runs fn under a savepoint, so its last statement
+	// names it. DBOS's own short transactions do not.
+	var open int
+	require.NoError(t, newPool(t, dsn).QueryRow(ctx,
+		"SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%' AND query LIKE '%SAVEPOINT dbos_step%'").Scan(&open))
+	assert.Zero(t, open, "no transaction is open while the step waits")
+
+	var got string
+	require.NoError(t, client.Await(ctx, "waits", waitLimit, &got))
+	assert.Equal(t, "in", got)
+	assert.Equal(t, 2, count(), "the rows of the try that succeeded")
+}
