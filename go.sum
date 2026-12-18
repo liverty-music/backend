@@ -151,8 +151,6 @@ github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davidbyttow/govips/v2 v2.20.0 h1:sftLOcLeI+sMPVrBiw/ulWHuMm0kKyTQ2hfnoIYSxwc=
 github.com/davidbyttow/govips/v2 v2.20.0/go.mod h1:QK5liLrx7YaHC7xPcYnm4KaQIYvu9xSGrBt9goXrfgo=
-github.com/dbos-inc/dbos-transact-golang v1.10.0 h1:Aa9kWC6taHHsu1dpGRC1+/RxAyyzLnN1bqf/OORUpTk=
-github.com/dbos-inc/dbos-transact-golang v1.10.0/go.mod h1:Khazi13ysVF4Y7zfsERKk1u99Pu0RIawAoRC5OusAP8=
 github.com/dbos-inc/dbos-transact-golang v1.11.0 h1:Gsdz0CsTtAgPZLsTGoJb1MiwN60JPEyD4geQKmZzut4=
 github.com/dbos-inc/dbos-transact-golang v1.11.0/go.mod h1:Khazi13ysVF4Y7zfsERKk1u99Pu0RIawAoRC5OusAP8=
 github.com/derekparker/trie/v3 v3.2.0 h1:fET3Qbp9xSB7yc7tz6Y2GKMNl0SycYFo3cmiRI3Gpf0=
@@ -669,10 +667,10 @@ google.golang.org/genai v1.82.0/go.mod h1:XTYQT1qTkN5laC3YARQcUvSmDgcN6gSLmc3tik
 google.golang.org/genproto v0.0.0-20180817151627-c66870c02cf8/go.mod h1:JiN7NxoALGmiZfu7CAH4rXhgtRTLTxftemlI0sWmxmc=
 google.golang.org/genproto v0.0.0-20190819201941-24fa4b261c55/go.mod h1:DMBHOl98Agz4BDEuKkezgsaosCRResVns1a3J2ZsMNc=
 google.golang.org/genproto v0.0.0-20200526211855-cb27e3aa2013/go.mod h1:NbSheEEYHJ7i3ixzK3sjbqSGDJWnxyFXZblF3eUsNvo=
-google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb h1:/rWOVMFf4eWd7HmxeSULtqoe+v4hErQgTmNbqXUlT5g=
-google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:twjqcc6Gfp70mIpGwzVbMKDEFX7SyWj/c8RAtmfSe2k=
-google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 h1:gCcQH4NWwNzKNSZECKA7HFLmPqPzLjpi1wdn/9jHybE=
-google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972/go.mod h1:T2EZt+uhefg9Jhmovc6NLhtwf6cJnFAk1UDcWG5zS9k=
+google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006 h1:iNaxc7Rjv1QgZu86ieQrBmBOs+hdcj4hJMLy7CC2Pos=
+google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006/go.mod h1:NMcG80I3ew3Ytwgh/kk2ZWz0oXt+KSL3qVw4REKZZss=
+google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb h1:t4cN4hekAKsWvBmX0dT+RSWUZ8WZ3/GpyK2zgNWGRko=
+google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:4jR+drEJF/cB1dZIGPOH2FZYGDq8frPkyxK5GS0+l00=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb h1:Pv75o/IxG1jCEKnH/tjhqX6zHQaPnAnhiYqDpHPdrcA=
 google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb/go.mod h1:OaIUM3+LpYcK2GXM4FTmhWoIq371Owdr+Cc7/BsYHHc=
 google.golang.org/grpc v1.19.0/go.mod h1:mqu4LbDTu4XGKhr4mRzUsmM4RtVoemTSY81AxZiDr8c=
