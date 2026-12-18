@@ -60,17 +60,18 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 	t.Run("email sent", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/order/send-confirmation-email "Email sent"
+		// @spec components/entity/order/send-confirmation-email "The email carries the Email id"
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		require.NoError(t, sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", msg))
+		require.NoError(t, errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "fan@example.com", msg)))
 
 		require.Len(t, stub.sent, 1)
 		assert.Equal(t, "fan@example.com", stub.sent[0]["To"])
 		assert.Equal(t, msg.Subject, stub.sent[0]["Subject"])
 		assert.Equal(t, msg.TextBody, stub.sent[0]["TextBody"])
 		assert.Equal(t, "order-confirmation", stub.sent[0]["Tag"])
-		assert.Equal(t, map[string]any{"order_id": "order-1"}, stub.sent[0]["Metadata"])
+		assert.Equal(t, map[string]any{"order_id": "order-1", "email_id": "email-1"}, stub.sent[0]["Metadata"])
 		assert.Equal(t, "outbound", stub.sent[0]["MessageStream"])
 		assert.Equal(t, "noreply@mail.dev.liverty-music.app", stub.sent[0]["From"])
 		assert.Equal(t, "support@liverty-music.app", stub.sent[0]["ReplyTo"], "a reply reaches support")
@@ -82,7 +83,7 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		// @spec components/entity/order/send-confirmation-email "Mail unavailable"
 		sender := newSender(t, &stubPostmark{status: http.StatusInternalServerError})
 
-		err := sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", msg)
+		err := errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "fan@example.com", msg))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -96,7 +97,7 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		require.NoError(t, err)
 		sender := mail.NewPostmarkOrderMailerForTest(srv.URL, "server-token", logger)
 
-		err = sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", msg)
+		err = errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "fan@example.com", msg))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Contains(t, logs.String(), `"msg":"email could not reach Postmark"`)
@@ -109,7 +110,7 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		require.NoError(t, sender.SendConfirmationEmail(context.Background(), "order-1", "e2e-test-password@Blackhole.Postmarkapp.com", msg))
+		require.NoError(t, errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "e2e-test-password@Blackhole.Postmarkapp.com", msg)))
 
 		assert.Empty(t, stub.sent)
 	})
@@ -119,7 +120,7 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		err := sender.SendConfirmationEmail(context.Background(), "order-1", "", msg)
+		err := errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "", msg))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)
@@ -130,7 +131,7 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		err := sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", entity.OrderConfirmationEmail{Subject: msg.Subject})
+		err := errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "fan@example.com", entity.OrderConfirmationEmail{Subject: msg.Subject}))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)
@@ -145,16 +146,18 @@ func TestPostmarkOrderMailer_SendCancellationEmail(t *testing.T) {
 	t.Run("email sent", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/order/send-cancellation-email "Email sent"
+		// @spec components/entity/order/send-cancellation-email "The email carries the Email id"
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		require.NoError(t, sender.SendCancellationEmail(context.Background(), "order-1", "fan@example.com", notice))
+		require.NoError(t, errOf(sender.SendCancellationEmail(context.Background(), "email-1", "order-1", "fan@example.com", notice)))
 
 		require.Len(t, stub.sent, 1)
 		assert.Equal(t, "fan@example.com", stub.sent[0]["To"])
 		assert.Equal(t, notice.Subject, stub.sent[0]["Subject"])
 		assert.Equal(t, notice.TextBody, stub.sent[0]["TextBody"])
 		assert.Equal(t, "order-cancellation", stub.sent[0]["Tag"])
+		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
 	})
 
 	t.Run("address missing", func(t *testing.T) {
@@ -163,7 +166,7 @@ func TestPostmarkOrderMailer_SendCancellationEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		err := sender.SendCancellationEmail(context.Background(), "order-1", "", notice)
+		err := errOf(sender.SendCancellationEmail(context.Background(), "email-1", "order-1", "", notice))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)
@@ -175,7 +178,7 @@ func TestPostmarkOrderMailer_SendCancellationEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		err := sender.SendCancellationEmail(context.Background(), "order-1", "fan@example.com", entity.OrderEmail{})
+		err := errOf(sender.SendCancellationEmail(context.Background(), "email-1", "order-1", "fan@example.com", entity.OrderEmail{}))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)
@@ -186,7 +189,7 @@ func TestPostmarkOrderMailer_SendCancellationEmail(t *testing.T) {
 		// @spec components/entity/order/send-cancellation-email "Mail unavailable"
 		sender := newSender(t, &stubPostmark{status: http.StatusInternalServerError})
 
-		err := sender.SendCancellationEmail(context.Background(), "order-1", "fan@example.com", notice)
+		err := errOf(sender.SendCancellationEmail(context.Background(), "email-1", "order-1", "fan@example.com", notice))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -198,15 +201,17 @@ func TestPostmarkOrderMailer_SendRefundEmail(t *testing.T) {
 	t.Run("email sent", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/order/send-refund-email "Email sent"
+		// @spec components/entity/order/send-refund-email "The email carries the Email id"
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		require.NoError(t, sender.SendRefundEmail(context.Background(), "order-1", "fan@example.com", notice))
+		require.NoError(t, errOf(sender.SendRefundEmail(context.Background(), "email-1", "order-1", "fan@example.com", notice)))
 
 		require.Len(t, stub.sent, 1)
 		assert.Equal(t, "fan@example.com", stub.sent[0]["To"])
 		assert.Equal(t, notice.TextBody, stub.sent[0]["TextBody"])
 		assert.Equal(t, "order-refund", stub.sent[0]["Tag"])
+		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
 	})
 
 	t.Run("message missing", func(t *testing.T) {
@@ -215,7 +220,7 @@ func TestPostmarkOrderMailer_SendRefundEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		err := sender.SendRefundEmail(context.Background(), "order-1", "fan@example.com", entity.OrderEmail{})
+		err := errOf(sender.SendRefundEmail(context.Background(), "email-1", "order-1", "fan@example.com", entity.OrderEmail{}))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)
@@ -227,7 +232,7 @@ func TestPostmarkOrderMailer_SendRefundEmail(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender := newSender(t, stub)
 
-		err := sender.SendRefundEmail(context.Background(), "order-1", "", notice)
+		err := errOf(sender.SendRefundEmail(context.Background(), "email-1", "order-1", "", notice))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)
@@ -238,7 +243,7 @@ func TestPostmarkOrderMailer_SendRefundEmail(t *testing.T) {
 		// @spec components/entity/order/send-refund-email "Mail unavailable"
 		sender := newSender(t, &stubPostmark{status: http.StatusInternalServerError})
 
-		err := sender.SendRefundEmail(context.Background(), "order-1", "fan@example.com", notice)
+		err := errOf(sender.SendRefundEmail(context.Background(), "email-1", "order-1", "fan@example.com", notice))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -264,5 +269,5 @@ func TestPostmarkOrderMailer_TestServerToken(t *testing.T) {
 
 	// Not a black hole address: the client skips those without a request.
 	// The test token delivers nothing whatever the address.
-	require.NoError(t, sender.SendConfirmationEmail(context.Background(), "order-1", "fan@example.com", msg))
+	require.NoError(t, errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "fan@example.com", msg)))
 }

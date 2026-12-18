@@ -36,12 +36,12 @@ func newPostmarkResaleSoldSender(apiURL string, cfg config.PostmarkConfig, logge
 }
 
 // SendSoldEmail implements [entity.ResaleListingSoldEmailSender].
-func (s *PostmarkResaleSoldSender) SendSoldEmail(ctx context.Context, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) error {
+func (s *PostmarkResaleSoldSender) SendSoldEmail(ctx context.Context, emailID string, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) (string, error) {
 	attrs := slog.String("resale_listing_id", string(id))
 	if to == "" || msg.Subject == "" || msg.TextBody == "" {
-		return apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
+		return "", apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
 	}
-	return s.post(ctx, to, msg.Subject, msg.TextBody, resaleSoldTag,
+	return s.post(ctx, emailID, to, msg.Subject, msg.TextBody, resaleSoldTag,
 		map[string]string{"resale_listing_id": string(id)}, attrs)
 }
 
@@ -60,8 +60,8 @@ func NewNoopResaleSoldSender(logger *logging.Logger) *NoopResaleSoldSender {
 }
 
 // SendSoldEmail returns Unavailable because no Postmark token is set.
-func (s *NoopResaleSoldSender) SendSoldEmail(ctx context.Context, id entity.ResaleListingID, _ string, _ entity.ResaleListingSoldEmail) error {
+func (s *NoopResaleSoldSender) SendSoldEmail(ctx context.Context, _ string, id entity.ResaleListingID, _ string, _ entity.ResaleListingSoldEmail) (string, error) {
 	s.logger.Warn(ctx, "resale sold email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("resale_listing_id", string(id)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
 }

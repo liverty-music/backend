@@ -28,15 +28,14 @@ func (uc *notificationUseCase) SendOrderRefunded(ctx context.Context, orderID en
 
 // RunNotifyOrderRefunded implements [NotificationUseCase].
 func (uc *notificationUseCase) RunNotifyOrderRefunded(ctx context.Context, f Flow, in OrderNotice) (struct{}, error) {
-	msg, err := Step(ctx, f, "read", func(ctx context.Context) (orderNoticeMessage, error) {
-		return uc.readRefundNotice(ctx, entity.OrderID(in.OrderID))
+	d := uc.orderConfirmation
+	msg, err := uc.sendOrderNotice(ctx, f, orderNoticeEmail{
+		kind:    entity.EmailKindOrderRefund,
+		read:    uc.readRefundNotice,
+		send:    d.Mailer.SendRefundEmail,
+		orderID: entity.OrderID(in.OrderID),
 	})
 	if err != nil || !msg.Send {
-		return struct{}{}, err
-	}
-	if _, err := Step(ctx, f, "email", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.orderConfirmation.Mailer.SendRefundEmail(ctx, entity.OrderID(in.OrderID), msg.To, msg.email())
-	}); err != nil {
 		return struct{}{}, err
 	}
 	// The push outlives this workflow, which ends right after starting it.

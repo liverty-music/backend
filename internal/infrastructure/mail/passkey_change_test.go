@@ -34,16 +34,18 @@ func TestPostmarkPasskeyChangeSender_SendPasskeyChangeEmail(t *testing.T) {
 	fan := &entity.User{ID: "user-1", ProviderUserID: "zitadel-fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}
 
 	// @spec components/entity/user/send-passkey-change-email "Passkey added"
+	// @spec components/entity/user/send-passkey-change-email "The email carries the Email id"
 	t.Run("sends one Japanese email naming the added passkey, when, and what to do", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusOK}
 
-		err := newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), fan, entity.PasskeyChange{
+		err := errOf(newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), "email-1", fan, entity.PasskeyChange{
 			Kind: entity.PasskeyChangeAdded, Name: "Apple iPhone, iOS, Mobile Safari", ChangeTime: changeTime,
-		})
+		}))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1, "one email")
+		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
 		sent := stub.sent[0]
 		assert.Equal(t, "fan@example.com", sent["To"])
 		assert.Equal(t, "passkey-change", sent["Tag"])
@@ -64,9 +66,9 @@ func TestPostmarkPasskeyChangeSender_SendPasskeyChangeEmail(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusOK}
 
-		err := newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), fan, entity.PasskeyChange{
+		err := errOf(newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), "email-1", fan, entity.PasskeyChange{
 			Kind: entity.PasskeyChangeRemoved, ChangeTime: changeTime,
-		})
+		}))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
@@ -83,9 +85,9 @@ func TestPostmarkPasskeyChangeSender_SendPasskeyChangeEmail(t *testing.T) {
 		english := *fan
 		english.PreferredLanguage = "en"
 
-		err := newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), &english, entity.PasskeyChange{
+		err := errOf(newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), "email-1", &english, entity.PasskeyChange{
 			Kind: entity.PasskeyChangeAdded, Name: "Google Pixel 9, Android, Chrome", ChangeTime: changeTime,
-		})
+		}))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
@@ -102,9 +104,9 @@ func TestPostmarkPasskeyChangeSender_SendPasskeyChangeEmail(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusServiceUnavailable}
 
-		err := newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), fan, entity.PasskeyChange{
+		err := errOf(newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), "email-1", fan, entity.PasskeyChange{
 			Kind: entity.PasskeyChangeRemoved, ChangeTime: changeTime,
-		})
+		}))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -115,9 +117,9 @@ func TestPostmarkPasskeyChangeSender_SendPasskeyChangeEmail(t *testing.T) {
 		noEmail := *fan
 		noEmail.Email = ""
 
-		err := newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), &noEmail, entity.PasskeyChange{
+		err := errOf(newPasskeyChangeSender(t, stub).SendPasskeyChangeEmail(context.Background(), "email-1", &noEmail, entity.PasskeyChange{
 			Kind: entity.PasskeyChangeAdded, ChangeTime: changeTime,
-		})
+		}))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)

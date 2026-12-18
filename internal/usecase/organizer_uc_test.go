@@ -26,6 +26,8 @@ type organizerTestDeps struct {
 	seriesImageRepo  *mocks.MockSeriesImageRepository
 	imageStorer      *ucmocks.MockImageStorer
 	metrics          *ucmocks.MockOrganizerMetrics
+	workflows        *ucmocks.MockWorkflows
+	email            *emailDeps
 	uc               usecase.OrganizerUseCase
 }
 
@@ -39,10 +41,14 @@ func newOrganizerTestDeps(t *testing.T) *organizerTestDeps {
 		seriesImageRepo:  mocks.NewMockSeriesImageRepository(t),
 		imageStorer:      ucmocks.NewMockImageStorer(t),
 		metrics:          ucmocks.NewMockOrganizerMetrics(t),
+		workflows:        ucmocks.NewMockWorkflows(t),
+		email:            newEmailDeps(t),
 	}
 	d.uc = usecase.NewOrganizerUseCase(
 		d.orgRepo,
 		d.signInLinks,
+		d.workflows,
+		d.email.uc,
 		d.artistRepo,
 		d.organizationRepo,
 		d.seriesImageRepo,
@@ -1299,7 +1305,7 @@ func TestOrganizerUseCase_Delete(t *testing.T) {
 			t.Parallel()
 			d := newOrganizerTestDeps(t)
 			if tt.noStorage {
-				d.uc = usecase.NewOrganizerUseCase(d.orgRepo, d.signInLinks, d.artistRepo, d.organizationRepo, d.seriesImageRepo, nil,
+				d.uc = usecase.NewOrganizerUseCase(d.orgRepo, d.signInLinks, d.workflows, d.email.uc, d.artistRepo, d.organizationRepo, d.seriesImageRepo, nil,
 					usecase.StorageBuckets{}, d.metrics, time.Now, newTestLogger(t))
 			}
 			var calls []string

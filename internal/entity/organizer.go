@@ -391,7 +391,14 @@ type SignInLinkSender interface {
 	// each Organizer by name with a link to the organizer console that names
 	// its Organization by its short name.
 	//
+	// The email carries emailID, the id of its [Email], as the email_id metadata
+	// of the message, so [EmailFinder.Find] reports it. It returns the id the
+	// mail service gave the message.
+	//
 	// # Possible errors
-	//   - Internal: the email could not be sent.
-	SendSignInLinks(ctx context.Context, to string, organizers []*Organizer) error
+	//
+	//   - Unavailable or DeadlineExceeded: the email could not be handed to the
+	//     mail service for now.
+	//   - Internal: any other failure.
+	SendSignInLinks(ctx context.Context, emailID, to string, organizers []*Organizer) (messageID string, err error)
 }

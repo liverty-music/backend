@@ -38,6 +38,7 @@ type userTestDeps struct {
 	areas           *mocks.MockAreaRepository
 	plans           *mocks.MockFollowPlanRepository
 	subscriptions   *mocks.MockFollowPlanSubscriptions
+	email           *emailDeps
 	uc              usecase.UserUseCase
 }
 
@@ -83,7 +84,9 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		identityRemover: mocks.NewMockIdentityRemover(t),
 		workflows:       ucmocks.NewMockWorkflows(t),
 		areas:           mocks.NewMockAreaRepository(t),
+		email:           newEmailDeps(t),
 	}
+	d.email.acceptsAny()
 	d.areas.EXPECT().Resolve(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(resolveArea).Maybe()
 	if plan == nil {
 		d.plans.EXPECT().GetByUserID(mock.Anything, mock.Anything).Return(nil, apperr.ErrNotFound).Maybe()
@@ -98,7 +101,7 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		Checkouts:      d.checkoutRepo,
 		Orders:         d.orderRepo,
 		Now:            func() time.Time { return userTestNow },
-	}, d.workflows, d.emailVerifier, d.emailCodes, d.identityRemover, usecase.PasskeyMailers{},
+	}, d.workflows, d.emailVerifier, d.emailCodes, d.identityRemover, usecase.PasskeyMailers{Email: d.email.uc},
 		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, time.Now, newTestLogger(t))
 	return d
 }
@@ -1008,7 +1011,7 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		d := newUserTestDeps(t)
 
 		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(ctx, user).Return(nil).Once()
+		d.emailVerifier.EXPECT().ResendVerification(ctx, "", user).Return("", nil).Once()
 
 		assert.NoError(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID))
 	})
@@ -1019,8 +1022,8 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		d := newUserTestDeps(t)
 
 		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(ctx, user).
-			Return(apperr.New(codes.FailedPrecondition, "email is already verified")).Once()
+		d.emailVerifier.EXPECT().ResendVerification(ctx, "", user).
+			Return("", apperr.New(codes.FailedPrecondition, "email is already verified")).Once()
 
 		assert.NoError(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID))
 	})
@@ -1052,8 +1055,8 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		d := newUserTestDeps(t)
 
 		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(ctx, user).
-			Return(apperr.New(codes.Internal, "zitadel unavailable")).Once()
+		d.emailVerifier.EXPECT().ResendVerification(ctx, "", user).
+			Return("", apperr.New(codes.Internal, "zitadel unavailable")).Once()
 
 		assert.ErrorIs(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID), apperr.ErrInternal)
 	})
@@ -1558,7 +1561,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(nil).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
 
 		_, err := d.uc.RunSendVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
 
@@ -1569,8 +1572,8 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 	t.Run("gives up after the first try and 3 retries, a minute apart at least", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Times(4)
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(apperr.New(codes.Unavailable, "postmark down")).Times(4)
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", apperr.New(codes.Unavailable, "postmark down")).Times(4)
 		f := &retryingFlow{}
 
 		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
@@ -1584,9 +1587,9 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 	t.Run("sends on a retry after a temporary failure", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Twice()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(apperr.New(codes.DeadlineExceeded, "no answer")).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(nil).Once()
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", apperr.New(codes.DeadlineExceeded, "no answer")).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
 		f := &retryingFlow{}
 
 		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
@@ -1600,7 +1603,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(nil).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "", user).Return("", nil).Once()
 		f := newReplayFlow()
 		f.beforePatch = true
 		f.recorded["send-1"] = []byte("false")
@@ -1626,7 +1629,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, user).Return(apperr.New(codes.FailedPrecondition, "verified")).Once()
+		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", apperr.New(codes.FailedPrecondition, "verified")).Once()
 
 		_, err := d.uc.RunSendVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
 

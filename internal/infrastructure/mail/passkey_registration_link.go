@@ -57,18 +57,15 @@ func newPostmarkPasskeyRegistrationLinkSender(links PasskeyRegistrationLinkIssue
 // SendPasskeyRegistrationLink implements [entity.PasskeyRegistrationLinkSender].
 // The email goes to the address the identity has verified, which the
 // identity provider reports, not to the address stored on the User.
-func (s *PostmarkPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, user *entity.User) error {
+func (s *PostmarkPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, emailID string, user *entity.User) (string, error) {
 	attrs := slog.String("user_id", user.ID)
 	address, link, err := s.links.IssuePasskeyRegistrationLink(ctx, user.ProviderUserID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	subject, body := passkeyRegistrationLinkEmail(user.EmailLanguage(), link)
-	if err := s.post(ctx, address, subject, body, passkeyRegistrationLinkTag,
-		map[string]string{"user_id": user.ID}, attrs); err != nil {
-		return err
-	}
-	return nil
+	return s.post(ctx, emailID, address, subject, body, passkeyRegistrationLinkTag,
+		map[string]string{"user_id": user.ID}, attrs)
 }
 
 // passkeyRegistrationLinkEmail renders the subject and text of the passkey
@@ -117,8 +114,8 @@ func NewNoopPasskeyRegistrationLinkSender(logger *logging.Logger) *NoopPasskeyRe
 }
 
 // SendPasskeyRegistrationLink returns Internal because sending is not configured.
-func (s *NoopPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, user *entity.User) error {
+func (s *NoopPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, _ string, user *entity.User) (string, error) {
 	s.logger.Warn(ctx, "passkey registration link skipped: email is not configured",
 		slog.String("user_id", user.ID))
-	return apperr.New(codes.Internal, "email is not configured")
+	return "", apperr.New(codes.Internal, "email is not configured")
 }

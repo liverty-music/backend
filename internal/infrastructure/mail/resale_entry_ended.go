@@ -39,12 +39,12 @@ func newPostmarkResaleEntryEndedSender(apiURL string, cfg config.PostmarkConfig,
 }
 
 // SendEndedEmail implements [entity.ResaleEntryEndedEmailSender].
-func (s *PostmarkResaleEntryEndedSender) SendEndedEmail(ctx context.Context, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) error {
+func (s *PostmarkResaleEntryEndedSender) SendEndedEmail(ctx context.Context, emailID string, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) (string, error) {
 	attrs := slog.String("resale_entry_id", string(id))
 	if to == "" || msg.Subject == "" || msg.TextBody == "" {
-		return apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
+		return "", apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
 	}
-	return s.post(ctx, to, msg.Subject, msg.TextBody, resaleEntryEndedTag,
+	return s.post(ctx, emailID, to, msg.Subject, msg.TextBody, resaleEntryEndedTag,
 		map[string]string{"resale_entry_id": string(id)}, attrs)
 }
 
@@ -63,8 +63,8 @@ func NewNoopResaleEntryEndedSender(logger *logging.Logger) *NoopResaleEntryEnded
 }
 
 // SendEndedEmail returns Unavailable because no Postmark token is set.
-func (s *NoopResaleEntryEndedSender) SendEndedEmail(ctx context.Context, id entity.ResaleEntryID, _ string, _ entity.ResaleEntryEndedEmail) error {
+func (s *NoopResaleEntryEndedSender) SendEndedEmail(ctx context.Context, _ string, id entity.ResaleEntryID, _ string, _ entity.ResaleEntryEndedEmail) (string, error) {
 	s.logger.Warn(ctx, "resale entry ended email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("resale_entry_id", string(id)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
 }

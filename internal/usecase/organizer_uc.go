@@ -153,8 +153,14 @@ type OrganizerUseCase interface {
 	// the address owns an Organizer: after the per-address limit (at most 3
 	// sends per 60 minutes, compared without regard to letter case; a further
 	// request succeeds without sending) it returns at once, and the lookup and
-	// the send run in the background, where failures are logged.
+	// the send run in the send-sign-in-links workflow, started for every
+	// accepted request. A failure to start it is logged.
 	SendSignInLinks(ctx context.Context, email string)
+
+	// RunSendSignInLinks is the send-sign-in-links workflow: it reads the
+	// active Organizers the address owns and, when there are any, sends their
+	// links through [SendEmail]; when there are none it sends nothing.
+	RunSendSignInLinks(ctx context.Context, f Flow, in SignInLinksRequest) (struct{}, error)
 }
 
 // StorageBuckets names the GCS buckets that hold Organizer series images: the
@@ -178,9 +184,10 @@ type organizerUseCase struct {
 
 	// signInLinkLimiter bounds the sign-in link emails sent to one address.
 	signInLinkLimiter *slidingWindowLimiter
-	// background runs the sign-in link lookup and send after the call
-	// returns. Tests replace it to run the task synchronously.
-	background func(task func())
+	// workflows starts the send-sign-in-links workflow of each request.
+	workflows Workflows
+	// email sends the sign-in links email ([SendEmail]).
+	email *EmailUseCase
 }
 
 // signInLinkLimit and signInLinkWindow bound the sign-in link emails sent to
@@ -188,8 +195,6 @@ type organizerUseCase struct {
 const (
 	signInLinkLimit  = 3
 	signInLinkWindow = 60 * time.Minute
-	// signInLinkTimeout bounds the background lookup and send.
-	signInLinkTimeout = 30 * time.Second
 )
 
 // NewOrganizerUseCase creates a new OrganizerUseCase. imageStorer may be nil
@@ -199,6 +204,8 @@ const (
 func NewOrganizerUseCase(
 	organizerRepo entity.OrganizerRepository,
 	signInLinks entity.SignInLinkSender,
+	workflows Workflows,
+	email *EmailUseCase,
 	artistRepo entity.ArtistRepository,
 	organizationRepo entity.OrganizationRepository,
 	seriesImageRepo entity.SeriesImageRepository,
@@ -212,7 +219,8 @@ func NewOrganizerUseCase(
 		organizerRepo:     organizerRepo,
 		signInLinks:       signInLinks,
 		signInLinkLimiter: newSlidingWindowLimiter(signInLinkLimit, signInLinkWindow, clock),
-		background:        func(task func()) { go task() },
+		workflows:         workflows,
+		email:             email,
 		artistRepo:        artistRepo,
 		organizationRepo:  organizationRepo,
 		seriesImageRepo:   seriesImageRepo,
@@ -657,9 +665,20 @@ func (uc *organizerUseCase) SetPlatformFeeRate(ctx context.Context, organizerID 
 	return org, nil
 }
 
+// WorkflowSendSignInLinks is the registered name of
+// OrganizerUseCase.RunSendSignInLinks.
+const WorkflowSendSignInLinks = "send-sign-in-links"
+
+// SignInLinksRequest is the input of send-sign-in-links: the address the
+// links were requested for.
+type SignInLinksRequest struct {
+	// Email is the address as the caller gave it.
+	Email string `json:"email"`
+}
+
 // SendSignInLinks implements [OrganizerUseCase]. The per-address check runs
-// before it returns; the lookup and the send run afterwards on a context
-// detached from the request, so neither the answer nor its timing depends on
+// before it returns; the lookup and the send run in a workflow, started for
+// every accepted request, so neither the answer nor its timing depends on
 // whether the address owns an Organizer.
 func (uc *organizerUseCase) SendSignInLinks(ctx context.Context, email string) {
 	address := strings.ToLower(email)
@@ -667,32 +686,57 @@ func (uc *organizerUseCase) SendSignInLinks(ctx context.Context, email string) {
 		uc.logger.Info(ctx, "sign-in links not sent: per-address limit reached")
 		return
 	}
-	bgCtx := context.WithoutCancel(ctx)
-	uc.background(func() {
-		ctx, cancel := context.WithTimeout(bgCtx, signInLinkTimeout)
-		defer cancel()
-		uc.sendSignInLinks(ctx, email)
-	})
+	// A new id for every allowed request: each one sends its own email, and the
+	// per-address limit bounds how often that runs.
+	if err := uc.workflows.Start(ctx, WorkflowSendSignInLinks,
+		emailWorkflowID(WorkflowSendSignInLinks, entity.NewID()), SignInLinksRequest{Email: email}, WithTimeout(messageTimeout)); err != nil {
+		uc.logger.Error(ctx, "failed to start the sign-in links email", err)
+	}
 }
 
-// sendSignInLinks reads the active Organizers the address owns and, when
-// there are any, sends their sign-in links to the owner email as stored.
-// Failures are logged.
-func (uc *organizerUseCase) sendSignInLinks(ctx context.Context, email string) {
-	organizers, err := uc.organizerRepo.ListByOwnerEmail(ctx, email)
-	if err != nil {
-		uc.logger.Error(ctx, "failed to list organizers for sign-in links", err)
-		return
-	}
-	if len(organizers) == 0 {
-		return
-	}
-	// The lookup ignores letter case; send to the address as stored, which
-	// was given by an admin, not to the caller's spelling of it.
-	if err := uc.signInLinks.SendSignInLinks(ctx, organizers[0].OwnerEmail, organizers); err != nil {
-		uc.logger.Error(ctx, "failed to send sign-in links", err,
-			slog.Int("organizer_count", len(organizers)))
-		return
-	}
-	uc.logger.Info(ctx, "sign-in links sent", slog.Int("organizer_count", len(organizers)))
+// signInLinksContent is what the create step of the sign-in links email
+// records: the address and, for each Organizer, what its link and its line of
+// the email need.
+type signInLinksContent struct {
+	// To is the owner email as stored.
+	To string `json:"to,omitempty"`
+	// Organizers are the active Organizers the address owns.
+	Organizers []signInOrganizer `json:"organizers,omitempty"`
+}
+
+// signInOrganizer is an Organizer as the sign-in links email names it.
+type signInOrganizer struct {
+	// Name is the Organizer's name.
+	Name string `json:"name"`
+	// ShortName is the short name of its Organization, which its link names.
+	ShortName string `json:"short_name"`
+}
+
+// RunSendSignInLinks implements [OrganizerUseCase]. A failure ends the run and
+// is reported for an admin; the request that started it already succeeded.
+func (uc *organizerUseCase) RunSendSignInLinks(ctx context.Context, f Flow, in SignInLinksRequest) (struct{}, error) {
+	_, err := SendEmail(ctx, f, uc.email, EmailRequest[signInLinksContent]{
+		Kind: entity.EmailKindSignInLinks,
+		Prepare: func(ctx context.Context) (signInLinksContent, bool, error) {
+			organizers, err := uc.organizerRepo.ListByOwnerEmail(ctx, in.Email)
+			if err != nil || len(organizers) == 0 {
+				return signInLinksContent{}, false, err
+			}
+			// The lookup ignores letter case; send to the address as stored,
+			// which was given by an admin, not to the caller's spelling of it.
+			content := signInLinksContent{To: organizers[0].OwnerEmail}
+			for _, o := range organizers {
+				content.Organizers = append(content.Organizers, signInOrganizer{Name: o.Name, ShortName: o.ShortName})
+			}
+			return content, true, nil
+		},
+		Send: func(ctx context.Context, emailID string, c signInLinksContent) (string, error) {
+			organizers := make([]*entity.Organizer, 0, len(c.Organizers))
+			for _, o := range c.Organizers {
+				organizers = append(organizers, &entity.Organizer{Name: o.Name, ShortName: o.ShortName})
+			}
+			return uc.signInLinks.SendSignInLinks(ctx, emailID, c.To, organizers)
+		},
+	})
+	return struct{}{}, err
 }

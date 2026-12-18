@@ -14,7 +14,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
-	"github.com/liverty-music/backend/internal/infrastructure/mail"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
@@ -233,6 +232,34 @@ func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig,
 	workflow.Register(rt, usecase.WorkflowReviewDispute, disputeUC.PageReview)
 }
 
+// workerNotificationDeps are what the email workflows of the worker read and
+// send with: the records of the Orders, entries and listings, the senders
+// (Postmark, or a no-op sender reporting Unavailable without a token) and the
+// Email store with the mail service's search.
+func workerNotificationDeps(cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location,
+	logger *logging.Logger, orders entity.OrderRepository, subjects usecase.SubjectDeps) usecase.OrderConfirmationDeps {
+	mailers := provideNotificationMailers(cfg.Postmark, logger)
+	return usecase.OrderConfirmationDeps{
+		Now:               time.Now,
+		Orders:            orders,
+		Users:             subjects.Users,
+		Concerts:          subjects.Concerts,
+		EventOrganizer:    rdb.NewEventOrganizerRepository(db),
+		Organizers:        rdb.NewOrganizerRepository(db, outbox),
+		Mailer:            mailers.confirmation,
+		Email:             newEmailUseCase(db, cfg.Postmark, logger),
+		ResaleListings:    rdb.NewResaleListingRepository(db, outbox),
+		ResaleMailer:      mailers.resaleSold,
+		Entries:           subjects.Entries,
+		Stocks:            rdb.NewTicketStockRepository(db),
+		LossMailer:        mailers.lotteryLoss,
+		ResaleEntries:     subjects.ResaleEntries,
+		ResaleEntryMailer: mailers.resaleEntryEnded,
+		Tickets:           rdb.NewTicketRepository(db, outbox),
+		TimeZone:          japanTime,
+	}
+}
+
 // registerNotificationWorkflows registers the delivery of a notification and
 // of a sales reminder, and the cancellation and refund notices of an Order:
 // read, email through Postmark (a no-op sender reporting Unavailable without
@@ -243,11 +270,7 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 	if err != nil {
 		return err
 	}
-	var orderMailer entity.OrderMailer = mail.NewNoopOrderMailer(logger)
 	orderRepo := repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger))
-	if pm := cfg.Postmark; pm.ServerToken != "" {
-		orderMailer = mail.NewPostmarkOrderMailer(pm, logger)
-	}
 	subjects := usecase.SubjectDeps{
 		Now:           time.Now,
 		Users:         rdb.NewUserRepository(db, outbox),
@@ -264,20 +287,17 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 		rdb.NewPushSubscriptionRepository(db, outbox),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
 		workflows, infratelemetry.NewBusinessMetrics(), logger,
-		usecase.OrderConfirmationDeps{
-			Now:      time.Now,
-			Orders:   orderRepo,
-			Users:    subjects.Users,
-			Concerts: subjects.Concerts,
-			Tickets:  rdb.NewTicketRepository(db, outbox),
-			Mailer:   orderMailer,
-			TimeZone: japanTime,
-		}, usecase.NewConcertsDeps{}, subjects,
+		workerNotificationDeps(cfg, db, outbox, japanTime, logger, orderRepo, subjects),
+		usecase.NewConcertsDeps{}, subjects,
 	)
 	workflow.Register(rt, usecase.WorkflowDeliverNotification, notifications.RunDeliver)
 	workflow.Register(rt, usecase.WorkflowSendPush, notifications.RunSendPush)
 	workflow.Register(rt, usecase.WorkflowNotifyEventCancelled, notifications.RunNotifyEventCancelled)
 	workflow.Register(rt, usecase.WorkflowNotifyOrderRefunded, notifications.RunNotifyOrderRefunded)
+	workflow.Register(rt, usecase.WorkflowSendOrderConfirmation, notifications.RunSendOrderConfirmation)
+	workflow.Register(rt, usecase.WorkflowSendLotteryLoss, notifications.RunSendLotteryLoss)
+	workflow.Register(rt, usecase.WorkflowSendResaleEntryEnded, notifications.RunSendResaleEntryEnded)
+	workflow.Register(rt, usecase.WorkflowSendResaleSold, notifications.RunSendResaleSold)
 
 	reminders := usecase.NewTicketSaleReminderDeliveryUseCase(
 		rdb.NewTicketSaleReminderRepository(db),
@@ -326,6 +346,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		usecase.PasskeyMailers{
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
 			ChangeEmails:      changeEmails,
+			Email:             newEmailUseCase(db, cfg.Postmark, logger),
 		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlanEnder}, time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowReissueEmailVerification, users.RunReissueEmailVerification)
 	workflow.Register(rt, usecase.WorkflowSendPasskeyRecoveryLink, users.RunSendPasskeyRecoveryLink)
@@ -340,6 +361,16 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	}
 	passkeys := usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, outbox), rdb.NewUserRepository(db, outbox), workflows, time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowRecordPasskeyChange, passkeys.RunRecordChange)
+
+	// The organizer API starts send-sign-in-links; the worker reads the
+	// Organizers the address owns and sends their links.
+	signInLinks, err := newSignInLinkSender(cfg.Postmark, cfg.ZitadelDomain, logger)
+	if err != nil {
+		return err
+	}
+	organizers := usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, outbox), signInLinks, nil, newEmailUseCase(db, cfg.Postmark, logger),
+		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, time.Now, logger)
+	workflow.Register(rt, usecase.WorkflowSendSignInLinks, organizers.RunSendSignInLinks)
 	return nil
 }
 

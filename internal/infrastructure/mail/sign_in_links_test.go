@@ -36,7 +36,7 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
 		t.Cleanup(srv.Close)
 
-		err := newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "band@example.com", organizers)
+		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1, "one email")
@@ -57,25 +57,50 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 	})
 
 	// @spec components/entity/organizer/send-sign-in-links "Mail service unavailable"
-	t.Run("fails with Internal when Postmark refuses the email", func(t *testing.T) {
+	t.Run("fails with Unavailable when Postmark cannot take the email now", func(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusServiceUnavailable}
 		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
 		t.Cleanup(srv.Close)
 
-		err := newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "band@example.com", organizers)
+		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
-		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
-	t.Run("fails with Internal when Postmark cannot be reached", func(t *testing.T) {
+	t.Run("fails with Unavailable when Postmark cannot be reached", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.NotFoundHandler())
 		srv.Close()
 
-		err := newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "band@example.com", organizers)
+		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	t.Run("fails with Internal when Postmark refuses the email on its merits", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubPostmark{status: http.StatusUnprocessableEntity}
+		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+		t.Cleanup(srv.Close)
+
+		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
+
+	// @spec components/entity/organizer/send-sign-in-links "The email carries the Email id"
+	t.Run("carries the Email id as metadata", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubPostmark{status: http.StatusOK}
+		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+		t.Cleanup(srv.Close)
+
+		id, err := newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers)
+
+		require.NoError(t, err)
+		assert.Equal(t, "msg-1", id, "the id Postmark gave the message")
+		assert.Equal(t, map[string]any{"email_id": "email-1"}, stub.sent[0]["Metadata"])
 	})
 }
 
@@ -84,7 +109,7 @@ func TestNoopSignInLinkSender_SendSignInLinks(t *testing.T) {
 	logger, err := logging.New()
 	require.NoError(t, err)
 
-	err = mail.NewNoopSignInLinkSender(logger).SendSignInLinks(context.Background(), "band@example.com", nil)
+	err = errOf(mail.NewNoopSignInLinkSender(logger).SendSignInLinks(context.Background(), "email-1", "band@example.com", nil))
 
 	assert.ErrorIs(t, err, apperr.ErrInternal)
 }

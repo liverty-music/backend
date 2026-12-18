@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -612,6 +613,78 @@ func (_c *MockOrganizerUseCase_ResolveCaller_Call) Return(organizer *entity.Orga
 }
 
 func (_c *MockOrganizerUseCase_ResolveCaller_Call) RunAndReturn(run func(ctx context.Context, providerOrganizerID string) (*entity.Organizer, error)) *MockOrganizerUseCase_ResolveCaller_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunSendSignInLinks provides a mock function for the type MockOrganizerUseCase
+func (_mock *MockOrganizerUseCase) RunSendSignInLinks(ctx context.Context, f usecase.Flow, in usecase.SignInLinksRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSendSignInLinks")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.SignInLinksRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.SignInLinksRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.SignInLinksRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockOrganizerUseCase_RunSendSignInLinks_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSendSignInLinks'
+type MockOrganizerUseCase_RunSendSignInLinks_Call struct {
+	*mock.Call
+}
+
+// RunSendSignInLinks is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.SignInLinksRequest
+func (_e *MockOrganizerUseCase_Expecter) RunSendSignInLinks(ctx any, f any, in any) *MockOrganizerUseCase_RunSendSignInLinks_Call {
+	return &MockOrganizerUseCase_RunSendSignInLinks_Call{Call: _e.mock.On("RunSendSignInLinks", ctx, f, in)}
+}
+
+func (_c *MockOrganizerUseCase_RunSendSignInLinks_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.SignInLinksRequest)) *MockOrganizerUseCase_RunSendSignInLinks_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.SignInLinksRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.SignInLinksRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockOrganizerUseCase_RunSendSignInLinks_Call) Return(val struct{}, err error) *MockOrganizerUseCase_RunSendSignInLinks_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockOrganizerUseCase_RunSendSignInLinks_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.SignInLinksRequest) (struct{}, error)) *MockOrganizerUseCase_RunSendSignInLinks_Call {
 	_c.Call.Return(run)
 	return _c
 }

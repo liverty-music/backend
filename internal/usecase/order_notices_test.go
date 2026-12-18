@@ -41,6 +41,7 @@ type noticeFixture struct {
 	listings  *entitymocks.MockResaleListingRepository
 	mailer    *entitymocks.MockOrderMailer
 	workflows *ucmocks.MockWorkflows
+	email     *emailDeps
 	// starts lists the order notice workflows f.uc started.
 	starts func() []workflowStart
 	uc     usecase.NotificationUseCase
@@ -58,9 +59,16 @@ func newNoticeFixture(t *testing.T) *noticeFixture {
 		listings:  entitymocks.NewMockResaleListingRepository(t),
 		mailer:    entitymocks.NewMockOrderMailer(t),
 		workflows: ucmocks.NewMockWorkflows(t),
+		email:     newEmailDeps(t),
 		emails:    map[entity.OrderID][]entity.OrderEmail{},
 	}
 	f.starts = captureStarts(f.workflows)
+	// Every email of a notice is new to the mail service.
+	f.email.emails.EXPECT().Create(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, kind entity.EmailKind) (*entity.Email, error) {
+			return &entity.Email{ID: "email-1", Kind: kind}, nil
+		}).Maybe()
+	f.email.finder.EXPECT().Find(mock.Anything, mock.Anything).Return("", false, nil).Maybe()
 	concert := &entity.Concert{
 		ID: "event-1", LocalDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
 		Venue: &entity.Venue{Name: "Zepp Shinjuku"}, Series: &entity.Series{Title: "Liverty Live 2026", OrganizerID: new("org-1")},
@@ -75,17 +83,18 @@ func newNoticeFixture(t *testing.T) *noticeFixture {
 			Tickets:        f.tickets,
 			ResaleListings: f.listings,
 			Mailer:         f.mailer,
+			Email:          f.email.uc,
 			TimeZone:       tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
-	f.mailer.EXPECT().SendCancellationEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, id entity.OrderID, _ string, m entity.OrderEmail) error {
+	f.mailer.EXPECT().SendCancellationEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, id entity.OrderID, _ string, m entity.OrderEmail) (string, error) {
 			f.record(id, m)
-			return nil
+			return "msg-1", nil
 		}).Maybe()
-	f.mailer.EXPECT().SendRefundEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, id entity.OrderID, _ string, m entity.OrderEmail) error {
+	f.mailer.EXPECT().SendRefundEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, id entity.OrderID, _ string, m entity.OrderEmail) (string, error) {
 			f.record(id, m)
-			return nil
+			return "msg-1", nil
 		}).Maybe()
 	return f
 }
@@ -377,14 +386,14 @@ func TestNotificationUseCase_RunNotifyEventCancelled(t *testing.T) {
 		f.uc = rebuildWithMailer(t, f)
 		f.readable(noticeOrder("order-a", entity.OrderStatusPaid), 2, 0)
 		calls := 0
-		f.mailer.EXPECT().SendCancellationEmail(mock.Anything, entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
-			RunAndReturn(func(_ context.Context, id entity.OrderID, _ string, m entity.OrderEmail) error {
+		f.mailer.EXPECT().SendCancellationEmail(mock.Anything, "email-1", entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
+			RunAndReturn(func(_ context.Context, _ string, id entity.OrderID, _ string, m entity.OrderEmail) (string, error) {
 				calls++
 				if calls == 1 {
-					return apperr.New(codes.Unavailable, "email cannot be sent")
+					return "", apperr.New(codes.Unavailable, "email cannot be sent")
 				}
 				f.record(id, m)
-				return nil
+				return "msg-1", nil
 			})
 		flow := newReplayFlow()
 
@@ -412,7 +421,7 @@ func rebuildWithMailer(t *testing.T, f *noticeFixture) usecase.NotificationUseCa
 		entitymocks.NewMockPushNotificationSender(t), f.workflows, anyPushMetrics(t), newTestLogger(t),
 		usecase.OrderConfirmationDeps{
 			Now:    time.Now,
-			Orders: f.orders, Users: f.users, Concerts: concertReader(t, concert), Tickets: f.tickets, ResaleListings: f.listings, Mailer: f.mailer, TimeZone: tsJST,
+			Orders: f.orders, Users: f.users, Concerts: concertReader(t, concert), Tickets: f.tickets, ResaleListings: f.listings, Mailer: f.mailer, Email: f.email.uc, TimeZone: tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 }
 
@@ -562,14 +571,14 @@ func TestNotificationUseCase_SendOrderRefunded(t *testing.T) {
 		f.uc = rebuildWithMailer(t, f)
 		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 6000), 0, 0)
 		calls := 0
-		f.mailer.EXPECT().SendRefundEmail(mock.Anything, entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
-			RunAndReturn(func(_ context.Context, id entity.OrderID, _ string, m entity.OrderEmail) error {
+		f.mailer.EXPECT().SendRefundEmail(mock.Anything, "email-1", entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
+			RunAndReturn(func(_ context.Context, _ string, id entity.OrderID, _ string, m entity.OrderEmail) (string, error) {
 				calls++
 				if calls == 1 {
-					return apperr.New(codes.Unavailable, "email cannot be sent")
+					return "", apperr.New(codes.Unavailable, "email cannot be sent")
 				}
 				f.record(id, m)
-				return nil
+				return "msg-1", nil
 			})
 		flow := newReplayFlow()
 
@@ -582,5 +591,51 @@ func TestNotificationUseCase_SendOrderRefunded(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, f.emails["order-a"], 1)
 		assert.Equal(t, []string{"deliver:order_refunded:order-a"}, flow.started)
+	})
+}
+
+// A run that started before the patch keeps its two steps and sends its email
+// without an Email id.
+func TestNotificationUseCase_NoticeRunBeforeSendThroughEmail(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := usecase.OrderNotice{OrderID: "order-a"}
+
+	t.Run("cancellation", func(t *testing.T) {
+		t.Parallel()
+		f := newNoticeFixture(t)
+		f.readable(noticeOrder("order-a", entity.OrderStatusPaid), 2, 0)
+		f.mailer = entitymocks.NewMockOrderMailer(t)
+		f.uc = rebuildWithMailer(t, f)
+		f.mailer.EXPECT().SendCancellationEmail(mock.Anything, "", entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
+			Return("", nil).Once()
+		flow := newReplayFlow()
+		flow.beforePatch = true
+
+		_, err := f.uc.RunNotifyEventCancelled(ctx, flow, in)
+
+		require.NoError(t, err)
+		assert.Contains(t, flow.recorded, "read", "the steps of the old path")
+		assert.Contains(t, flow.recorded, "email")
+		assert.NotContains(t, flow.recorded, "create email")
+		assert.Equal(t, []string{"deliver:concert_cancelled:order-a"}, flow.started)
+	})
+
+	t.Run("refund", func(t *testing.T) {
+		t.Parallel()
+		f := newNoticeFixture(t)
+		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 6000), 0, 0)
+		f.mailer = entitymocks.NewMockOrderMailer(t)
+		f.uc = rebuildWithMailer(t, f)
+		f.mailer.EXPECT().SendRefundEmail(mock.Anything, "", entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
+			Return("", nil).Once()
+		flow := newReplayFlow()
+		flow.beforePatch = true
+
+		_, err := f.uc.RunNotifyOrderRefunded(ctx, flow, in)
+
+		require.NoError(t, err)
+		assert.Contains(t, flow.recorded, "email")
+		assert.NotContains(t, flow.recorded, "create email")
 	})
 }

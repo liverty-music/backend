@@ -48,20 +48,29 @@ func (_m *MockSignInLinkSender) EXPECT() *MockSignInLinkSender_Expecter {
 }
 
 // SendSignInLinks provides a mock function for the type MockSignInLinkSender
-func (_mock *MockSignInLinkSender) SendSignInLinks(ctx context.Context, to string, organizers []*entity.Organizer) error {
-	ret := _mock.Called(ctx, to, organizers)
+func (_mock *MockSignInLinkSender) SendSignInLinks(ctx context.Context, emailID string, to string, organizers []*entity.Organizer) (string, error) {
+	ret := _mock.Called(ctx, emailID, to, organizers)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendSignInLinks")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []*entity.Organizer) error); ok {
-		r0 = returnFunc(ctx, to, organizers)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, []*entity.Organizer) (string, error)); ok {
+		return returnFunc(ctx, emailID, to, organizers)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, []*entity.Organizer) string); ok {
+		r0 = returnFunc(ctx, emailID, to, organizers)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, []*entity.Organizer) error); ok {
+		r1 = returnFunc(ctx, emailID, to, organizers)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockSignInLinkSender_SendSignInLinks_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendSignInLinks'
@@ -71,13 +80,14 @@ type MockSignInLinkSender_SendSignInLinks_Call struct {
 
 // SendSignInLinks is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - to string
 //   - organizers []*entity.Organizer
-func (_e *MockSignInLinkSender_Expecter) SendSignInLinks(ctx any, to any, organizers any) *MockSignInLinkSender_SendSignInLinks_Call {
-	return &MockSignInLinkSender_SendSignInLinks_Call{Call: _e.mock.On("SendSignInLinks", ctx, to, organizers)}
+func (_e *MockSignInLinkSender_Expecter) SendSignInLinks(ctx any, emailID any, to any, organizers any) *MockSignInLinkSender_SendSignInLinks_Call {
+	return &MockSignInLinkSender_SendSignInLinks_Call{Call: _e.mock.On("SendSignInLinks", ctx, emailID, to, organizers)}
 }
 
-func (_c *MockSignInLinkSender_SendSignInLinks_Call) Run(run func(ctx context.Context, to string, organizers []*entity.Organizer)) *MockSignInLinkSender_SendSignInLinks_Call {
+func (_c *MockSignInLinkSender_SendSignInLinks_Call) Run(run func(ctx context.Context, emailID string, to string, organizers []*entity.Organizer)) *MockSignInLinkSender_SendSignInLinks_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -87,25 +97,30 @@ func (_c *MockSignInLinkSender_SendSignInLinks_Call) Run(run func(ctx context.Co
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 []*entity.Organizer
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].([]*entity.Organizer)
+			arg2 = args[2].(string)
+		}
+		var arg3 []*entity.Organizer
+		if args[3] != nil {
+			arg3 = args[3].([]*entity.Organizer)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
 }
 
-func (_c *MockSignInLinkSender_SendSignInLinks_Call) Return(err error) *MockSignInLinkSender_SendSignInLinks_Call {
-	_c.Call.Return(err)
+func (_c *MockSignInLinkSender_SendSignInLinks_Call) Return(messageID string, err error) *MockSignInLinkSender_SendSignInLinks_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockSignInLinkSender_SendSignInLinks_Call) RunAndReturn(run func(ctx context.Context, to string, organizers []*entity.Organizer) error) *MockSignInLinkSender_SendSignInLinks_Call {
+func (_c *MockSignInLinkSender_SendSignInLinks_Call) RunAndReturn(run func(ctx context.Context, emailID string, to string, organizers []*entity.Organizer) (string, error)) *MockSignInLinkSender_SendSignInLinks_Call {
 	_c.Call.Return(run)
 	return _c
 }

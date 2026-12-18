@@ -23,9 +23,10 @@ type resaleSoldFixture struct {
 	users    *entitymocks.MockUserRepository
 	orders   *entitymocks.MockOrderRepository
 	mailer   *entitymocks.MockResaleListingSoldEmailSender
+	email    *emailDeps
 	uc       usecase.NotificationUseCase
-	// emailSent is the listing's sold email send time, set when the send is
-	// recorded; nil while none was sent.
+	// emailSent is the listing's sold email send time; a test sets it to read a
+	// listing whose email was sent before the send times stopped being written.
 	emailSent *time.Time
 	// userGone makes the listing's user read as deleted.
 	userGone bool
@@ -40,6 +41,7 @@ func newResaleSoldFixture(t *testing.T, lang string) *resaleSoldFixture {
 		users:    entitymocks.NewMockUserRepository(t),
 		orders:   entitymocks.NewMockOrderRepository(t),
 		mailer:   entitymocks.NewMockResaleListingSoldEmailSender(t),
+		email:    newEmailDeps(t),
 	}
 	start := time.Date(2026, 11, 20, 19, 0, 0, 0, tsJST)
 	concert := &entity.Concert{
@@ -52,7 +54,7 @@ func newResaleSoldFixture(t *testing.T, lang string) *resaleSoldFixture {
 		usecase.OrderConfirmationDeps{
 			Now:    func() time.Time { return soldEmailNow },
 			Orders: f.orders, Users: f.users, Concerts: concertReader(t, concert),
-			ResaleListings: f.listings, ResaleMailer: f.mailer, TimeZone: tsJST,
+			ResaleListings: f.listings, ResaleMailer: f.mailer, Email: f.email.uc, TimeZone: tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 	soldAt := time.Date(2026, 11, 13, 18, 20, 0, 0, tsJST)
 	f.listings.EXPECT().Get(mock.Anything, entity.ResaleListingID("l-1")).
@@ -61,11 +63,6 @@ func newResaleSoldFixture(t *testing.T, lang string) *resaleSoldFixture {
 				ID: "l-1", OrderID: "order-1", UserID: "fan-1", EventID: "event-1", Price: 5000,
 				Status: entity.ResaleListingStatusSold, SellTime: &soldAt, SoldEmailSendTime: f.emailSent,
 			}, nil
-		}).Maybe()
-	f.listings.EXPECT().MarkSoldEmailSent(mock.Anything, entity.ResaleListingID("l-1"), soldEmailNow).
-		RunAndReturn(func(context.Context, entity.ResaleListingID, time.Time) error {
-			f.emailSent = new(soldEmailNow)
-			return nil
 		}).Maybe()
 	f.users.EXPECT().Get(mock.Anything, "fan-1").
 		RunAndReturn(func(context.Context, string) (*entity.User, error) {
@@ -80,6 +77,25 @@ func newResaleSoldFixture(t *testing.T, lang string) *resaleSoldFixture {
 	return f
 }
 
+// run runs the send-resale-sold workflow of listing l-1 in flow.
+func (f *resaleSoldFixture) run(flow usecase.Flow) error {
+	_, err := f.uc.RunSendResaleSold(context.Background(), flow, usecase.ResaleSoldRequest{
+		ResaleListingID: "l-1", UserID: "fan-1", OrderID: "order-1", EventID: "event-1",
+	})
+	return err
+}
+
+// sends expects the Email of the sold email, a mail service that has no
+// message for it, and the send, which calls then with the message.
+func (f *resaleSoldFixture) sends(then func(entity.ResaleListingSoldEmail) (string, error)) {
+	f.email.creates(entity.EmailKindResaleSold, "email-1")
+	f.email.notFound("email-1")
+	f.mailer.EXPECT().SendSoldEmail(mock.Anything, "email-1", entity.ResaleListingID("l-1"), "fan@example.com", mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, _ entity.ResaleListingID, _ string, msg entity.ResaleListingSoldEmail) (string, error) {
+			return then(msg)
+		}).Once()
+}
+
 func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -89,13 +105,12 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 		// @spec components/usecase/notification/send-resale-sold "Sold email"
 		f := newResaleSoldFixture(t, "")
 		var sent entity.ResaleListingSoldEmail
-		f.mailer.EXPECT().SendSoldEmail(mock.Anything, entity.ResaleListingID("l-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(_ context.Context, _ entity.ResaleListingID, _ string, msg entity.ResaleListingSoldEmail) error {
-				sent = msg
-				return nil
-			}).Once()
+		f.sends(func(msg entity.ResaleListingSoldEmail) (string, error) {
+			sent = msg
+			return "msg-1", nil
+		})
 
-		require.NoError(t, f.uc.SendResaleSold(ctx, resaleRefunded))
+		require.NoError(t, f.run(&inlineFlow{}))
 
 		assert.Equal(t, "【Liverty Music】公式リセールでチケットが売れました", sent.Subject)
 		assert.Contains(t, sent.TextBody, "Liverty Live 2026")
@@ -113,24 +128,30 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 	t.Run("sold email in English", func(t *testing.T) {
 		t.Parallel()
 		f := newResaleSoldFixture(t, "en")
-		f.mailer.EXPECT().SendSoldEmail(mock.Anything, entity.ResaleListingID("l-1"), "fan@example.com",
-			mock.MatchedBy(func(msg entity.ResaleListingSoldEmail) bool {
-				return msg.Subject == "[Liverty Music] Your ticket was resold"
-			})).Return(nil)
+		var sent entity.ResaleListingSoldEmail
+		f.sends(func(msg entity.ResaleListingSoldEmail) (string, error) {
+			sent = msg
+			return "msg-1", nil
+		})
 
-		require.NoError(t, f.uc.SendResaleSold(ctx, resaleRefunded))
+		require.NoError(t, f.run(&inlineFlow{}))
+
+		assert.Equal(t, "[Liverty Music] Your ticket was resold", sent.Subject)
 	})
 
 	t.Run("listing announced twice", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-resale-sold "Listing announced twice"
-		// The first delivery sends and records the email; the second reads the
-		// recorded send time and sends nothing.
+		// The first run sends the email; the listing then carries its send
+		// time, so the second run sends nothing.
 		f := newResaleSoldFixture(t, "")
-		f.mailer.EXPECT().SendSoldEmail(mock.Anything, entity.ResaleListingID("l-1"), "fan@example.com", mock.Anything).Return(nil).Once()
+		f.sends(func(entity.ResaleListingSoldEmail) (string, error) { return "msg-1", nil })
 
-		require.NoError(t, f.uc.SendResaleSold(ctx, resaleRefunded))
-		require.NoError(t, f.uc.SendResaleSold(ctx, resaleRefunded))
+		require.NoError(t, f.run(&inlineFlow{}))
+		f.emailSent = new(soldEmailNow)
+		require.NoError(t, f.run(&inlineFlow{}))
+
+		f.mailer.AssertNumberOfCalls(t, "SendSoldEmail", 1)
 	})
 
 	t.Run("listing's user deleted", func(t *testing.T) {
@@ -139,22 +160,43 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 		f := newResaleSoldFixture(t, "")
 		f.userGone = true
 
-		// No SendSoldEmail expectation: sending one would fail the test.
-		require.NoError(t, f.uc.SendResaleSold(ctx, resaleRefunded))
-		assert.Nil(t, f.emailSent, "no email was sent, so none is recorded")
+		// No Email and no send expectation: either would fail the test.
+		require.NoError(t, f.run(&inlineFlow{}))
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-resale-sold "Mail unavailable"
 		f := newResaleSoldFixture(t, "")
-		f.mailer.EXPECT().SendSoldEmail(mock.Anything, entity.ResaleListingID("l-1"), "fan@example.com", mock.Anything).
-			Return(apperr.New(codes.Unavailable, "postmark down"))
+		f.sends(func(entity.ResaleListingSoldEmail) (string, error) {
+			return "", apperr.New(codes.Unavailable, "postmark down")
+		})
 
-		err := f.uc.SendResaleSold(ctx, resaleRefunded)
+		err := f.run(&inlineFlow{})
 
-		assert.ErrorIs(t, err, apperr.ErrUnavailable)
-		assert.Nil(t, f.emailSent, "a failed send is not recorded")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the send step fails, so the runtime tries it again")
+	})
+
+	t.Run("the sold email was sent before send times stopped being written", func(t *testing.T) {
+		t.Parallel()
+		f := newResaleSoldFixture(t, "")
+		f.emailSent = new(soldEmailNow.Add(-time.Hour))
+
+		require.NoError(t, f.run(&inlineFlow{}))
+
+		f.mailer.AssertNotCalled(t, "SendSoldEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("SendResaleSold starts the workflow named after the listing", func(t *testing.T) {
+		t.Parallel()
+		workflows := ucmocks.NewMockWorkflows(t)
+		uc := usecase.NewNotificationUseCase(entitymocks.NewMockNotificationRepository(t), entitymocks.NewMockPushSubscriptionRepository(t),
+			entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), newTestLogger(t),
+			usecase.OrderConfirmationDeps{}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendResaleSold, "send-resale-sold:l-1",
+			usecase.ResaleSoldRequest{ResaleListingID: "l-1", UserID: "fan-1", OrderID: "order-1", EventID: "event-1"}, mock.Anything).Return(nil).Once()
+
+		require.NoError(t, uc.SendResaleSold(ctx, resaleRefunded))
 	})
 }
 

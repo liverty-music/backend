@@ -57,3 +57,8 @@ func NewPostmarkLotteryLossSenderForTest(apiURL, serverToken string, logger *log
 func NewPostmarkResaleEntryEndedSenderForTest(apiURL, serverToken string, logger *logging.Logger) *PostmarkResaleEntryEndedSender {
 	return newPostmarkResaleEntryEndedSender(apiURL, testConfig(serverToken), logger)
 }
+
+// NewPostmarkEmailFinderForTest points the finder at a stub Postmark search.
+func NewPostmarkEmailFinderForTest(searchURL, serverToken string, logger *logging.Logger) *PostmarkEmailFinder {
+	return newPostmarkEmailFinder(searchURL, testConfig(serverToken), logger)
+}

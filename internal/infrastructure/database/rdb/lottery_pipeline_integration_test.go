@@ -175,6 +175,8 @@ func (f inlineFlow) Transaction(ctx context.Context, name string, fn func(contex
 
 func (inlineFlow) Patched(context.Context, string) (bool, error) { return true, nil }
 
+func (inlineFlow) Resumed() bool { return false }
+
 func (inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
 
 // lotteryEntryDeps wires the lottery entry use case over the real

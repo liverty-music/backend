@@ -355,6 +355,11 @@ type UserRepository interface {
 type EmailVerifier interface {
 	// SendVerification sends the verification email at sign-up.
 	//
+	// The email carries emailID, the id of its [Email], as the email_id
+	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
+	// adds none. It returns the id the mail service gave the message, empty
+	// when the mail service was not asked (an address it never delivers to).
+	//
 	// # Possible errors
 	//
 	//  - FailedPrecondition: the User's email is already verified; nothing is
@@ -362,11 +367,16 @@ type EmailVerifier interface {
 	//  - Unavailable: the identity provider cannot be reached or the email cannot
 	//    be handed to the mail service.
 	//  - Internal: any other failure to issue or send.
-	SendVerification(ctx context.Context, user *User) error
+	SendVerification(ctx context.Context, emailID string, user *User) (messageID string, err error)
 
 	// ResendVerification sends a verification email with a fresh code, even
 	// when no earlier code was issued. Earlier codes stop working.
 	//
+	// The email carries emailID, the id of its [Email], as the email_id
+	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
+	// adds none. It returns the id the mail service gave the message, empty
+	// when the mail service was not asked (an address it never delivers to).
+	//
 	// # Possible errors
 	//
 	//  - FailedPrecondition: the User's email is already verified; nothing is
@@ -374,7 +384,7 @@ type EmailVerifier interface {
 	//  - Unavailable: the identity provider cannot be reached or the email cannot
 	//    be handed to the mail service.
 	//  - Internal: any other failure to issue or send.
-	ResendVerification(ctx context.Context, user *User) error
+	ResendVerification(ctx context.Context, emailID string, user *User) (messageID string, err error)
 }
 
 // EmailCodeVerifier confirms a User's email address at the identity provider
@@ -451,7 +461,7 @@ type PasskeyRegistrationLinkSender interface {
 	//  - Unavailable: the identity provider cannot be reached or the email cannot
 	//    be handed to the mail service.
 	//  - Internal: any other failure to send.
-	SendPasskeyRegistrationLink(ctx context.Context, user *User) error
+	SendPasskeyRegistrationLink(ctx context.Context, emailID string, user *User) (messageID string, err error)
 }
 
 // PasskeyChangeKind is the kind of change made to a User's passkeys.
@@ -495,5 +505,5 @@ type PasskeyChangeEmailSender interface {
 	//
 	//  - InvalidArgument: the user has no email address.
 	//  - Unavailable: email cannot be sent.
-	SendPasskeyChangeEmail(ctx context.Context, user *User, change PasskeyChange) error
+	SendPasskeyChangeEmail(ctx context.Context, emailID string, user *User, change PasskeyChange) (messageID string, err error)
 }

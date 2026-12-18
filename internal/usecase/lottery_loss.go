@@ -19,35 +19,72 @@ type lotteryLossContent struct {
 	reason   entity.LotteryEntryLostReason
 }
 
-// SendLotteryLoss implements [NotificationUseCase]: the loss email, sent at
-// most once per entry, then the push notification.
+// WorkflowSendLotteryLoss is the registered name of
+// NotificationUseCase.RunSendLotteryLoss.
+const WorkflowSendLotteryLoss = "send-lottery-loss"
+
+// LotteryLossRequest is the input of send-lottery-loss.
+type LotteryLossRequest struct {
+	// EntryID is the LotteryEntry announced Lost.
+	EntryID string `json:"entry_id"`
+}
+
+// SendLotteryLoss implements [NotificationUseCase].
 func (uc *notificationUseCase) SendLotteryLoss(ctx context.Context, entryID entity.LotteryEntryID) error {
+	return uc.startEmailWorkflow(ctx, WorkflowSendLotteryLoss, string(entryID), LotteryLossRequest{EntryID: string(entryID)})
+}
+
+// RunSendLotteryLoss implements [NotificationUseCase].
+func (uc *notificationUseCase) RunSendLotteryLoss(ctx context.Context, f Flow, in LotteryLossRequest) (struct{}, error) {
+	d := uc.orderConfirmation
+	out, err := SendEmail(ctx, f, d.Email, EmailRequest[renderedEmail]{
+		Kind: entity.EmailKindLotteryLoss,
+		Prepare: func(ctx context.Context) (renderedEmail, bool, error) {
+			return uc.prepareLotteryLoss(ctx, entity.LotteryEntryID(in.EntryID))
+		},
+		Send: func(ctx context.Context, emailID string, c renderedEmail) (string, error) {
+			return d.LossMailer.SendLossEmail(ctx, emailID, entity.LotteryEntryID(in.EntryID), c.To,
+				entity.LotteryLossEmail{Subject: c.Subject, TextBody: c.TextBody})
+		},
+	})
+	if err != nil {
+		return struct{}{}, err
+	}
+	// Named after the entry, so a repeated announcement pushes once.
+	return struct{}{}, startPush(ctx, f, in.EntryID, out.Content.Push)
+}
+
+// prepareLotteryLoss reads the entry, its Order, user, TicketStock and
+// concert and renders the loss email. An entry that is not Lost sends and
+// pushes nothing; one whose email was recorded as sent before the send times
+// stopped being written is only pushed.
+func (uc *notificationUseCase) prepareLotteryLoss(ctx context.Context, entryID entity.LotteryEntryID) (renderedEmail, bool, error) {
 	d := uc.orderConfirmation
 	entry, err := d.Entries.Get(ctx, entryID)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	if entry.State != entity.LotteryEntryStateLost {
-		return nil
+		return renderedEmail{}, false, nil
 	}
 	order, err := d.Orders.Get(ctx, entry.OrderID)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	user, err := d.Users.Get(ctx, string(order.UserID))
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	stock, err := d.Stocks.Get(ctx, order.TicketStockID, d.Now())
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	concerts, err := d.Concerts.ListByIDs(ctx, []string{stock.EventID})
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	if len(concerts) == 0 {
-		return apperr.New(codes.NotFound, "the entry's concert was not found")
+		return renderedEmail{}, false, apperr.New(codes.NotFound, "the entry's concert was not found")
 	}
 
 	content := lotteryLossContent{
@@ -56,21 +93,12 @@ func (uc *notificationUseCase) SendLotteryLoss(ctx context.Context, entryID enti
 		count:    order.TicketCount,
 		reason:   entry.LostReason,
 	}
-	if entry.LossEmailDue() {
-		if err := d.LossMailer.SendLossEmail(ctx, entry.ID, user.Email, content.email(user.EmailLanguage())); err != nil {
-			return err
-		}
-		if err := d.Entries.MarkLossEmailSent(ctx, entry.ID, d.Now()); err != nil {
-			return err
-		}
-	}
-
-	// Named after the entry, so a repeated announcement pushes once.
-	return uc.startDeliver(ctx, deliverWorkflowID(entity.NotificationTypeLotteryLoss, string(entry.ID)), DeliverRequest{
-		UserID:  user.ID,
-		Type:    entity.NotificationTypeLotteryLoss,
-		Subject: entity.NotificationSubject{LotteryEntryID: string(entry.ID)},
-	})
+	email := content.email(user.EmailLanguage())
+	return renderedEmail{
+		To: user.Email, Subject: email.Subject, TextBody: email.TextBody,
+		Push: &DeliverRequest{UserID: user.ID, Type: entity.NotificationTypeLotteryLoss,
+			Subject: entity.NotificationSubject{LotteryEntryID: string(entry.ID)}},
+	}, entry.LossEmailDue(), nil
 }
 
 // concertTitle is the concert's series title, or empty.

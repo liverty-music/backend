@@ -48,20 +48,29 @@ func (_m *MockOrderMailer) EXPECT() *MockOrderMailer_Expecter {
 }
 
 // SendCancellationEmail provides a mock function for the type MockOrderMailer
-func (_mock *MockOrderMailer) SendCancellationEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail) error {
-	ret := _mock.Called(ctx, orderID, to, msg)
+func (_mock *MockOrderMailer) SendCancellationEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error) {
+	ret := _mock.Called(ctx, emailID, orderID, to, msg)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendCancellationEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID, string, entity.OrderEmail) error); ok {
-		r0 = returnFunc(ctx, orderID, to, msg)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.OrderID, string, entity.OrderEmail) (string, error)); ok {
+		return returnFunc(ctx, emailID, orderID, to, msg)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.OrderID, string, entity.OrderEmail) string); ok {
+		r0 = returnFunc(ctx, emailID, orderID, to, msg)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.OrderID, string, entity.OrderEmail) error); ok {
+		r1 = returnFunc(ctx, emailID, orderID, to, msg)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockOrderMailer_SendCancellationEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendCancellationEmail'
@@ -71,66 +80,81 @@ type MockOrderMailer_SendCancellationEmail_Call struct {
 
 // SendCancellationEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - orderID entity.OrderID
 //   - to string
 //   - msg entity.OrderEmail
-func (_e *MockOrderMailer_Expecter) SendCancellationEmail(ctx any, orderID any, to any, msg any) *MockOrderMailer_SendCancellationEmail_Call {
-	return &MockOrderMailer_SendCancellationEmail_Call{Call: _e.mock.On("SendCancellationEmail", ctx, orderID, to, msg)}
+func (_e *MockOrderMailer_Expecter) SendCancellationEmail(ctx any, emailID any, orderID any, to any, msg any) *MockOrderMailer_SendCancellationEmail_Call {
+	return &MockOrderMailer_SendCancellationEmail_Call{Call: _e.mock.On("SendCancellationEmail", ctx, emailID, orderID, to, msg)}
 }
 
-func (_c *MockOrderMailer_SendCancellationEmail_Call) Run(run func(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail)) *MockOrderMailer_SendCancellationEmail_Call {
+func (_c *MockOrderMailer_SendCancellationEmail_Call) Run(run func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail)) *MockOrderMailer_SendCancellationEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 entity.OrderID
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(entity.OrderID)
+			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 entity.OrderID
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(entity.OrderID)
 		}
-		var arg3 entity.OrderEmail
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(entity.OrderEmail)
+			arg3 = args[3].(string)
+		}
+		var arg4 entity.OrderEmail
+		if args[4] != nil {
+			arg4 = args[4].(entity.OrderEmail)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockOrderMailer_SendCancellationEmail_Call) Return(err error) *MockOrderMailer_SendCancellationEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockOrderMailer_SendCancellationEmail_Call) Return(messageID string, err error) *MockOrderMailer_SendCancellationEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockOrderMailer_SendCancellationEmail_Call) RunAndReturn(run func(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail) error) *MockOrderMailer_SendCancellationEmail_Call {
+func (_c *MockOrderMailer_SendCancellationEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error)) *MockOrderMailer_SendCancellationEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SendConfirmationEmail provides a mock function for the type MockOrderMailer
-func (_mock *MockOrderMailer) SendConfirmationEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) error {
-	ret := _mock.Called(ctx, orderID, to, msg)
+func (_mock *MockOrderMailer) SendConfirmationEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) (string, error) {
+	ret := _mock.Called(ctx, emailID, orderID, to, msg)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendConfirmationEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID, string, entity.OrderConfirmationEmail) error); ok {
-		r0 = returnFunc(ctx, orderID, to, msg)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.OrderID, string, entity.OrderConfirmationEmail) (string, error)); ok {
+		return returnFunc(ctx, emailID, orderID, to, msg)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.OrderID, string, entity.OrderConfirmationEmail) string); ok {
+		r0 = returnFunc(ctx, emailID, orderID, to, msg)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.OrderID, string, entity.OrderConfirmationEmail) error); ok {
+		r1 = returnFunc(ctx, emailID, orderID, to, msg)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockOrderMailer_SendConfirmationEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendConfirmationEmail'
@@ -140,66 +164,81 @@ type MockOrderMailer_SendConfirmationEmail_Call struct {
 
 // SendConfirmationEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - orderID entity.OrderID
 //   - to string
 //   - msg entity.OrderConfirmationEmail
-func (_e *MockOrderMailer_Expecter) SendConfirmationEmail(ctx any, orderID any, to any, msg any) *MockOrderMailer_SendConfirmationEmail_Call {
-	return &MockOrderMailer_SendConfirmationEmail_Call{Call: _e.mock.On("SendConfirmationEmail", ctx, orderID, to, msg)}
+func (_e *MockOrderMailer_Expecter) SendConfirmationEmail(ctx any, emailID any, orderID any, to any, msg any) *MockOrderMailer_SendConfirmationEmail_Call {
+	return &MockOrderMailer_SendConfirmationEmail_Call{Call: _e.mock.On("SendConfirmationEmail", ctx, emailID, orderID, to, msg)}
 }
 
-func (_c *MockOrderMailer_SendConfirmationEmail_Call) Run(run func(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail)) *MockOrderMailer_SendConfirmationEmail_Call {
+func (_c *MockOrderMailer_SendConfirmationEmail_Call) Run(run func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail)) *MockOrderMailer_SendConfirmationEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 entity.OrderID
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(entity.OrderID)
+			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 entity.OrderID
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(entity.OrderID)
 		}
-		var arg3 entity.OrderConfirmationEmail
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(entity.OrderConfirmationEmail)
+			arg3 = args[3].(string)
+		}
+		var arg4 entity.OrderConfirmationEmail
+		if args[4] != nil {
+			arg4 = args[4].(entity.OrderConfirmationEmail)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockOrderMailer_SendConfirmationEmail_Call) Return(err error) *MockOrderMailer_SendConfirmationEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockOrderMailer_SendConfirmationEmail_Call) Return(messageID string, err error) *MockOrderMailer_SendConfirmationEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockOrderMailer_SendConfirmationEmail_Call) RunAndReturn(run func(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) error) *MockOrderMailer_SendConfirmationEmail_Call {
+func (_c *MockOrderMailer_SendConfirmationEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) (string, error)) *MockOrderMailer_SendConfirmationEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SendRefundEmail provides a mock function for the type MockOrderMailer
-func (_mock *MockOrderMailer) SendRefundEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail) error {
-	ret := _mock.Called(ctx, orderID, to, msg)
+func (_mock *MockOrderMailer) SendRefundEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error) {
+	ret := _mock.Called(ctx, emailID, orderID, to, msg)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendRefundEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.OrderID, string, entity.OrderEmail) error); ok {
-		r0 = returnFunc(ctx, orderID, to, msg)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.OrderID, string, entity.OrderEmail) (string, error)); ok {
+		return returnFunc(ctx, emailID, orderID, to, msg)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.OrderID, string, entity.OrderEmail) string); ok {
+		r0 = returnFunc(ctx, emailID, orderID, to, msg)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.OrderID, string, entity.OrderEmail) error); ok {
+		r1 = returnFunc(ctx, emailID, orderID, to, msg)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockOrderMailer_SendRefundEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendRefundEmail'
@@ -209,47 +248,53 @@ type MockOrderMailer_SendRefundEmail_Call struct {
 
 // SendRefundEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - orderID entity.OrderID
 //   - to string
 //   - msg entity.OrderEmail
-func (_e *MockOrderMailer_Expecter) SendRefundEmail(ctx any, orderID any, to any, msg any) *MockOrderMailer_SendRefundEmail_Call {
-	return &MockOrderMailer_SendRefundEmail_Call{Call: _e.mock.On("SendRefundEmail", ctx, orderID, to, msg)}
+func (_e *MockOrderMailer_Expecter) SendRefundEmail(ctx any, emailID any, orderID any, to any, msg any) *MockOrderMailer_SendRefundEmail_Call {
+	return &MockOrderMailer_SendRefundEmail_Call{Call: _e.mock.On("SendRefundEmail", ctx, emailID, orderID, to, msg)}
 }
 
-func (_c *MockOrderMailer_SendRefundEmail_Call) Run(run func(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail)) *MockOrderMailer_SendRefundEmail_Call {
+func (_c *MockOrderMailer_SendRefundEmail_Call) Run(run func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail)) *MockOrderMailer_SendRefundEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 entity.OrderID
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(entity.OrderID)
+			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 entity.OrderID
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(entity.OrderID)
 		}
-		var arg3 entity.OrderEmail
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(entity.OrderEmail)
+			arg3 = args[3].(string)
+		}
+		var arg4 entity.OrderEmail
+		if args[4] != nil {
+			arg4 = args[4].(entity.OrderEmail)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockOrderMailer_SendRefundEmail_Call) Return(err error) *MockOrderMailer_SendRefundEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockOrderMailer_SendRefundEmail_Call) Return(messageID string, err error) *MockOrderMailer_SendRefundEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockOrderMailer_SendRefundEmail_Call) RunAndReturn(run func(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail) error) *MockOrderMailer_SendRefundEmail_Call {
+func (_c *MockOrderMailer_SendRefundEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error)) *MockOrderMailer_SendRefundEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }

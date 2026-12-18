@@ -22,31 +22,70 @@ type resaleEntryEndedContent struct {
 	resaleOpen bool
 }
 
+// WorkflowSendResaleEntryEnded is the registered name of
+// NotificationUseCase.RunSendResaleEntryEnded.
+const WorkflowSendResaleEntryEnded = "send-resale-entry-ended"
+
+// ResaleEntryEndedRequest is the input of send-resale-entry-ended.
+type ResaleEntryEndedRequest struct {
+	// EntryID is the ResaleEntry announced Lapsed or Lost.
+	EntryID string `json:"entry_id"`
+}
+
 // SendResaleEntryEnded implements [NotificationUseCase].
 func (uc *notificationUseCase) SendResaleEntryEnded(ctx context.Context, entryID entity.ResaleEntryID) error {
+	return uc.startEmailWorkflow(ctx, WorkflowSendResaleEntryEnded, string(entryID), ResaleEntryEndedRequest{EntryID: string(entryID)})
+}
+
+// RunSendResaleEntryEnded implements [NotificationUseCase].
+func (uc *notificationUseCase) RunSendResaleEntryEnded(ctx context.Context, f Flow, in ResaleEntryEndedRequest) (struct{}, error) {
+	d := uc.orderConfirmation
+	out, err := SendEmail(ctx, f, d.Email, EmailRequest[renderedEmail]{
+		Kind: entity.EmailKindResaleEntryEnded,
+		Prepare: func(ctx context.Context) (renderedEmail, bool, error) {
+			return uc.prepareResaleEntryEnded(ctx, entity.ResaleEntryID(in.EntryID))
+		},
+		Send: func(ctx context.Context, emailID string, c renderedEmail) (string, error) {
+			return d.ResaleEntryMailer.SendEndedEmail(ctx, emailID, entity.ResaleEntryID(in.EntryID), c.To,
+				entity.ResaleEntryEndedEmail{Subject: c.Subject, TextBody: c.TextBody})
+		},
+	})
+	if err != nil {
+		return struct{}{}, err
+	}
+	// Named after the type and the entry, so a repeated announcement pushes
+	// once.
+	return struct{}{}, startPush(ctx, f, in.EntryID, out.Content.Push)
+}
+
+// prepareResaleEntryEnded reads the entry, its user, TicketStock and concert
+// and renders the ended email. An entry in another state sends and pushes
+// nothing; one whose email was recorded as sent before the send times stopped
+// being written is only pushed.
+func (uc *notificationUseCase) prepareResaleEntryEnded(ctx context.Context, entryID entity.ResaleEntryID) (renderedEmail, bool, error) {
 	d := uc.orderConfirmation
 	entry, err := d.ResaleEntries.Get(ctx, entryID)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	if !entry.NeedsEndedEmail() {
-		return nil
+		return renderedEmail{}, false, nil
 	}
 	user, err := d.Users.Get(ctx, string(entry.Order.UserID))
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	now := d.Now()
 	stock, err := d.Stocks.Get(ctx, entry.Order.TicketStockID, now)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	concerts, err := d.Concerts.ListByIDs(ctx, []string{stock.EventID})
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	if len(concerts) == 0 {
-		return apperr.New(codes.NotFound, "the entry's concert was not found")
+		return renderedEmail{}, false, apperr.New(codes.NotFound, "the entry's concert was not found")
 	}
 	content := resaleEntryEndedContent{
 		concert:  concerts[0],
@@ -56,26 +95,17 @@ func (uc *notificationUseCase) SendResaleEntryEnded(ctx context.Context, entryID
 		reason:   entry.LostReason,
 	}
 	content.resaleOpen = stock.IsResaleOpenAt(now, &concerts[0].Event)
-	if entry.EndedEmailDue() {
-		if err := d.ResaleEntryMailer.SendEndedEmail(ctx, entry.ID, user.Email, content.email(user.EmailLanguage())); err != nil {
-			return err
-		}
-		if err := d.ResaleEntries.MarkEndedEmailSent(ctx, entry.ID, d.Now()); err != nil {
-			return err
-		}
-	}
 
 	notificationType := entity.NotificationTypeResaleEntryLost
 	if entry.State == entity.ResaleEntryStateLapsed {
 		notificationType = entity.NotificationTypeResaleEntryLapsed
 	}
-	// Named after the type and the entry, so a repeated announcement pushes
-	// once.
-	return uc.startDeliver(ctx, deliverWorkflowID(notificationType, string(entry.ID)), DeliverRequest{
-		UserID:  user.ID,
-		Type:    notificationType,
-		Subject: entity.NotificationSubject{ResaleEntryID: string(entry.ID)},
-	})
+	email := content.email(user.EmailLanguage())
+	return renderedEmail{
+		To: user.Email, Subject: email.Subject, TextBody: email.TextBody,
+		Push: &DeliverRequest{UserID: user.ID, Type: notificationType,
+			Subject: entity.NotificationSubject{ResaleEntryID: string(entry.ID)}},
+	}, entry.EndedEmailDue(), nil
 }
 
 // concertTitle is the concert's series title, or empty.

@@ -290,7 +290,6 @@ func (w *apiWiring) buildCatalogue() error {
 func (w *apiWiring) buildOrganizer() error {
 	ctx := w.ctx
 	cfg, db, logger := w.cfg, w.db, w.logger
-	var err error
 	organizationRepo := provideOrganizationRepository(cfg, logger)
 	// GCS image storer for organizer series images. Local dev has no GCP credentials,
 	// so it runs without one and signed-URL issuance returns Internal; outside
@@ -303,11 +302,8 @@ func (w *apiWiring) buildOrganizer() error {
 		w.imageStorer = storer
 		shutdown.AddExternalPhase(storer)
 	}
-	signInLinkSender, err := newSignInLinkSender(cfg, logger)
-	if err != nil {
-		return err
-	}
-	w.organizerUC = usecase.NewOrganizerUseCase(w.organizerRepo, signInLinkSender, w.artistRepo, organizationRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.imageStorer,
+	// The API starts the send-sign-in-links workflow; the workflow worker sends.
+	w.organizerUC = usecase.NewOrganizerUseCase(w.organizerRepo, nil, w.workflows, nil, w.artistRepo, organizationRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.imageStorer,
 		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket},
 		w.businessMetrics, time.Now, logger)
 	// Run the provisioning reconciler only on the workload that provisions

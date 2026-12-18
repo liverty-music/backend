@@ -48,20 +48,29 @@ func (_m *MockResaleEntryEndedEmailSender) EXPECT() *MockResaleEntryEndedEmailSe
 }
 
 // SendEndedEmail provides a mock function for the type MockResaleEntryEndedEmailSender
-func (_mock *MockResaleEntryEndedEmailSender) SendEndedEmail(ctx context.Context, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) error {
-	ret := _mock.Called(ctx, id, to, msg)
+func (_mock *MockResaleEntryEndedEmailSender) SendEndedEmail(ctx context.Context, emailID string, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) (string, error) {
+	ret := _mock.Called(ctx, emailID, id, to, msg)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendEndedEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.ResaleEntryID, string, entity.ResaleEntryEndedEmail) error); ok {
-		r0 = returnFunc(ctx, id, to, msg)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.ResaleEntryID, string, entity.ResaleEntryEndedEmail) (string, error)); ok {
+		return returnFunc(ctx, emailID, id, to, msg)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.ResaleEntryID, string, entity.ResaleEntryEndedEmail) string); ok {
+		r0 = returnFunc(ctx, emailID, id, to, msg)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.ResaleEntryID, string, entity.ResaleEntryEndedEmail) error); ok {
+		r1 = returnFunc(ctx, emailID, id, to, msg)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockResaleEntryEndedEmailSender_SendEndedEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendEndedEmail'
@@ -71,47 +80,53 @@ type MockResaleEntryEndedEmailSender_SendEndedEmail_Call struct {
 
 // SendEndedEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - id entity.ResaleEntryID
 //   - to string
 //   - msg entity.ResaleEntryEndedEmail
-func (_e *MockResaleEntryEndedEmailSender_Expecter) SendEndedEmail(ctx any, id any, to any, msg any) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
-	return &MockResaleEntryEndedEmailSender_SendEndedEmail_Call{Call: _e.mock.On("SendEndedEmail", ctx, id, to, msg)}
+func (_e *MockResaleEntryEndedEmailSender_Expecter) SendEndedEmail(ctx any, emailID any, id any, to any, msg any) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
+	return &MockResaleEntryEndedEmailSender_SendEndedEmail_Call{Call: _e.mock.On("SendEndedEmail", ctx, emailID, id, to, msg)}
 }
 
-func (_c *MockResaleEntryEndedEmailSender_SendEndedEmail_Call) Run(run func(ctx context.Context, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail)) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
+func (_c *MockResaleEntryEndedEmailSender_SendEndedEmail_Call) Run(run func(ctx context.Context, emailID string, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail)) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 entity.ResaleEntryID
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(entity.ResaleEntryID)
+			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 entity.ResaleEntryID
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(entity.ResaleEntryID)
 		}
-		var arg3 entity.ResaleEntryEndedEmail
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(entity.ResaleEntryEndedEmail)
+			arg3 = args[3].(string)
+		}
+		var arg4 entity.ResaleEntryEndedEmail
+		if args[4] != nil {
+			arg4 = args[4].(entity.ResaleEntryEndedEmail)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockResaleEntryEndedEmailSender_SendEndedEmail_Call) Return(err error) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockResaleEntryEndedEmailSender_SendEndedEmail_Call) Return(messageID string, err error) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockResaleEntryEndedEmailSender_SendEndedEmail_Call) RunAndReturn(run func(ctx context.Context, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) error) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
+func (_c *MockResaleEntryEndedEmailSender_SendEndedEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, id entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) (string, error)) *MockResaleEntryEndedEmailSender_SendEndedEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }

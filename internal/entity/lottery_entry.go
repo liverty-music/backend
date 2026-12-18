@@ -396,11 +396,16 @@ type LotteryLossEmail struct {
 type LotteryLossEmailSender interface {
 	// SendLossEmail sends msg to the address, tagged with the entry's id.
 	//
+	// The email carries emailID, the id of its [Email], as the email_id
+	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
+	// adds none. It returns the id the mail service gave the message, empty
+	// when the mail service was not asked (an address it never delivers to).
+	//
 	// # Possible errors
 	//
 	//   - InvalidArgument: the address or the message is empty.
 	//   - Unavailable: email cannot be sent.
-	SendLossEmail(ctx context.Context, id LotteryEntryID, to string, msg LotteryLossEmail) error
+	SendLossEmail(ctx context.Context, emailID string, id LotteryEntryID, to string, msg LotteryLossEmail) (messageID string, err error)
 }
 
 // LotteryEntryRepository persists [LotteryEntry] records together with their

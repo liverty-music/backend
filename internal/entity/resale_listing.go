@@ -344,9 +344,14 @@ type ResaleListingRepository interface {
 type ResaleListingSoldEmailSender interface {
 	// SendSoldEmail sends msg to the address, tagged with the listing's id.
 	//
+	// The email carries emailID, the id of its [Email], as the email_id
+	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
+	// adds none. It returns the id the mail service gave the message, empty
+	// when the mail service was not asked (an address it never delivers to).
+	//
 	// # Possible errors
 	//
 	//  - InvalidArgument: the address or the message is empty.
 	//  - Unavailable: email cannot be sent.
-	SendSoldEmail(ctx context.Context, id ResaleListingID, to string, msg ResaleListingSoldEmail) error
+	SendSoldEmail(ctx context.Context, emailID string, id ResaleListingID, to string, msg ResaleListingSoldEmail) (messageID string, err error)
 }

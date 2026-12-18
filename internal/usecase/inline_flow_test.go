@@ -16,6 +16,8 @@ type inlineFlow struct {
 	started     []string
 	starts      []startCall
 	beforePatch bool
+	// resumed makes Resumed report a run taken up again after a stop.
+	resumed bool
 }
 
 // startCall is one Start of a workflow.
@@ -49,6 +51,8 @@ func (f *inlineFlow) Patched(context.Context, string) (bool, error) { return !f.
 
 func (f *inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
 
+func (f *inlineFlow) Resumed() bool { return f.resumed }
+
 // errStopped is the failure of a step at which a replayFlow stops, as a
 // worker that stops before the step's result is recorded.
 var errStopped = errors.New("test: the worker stopped")
@@ -62,6 +66,8 @@ type replayFlow struct {
 	stopAt      string
 	started     []string
 	beforePatch bool
+	// resumed makes Resumed report a run taken up again after a stop.
+	resumed bool
 }
 
 var _ usecase.Flow = (*replayFlow)(nil)
@@ -99,3 +105,5 @@ func (f *replayFlow) Transaction(ctx context.Context, name string, fn func(conte
 func (f *replayFlow) Patched(context.Context, string) (bool, error) { return !f.beforePatch, nil }
 
 func (f *replayFlow) DeprecatePatch(context.Context, string) error { return nil }
+
+func (f *replayFlow) Resumed() bool { return f.resumed }

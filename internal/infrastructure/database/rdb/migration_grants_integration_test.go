@@ -402,10 +402,12 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 
 	// fan-api runs and starts workflows; backend-app (the event consumer and
 	// the jobs) and admin-console-api start them
-	// (20261031090000_grant_dbos_to_backend_app_and_admin_console_api.sql).
-	t.Run("only fan-api, backend-app and admin-console-api reach the workflow tables in schema dbos", func(t *testing.T) {
+	// (20261031090000_grant_dbos_to_backend_app_and_admin_console_api.sql), and
+	// so does organizer-console-api, for the sign-in links email
+	// (the migration grant_dbos_to_organizer_console_api).
+	t.Run("only fan-api, backend-app, admin-console-api and organizer-console-api reach the workflow tables in schema dbos", func(t *testing.T) {
 		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...) {
-			want := role == grantsFanRole || role == grantsBackendRole || role == grantsAdminRole
+			want := role == grantsFanRole || role == grantsBackendRole || role == grantsAdminRole || role == grantsOrganizerRole
 			assert.Equal(t, want, hasSchemaPrivilege(t, ctx, conn, role, "dbos", "USAGE"), "USAGE on schema dbos for %s", role)
 			assert.Equal(t, want, hasTablePrivilegeIn(t, ctx, conn, role, "dbos", "workflow_status", "SELECT"), "SELECT on dbos.workflow_status for %s", role)
 		}

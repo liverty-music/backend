@@ -172,12 +172,12 @@ func (c *fakeCards) charged(id string) int {
 
 // sentEmail is one email a storyMailer sent.
 type sentEmail struct {
-	to, subject, body string
+	emailID, to, subject, body string
 }
 
 // storyMailer sends the stories' emails into memory. Like the Postmark
-// senders it only sends: the usecases decide whether an email is due and
-// record the send.
+// senders it only sends, carrying the Email id; like Postmark's search it
+// finds a message by that id.
 type storyMailer struct {
 	mu   sync.Mutex
 	sent []sentEmail
@@ -188,42 +188,50 @@ var (
 	_ entity.ResaleListingSoldEmailSender = (*storyMailer)(nil)
 	_ entity.ResaleEntryEndedEmailSender  = (*storyMailer)(nil)
 	_ entity.LotteryLossEmailSender       = (*storyMailer)(nil)
+	_ entity.EmailFinder                  = (*storyMailer)(nil)
 )
 
-func (m *storyMailer) SendConfirmationEmail(_ context.Context, _ entity.OrderID, to string, msg entity.OrderConfirmationEmail) error {
-	m.record(to, msg.Subject, msg.TextBody)
-	return nil
+func (m *storyMailer) SendConfirmationEmail(_ context.Context, emailID string, _ entity.OrderID, to string, msg entity.OrderConfirmationEmail) (string, error) {
+	return m.record(emailID, to, msg.Subject, msg.TextBody), nil
 }
 
-func (m *storyMailer) SendCancellationEmail(_ context.Context, _ entity.OrderID, to string, msg entity.OrderEmail) error {
-	m.record(to, msg.Subject, msg.TextBody)
-	return nil
+func (m *storyMailer) SendCancellationEmail(_ context.Context, emailID string, _ entity.OrderID, to string, msg entity.OrderEmail) (string, error) {
+	return m.record(emailID, to, msg.Subject, msg.TextBody), nil
 }
 
-func (m *storyMailer) SendRefundEmail(_ context.Context, _ entity.OrderID, to string, msg entity.OrderEmail) error {
-	m.record(to, msg.Subject, msg.TextBody)
-	return nil
+func (m *storyMailer) SendRefundEmail(_ context.Context, emailID string, _ entity.OrderID, to string, msg entity.OrderEmail) (string, error) {
+	return m.record(emailID, to, msg.Subject, msg.TextBody), nil
 }
 
-func (m *storyMailer) SendLossEmail(_ context.Context, _ entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) error {
-	m.record(to, msg.Subject, msg.TextBody)
-	return nil
+func (m *storyMailer) SendLossEmail(_ context.Context, emailID string, _ entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) (string, error) {
+	return m.record(emailID, to, msg.Subject, msg.TextBody), nil
 }
 
-func (m *storyMailer) SendSoldEmail(_ context.Context, _ entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) error {
-	m.record(to, msg.Subject, msg.TextBody)
-	return nil
+func (m *storyMailer) SendSoldEmail(_ context.Context, emailID string, _ entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) (string, error) {
+	return m.record(emailID, to, msg.Subject, msg.TextBody), nil
 }
 
-func (m *storyMailer) SendEndedEmail(_ context.Context, _ entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) error {
-	m.record(to, msg.Subject, msg.TextBody)
-	return nil
+func (m *storyMailer) SendEndedEmail(_ context.Context, emailID string, _ entity.ResaleEntryID, to string, msg entity.ResaleEntryEndedEmail) (string, error) {
+	return m.record(emailID, to, msg.Subject, msg.TextBody), nil
 }
 
-func (m *storyMailer) record(to, subject, body string) {
+func (m *storyMailer) record(emailID, to, subject, body string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sent = append(m.sent, sentEmail{to: to, subject: subject, body: body})
+	m.sent = append(m.sent, sentEmail{emailID: emailID, to: to, subject: subject, body: body})
+	return "msg-" + emailID
+}
+
+// Find implements [entity.EmailFinder] over the emails sent so far.
+func (m *storyMailer) Find(_ context.Context, emailID string) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.sent {
+		if e.emailID == emailID {
+			return "msg-" + emailID, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // to returns the emails sent to the address.
@@ -239,24 +247,77 @@ func (m *storyMailer) to(address string) []sentEmail {
 	return out
 }
 
-// pushStarts records the deliver-notification workflows the stories' push
-// notifications start; the stories' fans register no browser.
+// pushStarts is the workflow engine of the stories that run the notification
+// workflows in the test's goroutine: it runs each send-* workflow once per id,
+// as the runtime does, and records every other start (the stories' push
+// notifications; the fans register no browser).
 type pushStarts struct {
 	mu  sync.Mutex
 	ids map[string]bool
+	// notifications runs the send-* workflows.
+	notifications usecase.NotificationUseCase
 }
 
 var _ usecase.Workflows = (*pushStarts)(nil)
 
-func (p *pushStarts) Start(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
+func (p *pushStarts) Start(ctx context.Context, workflow, id string, input any, _ ...usecase.StartOption) error {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	seen := p.ids[id]
 	if p.ids == nil {
 		p.ids = map[string]bool{}
 	}
 	p.ids[id] = true
+	p.mu.Unlock()
+	if seen {
+		return nil
+	}
+	flow := &storyFlow{starts: p}
+	switch workflow {
+	case usecase.WorkflowSendOrderConfirmation:
+		_, err := p.notifications.RunSendOrderConfirmation(ctx, flow, input.(usecase.OrderConfirmationRequest))
+		return err
+	case usecase.WorkflowSendLotteryLoss:
+		_, err := p.notifications.RunSendLotteryLoss(ctx, flow, input.(usecase.LotteryLossRequest))
+		return err
+	case usecase.WorkflowSendResaleEntryEnded:
+		_, err := p.notifications.RunSendResaleEntryEnded(ctx, flow, input.(usecase.ResaleEntryEndedRequest))
+		return err
+	case usecase.WorkflowSendResaleSold:
+		_, err := p.notifications.RunSendResaleSold(ctx, flow, input.(usecase.ResaleSoldRequest))
+		return err
+	}
 	return nil
 }
+
+// storyFlow runs a workflow's steps at once, in the test's goroutine, and
+// hands the workflows it starts to the stories' engine.
+type storyFlow struct {
+	starts *pushStarts
+}
+
+var _ usecase.Flow = (*storyFlow)(nil)
+
+func (f *storyFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), _ ...usecase.StepOption) ([]byte, error) {
+	return fn(ctx)
+}
+
+func (f *storyFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
+func (f *storyFlow) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
+	return f.starts.Start(ctx, workflow, id, input, opts...)
+}
+
+func (f *storyFlow) Recv(context.Context, string, time.Duration) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func (f *storyFlow) Patched(context.Context, string) (bool, error) { return true, nil }
+
+func (f *storyFlow) DeprecatePatch(context.Context, string) error { return nil }
+
+func (f *storyFlow) Resumed() bool { return false }
 
 func (p *pushStarts) Send(context.Context, string, string, any) error { return nil }
 

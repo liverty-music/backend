@@ -48,20 +48,29 @@ func (_m *MockPasskeyChangeEmailSender) EXPECT() *MockPasskeyChangeEmailSender_E
 }
 
 // SendPasskeyChangeEmail provides a mock function for the type MockPasskeyChangeEmailSender
-func (_mock *MockPasskeyChangeEmailSender) SendPasskeyChangeEmail(ctx context.Context, user *entity.User, change entity.PasskeyChange) error {
-	ret := _mock.Called(ctx, user, change)
+func (_mock *MockPasskeyChangeEmailSender) SendPasskeyChangeEmail(ctx context.Context, emailID string, user *entity.User, change entity.PasskeyChange) (string, error) {
+	ret := _mock.Called(ctx, emailID, user, change)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendPasskeyChangeEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.User, entity.PasskeyChange) error); ok {
-		r0 = returnFunc(ctx, user, change)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.User, entity.PasskeyChange) (string, error)); ok {
+		return returnFunc(ctx, emailID, user, change)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.User, entity.PasskeyChange) string); ok {
+		r0 = returnFunc(ctx, emailID, user, change)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, *entity.User, entity.PasskeyChange) error); ok {
+		r1 = returnFunc(ctx, emailID, user, change)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendPasskeyChangeEmail'
@@ -71,41 +80,47 @@ type MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call struct {
 
 // SendPasskeyChangeEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - user *entity.User
 //   - change entity.PasskeyChange
-func (_e *MockPasskeyChangeEmailSender_Expecter) SendPasskeyChangeEmail(ctx any, user any, change any) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
-	return &MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call{Call: _e.mock.On("SendPasskeyChangeEmail", ctx, user, change)}
+func (_e *MockPasskeyChangeEmailSender_Expecter) SendPasskeyChangeEmail(ctx any, emailID any, user any, change any) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
+	return &MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call{Call: _e.mock.On("SendPasskeyChangeEmail", ctx, emailID, user, change)}
 }
 
-func (_c *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call) Run(run func(ctx context.Context, user *entity.User, change entity.PasskeyChange)) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
+func (_c *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call) Run(run func(ctx context.Context, emailID string, user *entity.User, change entity.PasskeyChange)) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 *entity.User
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(*entity.User)
+			arg1 = args[1].(string)
 		}
-		var arg2 entity.PasskeyChange
+		var arg2 *entity.User
 		if args[2] != nil {
-			arg2 = args[2].(entity.PasskeyChange)
+			arg2 = args[2].(*entity.User)
+		}
+		var arg3 entity.PasskeyChange
+		if args[3] != nil {
+			arg3 = args[3].(entity.PasskeyChange)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
 }
 
-func (_c *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call) Return(err error) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call) Return(messageID string, err error) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call) RunAndReturn(run func(ctx context.Context, user *entity.User, change entity.PasskeyChange) error) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
+func (_c *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, user *entity.User, change entity.PasskeyChange) (string, error)) *MockPasskeyChangeEmailSender_SendPasskeyChangeEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }

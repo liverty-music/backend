@@ -22,9 +22,11 @@ type endedFixture struct {
 	stocks    *entitymocks.MockTicketStockRepository
 	mailer    *entitymocks.MockResaleEntryEndedEmailSender
 	workflows *ucmocks.MockWorkflows
+	email     *emailDeps
 	// language is the fan's preferred language; empty means none.
 	language string
-	// emailSent is the entry's ended email send time; nil when none was sent.
+	// emailSent is the entry's ended email send time; a test sets it to read an
+	// entry whose email was sent before the send times stopped being written.
 	emailSent *time.Time
 	uc        usecase.NotificationUseCase
 }
@@ -48,6 +50,7 @@ func newEndedFixture(t *testing.T, start time.Time) *endedFixture {
 		stocks:    entitymocks.NewMockTicketStockRepository(t),
 		mailer:    entitymocks.NewMockResaleEntryEndedEmailSender(t),
 		workflows: ucmocks.NewMockWorkflows(t),
+		email:     newEmailDeps(t),
 	}
 	concert := &entity.Concert{Series: &entity.Series{Title: "Liverty Live 2026", OrganizerID: new("org-1")}}
 	concert.ID = "event-1"
@@ -62,6 +65,7 @@ func newEndedFixture(t *testing.T, start time.Time) *endedFixture {
 			Stocks:            f.stocks,
 			ResaleEntries:     f.entries,
 			ResaleEntryMailer: f.mailer,
+			Email:             f.email.uc,
 			TimeZone:          tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: func() time.Time { return endedNow }})
 	return f
@@ -83,31 +87,34 @@ func (f *endedFixture) ended(state entity.ResaleEntryState, reason entity.Resale
 	}, nil).Maybe()
 }
 
-// sends records the ended email and expects its send to be recorded.
+// sends expects the Email of the ended email, a mail service that has no
+// message for it, and the send, which records the email in mail.
 func (f *endedFixture) sends(mail *entity.ResaleEntryEndedEmail) {
-	f.mailer.EXPECT().SendEndedEmail(mock.Anything, entity.ResaleEntryID("entry-1"), "fan@example.com", mock.Anything).
-		RunAndReturn(func(_ context.Context, _ entity.ResaleEntryID, _ string, m entity.ResaleEntryEndedEmail) error {
+	f.email.creates(entity.EmailKindResaleEntryEnded, "email-1")
+	f.email.notFound("email-1")
+	f.mailer.EXPECT().SendEndedEmail(mock.Anything, "email-1", entity.ResaleEntryID("entry-1"), "fan@example.com", mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, _ entity.ResaleEntryID, _ string, m entity.ResaleEntryEndedEmail) (string, error) {
 			*mail = m
-			return nil
-		}).Once()
-	f.entries.EXPECT().MarkEndedEmailSent(mock.Anything, entity.ResaleEntryID("entry-1"), endedNow).
-		RunAndReturn(func(context.Context, entity.ResaleEntryID, time.Time) error {
-			f.emailSent = new(endedNow)
-			return nil
+			return "msg-1", nil
 		}).Once()
 }
 
-// expectPush expects one push of the type for fan-1, named after the type and
-// the entry, whose subject is the entry, and returns the started request.
-func (f *endedFixture) expectPush(typ entity.NotificationType) *usecase.DeliverRequest {
-	var got usecase.DeliverRequest
+// run runs the send-resale-entry-ended workflow of entry-1 in flow.
+func (f *endedFixture) run(flow usecase.Flow) error {
+	_, err := f.uc.RunSendResaleEntryEnded(context.Background(), flow, usecase.ResaleEntryEndedRequest{EntryID: "entry-1"})
+	return err
+}
+
+// pushOf returns the one push of the type the workflow started for fan-1,
+// named after the type and the entry, whose subject is the entry.
+func pushOf(t *testing.T, flow *inlineFlow, typ entity.NotificationType) usecase.DeliverRequest {
+	t.Helper()
 	want := usecase.DeliverRequest{UserID: "fan-1", Type: typ, Subject: entity.NotificationSubject{ResaleEntryID: "entry-1"}}
-	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:"+string(typ)+":entry-1", want, mock.Anything).
-		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
-			got = input.(usecase.DeliverRequest)
-			return nil
-		}).Once()
-	return &got
+	require.Len(t, flow.starts, 1, "one push")
+	assert.Equal(t, usecase.WorkflowDeliverNotification, flow.starts[0].workflow)
+	assert.Equal(t, "deliver:"+string(typ)+":entry-1", flow.starts[0].id)
+	assert.Equal(t, want, flow.starts[0].input)
+	return want
 }
 
 // pushedFor runs the real Deliver of the started request with the concert open
@@ -139,15 +146,16 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		push := f.expectPush(entity.NotificationTypeResaleEntryLapsed)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		push := pushOf(t, flow, entity.NotificationTypeResaleEntryLapsed)
 
 		assert.Contains(t, mail.TextBody, "カードへの請求はありません")
 		assert.Contains(t, mail.TextBody, "再度お申し込みいただけます")
 		assert.Contains(t, mail.TextBody, "/resale-entries")
 		assert.Contains(t, mail.TextBody, "S席")
-		msg := f.pushedFor(t, *push, open, entity.ResaleEntryLostReasonUnspecified, "ja")
+		msg := f.pushedFor(t, push, open, entity.ResaleEntryLostReasonUnspecified, "ja")
 		assert.Contains(t, msg.Body, "再度お申し込みください。", "the message invites them to apply again")
 		assert.Equal(t, "/resale-entries", msg.Data[entity.NotificationDataKeyURL])
 	})
@@ -159,13 +167,14 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonNoTicketLeft)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		push := f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		push := pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "割り当てられるリセールチケットがありませんでした")
 		assert.Contains(t, mail.TextBody, "カードへの請求はありません")
-		assert.Contains(t, f.pushedFor(t, *push, closed, entity.ResaleEntryLostReasonNoTicketLeft, "ja").Body, "公式リセールは落選となりました。")
+		assert.Contains(t, f.pushedFor(t, push, closed, entity.ResaleEntryLostReasonNoTicketLeft, "ja").Body, "公式リセールは落選となりました。")
 	})
 
 	t.Run("run again after the email was sent", func(t *testing.T) {
@@ -178,10 +187,14 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:resale_entry_lapsed:entry-1", mock.Anything, mock.Anything).Return(nil).Twice()
+		first, second := &inlineFlow{}, &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(first))
+		f.emailSent = new(endedNow)
+		require.NoError(t, f.run(second))
+
+		pushOf(t, first, entity.NotificationTypeResaleEntryLapsed)
+		pushOf(t, second, entity.NotificationTypeResaleEntryLapsed)
 	})
 
 	t.Run("won but not charged while resale is open", func(t *testing.T) {
@@ -191,14 +204,15 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonCardNotCharged)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		push := f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		push := pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "カードで決済できなかったため、当選を取り消しました")
 		assert.Contains(t, mail.TextBody, "別のカードで再度お申し込みいただけます")
 		assert.Contains(t, mail.TextBody, "/resale-entries")
-		msg := f.pushedFor(t, *push, open, entity.ResaleEntryLostReasonCardNotCharged, "ja")
+		msg := f.pushedFor(t, push, open, entity.ResaleEntryLostReasonCardNotCharged, "ja")
 		assert.Contains(t, msg.Body, "別のカードで再度お申し込みいただけます。")
 		assert.Contains(t, msg.Body, "請求はありません")
 		assert.Equal(t, "/resale-entries", msg.Data[entity.NotificationDataKeyURL])
@@ -211,9 +225,10 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonCardNotCharged)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "当選を取り消しました")
 		assert.Contains(t, mail.TextBody, "受付は終了しました")
@@ -227,13 +242,14 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonConcertCancelled)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		push := f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		push := pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "公演が中止")
 		assert.Contains(t, mail.TextBody, "カードへの請求はありません")
-		assert.Contains(t, f.pushedFor(t, *push, open, entity.ResaleEntryLostReasonConcertCancelled, "ja").Body, "公演中止")
+		assert.Contains(t, f.pushedFor(t, push, open, entity.ResaleEntryLostReasonConcertCancelled, "ja").Body, "公演中止")
 	})
 
 	t.Run("payment not completed before the show", func(t *testing.T) {
@@ -243,9 +259,10 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "決済事業者の障害により開演までに決済を完了できなかった")
 		assert.Contains(t, mail.TextBody, "カードへの請求はありません")
@@ -259,15 +276,16 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonListingCancelled)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		push := f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		push := pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "チケットを販売できなくなったため、当選を取り消しました")
 		assert.Contains(t, mail.TextBody, "全額をカードに返金します")
 		assert.NotContains(t, mail.TextBody, "請求はありません", "the card was charged")
 		assert.NotContains(t, mail.TextBody, "受付は終了しました", "resale may still be open")
-		msg := f.pushedFor(t, *push, open, entity.ResaleEntryLostReasonListingCancelled, "ja")
+		msg := f.pushedFor(t, push, open, entity.ResaleEntryLostReasonListingCancelled, "ja")
 		assert.Contains(t, msg.Body, "当選を取り消しました")
 		assert.Contains(t, msg.Body, "カードに返金します")
 		assert.NotContains(t, msg.Body, "請求はありません")
@@ -281,14 +299,15 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLost, entity.ResaleEntryLostReasonListingCancelled)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		push := f.expectPush(entity.NotificationTypeResaleEntryLost)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		push := pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
 		assert.Contains(t, mail.TextBody, "could no longer be sold, so the win was cancelled")
 		assert.Contains(t, mail.TextBody, "refunded to your card in full")
 		assert.NotContains(t, mail.TextBody, "was not charged")
-		msg := f.pushedFor(t, *push, open, entity.ResaleEntryLostReasonListingCancelled, "en")
+		msg := f.pushedFor(t, push, open, entity.ResaleEntryLostReasonListingCancelled, "en")
 		assert.Contains(t, msg.Body, "refunded to your card")
 		assert.NotContains(t, msg.Body, "not charged")
 	})
@@ -297,6 +316,28 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		t.Parallel()
 		f := newEndedFixture(t, open)
 		f.ended(entity.ResaleEntryStateEntered, entity.ResaleEntryLostReasonUnspecified)
+
+		require.NoError(t, f.run(&inlineFlow{}))
+	})
+
+	t.Run("the ended email was sent before send times stopped being written", func(t *testing.T) {
+		t.Parallel()
+		f := newEndedFixture(t, open)
+		f.emailSent = new(endedNow.Add(-time.Hour))
+		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.run(flow))
+
+		f.mailer.AssertNotCalled(t, "SendEndedEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		pushOf(t, flow, entity.NotificationTypeResaleEntryLapsed)
+	})
+
+	t.Run("SendResaleEntryEnded starts the workflow named after the entry", func(t *testing.T) {
+		t.Parallel()
+		f := newEndedFixture(t, open)
+		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendResaleEntryEnded, "send-resale-entry-ended:entry-1",
+			usecase.ResaleEntryEndedRequest{EntryID: "entry-1"}, mock.Anything).Return(nil).Once()
 
 		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
 	})

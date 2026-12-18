@@ -48,20 +48,29 @@ func (_m *MockResaleListingSoldEmailSender) EXPECT() *MockResaleListingSoldEmail
 }
 
 // SendSoldEmail provides a mock function for the type MockResaleListingSoldEmailSender
-func (_mock *MockResaleListingSoldEmailSender) SendSoldEmail(ctx context.Context, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) error {
-	ret := _mock.Called(ctx, id, to, msg)
+func (_mock *MockResaleListingSoldEmailSender) SendSoldEmail(ctx context.Context, emailID string, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) (string, error) {
+	ret := _mock.Called(ctx, emailID, id, to, msg)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendSoldEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.ResaleListingID, string, entity.ResaleListingSoldEmail) error); ok {
-		r0 = returnFunc(ctx, id, to, msg)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.ResaleListingID, string, entity.ResaleListingSoldEmail) (string, error)); ok {
+		return returnFunc(ctx, emailID, id, to, msg)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.ResaleListingID, string, entity.ResaleListingSoldEmail) string); ok {
+		r0 = returnFunc(ctx, emailID, id, to, msg)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.ResaleListingID, string, entity.ResaleListingSoldEmail) error); ok {
+		r1 = returnFunc(ctx, emailID, id, to, msg)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockResaleListingSoldEmailSender_SendSoldEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendSoldEmail'
@@ -71,47 +80,53 @@ type MockResaleListingSoldEmailSender_SendSoldEmail_Call struct {
 
 // SendSoldEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - id entity.ResaleListingID
 //   - to string
 //   - msg entity.ResaleListingSoldEmail
-func (_e *MockResaleListingSoldEmailSender_Expecter) SendSoldEmail(ctx any, id any, to any, msg any) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
-	return &MockResaleListingSoldEmailSender_SendSoldEmail_Call{Call: _e.mock.On("SendSoldEmail", ctx, id, to, msg)}
+func (_e *MockResaleListingSoldEmailSender_Expecter) SendSoldEmail(ctx any, emailID any, id any, to any, msg any) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
+	return &MockResaleListingSoldEmailSender_SendSoldEmail_Call{Call: _e.mock.On("SendSoldEmail", ctx, emailID, id, to, msg)}
 }
 
-func (_c *MockResaleListingSoldEmailSender_SendSoldEmail_Call) Run(run func(ctx context.Context, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail)) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
+func (_c *MockResaleListingSoldEmailSender_SendSoldEmail_Call) Run(run func(ctx context.Context, emailID string, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail)) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 entity.ResaleListingID
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(entity.ResaleListingID)
+			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 entity.ResaleListingID
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(entity.ResaleListingID)
 		}
-		var arg3 entity.ResaleListingSoldEmail
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(entity.ResaleListingSoldEmail)
+			arg3 = args[3].(string)
+		}
+		var arg4 entity.ResaleListingSoldEmail
+		if args[4] != nil {
+			arg4 = args[4].(entity.ResaleListingSoldEmail)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockResaleListingSoldEmailSender_SendSoldEmail_Call) Return(err error) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockResaleListingSoldEmailSender_SendSoldEmail_Call) Return(messageID string, err error) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockResaleListingSoldEmailSender_SendSoldEmail_Call) RunAndReturn(run func(ctx context.Context, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) error) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
+func (_c *MockResaleListingSoldEmailSender_SendSoldEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, id entity.ResaleListingID, to string, msg entity.ResaleListingSoldEmail) (string, error)) *MockResaleListingSoldEmailSender_SendSoldEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }
