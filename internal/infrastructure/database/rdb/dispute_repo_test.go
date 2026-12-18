@@ -921,3 +921,63 @@ func TestEventRemoval_Disputes(t *testing.T) {
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM organizers WHERE id = $1`, e.organizerID))
 	})
 }
+
+// The provider call and the record are separate methods, so a workflow can run
+// the first as a step and the second as a transaction step.
+func TestDisputeRepository_ProviderCallAndRecordAreSeparate(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	p := seedRefundablePurchase(t, db, 2)
+	evidence := &entity.DisputeEvidence{}
+
+	t.Run("concession", func(t *testing.T) {
+		provider := newDisputeProvider()
+		repo := rdb.NewDisputeRepository(db, provider)
+		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
+
+		require.NoError(t, repo.Concede(ctx, id))
+		got, err := repo.Get(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entity.DisputeStatusOpen, got.Status, "the concession records nothing")
+		assert.Len(t, provider.conceded, 1)
+
+		require.NoError(t, repo.RecordAccepted(ctx, id))
+		require.NoError(t, repo.RecordAccepted(ctx, id))
+		got, err = repo.Get(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entity.DisputeStatusAccepted, got.Status)
+		assert.Len(t, provider.conceded, 1, "the record calls no provider")
+	})
+
+	t.Run("evidence", func(t *testing.T) {
+		provider := newDisputeProvider()
+		repo := rdb.NewDisputeRepository(db, provider)
+		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
+
+		require.NoError(t, repo.SendEvidence(ctx, id, evidence))
+		got, err := repo.Get(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entity.DisputeStatusOpen, got.Status, "sending records nothing")
+		assert.Len(t, provider.submitted, 1)
+
+		require.NoError(t, repo.RecordContested(ctx, id))
+		require.NoError(t, repo.RecordContested(ctx, id))
+		got, err = repo.Get(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entity.DisputeStatusContested, got.Status)
+		assert.Len(t, provider.submitted, 1, "the record calls no provider")
+	})
+
+	t.Run("an inquiry concedes nothing", func(t *testing.T) {
+		provider := newDisputeProvider()
+		repo := rdb.NewDisputeRepository(db, provider)
+		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
+		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
+		require.NoError(t, err)
+
+		require.NoError(t, repo.Concede(ctx, id))
+
+		assert.Empty(t, provider.conceded)
+	})
+}

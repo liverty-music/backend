@@ -145,6 +145,13 @@ func startOf(t *testing.T, flow *inlineFlow, workflow string) startCall {
 
 // accepted expects the Dispute to be accepted once.
 func (f *disputeFixture) accepted() {
+	f.disputes.EXPECT().Concede(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
+	f.disputes.EXPECT().RecordAccepted(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
+}
+
+// inquiryAccepted expects an inquiry to be recorded Accepted once, which
+// concedes nothing at the provider.
+func (f *disputeFixture) inquiryAccepted() {
 	f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
 }
 
@@ -387,6 +394,44 @@ func TestDisputeUseCase_Respond_Merits(t *testing.T) {
 		assertSettles(t, flow)
 	})
 
+	t.Run("a stop between the concession and its record concedes once", func(t *testing.T) {
+		t.Parallel()
+		// The concession is its own step: a worker stopped before the
+		// acceptance is recorded does not concede again.
+		f := newDisputeFixture(t)
+		f.event.PublishState = new(entity.PublishStateCancelled)
+		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), false)
+		f.readable(0)
+		f.noOwnRefund()
+		f.accepted()
+		flow := newReplayFlow()
+		flow.stopAt = "accept 1"
+
+		stopped := f.respond(flow, false)
+		flow.stopAt = ""
+		require.NoError(t, f.respond(flow, false))
+
+		require.ErrorIs(t, stopped, errStopped)
+		assert.Contains(t, flow.recorded, "concede 1")
+	})
+
+	t.Run("a run started before the split accepts in one step", func(t *testing.T) {
+		t.Parallel()
+		f := newDisputeFixture(t)
+		f.event.PublishState = new(entity.PublishStateCancelled)
+		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), false)
+		f.readable(0)
+		f.noOwnRefund()
+		f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
+		flow := newReplayFlow()
+		flow.beforePatch = true
+
+		require.NoError(t, f.respond(flow, false))
+
+		assert.Contains(t, flow.recorded, "accept 1")
+		assert.NotContains(t, flow.recorded, "concede 1")
+	})
+
 	t.Run("retry an unreachable provider and accept once", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/dispute/respond "Payment provider down while accepting"
@@ -395,7 +440,7 @@ func TestDisputeUseCase_Respond_Merits(t *testing.T) {
 		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), false)
 		f.readable(0)
 		f.noOwnRefund()
-		f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).
+		f.disputes.EXPECT().Concede(mock.Anything, entity.DisputeID("dispute-1")).
 			Return(apperr.New(codes.Unavailable, "down")).Once()
 		f.accepted()
 		flow := &retryingFlow{}
@@ -436,7 +481,8 @@ func (f *disputeFixture) contestable(admitted bool, listings []*entity.ResaleLis
 // submitted records the evidence the Dispute is given.
 func (f *disputeFixture) submitted() **entity.DisputeEvidence {
 	var got *entity.DisputeEvidence
-	f.disputes.EXPECT().SubmitEvidence(mock.Anything, entity.DisputeID("dispute-1"), mock.Anything).
+	f.disputes.EXPECT().RecordContested(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
+	f.disputes.EXPECT().SendEvidence(mock.Anything, entity.DisputeID("dispute-1"), mock.Anything).
 		RunAndReturn(func(_ context.Context, _ entity.DisputeID, e *entity.DisputeEvidence) error {
 			got = e
 			return nil
@@ -560,7 +606,7 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 			f.noOwnRefund()
 			f.contestable(false, nil)
 			f.account()
-			f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything).
+			f.disputes.EXPECT().SendEvidence(mock.Anything, mock.Anything, mock.Anything).
 				Return(apperr.New(codes.FailedPrecondition, "escalated")).Once()
 			flow := &inlineFlow{}
 
@@ -642,7 +688,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		f.noOwnRefund()
 		f.contestable(false, nil)
 		f.account()
-		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything).
+		f.disputes.EXPECT().SendEvidence(mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.FailedPrecondition, "cannot be contested")).Once()
 		f.accepted()
 		flow := &inlineFlow{}
@@ -661,7 +707,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		f.noOwnRefund()
 		f.contestable(false, nil)
 		f.account()
-		f.disputes.EXPECT().SubmitEvidence(mock.Anything, mock.Anything, mock.Anything).
+		f.disputes.EXPECT().SendEvidence(mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.Unavailable, "down")).Once()
 		flow := &inlineFlow{}
 

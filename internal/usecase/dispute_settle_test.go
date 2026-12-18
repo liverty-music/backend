@@ -84,7 +84,7 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
 		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).
 			Return(&entity.ProviderRefund{ProviderRefundID: "re_1", Amount: 10000}, nil).Once()
-		f.accepted()
+		f.inquiryAccepted()
 		flow := &inlineFlow{}
 
 		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
@@ -109,7 +109,7 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 		// @spec components/usecase/dispute/settle "Inquiry refunded outside the platform"
 		f := newDisputeFixture(t)
 		refundedOutside(f, 10000)
-		f.accepted()
+		f.inquiryAccepted()
 		flow := &inlineFlow{}
 
 		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))
@@ -191,7 +191,7 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).
 			Return(&entity.ProviderRefund{ProviderRefundID: "re_1", Amount: 10000}, nil).Once()
 		// Accept changes nothing for a Dispute already Accepted.
-		f.accepted()
+		f.inquiryAccepted()
 		flow := &inlineFlow{}
 
 		require.NoError(t, f.settleRun(flow, usecase.DisputeOutcomeWon))

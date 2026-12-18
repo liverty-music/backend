@@ -477,6 +477,47 @@ type DisputeRepository interface {
 	//   - Unavailable: the payment provider cannot be reached; nothing is
 	//     recorded.
 	SubmitEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence) error
+	// Concede concedes the chargeback of the Dispute to the payment provider
+	// and records nothing. A Dispute already Accepted, an inquiry (which the
+	// platform resolves with a refund, not a concession) and a chargeback
+	// already conceded at the provider concede nothing.
+	//
+	// # Possible errors
+	//
+	//   - FailedPrecondition: the Dispute is a Contested chargeback, Won or
+	//     Lost, or the provider reports it closed with another outcome or
+	//     escalated.
+	//   - NotFound: no Dispute has the id.
+	//   - Unavailable: the payment provider cannot be reached.
+	Concede(ctx context.Context, id DisputeID) error
+	// RecordAccepted records the Dispute Accepted and calls no provider. A
+	// Dispute already Accepted stays as it is.
+	//
+	// # Possible errors
+	//
+	//   - FailedPrecondition: the Dispute is a Contested chargeback, Won or
+	//     Lost.
+	//   - NotFound: no Dispute has the id.
+	RecordAccepted(ctx context.Context, id DisputeID) error
+	// SendEvidence submits the evidence of the Open Dispute to the payment
+	// provider as final and records nothing. A Dispute already Contested, or
+	// whose evidence the provider already took, submits nothing.
+	//
+	// # Possible errors
+	//
+	//   - FailedPrecondition: the Dispute is Accepted, Won or Lost, or the
+	//     provider reports it closed or escalated, or refuses evidence.
+	//   - NotFound: no Dispute has the id.
+	//   - Unavailable: the payment provider cannot be reached.
+	SendEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence) error
+	// RecordContested records the Dispute Contested and calls no provider. A
+	// Dispute already Contested stays as it is.
+	//
+	// # Possible errors
+	//
+	//   - FailedPrecondition: the Dispute is Accepted, Won or Lost.
+	//   - NotFound: no Dispute has the id.
+	RecordContested(ctx context.Context, id DisputeID) error
 	// MarkSettled records that the money outcome of a Lost or Accepted Dispute
 	// was applied, with the claw-backs made for it alone. A Dispute that has a
 	// settle time stays as it is.

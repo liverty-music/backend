@@ -23,7 +23,7 @@ func TestDatabaseOnlySteps_AreTransactions(t *testing.T) {
 		"order_resale_workflow.go":      {`"revert win"`},
 		"checkout_uc.go":                {`"release"`},
 		"dispute_settle.go":             {`fmt.Sprintf\("record the refund %d", read\)`, `"mark the dispute settled"`},
-		"dispute_uc.go":                 {`fmt.Sprintf\("cancel listings %d", round\)`, `fmt.Sprintf\("accept %d", round\)`},
+		"dispute_uc.go":                 {`fmt.Sprintf\("cancel listings %d", round\)`, `name`, `"record contested"`},
 		"lottery_draw_workflow.go":      {`"persist outcome"`},
 		"resale_draw_workflow.go":       {`"draw"`},
 		"concert_discovery_workflow.go": {`"remove"`},

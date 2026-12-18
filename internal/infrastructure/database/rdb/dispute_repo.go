@@ -261,6 +261,68 @@ func (r *DisputeRepository) SubmitEvidence(ctx context.Context, id entity.Disput
 	return nil
 }
 
+// Concede implements [entity.DisputeRepository].
+func (r *DisputeRepository) Concede(ctx context.Context, id entity.DisputeID) error {
+	d, err := r.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if repeat, err := d.CheckAccept(); err != nil || repeat || d.Inquiry {
+		return err
+	}
+	return r.provider.Concede(ctx, d.ProviderDisputeID)
+}
+
+// RecordAccepted implements [entity.DisputeRepository].
+func (r *DisputeRepository) RecordAccepted(ctx context.Context, id entity.DisputeID) error {
+	d, err := r.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if repeat, err := d.CheckAccept(); err != nil || repeat {
+		return err
+	}
+	tag, err := r.db.Pool.Exec(ctx, disputeAcceptQuery, string(id))
+	if err != nil {
+		return toAppErr(err, "failed to record the dispute accepted", slog.String("dispute_id", string(id)))
+	}
+	if tag.RowsAffected() == 0 {
+		return r.expectStatus(ctx, id, entity.DisputeStatusAccepted)
+	}
+	return nil
+}
+
+// SendEvidence implements [entity.DisputeRepository].
+func (r *DisputeRepository) SendEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
+	d, err := r.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if repeat, err := d.CheckSubmitEvidence(); err != nil || repeat {
+		return err
+	}
+	return r.provider.SubmitEvidence(ctx, d.ProviderDisputeID, d.Inquiry, evidence)
+}
+
+// RecordContested implements [entity.DisputeRepository].
+func (r *DisputeRepository) RecordContested(ctx context.Context, id entity.DisputeID) error {
+	d, err := r.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if repeat, err := d.CheckSubmitEvidence(); err != nil || repeat {
+		return err
+	}
+	tag, err := r.db.Pool.Exec(ctx, disputeContestQuery, string(id), d.Inquiry)
+	if err != nil {
+		return toAppErr(err, "failed to record the dispute contested", slog.String("dispute_id", string(id)))
+	}
+	if tag.RowsAffected() == 0 {
+		return r.expectStatus(ctx, id, entity.DisputeStatusContested)
+	}
+	return nil
+}
+
 // expectStatus succeeds when a concurrent writer already made the Dispute
 // want, and fails with FailedPrecondition otherwise.
 func (r *DisputeRepository) expectStatus(ctx context.Context, id entity.DisputeID, want entity.DisputeStatus) error {
