@@ -3,7 +3,6 @@ package event_test
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -91,69 +90,25 @@ func TestOrderPaidConsumer(t *testing.T) {
 	})
 }
 
-// stubConcertReader returns one concert for any event.
-type stubConcertReader struct{}
-
-func (stubConcertReader) ListByIDs(context.Context, []string) ([]*entity.Concert, error) {
-	return []*entity.Concert{{ID: "event-1", LocalDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), Series: &entity.Series{Title: "Live"}}}, nil
-}
-
-// stubEventOrganizer resolves every event to org-1.
-type stubEventOrganizer struct{}
-
-func (stubEventOrganizer) GetOrganizerID(context.Context, string) (string, error) {
-	return "org-1", nil
-}
-
 // TestOrderPaidConsumer_Redelivery delivers the same ORDER.paid twice through
-// both durables with the real use cases. The first run sends the
-// confirmation and records its send time in the order store; the second reads
-// that time and sends nothing, so one email goes out. The journey upsert is
+// both durables with the real use cases. The confirmation durable starts the
+// send-order-confirmation workflow under the Order's name both times, so the
+// runtime runs it once and one email goes out; the journey upsert is
 // idempotent and stays Paid.
 func TestOrderPaidConsumer_Redelivery(t *testing.T) {
 	t.Parallel()
 	logger := newTestLogger(t)
 
-	var mu sync.Mutex
-	order := &entity.Order{ID: "order-1", UserID: "fan-1", LotteryEntryID: "entry-1", Amount: 6000, Currency: "JPY", PayTime: new(time.Now())}
-	orders := entitymocks.NewMockOrderRepository(t)
-	orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		copied := *order
-		return &copied, nil
-	})
-	orders.EXPECT().MarkConfirmationSent(mock.Anything, entity.OrderID("order-1"), mock.Anything).RunAndReturn(
-		func(_ context.Context, _ entity.OrderID, at time.Time) error {
-			mu.Lock()
-			defer mu.Unlock()
-			order.ConfirmationSendTime = &at
-			return nil
-		}).Once()
-	emails := 0
-	mailer := entitymocks.NewMockOrderMailer(t)
-	mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).RunAndReturn(
-		func(context.Context, entity.OrderID, string, entity.OrderConfirmationEmail) error {
-			mu.Lock()
-			defer mu.Unlock()
-			emails++
-			return nil
-		}).Once()
 	users := entitymocks.NewMockUserRepository(t)
 	users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil)
-	organizers := entitymocks.NewMockOrganizerRepository(t)
-	organizers.EXPECT().Get(mock.Anything, "org-1").Return(&entity.Organizer{ID: "org-1"}, nil)
-	// The push is started under the Order's name both times, so the
-	// runtime pushes once.
+	// The workflow is started under the Order's name both times.
 	workflows := ucmocks.NewMockWorkflows(t)
-	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:lottery_win:order-1", mock.Anything, mock.Anything).Return(nil).Twice()
+	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendOrderConfirmation, "send-order-confirmation:order-1",
+		usecase.OrderConfirmationRequest{OrderID: "order-1", UserID: "fan-1", EventID: "event-1", TicketCount: 2}, mock.Anything).Return(nil).Twice()
 
 	notificationUC := usecase.NewNotificationUseCase(entitymocks.NewMockNotificationRepository(t), entitymocks.NewMockPushSubscriptionRepository(t),
-		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), logger, usecase.OrderConfirmationDeps{
-			Now:    time.Now,
-			Orders: orders, Users: users, Concerts: stubConcertReader{}, EventOrganizer: stubEventOrganizer{},
-			Organizers: organizers, Mailer: mailer, TimeZone: time.UTC,
-		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
+		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), logger,
+		usecase.OrderConfirmationDeps{Now: time.Now, TimeZone: time.UTC}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 	journeys := entitymocks.NewMockTicketJourneyRepository(t)
 	paid := &entity.TicketJourney{UserID: "fan-1", EventID: "event-1", Status: entity.TicketJourneyStatusPaid, StatusSetBy: entity.TicketJourneySetByPlatform}
 	journeys.EXPECT().Upsert(mock.Anything, paid).Return(nil).Twice()
@@ -167,8 +122,6 @@ func TestOrderPaidConsumer_Redelivery(t *testing.T) {
 		require.NoError(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)))
 		require.NoError(t, consumer.HandleMarkPaid(makeOrderPaidMsg(t)))
 	}
-
-	assert.Equal(t, 1, emails, "a redelivery produces one email")
 }
 
 // anyPushMetrics returns a PushMetrics mock that accepts every recording.

@@ -47,20 +47,17 @@ func newPostmarkPasskeyChangeSender(fanWebBaseURL string, japanTime *time.Locati
 
 // SendPasskeyChangeEmail implements [entity.PasskeyChangeEmailSender]. A
 // failure to hand the email to Postmark fails with Unavailable.
-func (s *PostmarkPasskeyChangeSender) SendPasskeyChangeEmail(ctx context.Context, user *entity.User, change entity.PasskeyChange) error {
+func (s *PostmarkPasskeyChangeSender) SendPasskeyChangeEmail(ctx context.Context, emailID string, user *entity.User, change entity.PasskeyChange) (string, error) {
 	attrs := []slog.Attr{slog.String("user_id", user.ID), slog.String("kind", string(change.Kind))}
 	if user.Email == "" {
-		return apperr.New(codes.InvalidArgument, "the user has no email address", attrs...)
+		return "", apperr.New(codes.InvalidArgument, "the user has no email address", attrs...)
 	}
 	if !change.Kind.IsValid() {
-		return apperr.New(codes.InvalidArgument, "unknown kind of passkey change", attrs...)
+		return "", apperr.New(codes.InvalidArgument, "unknown kind of passkey change", attrs...)
 	}
 	subject, body := s.passkeyChangeEmail(user.EmailLanguage(), change)
-	if err := s.post(ctx, user.Email, subject, body, passkeyChangeTag,
-		map[string]string{"user_id": user.ID, "kind": string(change.Kind)}, attrs...); err != nil {
-		return apperr.Wrap(err, codes.Unavailable, "passkey change email cannot be sent", attrs...)
-	}
-	return nil
+	return s.post(ctx, emailID, user.Email, subject, body, passkeyChangeTag,
+		map[string]string{"user_id": user.ID, "kind": string(change.Kind)}, attrs...)
 }
 
 // passkeyChangeEmail renders the subject and text of the passkey change email
@@ -127,8 +124,8 @@ func NewNoopPasskeyChangeSender(logger *logging.Logger) *NoopPasskeyChangeSender
 }
 
 // SendPasskeyChangeEmail returns Unavailable because no Postmark token is set.
-func (s *NoopPasskeyChangeSender) SendPasskeyChangeEmail(ctx context.Context, user *entity.User, change entity.PasskeyChange) error {
+func (s *NoopPasskeyChangeSender) SendPasskeyChangeEmail(ctx context.Context, _ string, user *entity.User, change entity.PasskeyChange) (string, error) {
 	s.logger.Warn(ctx, "passkey change email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("user_id", user.ID), slog.String("kind", string(change.Kind)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
 }

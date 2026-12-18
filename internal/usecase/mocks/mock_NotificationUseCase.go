@@ -518,6 +518,150 @@ func (_c *MockNotificationUseCase_RunNotifyOrderRefunded_Call) RunAndReturn(run 
 	return _c
 }
 
+// RunSendLotteryLoss provides a mock function for the type MockNotificationUseCase
+func (_mock *MockNotificationUseCase) RunSendLotteryLoss(ctx context.Context, f usecase.Flow, in usecase.LotteryLossRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSendLotteryLoss")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.LotteryLossRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.LotteryLossRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.LotteryLossRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationUseCase_RunSendLotteryLoss_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSendLotteryLoss'
+type MockNotificationUseCase_RunSendLotteryLoss_Call struct {
+	*mock.Call
+}
+
+// RunSendLotteryLoss is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.LotteryLossRequest
+func (_e *MockNotificationUseCase_Expecter) RunSendLotteryLoss(ctx any, f any, in any) *MockNotificationUseCase_RunSendLotteryLoss_Call {
+	return &MockNotificationUseCase_RunSendLotteryLoss_Call{Call: _e.mock.On("RunSendLotteryLoss", ctx, f, in)}
+}
+
+func (_c *MockNotificationUseCase_RunSendLotteryLoss_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.LotteryLossRequest)) *MockNotificationUseCase_RunSendLotteryLoss_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.LotteryLossRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.LotteryLossRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendLotteryLoss_Call) Return(val struct{}, err error) *MockNotificationUseCase_RunSendLotteryLoss_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendLotteryLoss_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.LotteryLossRequest) (struct{}, error)) *MockNotificationUseCase_RunSendLotteryLoss_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunSendOrderConfirmation provides a mock function for the type MockNotificationUseCase
+func (_mock *MockNotificationUseCase) RunSendOrderConfirmation(ctx context.Context, f usecase.Flow, in usecase.OrderConfirmationRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSendOrderConfirmation")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.OrderConfirmationRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.OrderConfirmationRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.OrderConfirmationRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationUseCase_RunSendOrderConfirmation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSendOrderConfirmation'
+type MockNotificationUseCase_RunSendOrderConfirmation_Call struct {
+	*mock.Call
+}
+
+// RunSendOrderConfirmation is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.OrderConfirmationRequest
+func (_e *MockNotificationUseCase_Expecter) RunSendOrderConfirmation(ctx any, f any, in any) *MockNotificationUseCase_RunSendOrderConfirmation_Call {
+	return &MockNotificationUseCase_RunSendOrderConfirmation_Call{Call: _e.mock.On("RunSendOrderConfirmation", ctx, f, in)}
+}
+
+func (_c *MockNotificationUseCase_RunSendOrderConfirmation_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.OrderConfirmationRequest)) *MockNotificationUseCase_RunSendOrderConfirmation_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.OrderConfirmationRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.OrderConfirmationRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendOrderConfirmation_Call) Return(val struct{}, err error) *MockNotificationUseCase_RunSendOrderConfirmation_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendOrderConfirmation_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.OrderConfirmationRequest) (struct{}, error)) *MockNotificationUseCase_RunSendOrderConfirmation_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunSendPush provides a mock function for the type MockNotificationUseCase
 func (_mock *MockNotificationUseCase) RunSendPush(ctx context.Context, f usecase.Flow, in usecase.SendPushRequest) (usecase.PushSendOutcome, error) {
 	ret := _mock.Called(ctx, f, in)
@@ -586,6 +730,150 @@ func (_c *MockNotificationUseCase_RunSendPush_Call) Return(pushSendOutcome useca
 }
 
 func (_c *MockNotificationUseCase_RunSendPush_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.SendPushRequest) (usecase.PushSendOutcome, error)) *MockNotificationUseCase_RunSendPush_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunSendResaleEntryEnded provides a mock function for the type MockNotificationUseCase
+func (_mock *MockNotificationUseCase) RunSendResaleEntryEnded(ctx context.Context, f usecase.Flow, in usecase.ResaleEntryEndedRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSendResaleEntryEnded")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ResaleEntryEndedRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ResaleEntryEndedRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.ResaleEntryEndedRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationUseCase_RunSendResaleEntryEnded_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSendResaleEntryEnded'
+type MockNotificationUseCase_RunSendResaleEntryEnded_Call struct {
+	*mock.Call
+}
+
+// RunSendResaleEntryEnded is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.ResaleEntryEndedRequest
+func (_e *MockNotificationUseCase_Expecter) RunSendResaleEntryEnded(ctx any, f any, in any) *MockNotificationUseCase_RunSendResaleEntryEnded_Call {
+	return &MockNotificationUseCase_RunSendResaleEntryEnded_Call{Call: _e.mock.On("RunSendResaleEntryEnded", ctx, f, in)}
+}
+
+func (_c *MockNotificationUseCase_RunSendResaleEntryEnded_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.ResaleEntryEndedRequest)) *MockNotificationUseCase_RunSendResaleEntryEnded_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.ResaleEntryEndedRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.ResaleEntryEndedRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendResaleEntryEnded_Call) Return(val struct{}, err error) *MockNotificationUseCase_RunSendResaleEntryEnded_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendResaleEntryEnded_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.ResaleEntryEndedRequest) (struct{}, error)) *MockNotificationUseCase_RunSendResaleEntryEnded_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunSendResaleSold provides a mock function for the type MockNotificationUseCase
+func (_mock *MockNotificationUseCase) RunSendResaleSold(ctx context.Context, f usecase.Flow, in usecase.ResaleSoldRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSendResaleSold")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ResaleSoldRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ResaleSoldRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.ResaleSoldRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationUseCase_RunSendResaleSold_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSendResaleSold'
+type MockNotificationUseCase_RunSendResaleSold_Call struct {
+	*mock.Call
+}
+
+// RunSendResaleSold is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.ResaleSoldRequest
+func (_e *MockNotificationUseCase_Expecter) RunSendResaleSold(ctx any, f any, in any) *MockNotificationUseCase_RunSendResaleSold_Call {
+	return &MockNotificationUseCase_RunSendResaleSold_Call{Call: _e.mock.On("RunSendResaleSold", ctx, f, in)}
+}
+
+func (_c *MockNotificationUseCase_RunSendResaleSold_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.ResaleSoldRequest)) *MockNotificationUseCase_RunSendResaleSold_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.ResaleSoldRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.ResaleSoldRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendResaleSold_Call) Return(val struct{}, err error) *MockNotificationUseCase_RunSendResaleSold_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockNotificationUseCase_RunSendResaleSold_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.ResaleSoldRequest) (struct{}, error)) *MockNotificationUseCase_RunSendResaleSold_Call {
 	_c.Call.Return(run)
 	return _c
 }

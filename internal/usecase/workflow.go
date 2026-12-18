@@ -40,6 +40,12 @@ type Flow interface {
 	// patch is left: runs that recorded the patch still replay, and the next
 	// change removes the call.
 	DeprecatePatch(ctx context.Context, name string) error
+	// Resumed reports whether this execution of the run is not its first: the
+	// process stopped and the run was taken up again. A step that ran when the
+	// process stopped may have had its effect, and DBOS runs it again at once.
+	// It is read without recording it, so a resumed run sees its current
+	// count, and it is not a step.
+	Resumed() bool
 }
 
 // ErrWorkflowFailed marks an error of Workflows.Await as the failure the

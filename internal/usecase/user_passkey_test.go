@@ -21,6 +21,7 @@ type userPasskeyTestDeps struct {
 	workflows    *ucmocks.MockWorkflows
 	links        *entitymocks.MockPasskeyRegistrationLinkSender
 	changeEmails *entitymocks.MockPasskeyChangeEmailSender
+	email        *emailDeps
 	uc           usecase.UserUseCase
 }
 
@@ -33,9 +34,11 @@ func newUserPasskeyTestDeps(t *testing.T) *userPasskeyTestDeps {
 		workflows:    ucmocks.NewMockWorkflows(t),
 		links:        entitymocks.NewMockPasskeyRegistrationLinkSender(t),
 		changeEmails: entitymocks.NewMockPasskeyChangeEmailSender(t),
+		email:        newEmailDeps(t),
 	}
+	d.email.acceptsAny()
 	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, d.workflows, nil, nil, nil,
-		usecase.PasskeyMailers{RegistrationLinks: d.links, ChangeEmails: d.changeEmails}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+		usecase.PasskeyMailers{RegistrationLinks: d.links, ChangeEmails: d.changeEmails, Email: d.email.uc}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
 	usecase.RunPasskeyRecoverySynchronously(d.uc)
 	return d
 }
@@ -154,7 +157,7 @@ func TestUserUseCase_SendPasskeyRecoveryLink(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, passkeyFan).Return(nil).Once()
+		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, "", passkeyFan).Return("", nil).Once()
 
 		assert.NoError(t, d.uc.SendPasskeyRecoveryLink(ctx, "user-1"))
 	})
@@ -164,8 +167,8 @@ func TestUserUseCase_SendPasskeyRecoveryLink(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, passkeyFan).
-			Return(apperr.New(codes.FailedPrecondition, "not verified")).Once()
+		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, "", passkeyFan).
+			Return("", apperr.New(codes.FailedPrecondition, "not verified")).Once()
 
 		assert.NoError(t, d.uc.SendPasskeyRecoveryLink(ctx, "user-1"))
 	})
@@ -174,8 +177,8 @@ func TestUserUseCase_SendPasskeyRecoveryLink(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, passkeyFan).
-			Return(apperr.New(codes.NotFound, "identity gone")).Once()
+		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, "", passkeyFan).
+			Return("", apperr.New(codes.NotFound, "identity gone")).Once()
 
 		assert.NoError(t, d.uc.SendPasskeyRecoveryLink(ctx, "user-1"))
 	})
@@ -195,8 +198,8 @@ func TestUserUseCase_SendPasskeyRecoveryLink(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, passkeyFan).
-			Return(apperr.New(codes.Internal, "postmark down")).Once()
+		d.links.EXPECT().SendPasskeyRegistrationLink(mock.Anything, "", passkeyFan).
+			Return("", apperr.New(codes.Internal, "postmark down")).Once()
 
 		err := d.uc.SendPasskeyRecoveryLink(ctx, "user-1")
 
@@ -223,7 +226,7 @@ func TestUserUseCase_NotifyPasskeyChange(t *testing.T) {
 		d := newUserPasskeyTestDeps(t)
 		change := entity.PasskeyChange{Kind: entity.PasskeyChangeAdded, Name: "Google Pixel 9, Android, Chrome", ChangeTime: changeTime}
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).Return(nil).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "", passkeyFan, change).Return("", nil).Once()
 
 		assert.NoError(t, d.uc.NotifyPasskeyChange(ctx, "user-1", change))
 	})
@@ -236,7 +239,7 @@ func TestUserUseCase_NotifyPasskeyChange(t *testing.T) {
 		// added Passkey, named by the device it was made on.
 		change := entity.PasskeyChange{Kind: entity.PasskeyChangeAdded, Name: "Apple iPhone, iOS, Mobile Safari", ChangeTime: changeTime}
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).Return(nil).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "", passkeyFan, change).Return("", nil).Once()
 
 		assert.NoError(t, d.uc.NotifyPasskeyChange(ctx, "user-1", change))
 	})
@@ -247,7 +250,7 @@ func TestUserUseCase_NotifyPasskeyChange(t *testing.T) {
 		d := newUserPasskeyTestDeps(t)
 		change := entity.PasskeyChange{Kind: entity.PasskeyChangeRemoved, ChangeTime: changeTime}
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).Return(nil).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "", passkeyFan, change).Return("", nil).Once()
 
 		assert.NoError(t, d.uc.NotifyPasskeyChange(ctx, "user-1", change))
 	})
@@ -269,9 +272,9 @@ func TestUserUseCase_NotifyPasskeyChange(t *testing.T) {
 		d := newUserPasskeyTestDeps(t)
 		change := entity.PasskeyChange{Kind: entity.PasskeyChangeRemoved, ChangeTime: changeTime}
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Twice()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).
-			Return(apperr.New(codes.Unavailable, "postmark down")).Once()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).Return(nil).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "", passkeyFan, change).
+			Return("", apperr.New(codes.Unavailable, "postmark down")).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "", passkeyFan, change).Return("", nil).Once()
 
 		assert.ErrorIs(t, d.uc.NotifyPasskeyChange(ctx, "user-1", change), apperr.ErrUnavailable)
 		assert.NoError(t, d.uc.NotifyPasskeyChange(ctx, "user-1", change))
@@ -297,7 +300,7 @@ func TestUserUseCase_RunNotifyPasskeyChange(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).Return(nil).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "email-1", passkeyFan, change).Return("", nil).Once()
 
 		_, err := d.uc.RunNotifyPasskeyChange(ctx, &inlineFlow{}, usecase.PasskeyChangeNotice{UserID: "user-1", Change: change})
 
@@ -322,7 +325,7 @@ func TestUserUseCase_RunNotifyPasskeyChange(t *testing.T) {
 				return err
 			}).Twice()
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()
-		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, passkeyFan, change).Return(nil).Once()
+		d.changeEmails.EXPECT().SendPasskeyChangeEmail(mock.Anything, "email-1", passkeyFan, change).Return("", nil).Once()
 
 		require.NoError(t, d.uc.StartNotifyPasskeyChange(ctx, "announcement-1", notice))
 		require.NoError(t, d.uc.StartNotifyPasskeyChange(ctx, "announcement-1", notice))

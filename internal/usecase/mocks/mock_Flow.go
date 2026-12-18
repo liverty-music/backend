@@ -251,6 +251,50 @@ func (_c *MockFlow_Recv_Call) RunAndReturn(run func(ctx context.Context, topic s
 	return _c
 }
 
+// Resumed provides a mock function for the type MockFlow
+func (_mock *MockFlow) Resumed() bool {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for Resumed")
+	}
+
+	var r0 bool
+	if returnFunc, ok := ret.Get(0).(func() bool); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	return r0
+}
+
+// MockFlow_Resumed_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Resumed'
+type MockFlow_Resumed_Call struct {
+	*mock.Call
+}
+
+// Resumed is a helper method to define mock.On call
+func (_e *MockFlow_Expecter) Resumed() *MockFlow_Resumed_Call {
+	return &MockFlow_Resumed_Call{Call: _e.mock.On("Resumed")}
+}
+
+func (_c *MockFlow_Resumed_Call) Run(run func()) *MockFlow_Resumed_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockFlow_Resumed_Call) Return(b bool) *MockFlow_Resumed_Call {
+	_c.Call.Return(b)
+	return _c
+}
+
+func (_c *MockFlow_Resumed_Call) RunAndReturn(run func() bool) *MockFlow_Resumed_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Start provides a mock function for the type MockFlow
 func (_mock *MockFlow) Start(ctx context.Context, workflow string, id string, input any, opts ...usecase.StartOption) error {
 	// usecase.StartOption

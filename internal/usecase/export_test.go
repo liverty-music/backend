@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"context"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -26,18 +27,6 @@ const ReminderScanLookbackMargin = reminderScanLookbackMargin
 
 // ExportedOfficialSiteRefreshBatchSize exposes officialSiteRefreshBatchSize for black-box tests.
 var ExportedOfficialSiteRefreshBatchSize = officialSiteRefreshBatchSize
-
-// RunSignInLinksSynchronously makes the OrganizerUseCase run the background
-// lookup and send of SendSignInLinks before SendSignInLinks returns.
-func RunSignInLinksSynchronously(uc OrganizerUseCase) {
-	RunSignInLinksWith(uc, func(task func()) { task() })
-}
-
-// RunSignInLinksWith makes the OrganizerUseCase hand the background lookup
-// and send of SendSignInLinks to run.
-func RunSignInLinksWith(uc OrganizerUseCase, run func(task func())) {
-	uc.(*organizerUseCase).background = run
-}
 
 // RunPasskeyRecoverySynchronously makes the UserUseCase run the background
 // lookup and announcement of RequestPasskeyRecovery before it returns.
@@ -83,3 +72,12 @@ const (
 	ExportedDeliverTimeout = deliverTimeout
 	ExportedMessageTimeout = messageTimeout
 )
+
+// NewEmailUseCaseWithWait creates an EmailUseCase whose wait before the first
+// ask of a run taken up again is wait, so a test sees the wait instead of
+// sitting through it.
+func NewEmailUseCaseWithWait(emails entity.EmailRepository, finder entity.EmailFinder, wait func(ctx context.Context, d time.Duration) error) *EmailUseCase {
+	uc := NewEmailUseCase(emails, finder)
+	uc.wait = wait
+	return uc
+}

@@ -53,6 +53,50 @@ func orderNoticeWorkflowID(workflow string, orderID entity.OrderID) string {
 	return workflow + ":" + string(orderID)
 }
 
+// orderNoticeEmail is the email of an order notice workflow: what it reads and
+// the send behavior that sends it.
+type orderNoticeEmail struct {
+	kind    entity.EmailKind
+	read    func(ctx context.Context, orderID entity.OrderID) (orderNoticeMessage, error)
+	send    func(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error)
+	orderID entity.OrderID
+}
+
+// sendOrderNotice reads the notice of the Order and sends its email, and
+// returns what it read. A run that started before [sendThroughEmailPatch]
+// keeps its two steps, which record the finished email and send it at most
+// once for as long as the mail service is not asked twice.
+func (uc *notificationUseCase) sendOrderNotice(ctx context.Context, f Flow, n orderNoticeEmail) (orderNoticeMessage, error) {
+	patched, err := f.Patched(ctx, sendThroughEmailPatch)
+	if err != nil {
+		return orderNoticeMessage{}, err
+	}
+	if !patched {
+		msg, err := Step(ctx, f, "read", func(ctx context.Context) (orderNoticeMessage, error) {
+			return n.read(ctx, n.orderID)
+		})
+		if err != nil || !msg.Send {
+			return msg, err
+		}
+		_, err = Step(ctx, f, "email", func(ctx context.Context) (struct{}, error) {
+			_, err := n.send(ctx, "", n.orderID, msg.To, msg.email())
+			return struct{}{}, err
+		})
+		return msg, err
+	}
+	out, err := SendEmail(ctx, f, uc.orderConfirmation.Email, EmailRequest[orderNoticeMessage]{
+		Kind: n.kind,
+		Prepare: func(ctx context.Context) (orderNoticeMessage, bool, error) {
+			msg, err := n.read(ctx, n.orderID)
+			return msg, msg.Send, err
+		},
+		Send: func(ctx context.Context, emailID string, msg orderNoticeMessage) (string, error) {
+			return n.send(ctx, emailID, n.orderID, msg.To, msg.email())
+		},
+	})
+	return out.Content, err
+}
+
 // SendEventCancelled implements [NotificationUseCase].
 func (uc *notificationUseCase) SendEventCancelled(ctx context.Context, eventID string) error {
 	orders, err := uc.orderConfirmation.Orders.ListByEvent(ctx, eventID)
@@ -77,15 +121,14 @@ func (uc *notificationUseCase) SendEventCancelled(ctx context.Context, eventID s
 
 // RunNotifyEventCancelled implements [NotificationUseCase].
 func (uc *notificationUseCase) RunNotifyEventCancelled(ctx context.Context, f Flow, in OrderNotice) (struct{}, error) {
-	msg, err := Step(ctx, f, "read", func(ctx context.Context) (orderNoticeMessage, error) {
-		return uc.readCancellationNotice(ctx, entity.OrderID(in.OrderID))
+	d := uc.orderConfirmation
+	msg, err := uc.sendOrderNotice(ctx, f, orderNoticeEmail{
+		kind:    entity.EmailKindOrderCancellation,
+		read:    uc.readCancellationNotice,
+		send:    d.Mailer.SendCancellationEmail,
+		orderID: entity.OrderID(in.OrderID),
 	})
 	if err != nil || !msg.Send {
-		return struct{}{}, err
-	}
-	if _, err := Step(ctx, f, "email", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.orderConfirmation.Mailer.SendCancellationEmail(ctx, entity.OrderID(in.OrderID), msg.To, msg.email())
-	}); err != nil {
 		return struct{}{}, err
 	}
 	// The push outlives this workflow, which ends right after starting it.

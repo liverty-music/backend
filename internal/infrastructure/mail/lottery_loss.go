@@ -36,12 +36,12 @@ func newPostmarkLotteryLossSender(apiURL string, cfg config.PostmarkConfig, logg
 }
 
 // SendLossEmail implements [entity.LotteryLossEmailSender].
-func (s *PostmarkLotteryLossSender) SendLossEmail(ctx context.Context, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) error {
+func (s *PostmarkLotteryLossSender) SendLossEmail(ctx context.Context, emailID string, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) (string, error) {
 	attrs := slog.String("lottery_entry_id", string(id))
 	if to == "" || msg.Subject == "" || msg.TextBody == "" {
-		return apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
+		return "", apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
 	}
-	return s.post(ctx, to, msg.Subject, msg.TextBody, lotteryLossTag,
+	return s.post(ctx, emailID, to, msg.Subject, msg.TextBody, lotteryLossTag,
 		map[string]string{"lottery_entry_id": string(id)}, attrs)
 }
 
@@ -60,8 +60,8 @@ func NewNoopLotteryLossSender(logger *logging.Logger) *NoopLotteryLossSender {
 }
 
 // SendLossEmail returns Unavailable because no Postmark token is set.
-func (s *NoopLotteryLossSender) SendLossEmail(ctx context.Context, id entity.LotteryEntryID, _ string, _ entity.LotteryLossEmail) error {
+func (s *NoopLotteryLossSender) SendLossEmail(ctx context.Context, _ string, id entity.LotteryEntryID, _ string, _ entity.LotteryLossEmail) (string, error) {
 	s.logger.Warn(ctx, "lottery loss email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("lottery_entry_id", string(id)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
 }

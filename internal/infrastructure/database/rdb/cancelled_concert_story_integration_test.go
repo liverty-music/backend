@@ -163,6 +163,7 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 				Concerts:       rdb.NewConcertRepository(db, testOutbox),
 				Tickets:        ticketRepo,
 				Mailer:         s.mailer,
+				Email:          usecase.NewEmailUseCase(rdb.NewEmailRepository(db), s.mailer),
 				TimeZone:       time.UTC,
 				ResaleListings: rdb.NewResaleListingRepository(db, testOutbox),
 			}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{

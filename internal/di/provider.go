@@ -13,6 +13,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
 	googlemaps "github.com/liverty-music/backend/internal/infrastructure/maps/google"
 	infrazitadel "github.com/liverty-music/backend/internal/infrastructure/zitadel"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/httpx"
 	"github.com/liverty-music/backend/pkg/telemetry"
@@ -57,15 +58,26 @@ const (
 // Postmark when its server token is set, else (local development) a sender
 // that fails every call. The links open the organizer console, whose origin
 // is derived from the issuer like the provisioner's redirect.
-func newSignInLinkSender(cfg *config.ServerConfig, logger *logging.Logger) (entity.SignInLinkSender, error) {
-	if cfg.Postmark.ServerToken == "" {
+func newSignInLinkSender(postmark config.PostmarkConfig, issuer string, logger *logging.Logger) (entity.SignInLinkSender, error) {
+	if postmark.ServerToken == "" {
 		return mail.NewNoopSignInLinkSender(logger), nil
 	}
-	consoleBaseURL, err := infrazitadel.ConsoleBaseURLFromIssuer(cfg.JWT.Issuer)
+	consoleBaseURL, err := infrazitadel.ConsoleBaseURLFromIssuer(issuer)
 	if err != nil {
 		return nil, fmt.Errorf("derive organizer console base url: %w", err)
 	}
-	return mail.NewPostmarkSignInLinkSender(consoleBaseURL, cfg.Postmark, logger), nil
+	return mail.NewPostmarkSignInLinkSender(consoleBaseURL, postmark, logger), nil
+}
+
+// newEmailUseCase builds the EmailUseCase of the workflow worker: the Email
+// store and, when the Postmark server token is set, Postmark's search of the
+// sent messages; otherwise (local development) a finder that fails every ask.
+func newEmailUseCase(db *rdb.Database, postmark config.PostmarkConfig, logger *logging.Logger) *usecase.EmailUseCase {
+	var finder entity.EmailFinder = mail.NewNoopEmailFinder(logger)
+	if postmark.ServerToken != "" {
+		finder = mail.NewPostmarkEmailFinder(postmark, logger)
+	}
+	return usecase.NewEmailUseCase(rdb.NewEmailRepository(db), finder)
 }
 
 // provideIdentityClients builds the identity-service client this workload

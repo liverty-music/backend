@@ -62,39 +62,36 @@ func newPostmarkEmailVerificationSender(codes EmailVerificationCodeIssuer, fanWe
 // SendVerification implements [entity.EmailVerifier]. An address that is
 // already verified is FailedPrecondition; any other failure keeps the code of
 // the identity provider or the mail service.
-func (s *PostmarkEmailVerificationSender) SendVerification(ctx context.Context, user *entity.User) error {
+func (s *PostmarkEmailVerificationSender) SendVerification(ctx context.Context, emailID string, user *entity.User) (string, error) {
 	address, code, err := s.codes.IssueEmailVerificationCode(ctx, user.ProviderUserID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.send(ctx, user, address, code)
+	return s.send(ctx, emailID, user, address, code)
 }
 
 // ResendVerification implements [entity.EmailVerifier]. An address that is
 // already verified is FailedPrecondition; any other failure keeps the code of
 // the identity provider or the mail service.
-func (s *PostmarkEmailVerificationSender) ResendVerification(ctx context.Context, user *entity.User) error {
+func (s *PostmarkEmailVerificationSender) ResendVerification(ctx context.Context, emailID string, user *entity.User) (string, error) {
 	address, code, err := s.codes.ReissueEmailVerificationCode(ctx, user.ProviderUserID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.send(ctx, user, address, code)
+	return s.send(ctx, emailID, user, address, code)
 }
 
 // send emails the verification link for code to address, in the user's
 // preferred language. The address is the one the identity provider holds.
-func (s *PostmarkEmailVerificationSender) send(ctx context.Context, user *entity.User, address, code string) error {
+func (s *PostmarkEmailVerificationSender) send(ctx context.Context, emailID string, user *entity.User, address, code string) (string, error) {
 	attrs := slog.String("user_id", user.ID)
 	query := url.Values{}
 	query.Set("user", user.ID)
 	query.Set("code", code)
 	link := s.fanWebBaseURL + "/verify-email?" + query.Encode()
 	subject, body := emailVerificationEmail(user.EmailLanguage(), link)
-	if err := s.post(ctx, address, subject, body, emailVerificationTag,
-		map[string]string{"user_id": user.ID}, attrs); err != nil {
-		return err
-	}
-	return nil
+	return s.post(ctx, emailID, address, subject, body, emailVerificationTag,
+		map[string]string{"user_id": user.ID}, attrs)
 }
 
 // emailVerificationEmail renders the subject and text of the verification
@@ -138,13 +135,13 @@ func NewNoopEmailVerificationSender(logger *logging.Logger) *NoopEmailVerificati
 }
 
 // SendVerification returns Internal because sending is not configured.
-func (s *NoopEmailVerificationSender) SendVerification(ctx context.Context, user *entity.User) error {
+func (s *NoopEmailVerificationSender) SendVerification(ctx context.Context, _ string, user *entity.User) (string, error) {
 	s.logger.Warn(ctx, "verification email skipped: email is not configured", slog.String("user_id", user.ID))
-	return apperr.New(codes.Internal, "email is not configured")
+	return "", apperr.New(codes.Internal, "email is not configured")
 }
 
 // ResendVerification returns Internal because sending is not configured.
-func (s *NoopEmailVerificationSender) ResendVerification(ctx context.Context, user *entity.User) error {
+func (s *NoopEmailVerificationSender) ResendVerification(ctx context.Context, _ string, user *entity.User) (string, error) {
 	s.logger.Warn(ctx, "verification email skipped: email is not configured", slog.String("user_id", user.ID))
-	return apperr.New(codes.Internal, "email is not configured")
+	return "", apperr.New(codes.Internal, "email is not configured")
 }

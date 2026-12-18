@@ -970,6 +970,10 @@ type OrderEmail struct {
 //
 // Interfaces are defined where consumed (AGENTS.md rule).
 type OrderMailer interface {
+	// Every send below carries emailID, the id of its [Email], as the email_id
+	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
+	// adds none. Each returns the id the mail service gave the message.
+	//
 	// SendConfirmationEmail sends msg, the purchase confirmation of the
 	// Order, to the address as given, tagged with the Order's id. Whether
 	// the email is due ([Order.ConfirmationEmailDue]) and recording the send
@@ -981,7 +985,7 @@ type OrderMailer interface {
 	//   - InvalidArgument: the address or the message is empty; nothing is
 	//     sent.
 	//   - Unavailable: email cannot be sent.
-	SendConfirmationEmail(ctx context.Context, orderID OrderID, to string, msg OrderConfirmationEmail) error
+	SendConfirmationEmail(ctx context.Context, emailID string, orderID OrderID, to string, msg OrderConfirmationEmail) (messageID string, err error)
 
 	// SendCancellationEmail sends msg, telling the user that the Order's
 	// concert is cancelled and its tickets are refunded, to the address. It
@@ -994,7 +998,7 @@ type OrderMailer interface {
 	//   - InvalidArgument: the address or the message is empty; nothing is
 	//     sent.
 	//   - Unavailable: email cannot be sent.
-	SendCancellationEmail(ctx context.Context, orderID OrderID, to string, msg OrderEmail) error
+	SendCancellationEmail(ctx context.Context, emailID string, orderID OrderID, to string, msg OrderEmail) (messageID string, err error)
 
 	// SendRefundEmail sends msg, telling the user of a Refunded Order how
 	// much was refunded and to which card, to the address. It records
@@ -1007,5 +1011,5 @@ type OrderMailer interface {
 	//   - InvalidArgument: the address or the message is empty; nothing is
 	//     sent.
 	//   - Unavailable: email cannot be sent.
-	SendRefundEmail(ctx context.Context, orderID OrderID, to string, msg OrderEmail) error
+	SendRefundEmail(ctx context.Context, emailID string, orderID OrderID, to string, msg OrderEmail) (messageID string, err error)
 }

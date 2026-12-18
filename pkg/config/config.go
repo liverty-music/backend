@@ -256,11 +256,6 @@ type ServerConfig struct {
 	// payment adapter that returns Unavailable, so it starts without a Stripe
 	// account.
 	Stripe StripeConfig `envconfig:""`
-
-	// Postmark sends the organizer sign-in link email
-	// (OrganizerService.SendSignInLinks). When its server token is empty (local
-	// development) the server uses a no-op sender that fails every send.
-	Postmark PostmarkConfig `envconfig:""`
 }
 
 // JobConfig is the configuration for batch job workloads (e.g., concert-discovery CronJob).
@@ -298,11 +293,6 @@ type ConsumerConfig struct {
 	// PostHog configuration for product-analytics forwarding by the
 	// analytics-consumer.
 	PostHog PostHogConfig `envconfig:""`
-
-	// Postmark sends the purchase confirmation and resale sold emails. When
-	// its server token is empty a no-op sender is used that fails with
-	// Unavailable.
-	Postmark PostmarkConfig `envconfig:""`
 
 	// FanartTV API Key for artist image resolution
 	FanartTVAPIKey string `envconfig:"FANARTTV_API_KEY"`
@@ -1348,7 +1338,6 @@ func (c *ServerConfig) validateWorkloadSettings() error {
 		{"POCKET_SIGN_CALLBACK_URL", c.PocketSign.CallbackURL},
 		{"POCKET_SIGN_TENANT_ID", c.PocketSign.TenantID},
 		{"POCKET_SIGN_TOKEN", c.PocketSign.Token},
-		{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},
 		{"RECEPTION_CORS_ALLOWED_ORIGINS", strings.Join(c.Server.ReceptionAllowedOrigins, ",")},
 		{"STORAGE_BUCKET", c.StorageBucket},
 		{"STORAGE_INTERNAL_BUCKET", c.StorageInternalBucket},
@@ -1443,13 +1432,14 @@ func (c *ServerConfig) ProvisionsOrganizers() bool {
 
 // StartsWorkflows reports whether this process starts workflows, and so
 // connects to the workflow tables its database role is granted: outside local
-// the fan workload (verification resends, passkey recovery links) and the admin
-// workload (concert searches and notifications it sends); local always does.
+// the fan workload (verification resends, passkey recovery links), the admin
+// workload (concert searches and notifications it sends) and the organizer
+// workload (the sign-in links email); local always does.
 func (c *ServerConfig) StartsWorkflows() bool {
 	if c.IsLocal() {
 		return true
 	}
-	return c.Workload == WorkloadFan || c.Workload == WorkloadAdmin
+	return c.Workload == WorkloadFan || c.Workload == WorkloadAdmin || c.Workload == WorkloadOrganizer
 }
 
 // VerifiesEmails reports whether this process confirms email addresses
@@ -1497,7 +1487,6 @@ func (c *ConsumerConfig) Validate() error {
 		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},
 		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
 		envVar{"POSTHOG_PROJECT_API_KEY", c.PostHog.ProjectAPIKey},
-		envVar{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},
 		envVar{"VAPID_PRIVATE_KEY", c.VAPID.PrivateKey},
 		envVar{"VAPID_PUBLIC_KEY", c.VAPID.PublicKey},
 	)

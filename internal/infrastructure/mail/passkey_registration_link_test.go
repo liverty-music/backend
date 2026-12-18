@@ -3,7 +3,6 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -64,8 +63,7 @@ func fanIdentity(address string, verified bool) *userpb.User {
 
 func newPasskeyLinkSender(t *testing.T, idp *fakeIdentityProvider, stub *stubPostmark) *mail.PostmarkPasskeyRegistrationLinkSender {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	codes, err := infrazitadel.NewPasskeyRegistrationLinkIssuerWithClient(idp, "https://auth.liverty-music.app", logger)
@@ -80,16 +78,19 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 
 	fan := &entity.User{ID: "user-1", ProviderUserID: "zitadel-fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}
 
+	// @spec components/entity/user/send-passkey-registration-link "The email carries the Email id"
 	// @spec components/entity/user/send-passkey-registration-link "Verified address"
 	t.Run("sends one email with a registration link to the verified address", func(t *testing.T) {
 		t.Parallel()
 		idp := &fakeIdentityProvider{user: fanIdentity("fan@example.com", true)}
 		stub := &stubPostmark{status: http.StatusOK}
 
-		err := newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), fan)
+		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", fan))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1, "one email")
+		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
+		stub.requireFindable(t, "email-1")
 		sent := stub.sent[0]
 		assert.Equal(t, "fan@example.com", sent["To"])
 		assert.Equal(t, "【Liverty Music】新しいパスキーの登録", sent["Subject"])
@@ -113,7 +114,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		english := *fan
 		english.PreferredLanguage = "en"
 
-		err := newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), &english)
+		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", &english))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
@@ -130,7 +131,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		idp := &fakeIdentityProvider{user: fanIdentity("fan@example.com", false)}
 		stub := &stubPostmark{status: http.StatusOK}
 
-		err := newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), fan)
+		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", fan))
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.Empty(t, stub.sent)
@@ -143,7 +144,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		idp := &fakeIdentityProvider{}
 		stub := &stubPostmark{status: http.StatusOK}
 
-		err := newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), fan)
+		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", fan))
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 		assert.Empty(t, stub.sent)
@@ -154,7 +155,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		idp := &fakeIdentityProvider{user: fanIdentity("fan@example.com", true)}
 		stub := &stubPostmark{status: http.StatusServiceUnavailable}
 
-		err := newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), fan)
+		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", fan))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.NotContains(t, err.Error(), "SECRET", "the error never carries the code")

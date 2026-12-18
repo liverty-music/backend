@@ -93,6 +93,8 @@ func (f inlineFlow) Transaction(ctx context.Context, name string, fn func(contex
 
 func (inlineFlow) Patched(context.Context, string) (bool, error) { return true, nil }
 
+func (inlineFlow) Resumed() bool { return false }
+
 func (inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
 
 // genID generates a UUID-shaped id.
@@ -150,22 +152,30 @@ func runUserCreated(t *testing.T, rt *rapid.T, sc userScenario, deliveries int) 
 	// The verifier keeps the contract of entity.EmailVerifier: an address
 	// already verified is FailedPrecondition and sends nothing.
 	verifier := entitymocks.NewMockEmailVerifier(t)
-	verifier.EXPECT().SendVerification(mock.Anything, mock.Anything).RunAndReturn(func(context.Context, *entity.User) error {
+	verifier.EXPECT().SendVerification(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(func(context.Context, string, *entity.User) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if state.Verified {
-			return apperr.New(codes.FailedPrecondition, "email already verified")
+			return "", apperr.New(codes.FailedPrecondition, "email already verified")
 		}
 		if failsLeft > 0 {
 			failsLeft--
-			return apperr.New(codes.Unavailable, "verification email cannot be sent")
+			return "", apperr.New(codes.Unavailable, "verification email cannot be sent")
 		}
 		state.Emails++
-		return nil
+		return "msg-1", nil
 	}).Maybe()
+	// Every email is new to the mail service: the property is about how often
+	// the verifier sends, not about the Email store.
+	emails := entitymocks.NewMockEmailRepository(t)
+	emails.EXPECT().Create(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, kind entity.EmailKind) (*entity.Email, error) {
+		return &entity.Email{ID: entity.NewID(), Kind: kind}, nil
+	}).Maybe()
+	finder := entitymocks.NewMockEmailFinder(t)
+	finder.EXPECT().Find(mock.Anything, mock.Anything).Return("", false, nil).Maybe()
 
 	workflows := &onceWorkflows{started: map[string]bool{}}
-	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, verifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, nil, newTestLogger(t))
+	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, verifier, nil, nil, usecase.PasskeyMailers{Email: usecase.NewEmailUseCase(emails, finder)}, usecase.FollowPlanEnding{}, nil, newTestLogger(t))
 	workflows.run = func(ctx context.Context, workflow, _ string, input any) error {
 		require.Equal(rt, usecase.WorkflowSendVerification, workflow)
 		// A run that fails is reported for an admin; the announcement that
@@ -226,10 +236,8 @@ const (
 
 // orderState is what the two ORDER.paid durables read and change.
 type orderState struct {
-	ConfirmationSent bool
-	Emails           int
-	Journeys         map[string]entity.TicketJourney
-	Workflows        map[string]bool
+	Journeys  map[string]entity.TicketJourney
+	Workflows map[string]bool
 }
 
 // orderScenario is one generated ORDER.paid announcement and the state of
@@ -240,8 +248,6 @@ type orderScenario struct {
 	// source is how the Order was applied for: "lottery", "resale" or
 	// "checkout".
 	source string
-	// confirmationSent is whether the confirmation was sent before.
-	confirmationSent bool
 	// journey is the fan's journey for the event before, nil when none.
 	journey *entity.TicketJourney
 }
@@ -257,8 +263,7 @@ func genOrderScenario(rt *rapid.T) orderScenario {
 			Amount:        rapid.Int64Range(0, 100_000).Draw(rt, "amount"),
 			Currency:      "JPY",
 		},
-		source:           rapid.SampledFrom([]string{"lottery", "resale", "checkout"}).Draw(rt, "source"),
-		confirmationSent: rapid.Bool().Draw(rt, "confirmationSent"),
+		source: rapid.SampledFrom([]string{"lottery", "resale", "checkout"}).Draw(rt, "source"),
 	}
 	if rapid.Bool().Draw(rt, "hasJourney") {
 		sc.journey = &entity.TicketJourney{
@@ -283,51 +288,14 @@ func genOrderScenario(rt *rapid.T) orderScenario {
 func newOrderPaidWorld(t *testing.T, sc orderScenario) (*event.OrderPaidConsumer, func() orderState) {
 	logger := newTestLogger(t)
 	var mu sync.Mutex
-	orderID := sc.order.GetId().GetValue()
 	userID := sc.order.GetUserId().GetValue()
-	order := entity.Order{ID: entity.OrderID(orderID), UserID: entity.UserID(userID), Amount: sc.order.GetAmount(), Currency: "JPY", PayTime: new(time.Now())}
-	switch sc.source {
-	case "lottery":
-		order.LotteryEntryID = "entry-1"
-	case "resale":
-		order.ResaleEntryID = "resale-entry-1"
-	default:
-		order.CheckoutID = "checkout-1"
-	}
-	if sc.confirmationSent {
-		order.ConfirmationSendTime = new(time.Now())
-	}
 	state := orderState{Journeys: map[string]entity.TicketJourney{}}
 	if sc.journey != nil {
 		state.Journeys[sc.journey.UserID+"/"+sc.journey.EventID] = *sc.journey
 	}
 
-	orders := entitymocks.NewMockOrderRepository(t)
-	orders.EXPECT().Get(mock.Anything, entity.OrderID(orderID)).RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		copied := order
-		return &copied, nil
-	}).Maybe()
-	orders.EXPECT().MarkConfirmationSent(mock.Anything, entity.OrderID(orderID), mock.Anything).RunAndReturn(
-		func(_ context.Context, _ entity.OrderID, at time.Time) error {
-			mu.Lock()
-			defer mu.Unlock()
-			order.ConfirmationSendTime = &at
-			return nil
-		}).Maybe()
-	mailer := entitymocks.NewMockOrderMailer(t)
-	mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID(orderID), "fan@example.com", mock.Anything).RunAndReturn(
-		func(context.Context, entity.OrderID, string, entity.OrderConfirmationEmail) error {
-			mu.Lock()
-			defer mu.Unlock()
-			state.Emails++
-			return nil
-		}).Maybe()
 	users := entitymocks.NewMockUserRepository(t)
 	users.EXPECT().Get(mock.Anything, userID).Return(&entity.User{ID: userID, Email: "fan@example.com"}, nil).Maybe()
-	organizers := entitymocks.NewMockOrganizerRepository(t)
-	organizers.EXPECT().Get(mock.Anything, "org-1").Return(&entity.Organizer{ID: "org-1"}, nil).Maybe()
 	journeys := entitymocks.NewMockTicketJourneyRepository(t)
 	journeys.EXPECT().Upsert(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, j *entity.TicketJourney) error {
 		mu.Lock()
@@ -336,15 +304,11 @@ func newOrderPaidWorld(t *testing.T, sc orderScenario) (*event.OrderPaidConsumer
 		return nil
 	}).Maybe()
 
-	// The push workflow is only started: what it delivers is the deliver
-	// workflow's own concern, and the consumer's part is the id it names.
+	// The send-order-confirmation workflow is only started: what it sends is
+	// its own concern, and the consumer's part is the id it names.
 	workflows := &onceWorkflows{started: map[string]bool{}}
 	notifications := usecase.NewNotificationUseCase(entitymocks.NewMockNotificationRepository(t), entitymocks.NewMockPushSubscriptionRepository(t),
-		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), logger, usecase.OrderConfirmationDeps{
-			Now:    time.Now,
-			Orders: orders, Users: users, Concerts: stubConcertReader{}, EventOrganizer: stubEventOrganizer{},
-			Organizers: organizers, Mailer: mailer, TimeZone: time.UTC,
-		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
+		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), logger, usecase.OrderConfirmationDeps{Now: time.Now, TimeZone: time.UTC}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 	journeyUC := usecase.NewTicketJourneyUseCase(journeys, users, entitymocks.NewMockConcertRepository(t),
 		entitymocks.NewMockFollowRepository(t), entitymocks.NewMockLotteryEntryRepository(t),
 		entitymocks.NewMockOrderRepository(t), entitymocks.NewMockTicketStockRepository(t), logger)
@@ -354,7 +318,6 @@ func newOrderPaidWorld(t *testing.T, sc orderScenario) (*event.OrderPaidConsumer
 		mu.Lock()
 		defer mu.Unlock()
 		got := state
-		got.ConfirmationSent = order.ConfirmationSendTime != nil
 		got.Journeys = maps.Clone(state.Journeys)
 		got.Workflows = workflows.startedIDs()
 		return got

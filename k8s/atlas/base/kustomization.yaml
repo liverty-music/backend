@@ -200,6 +200,8 @@ configMapGenerator:
   - migrations/20261216002044_series_wide_ticket_sale.sql
   - migrations/20261216230324_add_area_region_checks.sql
   - migrations/20261218000000_upgrade_dbos_1_11_0.sql
+  - migrations/20261218111354_create_emails.sql
+  - migrations/20261218112858_grant_dbos_to_organizer_console_api.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

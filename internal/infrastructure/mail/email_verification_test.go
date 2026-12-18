@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -46,8 +45,7 @@ func reissues(t *testing.T, err error) *mailmocks.MockEmailVerificationCodeIssue
 
 func newEmailVerificationSender(t *testing.T, codes mail.EmailVerificationCodeIssuer, stub *stubPostmark) (*mail.PostmarkEmailVerificationSender, *bytes.Buffer) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logs := &bytes.Buffer{}
 	logger, err := logging.New(logging.WithWriter(logs))
 	require.NoError(t, err)
@@ -60,6 +58,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 	const userID = "019a0000-0000-7000-8000-000000000001"
 	wantLink := "https://liverty-music.app/verify-email?" + url.Values{"user": {userID}, "code": {"AB12CD"}}.Encode()
 
+	// @spec components/entity/user/send-verification "The email carries the Email id"
 	// @spec components/entity/user/send-verification "Unverified user"
 	t.Run("sends an English fan an English email linking to the email verification screen", func(t *testing.T) {
 		t.Parallel()
@@ -67,10 +66,12 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender, logs := newEmailVerificationSender(t, issuer, stub)
 
-		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1", PreferredLanguage: "en"})
+		err := errOf(sender.SendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1", PreferredLanguage: "en"}))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
+		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"], "the email carries the Email id")
+		stub.requireFindable(t, "email-1")
 		sent := stub.sent[0]
 		assert.Equal(t, "fan@example.com", sent["To"])
 		assert.Equal(t, "[Liverty Music] Verify your email address", sent["Subject"])
@@ -88,7 +89,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender, _ := newEmailVerificationSender(t, issuer, stub)
 
-		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
+		err := errOf(sender.SendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"}))
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
@@ -106,7 +107,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		issuer := issues(t, nil)
 		sender, _ := newEmailVerificationSender(t, issuer, &stubPostmark{status: http.StatusInternalServerError})
 
-		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
+		err := errOf(sender.SendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"}))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -118,7 +119,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender, _ := newEmailVerificationSender(t, issuer, stub)
 
-		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
+		err := errOf(sender.SendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"}))
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.Empty(t, stub.sent)
@@ -130,7 +131,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		stub := &stubPostmark{status: http.StatusOK}
 		sender, _ := newEmailVerificationSender(t, issuer, stub)
 
-		err := sender.SendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
+		err := errOf(sender.SendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"}))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, stub.sent)
@@ -159,7 +160,7 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 			stub := &stubPostmark{status: http.StatusOK}
 			sender, _ := newEmailVerificationSender(t, issuer, stub)
 
-			err := sender.ResendVerification(ctx, &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"})
+			err := errOf(sender.ResendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"}))
 
 			require.Len(t, stub.sent, tt.wantSent)
 			if tt.wantErr != nil {

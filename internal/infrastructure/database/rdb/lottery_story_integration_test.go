@@ -228,6 +228,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 			EventOrganizer:    eventOrganizerRepo,
 			Organizers:        organizerRepo,
 			Mailer:            s.mailer,
+			Email:             usecase.NewEmailUseCase(rdb.NewEmailRepository(db), s.mailer),
 			Entries:           entryRepo,
 			Stocks:            stockRepo,
 			LossMailer:        s.mailer,
@@ -239,6 +240,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 			// The stories' pushes are only started (pushStarts), so nothing renders
 			// a Notification.
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
+	s.pushes.notifications = s.notifications
 
 	s.resaleWorker = usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
 		EntryRepo: resaleEntryRepo, StockRepo: stockRepo, EventRepo: eventRepo, EventState: eventState, Clock: clock, Logger: logger,

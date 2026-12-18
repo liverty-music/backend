@@ -48,20 +48,29 @@ func (_m *MockPasskeyRegistrationLinkSender) EXPECT() *MockPasskeyRegistrationLi
 }
 
 // SendPasskeyRegistrationLink provides a mock function for the type MockPasskeyRegistrationLinkSender
-func (_mock *MockPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, user *entity.User) error {
-	ret := _mock.Called(ctx, user)
+func (_mock *MockPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, emailID string, user *entity.User) (string, error) {
+	ret := _mock.Called(ctx, emailID, user)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendPasskeyRegistrationLink")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, *entity.User) error); ok {
-		r0 = returnFunc(ctx, user)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.User) (string, error)); ok {
+		return returnFunc(ctx, emailID, user)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.User) string); ok {
+		r0 = returnFunc(ctx, emailID, user)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, *entity.User) error); ok {
+		r1 = returnFunc(ctx, emailID, user)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendPasskeyRegistrationLink'
@@ -71,35 +80,41 @@ type MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call struct {
 
 // SendPasskeyRegistrationLink is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - user *entity.User
-func (_e *MockPasskeyRegistrationLinkSender_Expecter) SendPasskeyRegistrationLink(ctx any, user any) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
-	return &MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call{Call: _e.mock.On("SendPasskeyRegistrationLink", ctx, user)}
+func (_e *MockPasskeyRegistrationLinkSender_Expecter) SendPasskeyRegistrationLink(ctx any, emailID any, user any) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
+	return &MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call{Call: _e.mock.On("SendPasskeyRegistrationLink", ctx, emailID, user)}
 }
 
-func (_c *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call) Run(run func(ctx context.Context, user *entity.User)) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
+func (_c *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call) Run(run func(ctx context.Context, emailID string, user *entity.User)) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 *entity.User
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(*entity.User)
+			arg1 = args[1].(string)
+		}
+		var arg2 *entity.User
+		if args[2] != nil {
+			arg2 = args[2].(*entity.User)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
 }
 
-func (_c *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call) Return(err error) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
-	_c.Call.Return(err)
+func (_c *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call) Return(messageID string, err error) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call) RunAndReturn(run func(ctx context.Context, user *entity.User) error) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
+func (_c *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call) RunAndReturn(run func(ctx context.Context, emailID string, user *entity.User) (string, error)) *MockPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -110,10 +110,6 @@ func TestLoad_ServerConfig(t *testing.T) {
 				NATS:          NATSConfig{},
 				FanWebBaseURL: "http://localhost:9000",
 				Stripe:        StripeConfig{},
-				Postmark: PostmarkConfig{
-					FromAddress:   "Liverty Music <noreply@mail.liverty-music.app>",
-					MessageStream: "outbound",
-				},
 			},
 		},
 		{
@@ -211,10 +207,6 @@ func TestLoad_ServerConfig(t *testing.T) {
 				NATS:          NATSConfig{},
 				FanWebBaseURL: "https://liverty-music.app",
 				Stripe:        StripeConfig{},
-				Postmark: PostmarkConfig{
-					FromAddress:   "Liverty Music <noreply@mail.liverty-music.app>",
-					MessageStream: "outbound",
-				},
 			},
 		},
 		{
@@ -948,7 +940,6 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 		StorageBucket:         "storage",
 		CDNBaseURL:            "https://cdn.dev.liverty-music.app",
 		FanWebBaseURL:         "https://dev.liverty-music.app",
-		Postmark:              PostmarkConfig{ReplyToAddress: "support@liverty-music.app"},
 		PocketSign: PocketSignConfig{
 			BaseURL:     "https://verify.mock.p8n.app",
 			Token:       "ps-token",
@@ -1051,11 +1042,6 @@ func TestServerConfig_Validate_RequiresWorkloadSettingsOutsideLocal(t *testing.T
 			name:    "reject a fan workload without the fan app's client id",
 			mutate:  func(c *ServerConfig) { c.FanClientID = "" },
 			wantErr: "FAN_OIDC_CLIENT_ID",
-		},
-		{
-			name:    "reject a missing Reply-To address",
-			mutate:  func(c *ServerConfig) { c.Postmark.ReplyToAddress = "" },
-			wantErr: "POSTMARK_REPLY_TO_ADDRESS",
 		},
 		{
 			name:    "reject a missing internal sign-in service URL",
@@ -1197,7 +1183,7 @@ func TestServerConfig_WorkloadDuties(t *testing.T) {
 	}{
 		{name: "fan starts workflows", cfg: validNonLocalServerConfig(WorkloadFan), wantWorkflows: true},
 		{name: "admin provisions organizers and starts workflows", cfg: validNonLocalServerConfig(WorkloadAdmin), wantProvisioning: true, wantWorkflows: true},
-		{name: "organizer does none of them", cfg: validNonLocalServerConfig(WorkloadOrganizer)},
+		{name: "organizer starts workflows only", cfg: validNonLocalServerConfig(WorkloadOrganizer), wantWorkflows: true},
 		{name: "reception does none of them", cfg: validNonLocalServerConfig(WorkloadReception)},
 		{
 			name: "local with the identity service provisions organizers and starts workflows",
@@ -1244,12 +1230,11 @@ func TestConsumerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	err := cfg.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "FANARTTV_API_KEY, GCP_GEMINI_SEARCH_API_KEY, GCP_PROJECT_ID, "+
-		"POSTHOG_PROJECT_API_KEY, POSTMARK_REPLY_TO_ADDRESS, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY")
+		"POSTHOG_PROJECT_API_KEY, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY")
 
 	cfg.FanartTVAPIKey = "fanart-key"
 	cfg.GCP = GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"}
 	cfg.PostHog.ProjectAPIKey = "phc_x"
-	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
 	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
 	assert.NoError(t, cfg.Validate())
 }

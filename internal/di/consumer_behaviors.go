@@ -2,7 +2,6 @@ package di
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -156,37 +155,17 @@ func (b *consumerBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 	}, nil
 }
 
-// notificationUseCase builds the notification usecase: push delivery and the
-// emails of purchases, sold listings and ended entries. The Postmark emails go
-// through Postmark when its token is configured, otherwise a no-op sender
-// reports Unavailable.
+// notificationUseCase builds the notification usecase of the consumer: push
+// requests for new concerts, and the starts of the workflows that send the
+// emails of purchases, sold listings, lost entries and ended entries, which
+// the workflow worker runs.
 func (b *consumerBuilder) notificationUseCase() (usecase.NotificationUseCase, error) {
 	cfg, db, logger := b.cfg, b.db, b.logger
-	mailers := provideNotificationMailers(cfg.Postmark, logger)
-	japanTime, err := time.LoadLocation("Asia/Tokyo")
-	if err != nil {
-		return nil, fmt.Errorf("load Asia/Tokyo time zone: %w", err)
-	}
 	return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db), rdb.NewPushSubscriptionRepository(db, newOutbox(logger)),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact), b.workflows, infratelemetry.NewBusinessMetrics(), logger,
-		usecase.OrderConfirmationDeps{
-			Now:               time.Now,
-			Orders:            b.orderRepo,
-			Users:             b.userRepo,
-			Concerts:          b.concertRepo,
-			EventOrganizer:    rdb.NewEventOrganizerRepository(db),
-			Organizers:        rdb.NewOrganizerRepository(db, newOutbox(logger)),
-			Mailer:            mailers.confirmation,
-			ResaleListings:    rdb.NewResaleListingRepository(db, newOutbox(logger)),
-			ResaleMailer:      mailers.resaleSold,
-			Entries:           b.lotteryEntryRepo,
-			Stocks:            b.ticketStockRepo,
-			LossMailer:        mailers.lotteryLoss,
-			ResaleEntries:     b.resaleEntryRepo,
-			ResaleEntryMailer: mailers.resaleEntryEnded,
-			Tickets:           rdb.NewTicketRepository(db, newOutbox(logger)),
-			TimeZone:          japanTime,
-		},
+		// SendEventCancelled lists the Orders of the event; the rest is read by
+		// the workflows.
+		usecase.OrderConfirmationDeps{Now: time.Now, Orders: b.orderRepo},
 		usecase.NewConcertsDeps{ArtistRepo: b.artistRepo, ConcertRepo: b.concertRepo, FollowRepo: b.followRepo},
 		usecase.SubjectDeps{
 			Now:           time.Now,

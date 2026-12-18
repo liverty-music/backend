@@ -48,20 +48,29 @@ func (_m *MockLotteryLossEmailSender) EXPECT() *MockLotteryLossEmailSender_Expec
 }
 
 // SendLossEmail provides a mock function for the type MockLotteryLossEmailSender
-func (_mock *MockLotteryLossEmailSender) SendLossEmail(ctx context.Context, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) error {
-	ret := _mock.Called(ctx, id, to, msg)
+func (_mock *MockLotteryLossEmailSender) SendLossEmail(ctx context.Context, emailID string, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) (string, error) {
+	ret := _mock.Called(ctx, emailID, id, to, msg)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendLossEmail")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.LotteryEntryID, string, entity.LotteryLossEmail) error); ok {
-		r0 = returnFunc(ctx, id, to, msg)
-	} else {
-		r0 = ret.Error(0)
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.LotteryEntryID, string, entity.LotteryLossEmail) (string, error)); ok {
+		return returnFunc(ctx, emailID, id, to, msg)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.LotteryEntryID, string, entity.LotteryLossEmail) string); ok {
+		r0 = returnFunc(ctx, emailID, id, to, msg)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.LotteryEntryID, string, entity.LotteryLossEmail) error); ok {
+		r1 = returnFunc(ctx, emailID, id, to, msg)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockLotteryLossEmailSender_SendLossEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendLossEmail'
@@ -71,47 +80,53 @@ type MockLotteryLossEmailSender_SendLossEmail_Call struct {
 
 // SendLossEmail is a helper method to define mock.On call
 //   - ctx context.Context
+//   - emailID string
 //   - id entity.LotteryEntryID
 //   - to string
 //   - msg entity.LotteryLossEmail
-func (_e *MockLotteryLossEmailSender_Expecter) SendLossEmail(ctx any, id any, to any, msg any) *MockLotteryLossEmailSender_SendLossEmail_Call {
-	return &MockLotteryLossEmailSender_SendLossEmail_Call{Call: _e.mock.On("SendLossEmail", ctx, id, to, msg)}
+func (_e *MockLotteryLossEmailSender_Expecter) SendLossEmail(ctx any, emailID any, id any, to any, msg any) *MockLotteryLossEmailSender_SendLossEmail_Call {
+	return &MockLotteryLossEmailSender_SendLossEmail_Call{Call: _e.mock.On("SendLossEmail", ctx, emailID, id, to, msg)}
 }
 
-func (_c *MockLotteryLossEmailSender_SendLossEmail_Call) Run(run func(ctx context.Context, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail)) *MockLotteryLossEmailSender_SendLossEmail_Call {
+func (_c *MockLotteryLossEmailSender_SendLossEmail_Call) Run(run func(ctx context.Context, emailID string, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail)) *MockLotteryLossEmailSender_SendLossEmail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 entity.LotteryEntryID
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(entity.LotteryEntryID)
+			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 entity.LotteryEntryID
 		if args[2] != nil {
-			arg2 = args[2].(string)
+			arg2 = args[2].(entity.LotteryEntryID)
 		}
-		var arg3 entity.LotteryLossEmail
+		var arg3 string
 		if args[3] != nil {
-			arg3 = args[3].(entity.LotteryLossEmail)
+			arg3 = args[3].(string)
+		}
+		var arg4 entity.LotteryLossEmail
+		if args[4] != nil {
+			arg4 = args[4].(entity.LotteryLossEmail)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockLotteryLossEmailSender_SendLossEmail_Call) Return(err error) *MockLotteryLossEmailSender_SendLossEmail_Call {
-	_c.Call.Return(err)
+func (_c *MockLotteryLossEmailSender_SendLossEmail_Call) Return(messageID string, err error) *MockLotteryLossEmailSender_SendLossEmail_Call {
+	_c.Call.Return(messageID, err)
 	return _c
 }
 
-func (_c *MockLotteryLossEmailSender_SendLossEmail_Call) RunAndReturn(run func(ctx context.Context, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) error) *MockLotteryLossEmailSender_SendLossEmail_Call {
+func (_c *MockLotteryLossEmailSender_SendLossEmail_Call) RunAndReturn(run func(ctx context.Context, emailID string, id entity.LotteryEntryID, to string, msg entity.LotteryLossEmail) (string, error)) *MockLotteryLossEmailSender_SendLossEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }

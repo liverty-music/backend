@@ -31,48 +31,84 @@ type ResaleListingSoldEmails interface {
 	MarkSoldEmailSent(ctx context.Context, id entity.ResaleListingID, at time.Time) error
 }
 
-// SendResaleSold implements [NotificationUseCase]: the sold email, sent at
-// most once per listing.
+// WorkflowSendResaleSold is the registered name of
+// NotificationUseCase.RunSendResaleSold.
+const WorkflowSendResaleSold = "send-resale-sold"
+
+// ResaleSoldRequest is the input of send-resale-sold: the refunded listing,
+// with its user, Order and event.
+type ResaleSoldRequest struct {
+	// ResaleListingID is the refunded listing.
+	ResaleListingID string `json:"resale_listing_id"`
+	// UserID is the listing's user.
+	UserID string `json:"user_id"`
+	// OrderID is the Order whose charge the user was refunded from.
+	OrderID string `json:"order_id"`
+	// EventID is the event the listed Ticket admitted to.
+	EventID string `json:"event_id"`
+}
+
+// SendResaleSold implements [NotificationUseCase].
 func (uc *notificationUseCase) SendResaleSold(ctx context.Context, refunded entity.ResaleListingRefundedData) error {
+	return uc.startEmailWorkflow(ctx, WorkflowSendResaleSold, refunded.ResaleListingID, ResaleSoldRequest{
+		ResaleListingID: refunded.ResaleListingID, UserID: refunded.UserID, OrderID: refunded.OrderID, EventID: refunded.EventID,
+	})
+}
+
+// RunSendResaleSold implements [NotificationUseCase].
+func (uc *notificationUseCase) RunSendResaleSold(ctx context.Context, f Flow, in ResaleSoldRequest) (struct{}, error) {
 	d := uc.orderConfirmation
-	listing, err := d.ResaleListings.Get(ctx, entity.ResaleListingID(refunded.ResaleListingID))
+	_, err := SendEmail(ctx, f, d.Email, EmailRequest[renderedEmail]{
+		Kind: entity.EmailKindResaleSold,
+		Prepare: func(ctx context.Context) (renderedEmail, bool, error) {
+			return uc.prepareResaleSold(ctx, in)
+		},
+		Send: func(ctx context.Context, emailID string, c renderedEmail) (string, error) {
+			return d.ResaleMailer.SendSoldEmail(ctx, emailID, entity.ResaleListingID(in.ResaleListingID), c.To,
+				entity.ResaleListingSoldEmail{Subject: c.Subject, TextBody: c.TextBody})
+		},
+	})
+	return struct{}{}, err
+}
+
+// prepareResaleSold reads the listing, its user, Order and concert and
+// renders the sold email. A listing whose user no longer exists sends nothing:
+// the refund does not depend on the user, and there is no one left to tell.
+func (uc *notificationUseCase) prepareResaleSold(ctx context.Context, in ResaleSoldRequest) (renderedEmail, bool, error) {
+	d := uc.orderConfirmation
+	listing, err := d.ResaleListings.Get(ctx, entity.ResaleListingID(in.ResaleListingID))
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	if !listing.SoldEmailDue() {
-		return nil
+		return renderedEmail{}, false, nil
 	}
-	user, err := d.Users.Get(ctx, refunded.UserID)
+	user, err := d.Users.Get(ctx, in.UserID)
 	if errors.Is(err, apperr.ErrNotFound) {
-		// The user deleted their account after the sale (a Sold listing does
-		// not block the deletion). The refund is made without the user, and
-		// there is no one left to tell: running again would find the same.
 		uc.logger.Info(ctx, "skipped the sold email: the listing's user no longer exists",
 			slog.String("resale_listing_id", string(listing.ID)))
-		return nil
+		return renderedEmail{}, false, nil
 	}
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
-	order, err := d.Orders.Get(ctx, entity.OrderID(refunded.OrderID))
+	order, err := d.Orders.Get(ctx, entity.OrderID(in.OrderID))
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
-	concerts, err := d.Concerts.ListByIDs(ctx, []string{refunded.EventID})
+	concerts, err := d.Concerts.ListByIDs(ctx, []string{in.EventID})
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	if len(concerts) == 0 {
-		return apperr.New(codes.NotFound, "the listing's concert was not found")
+		return renderedEmail{}, false, apperr.New(codes.NotFound, "the listing's concert was not found")
 	}
 	content := resaleSoldContent{
 		order: order, concert: concerts[0], tz: d.TimeZone,
 		listing: listing,
 	}
-	if err := d.ResaleMailer.SendSoldEmail(ctx, listing.ID, user.Email, content.email(user.EmailLanguage())); err != nil {
-		return err
-	}
-	return d.ResaleListings.MarkSoldEmailSent(ctx, listing.ID, d.Now())
+	email := content.email(user.EmailLanguage())
+	return renderedEmail{To: user.Email, Subject: email.Subject, TextBody: email.TextBody}, true, nil
 }
 
 // resaleSoldContent is everything the sold email shows.

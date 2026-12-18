@@ -46,16 +46,17 @@ func newPostmarkSignInLinkSender(consoleBaseURL, apiURL string, cfg config.Postm
 
 // SendSignInLinks implements [entity.SignInLinkSender]. Any failure to hand
 // the email to Postmark fails with Internal.
-func (s *PostmarkSignInLinkSender) SendSignInLinks(ctx context.Context, to string, organizers []*entity.Organizer) error {
+func (s *PostmarkSignInLinkSender) SendSignInLinks(ctx context.Context, emailID, to string, organizers []*entity.Organizer) (string, error) {
 	attrs := slog.Int("organizer_count", len(organizers))
 	if to == "" || len(organizers) == 0 {
-		return apperr.New(codes.Internal, "the address and the organizers must not be empty", attrs)
+		return "", apperr.New(codes.Internal, "the address and the organizers must not be empty", attrs)
 	}
 	body := signInLinksBody(s.consoleBaseURL, organizers)
-	if err := s.post(ctx, to, signInLinksSubject, body, signInLinksTag, nil, attrs); err != nil {
-		return apperr.Wrap(err, codes.Internal, "sign-in links cannot be sent", attrs)
+	id, err := s.post(ctx, emailID, to, signInLinksSubject, body, signInLinksTag, nil, attrs)
+	if err != nil && !isTemporary(err) {
+		return "", apperr.Wrap(err, codes.Internal, "sign-in links cannot be sent", attrs)
 	}
-	return nil
+	return id, err
 }
 
 // signInLinksBody renders the Japanese text of the sign-in link email: each
@@ -99,8 +100,8 @@ func NewNoopSignInLinkSender(logger *logging.Logger) *NoopSignInLinkSender {
 }
 
 // SendSignInLinks returns Internal because no Postmark token is set.
-func (s *NoopSignInLinkSender) SendSignInLinks(ctx context.Context, _ string, organizers []*entity.Organizer) error {
+func (s *NoopSignInLinkSender) SendSignInLinks(ctx context.Context, _, _ string, organizers []*entity.Organizer) (string, error) {
 	s.logger.Warn(ctx, "sign-in links skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.Int("organizer_count", len(organizers)))
-	return apperr.New(codes.Internal, "email is not configured")
+	return "", apperr.New(codes.Internal, "email is not configured")
 }

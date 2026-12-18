@@ -28,7 +28,13 @@ type flow struct {
 	// database runs the transaction steps, on the product database, which
 	// also holds DBOS's tables.
 	database *dbos.DataSource
+	// attempts is how many times the run has been executed, this one
+	// included (the status read when it started).
+	attempts int
 }
+
+// Resumed implements [usecase.Flow].
+func (f *flow) Resumed() bool { return f.attempts > 1 }
 
 // dbosContext returns ctx as a DBOS context of this run, so values and
 // cancellation the usecase added to ctx apply to the call.

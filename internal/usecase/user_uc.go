@@ -337,6 +337,9 @@ type PasskeyMailers struct {
 	// ChangeEmails sends the passkey change email
 	// (User.SendPasskeyChangeEmail).
 	ChangeEmails entity.PasskeyChangeEmailSender
+	// Email sends the emails of the account workflows (verification, passkey
+	// registration link and passkey change) through [SendEmail].
+	Email *EmailUseCase
 }
 
 // passkeyRecoveryLimit and passkeyRecoveryWindow bound the passkey recovery
@@ -855,7 +858,7 @@ func (uc *userUseCase) ReissueEmailVerification(ctx context.Context, userID stri
 		return err
 	}
 
-	err = uc.emailVerifier.ResendVerification(ctx, user)
+	_, err = uc.emailVerifier.ResendVerification(ctx, "", user)
 	if errors.Is(err, apperr.ErrFailedPrecondition) {
 		uc.logger.Info(ctx, "email already verified, skipping verification resend",
 			slog.String("user_id", userID))
@@ -949,7 +952,7 @@ func (uc *userUseCase) SendPasskeyRecoveryLink(ctx context.Context, userID strin
 	if uc.passkeyMailers.RegistrationLinks == nil {
 		return apperr.New(codes.Internal, "passkey registration links are not configured", attrs)
 	}
-	if err := uc.passkeyMailers.RegistrationLinks.SendPasskeyRegistrationLink(ctx, user); err != nil {
+	if _, err := uc.passkeyMailers.RegistrationLinks.SendPasskeyRegistrationLink(ctx, "", user); err != nil {
 		switch {
 		case errors.Is(err, apperr.ErrNotFound):
 			uc.logger.Info(ctx, "passkey recovery link not sent: the identity no longer exists", attrs)
@@ -1003,7 +1006,7 @@ func (uc *userUseCase) NotifyPasskeyChange(ctx context.Context, userID string, c
 	if uc.passkeyMailers.ChangeEmails == nil {
 		return apperr.New(codes.Unavailable, "passkey change emails are not configured", attrs...)
 	}
-	if err := uc.passkeyMailers.ChangeEmails.SendPasskeyChangeEmail(ctx, user, change); err != nil {
+	if _, err := uc.passkeyMailers.ChangeEmails.SendPasskeyChangeEmail(ctx, "", user, change); err != nil {
 		return fmt.Errorf("send passkey change email to user %q: %w", user.ID, err)
 	}
 	uc.logger.Info(ctx, "passkey change emailed", attrs...)

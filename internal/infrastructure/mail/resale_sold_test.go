@@ -3,7 +3,6 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -18,8 +17,7 @@ var soldMsg = entity.ResaleListingSoldEmail{Subject: "リセールでチケッ�
 
 func newResaleSoldSender(t *testing.T, stub *stubPostmark) *mail.PostmarkResaleSoldSender {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-	t.Cleanup(srv.Close)
+	srv := stub.serve(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	return mail.NewPostmarkResaleSoldSenderForTest(srv.URL, "server-token", logger)
@@ -30,16 +28,18 @@ func TestPostmarkResaleSoldSender_SendSoldEmail(t *testing.T) {
 
 	t.Run("sends the message to the address, tagged with the id", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/entity/resale-listing/send-sold-email "The email carries the Email id"
 		// @spec components/entity/resale-listing/send-sold-email "First send"
 		stub := &stubPostmark{status: http.StatusOK}
 
-		require.NoError(t, newResaleSoldSender(t, stub).SendSoldEmail(context.Background(), "listing-1", "fan@example.com", soldMsg))
+		require.NoError(t, errOf(newResaleSoldSender(t, stub).SendSoldEmail(context.Background(), "email-1", "listing-1", "fan@example.com", soldMsg)))
 
 		require.Len(t, stub.sent, 1)
 		assert.Equal(t, "fan@example.com", stub.sent[0]["To"])
 		assert.Equal(t, soldMsg.Subject, stub.sent[0]["Subject"])
 		assert.Equal(t, "resale-sold", stub.sent[0]["Tag"])
-		assert.Equal(t, map[string]any{"resale_listing_id": "listing-1"}, stub.sent[0]["Metadata"])
+		assert.Equal(t, map[string]any{"resale_listing_id": "listing-1", "email_id": "email-1"}, stub.sent[0]["Metadata"])
+		stub.requireFindable(t, "email-1")
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {
@@ -47,7 +47,7 @@ func TestPostmarkResaleSoldSender_SendSoldEmail(t *testing.T) {
 		// @spec components/entity/resale-listing/send-sold-email "Mail unavailable"
 		stub := &stubPostmark{status: http.StatusInternalServerError}
 
-		err := newResaleSoldSender(t, stub).SendSoldEmail(context.Background(), "listing-1", "fan@example.com", soldMsg)
+		err := errOf(newResaleSoldSender(t, stub).SendSoldEmail(context.Background(), "email-1", "listing-1", "fan@example.com", soldMsg))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -56,7 +56,7 @@ func TestPostmarkResaleSoldSender_SendSoldEmail(t *testing.T) {
 		t.Parallel()
 		stub := &stubPostmark{status: http.StatusOK}
 
-		err := newResaleSoldSender(t, stub).SendSoldEmail(context.Background(), "listing-1", "", soldMsg)
+		err := errOf(newResaleSoldSender(t, stub).SendSoldEmail(context.Background(), "email-1", "listing-1", "", soldMsg))
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		assert.Empty(t, stub.sent)

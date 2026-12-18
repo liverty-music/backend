@@ -30,6 +30,8 @@ type OrderConfirmationDeps struct {
 	EventOrganizer EventOrganizerRepository
 	Organizers     entity.OrganizerRepository
 	Mailer         entity.OrderMailer
+	// Email sends every email of the workflows ([SendEmail]).
+	Email *EmailUseCase
 	// ResaleListings reads a refunded listing for its sold email and the
 	// listings of a refunded Order for its refund notice, and records
 	// the send.
@@ -69,67 +71,99 @@ type orderConfirmationContent struct {
 	lotteryWin bool
 }
 
-// SendOrderConfirmation implements [NotificationUseCase]: the confirmation
-// email, sent at most once per Order, then the push notification.
+// WorkflowSendOrderConfirmation is the registered name of
+// NotificationUseCase.RunSendOrderConfirmation.
+const WorkflowSendOrderConfirmation = "send-order-confirmation"
+
+// OrderConfirmationRequest is the input of send-order-confirmation: the paid
+// Order, with its user and event.
+type OrderConfirmationRequest struct {
+	// OrderID is the paid Order.
+	OrderID string `json:"order_id"`
+	// UserID is the Order's user.
+	UserID string `json:"user_id"`
+	// EventID is the event the Order's tickets admit to.
+	EventID string `json:"event_id"`
+	// TicketCount is the number of Tickets the Order issued.
+	TicketCount int `json:"ticket_count"`
+}
+
+// SendOrderConfirmation implements [NotificationUseCase].
 func (uc *notificationUseCase) SendOrderConfirmation(ctx context.Context, paid entity.OrderPaidData) error {
+	return uc.startEmailWorkflow(ctx, WorkflowSendOrderConfirmation, paid.OrderID, OrderConfirmationRequest{
+		OrderID: paid.OrderID, UserID: paid.UserID, EventID: paid.EventID, TicketCount: paid.TicketCount,
+	})
+}
+
+// RunSendOrderConfirmation implements [NotificationUseCase].
+func (uc *notificationUseCase) RunSendOrderConfirmation(ctx context.Context, f Flow, in OrderConfirmationRequest) (struct{}, error) {
 	d := uc.orderConfirmation
-	order, err := d.Orders.Get(ctx, entity.OrderID(paid.OrderID))
+	out, err := SendEmail(ctx, f, d.Email, EmailRequest[renderedEmail]{
+		Kind: entity.EmailKindOrderConfirmation,
+		Prepare: func(ctx context.Context) (renderedEmail, bool, error) {
+			return uc.prepareOrderConfirmation(ctx, in)
+		},
+		Send: func(ctx context.Context, emailID string, c renderedEmail) (string, error) {
+			return d.Mailer.SendConfirmationEmail(ctx, emailID, entity.OrderID(in.OrderID), c.To,
+				entity.OrderConfirmationEmail{Subject: c.Subject, TextBody: c.TextBody})
+		},
+	})
 	if err != nil {
-		return err
+		return struct{}{}, err
 	}
-	user, err := d.Users.Get(ctx, paid.UserID)
+	return struct{}{}, startPush(ctx, f, in.OrderID, out.Content.Push)
+}
+
+// prepareOrderConfirmation reads the Order, its user, concert and Organizer
+// and renders the confirmation email. An Order of a Checkout is not pushed:
+// the fan has just paid on screen. It sends nothing for an Order whose
+// confirmation was recorded as sent before the send times stopped being
+// written.
+func (uc *notificationUseCase) prepareOrderConfirmation(ctx context.Context, in OrderConfirmationRequest) (renderedEmail, bool, error) {
+	d := uc.orderConfirmation
+	order, err := d.Orders.Get(ctx, entity.OrderID(in.OrderID))
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
-	concerts, err := d.Concerts.ListByIDs(ctx, []string{paid.EventID})
+	user, err := d.Users.Get(ctx, in.UserID)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
+	}
+	concerts, err := d.Concerts.ListByIDs(ctx, []string{in.EventID})
+	if err != nil {
+		return renderedEmail{}, false, err
 	}
 	if len(concerts) == 0 {
-		return apperr.New(codes.NotFound, "the order's concert was not found")
+		return renderedEmail{}, false, apperr.New(codes.NotFound, "the order's concert was not found")
 	}
-	organizerID, err := d.EventOrganizer.GetOrganizerID(ctx, paid.EventID)
+	organizerID, err := d.EventOrganizer.GetOrganizerID(ctx, in.EventID)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 	organizer, err := d.Organizers.Get(ctx, organizerID)
 	if err != nil {
-		return err
+		return renderedEmail{}, false, err
 	}
 
 	content := orderConfirmationContent{
 		order:      order,
 		concert:    concerts[0],
 		organizer:  organizer,
-		count:      paid.TicketCount,
+		count:      in.TicketCount,
 		tz:         d.TimeZone,
 		lotteryWin: order.Source() == entity.OrderSourceLotteryEntry,
 	}
-	if order.ConfirmationEmailDue() {
-		if err := d.Mailer.SendConfirmationEmail(ctx, order.ID, user.Email, content.email(user.EmailLanguage())); err != nil {
-			return err
-		}
-		if err := d.Orders.MarkConfirmationSent(ctx, order.ID, d.Now()); err != nil {
-			return err
-		}
-	}
-
-	// An Order of a Checkout is not pushed: the fan has just paid on screen.
-	var typ entity.NotificationType
+	email := content.email(user.EmailLanguage())
+	rendered := renderedEmail{To: user.Email, Subject: email.Subject, TextBody: email.TextBody}
 	switch order.Source() {
 	case entity.OrderSourceLotteryEntry:
-		typ = entity.NotificationTypeLotteryWin
+		rendered.Push = &DeliverRequest{UserID: user.ID, Type: entity.NotificationTypeLotteryWin,
+			Subject: entity.NotificationSubject{OrderID: in.OrderID}}
 	case entity.OrderSourceResaleEntry:
-		typ = entity.NotificationTypeResaleWin
-	default:
-		return nil
+		rendered.Push = &DeliverRequest{UserID: user.ID, Type: entity.NotificationTypeResaleWin,
+			Subject: entity.NotificationSubject{OrderID: in.OrderID}}
 	}
-	// Named after the type and the Order, so a repeated announcement pushes once.
-	return uc.startDeliver(ctx, deliverWorkflowID(typ, paid.OrderID), DeliverRequest{
-		UserID:  user.ID,
-		Type:    typ,
-		Subject: entity.NotificationSubject{OrderID: paid.OrderID},
-	})
+	return rendered, order.ConfirmationEmailDue(), nil
 }
 
 // concertTitle is the concert's series title, or empty.

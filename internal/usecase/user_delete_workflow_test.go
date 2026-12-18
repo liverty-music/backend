@@ -331,9 +331,9 @@ func TestUserUseCase_RunDeleteUser(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 		assert.ErrorIs(t, err, usecase.ErrWorkflowFailed)
-		// One try of ending the follow plan and one of the removal, which
-		// is not tried again.
-		assert.Equal(t, 2, f.tries)
+		// The removal fails with a code a try cannot fix, so no step is
+		// tried again.
+		assert.Equal(t, 1, f.tries)
 	})
 
 	// @spec components/usecase/user/delete "Identity that cannot be removed"

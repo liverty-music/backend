@@ -10,6 +10,7 @@ import (
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -23,9 +24,10 @@ type lossFixture struct {
 	stocks    *entitymocks.MockTicketStockRepository
 	mailer    *entitymocks.MockLotteryLossEmailSender
 	workflows *ucmocks.MockWorkflows
+	email     *emailDeps
 	uc        usecase.NotificationUseCase
-	// emailSent is the entry's loss email send time, set when the send is
-	// recorded; nil while none was sent.
+	// emailSent is the entry's loss email send time; a test sets it to read
+	// an entry whose email was sent before the send times stopped being written.
 	emailSent *time.Time
 }
 
@@ -41,6 +43,7 @@ func newLossFixture(t *testing.T) *lossFixture {
 		stocks:    entitymocks.NewMockTicketStockRepository(t),
 		mailer:    entitymocks.NewMockLotteryLossEmailSender(t),
 		workflows: ucmocks.NewMockWorkflows(t),
+		email:     newEmailDeps(t),
 	}
 	concert := &entity.Concert{
 		ID: "event-1", LocalDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
@@ -56,6 +59,7 @@ func newLossFixture(t *testing.T) *lossFixture {
 			Entries:    f.entries,
 			Stocks:     f.stocks,
 			LossMailer: f.mailer,
+			Email:      f.email.uc,
 			TimeZone:   tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: func() time.Time { return lossNow }})
 	return f
@@ -71,11 +75,6 @@ func (f *lossFixture) lost(reason entity.LotteryEntryLostReason, language string
 				LossEmailSendTime: f.emailSent,
 			}, nil
 		}).Maybe()
-	f.entries.EXPECT().MarkLossEmailSent(mock.Anything, entity.LotteryEntryID("entry-1"), lossNow).
-		RunAndReturn(func(context.Context, entity.LotteryEntryID, time.Time) error {
-			f.emailSent = new(lossNow)
-			return nil
-		}).Maybe()
 	f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(&entity.Order{
 		ID: "order-1", UserID: "fan-1", TicketStockID: "stock-1", TicketCount: 2, Status: entity.OrderStatusVoid,
 	}, nil).Maybe()
@@ -85,29 +84,36 @@ func (f *lossFixture) lost(reason entity.LotteryEntryLostReason, language string
 	}, nil).Maybe()
 }
 
-// sends records the loss email.
+// sends expects the Email of the loss email, a mail service that has no
+// message for it, and the send, which records the email in mail.
 func (f *lossFixture) sends(mail *entity.LotteryLossEmail) {
-	f.mailer.EXPECT().SendLossEmail(mock.Anything, entity.LotteryEntryID("entry-1"), "fan@example.com", mock.Anything).
-		RunAndReturn(func(_ context.Context, _ entity.LotteryEntryID, _ string, m entity.LotteryLossEmail) error {
+	f.email.creates(entity.EmailKindLotteryLoss, "email-1")
+	f.email.notFound("email-1")
+	f.mailer.EXPECT().SendLossEmail(mock.Anything, "email-1", entity.LotteryEntryID("entry-1"), "fan@example.com", mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, _ entity.LotteryEntryID, _ string, m entity.LotteryLossEmail) (string, error) {
 			*mail = m
-			return nil
+			return "msg-1", nil
 		})
 }
 
-// expectPush expects the deliver-notification workflow of one lottery_loss
-// notification for fan-1, named after the entry, whose subject is the entry, and
-// returns the started request.
-func (f *lossFixture) expectPush() *usecase.DeliverRequest {
-	var got usecase.DeliverRequest
+// run runs the send-lottery-loss workflow of entry-1 in flow.
+func (f *lossFixture) run(flow usecase.Flow) error {
+	_, err := f.uc.RunSendLotteryLoss(context.Background(), flow, usecase.LotteryLossRequest{EntryID: "entry-1"})
+	return err
+}
+
+// pushStarted returns the one lottery_loss notification the workflow started
+// for fan-1, named after the entry, whose subject is the entry.
+func pushStarted(t *testing.T, flow *inlineFlow) usecase.DeliverRequest {
+	t.Helper()
 	want := usecase.DeliverRequest{
 		UserID: "fan-1", Type: entity.NotificationTypeLotteryLoss, Subject: entity.NotificationSubject{LotteryEntryID: "entry-1"},
 	}
-	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:lottery_loss:entry-1", want, mock.Anything).
-		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
-			got = input.(usecase.DeliverRequest)
-			return nil
-		}).Once()
-	return &got
+	require.Len(t, flow.starts, 1, "one push")
+	assert.Equal(t, usecase.WorkflowDeliverNotification, flow.starts[0].workflow)
+	assert.Equal(t, "deliver:lottery_loss:entry-1", flow.starts[0].id)
+	assert.Equal(t, want, flow.starts[0].input)
+	return want
 }
 
 func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
@@ -121,9 +127,10 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
 		var mail entity.LotteryLossEmail
 		f.sends(&mail)
-		f.expectPush()
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		pushStarted(t, flow)
 
 		for _, want := range []string{"Liverty Live 2026", "2026/11/20(金)", "Zepp Shinjuku", "席種: S席", "枚数: 2枚", "落選", "請求はありません", "数日間"} {
 			assert.Contains(t, mail.TextBody, want)
@@ -138,41 +145,29 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		f.lost(entity.LotteryEntryLostReasonCardNotCharged, "en")
 		var mail entity.LotteryLossEmail
 		f.sends(&mail)
-		f.expectPush()
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		pushStarted(t, flow)
 
 		assert.Contains(t, mail.TextBody, "Your lottery entry won, but your card could not be charged, so the win was cancelled")
 		assert.Contains(t, mail.TextBody, "Your card was not charged")
 		assert.Contains(t, mail.Subject, "win was cancelled")
 	})
 
-	t.Run("loss announced twice", func(t *testing.T) {
+	t.Run("an entry with a send time sends no email", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/notification/send-lottery-loss "Loss announced twice"
-		// The first run sends and records the email; the second reads the
-		// recorded send time and sends nothing. The runtime runs one workflow
-		// per id.
+		// An entry sent under the old path carries its send time, so a run
+		// started after the change sends nothing.
 		f := newLossFixture(t)
+		f.emailSent = new(lossNow)
 		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
-		emails := 0
-		f.mailer.EXPECT().SendLossEmail(mock.Anything, entity.LotteryEntryID("entry-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(context.Context, entity.LotteryEntryID, string, entity.LotteryLossEmail) error {
-				emails++
-				return nil
-			}).Once()
-		pushed := map[string]bool{}
-		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything, mock.Anything).
-			RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
-				pushed[id] = true
-				return nil
-			}).Twice()
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
-		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
 
-		assert.Equal(t, 1, emails, "one email for the entry")
-		assert.Len(t, pushed, 1, "one push workflow for the entry")
+		f.mailer.AssertNotCalled(t, "SendLossEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		pushStarted(t, flow)
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {
@@ -180,13 +175,46 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		// @spec components/usecase/notification/send-lottery-loss "Mail unavailable"
 		f := newLossFixture(t)
 		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
-		f.mailer.EXPECT().SendLossEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return(apperr.New(apperr.ErrUnavailable.Code, "postmark down"))
+		f.email.creates(entity.EmailKindLotteryLoss, "email-1")
+		f.email.notFound("email-1")
+		f.mailer.EXPECT().SendLossEmail(mock.Anything, "email-1", mock.Anything, mock.Anything, mock.Anything).
+			Return("", apperr.New(apperr.ErrUnavailable.Code, "postmark down"))
+		flow := &inlineFlow{}
 
-		err := f.uc.SendLotteryLoss(ctx, "entry-1")
+		err := f.run(flow)
 
-		assert.ErrorIs(t, err, apperr.ErrUnavailable, "fails so the announcement is redelivered; no push yet")
-		assert.Nil(t, f.emailSent, "a failed send is not recorded")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the send step fails so the runtime tries it again; no push yet")
+		assert.Empty(t, flow.starts)
+	})
+
+	t.Run("read refused", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-lottery-loss "Read refused"
+		f := newLossFixture(t)
+		f.entries.EXPECT().Get(mock.Anything, entity.LotteryEntryID("entry-1")).Return(nil, apperr.New(codes.Internal, "read"))
+		flow := &inlineFlow{}
+
+		err := f.run(flow)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, flow.starts)
+	})
+
+	t.Run("mail service refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-lottery-loss "Mail service refuses"
+		f := newLossFixture(t)
+		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
+		f.email.creates(entity.EmailKindLotteryLoss, "email-1")
+		f.email.notFound("email-1")
+		f.mailer.EXPECT().SendLossEmail(mock.Anything, "email-1", mock.Anything, mock.Anything, mock.Anything).
+			Return("", apperr.New(codes.InvalidArgument, "refused"))
+		flow := &inlineFlow{}
+
+		err := f.run(flow)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+		assert.Empty(t, flow.starts, "no push after a refused email")
 	})
 
 	t.Run("fan allowed notifications", func(t *testing.T) {
@@ -197,9 +225,10 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
 		var mail entity.LotteryLossEmail
 		f.sends(&mail)
-		started := f.expectPush()
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
+		require.NoError(t, f.run(flow))
+		started := pushStarted(t, flow)
 
 		r := newSubjectFixture(t)
 		r.fanReadable(renderedFan("fan-1", "ja"))
@@ -207,7 +236,7 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 			ID: "entry-1", OrderID: "order-1", State: entity.LotteryEntryStateLost, LostReason: entity.LotteryEntryLostReasonNotDrawn,
 		}, "event-1")
 		r.concertsReadable(renderedConcert("event-1"))
-		msg := r.push(t, *started)
+		msg := r.push(t, started)
 		assert.Equal(t, "Vaundy", msg.Title)
 		assert.Equal(t, "/concerts/event-1", msg.Data[entity.NotificationDataKeyURL], "it opens the event's page")
 	})
@@ -230,9 +259,10 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 				f.lost(entity.LotteryEntryLostReasonConcertCancelled, tt.lang)
 				var mail entity.LotteryLossEmail
 				f.sends(&mail)
-				f.expectPush()
+				flow := &inlineFlow{}
 
-				require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
+				require.NoError(t, f.run(flow))
+				pushStarted(t, flow)
 
 				assert.Equal(t, tt.subject, mail.Subject)
 				assert.Contains(t, mail.TextBody, tt.lead)
@@ -257,9 +287,10 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 				f.lost(entity.LotteryEntryLostReasonConcertCancelled, tt.lang)
 				var mail entity.LotteryLossEmail
 				f.sends(&mail)
-				started := f.expectPush()
+				flow := &inlineFlow{}
 
-				require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
+				require.NoError(t, f.run(flow))
+				started := pushStarted(t, flow)
 
 				r := newSubjectFixture(t)
 				r.fanReadable(renderedFan("fan-1", tt.lang))
@@ -267,7 +298,7 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 					ID: "entry-1", OrderID: "order-1", State: entity.LotteryEntryStateLost, LostReason: entity.LotteryEntryLostReasonConcertCancelled,
 				}, "event-1")
 				r.concertsReadable(renderedConcert("event-1"))
-				msg := r.push(t, *started)
+				msg := r.push(t, started)
 				assert.Equal(t, tt.title, msg.Title)
 				assert.Contains(t, msg.Body, tt.body)
 				assert.Equal(t, "/concerts/event-1", msg.Data[entity.NotificationDataKeyURL], "it opens the event's page")
@@ -282,6 +313,32 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 			ID: "entry-1", OrderID: "order-1", State: entity.LotteryEntryStateWon,
 		}, nil)
 
+		require.NoError(t, f.run(&inlineFlow{}))
+	})
+
+	t.Run("the loss email was sent before send times stopped being written", func(t *testing.T) {
+		t.Parallel()
+		f := newLossFixture(t)
+		f.emailSent = new(lossNow.Add(-time.Hour))
+		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
+		flow := &inlineFlow{}
+
+		require.NoError(t, f.run(flow))
+
+		f.mailer.AssertNotCalled(t, "SendLossEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		pushStarted(t, flow)
+	})
+
+	t.Run("SendLotteryLoss starts the workflow named after the entry", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-lottery-loss "Loss announced twice"
+		// Both deliveries start the same named workflow, which the runtime
+		// runs once.
+		f := newLossFixture(t)
+		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendLotteryLoss, "send-lottery-loss:entry-1",
+			usecase.LotteryLossRequest{EntryID: "entry-1"}, mock.Anything).Return(nil).Twice()
+
+		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
 		require.NoError(t, f.uc.SendLotteryLoss(ctx, "entry-1"))
 	})
 }

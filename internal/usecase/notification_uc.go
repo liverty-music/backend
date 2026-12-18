@@ -69,52 +69,72 @@ type NotificationUseCase interface {
 	//   - PermissionDenied: the notification belongs to a different user.
 	MarkRead(ctx context.Context, userID, notificationID string) error
 
-	// SendOrderConfirmation tells the fan of a paid Order that the purchase
-	// went through: the confirmation email (at most once per Order) in the
-	// fan's language, then, for an Order of a won lottery or resale entry, a
-	// lottery_win or resale_win push that opens the Tickets screen. An Order of
-	// a Checkout is not pushed: the fan has just paid on screen. It runs for
-	// each ORDER.paid announcement.
+	// SendOrderConfirmation starts the send-order-confirmation workflow of a
+	// paid Order, named after the Order, so a repeated announcement starts
+	// nothing new. It runs for each ORDER.paid announcement.
 	//
 	// # Possible errors
 	//
-	//   - Any read or send failure, unchanged; the announcement is redelivered.
+	//   - Unavailable: the workflow could not be started; the announcement is
+	//     redelivered.
 	SendOrderConfirmation(ctx context.Context, paid entity.OrderPaidData) error
 
-	// SendResaleSold tells the user of a resold listing that their ticket
-	// sold and how much is refunded: the sold email, at most once per listing,
-	// in the user's language. It runs for each RESALE_LISTING.refunded
-	// announcement.
+	// RunSendOrderConfirmation is the send-order-confirmation workflow: it
+	// tells the fan of a paid Order that the purchase went through, with the
+	// confirmation email in the fan's language sent through [SendEmail], then,
+	// for an Order of a won lottery or resale entry, a lottery_win or
+	// resale_win push that opens the Tickets screen. An Order of a Checkout is
+	// not pushed: the fan has just paid on screen.
+	RunSendOrderConfirmation(ctx context.Context, f Flow, in OrderConfirmationRequest) (struct{}, error)
+
+	// SendResaleSold starts the send-resale-sold workflow of a refunded
+	// listing, named after the listing. It runs for each
+	// RESALE_LISTING.refunded announcement.
 	//
 	// # Possible errors
 	//
-	//   - Any read or send failure, unchanged; the announcement is redelivered.
-	//
-	// A listing whose user no longer exists sends nothing and returns nil.
+	//   - Unavailable: the workflow could not be started; the announcement is
+	//     redelivered.
 	SendResaleSold(ctx context.Context, refunded entity.ResaleListingRefundedData) error
 
-	// SendLotteryLoss tells the fan of a Lost lottery entry that it lost and
-	// that nothing is charged: the loss email, at most once per entry, in the
-	// user's language, then a lottery_loss push that opens the event's page,
-	// named after the entry so a repeated announcement pushes once. It runs
-	// for each entry announced Lost (LOTTERY_ENTRY.lost); an entry that is
-	// not Lost sends nothing.
+	// RunSendResaleSold is the send-resale-sold workflow: it tells the user of
+	// a resold listing that their ticket sold and how much is refunded, with
+	// the sold email in the user's language sent through [SendEmail]. A
+	// listing whose user no longer exists sends nothing.
+	RunSendResaleSold(ctx context.Context, f Flow, in ResaleSoldRequest) (struct{}, error)
+
+	// SendLotteryLoss starts the send-lottery-loss workflow of an entry
+	// announced Lost (LOTTERY_ENTRY.lost), named after the entry.
 	//
 	// # Possible errors
 	//
-	//   - Any read or send failure, unchanged; the announcement is redelivered.
+	//   - Unavailable: the workflow could not be started; the announcement is
+	//     redelivered.
 	SendLotteryLoss(ctx context.Context, entryID entity.LotteryEntryID) error
 
-	// SendResaleEntryEnded tells the fan of a Lapsed or Lost resale entry
-	// that it ended and nothing was charged: an email sent at most once per
-	// entry (ResaleEntry.SendEndedEmail) and a push started as Deliver named
-	// after the type and the entry. An entry in another state sends nothing.
+	// RunSendLotteryLoss is the send-lottery-loss workflow: it tells the fan of
+	// a Lost lottery entry that it lost and that nothing is charged, with the
+	// loss email in the user's language sent through [SendEmail], then a
+	// lottery_loss push that opens the event's page, named after the entry so
+	// a repeated announcement pushes once. An entry that is not Lost sends
+	// nothing.
+	RunSendLotteryLoss(ctx context.Context, f Flow, in LotteryLossRequest) (struct{}, error)
+
+	// SendResaleEntryEnded starts the send-resale-entry-ended workflow of a
+	// Lapsed or Lost resale entry, named after the entry.
 	//
 	// # Possible errors
 	//
-	//  - Errors of reading the entry, its user, stock or concert, or of
-	//    sending, unchanged; the caller runs it again.
+	//   - Unavailable: the workflow could not be started; the caller runs it
+	//     again.
 	SendResaleEntryEnded(ctx context.Context, entryID entity.ResaleEntryID) error
+
+	// RunSendResaleEntryEnded is the send-resale-entry-ended workflow: it tells
+	// the fan of a Lapsed or Lost resale entry that it ended and nothing was
+	// charged, with an email sent through [SendEmail]
+	// (ResaleEntry.SendEndedEmail) and a push started as Deliver named after
+	// the type and the entry. An entry in another state sends nothing.
+	RunSendResaleEntryEnded(ctx context.Context, f Flow, in ResaleEntryEndedRequest) (struct{}, error)
 
 	// SendEventCancelled tells each fan with a Paid Order of the cancelled
 	// event that the concert is cancelled and the tickets they still hold are

@@ -34,6 +34,7 @@ type confirmationFixture struct {
 	pushSubs   *entitymocks.MockPushSubscriptionRepository
 	sender     *entitymocks.MockPushNotificationSender
 	publisher  *ucmocks.MockWorkflows
+	email      *emailDeps
 	uc         usecase.NotificationUseCase
 }
 
@@ -51,6 +52,7 @@ func newConfirmationFixture(t *testing.T) *confirmationFixture {
 		pushSubs:   entitymocks.NewMockPushSubscriptionRepository(t),
 		sender:     entitymocks.NewMockPushNotificationSender(t),
 		publisher:  ucmocks.NewMockWorkflows(t),
+		email:      newEmailDeps(t),
 	}
 	start := time.Date(2026, 11, 20, 19, 0, 0, 0, tsJST)
 	open := time.Date(2026, 11, 20, 18, 0, 0, 0, tsJST)
@@ -68,6 +70,7 @@ func newConfirmationFixture(t *testing.T) *confirmationFixture {
 			EventOrganizer: eventOrganizer(t, "org-1"),
 			Organizers:     f.organizers,
 			Mailer:         f.mailer,
+			Email:          f.email.uc,
 			TimeZone:       tsJST,
 		}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 	f.organizers.EXPECT().Get(mock.Anything, "org-1").Return(&entity.Organizer{ID: "org-1", BusinessDetails: &entity.BusinessDetails{
@@ -96,25 +99,45 @@ func confirmedOrder(source string) (*entity.Order, entity.OrderPaidData) {
 	return order, data
 }
 
-// expectPush expects SendOrderConfirmation to start the deliver-notification
-// workflow of one notification of the type for fan-1, named after the type and
-// the Order, whose subject is the Order, and returns the started request.
-func (f *confirmationFixture) expectPush(typ entity.NotificationType) *usecase.DeliverRequest {
-	var got usecase.DeliverRequest
-	want := usecase.DeliverRequest{UserID: "fan-1", Type: typ, Subject: entity.NotificationSubject{OrderID: "order-1"}}
-	f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:"+string(typ)+":order-1", want, mock.Anything).
-		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
-			got = input.(usecase.DeliverRequest)
-			return nil
-		}).Once()
-	return &got
+// run runs the send-order-confirmation workflow of the paid Order in flow.
+func (f *confirmationFixture) run(flow usecase.Flow, data entity.OrderPaidData) error {
+	_, err := f.uc.RunSendOrderConfirmation(context.Background(), flow, usecase.OrderConfirmationRequest{
+		OrderID: string(data.OrderID), UserID: data.UserID, EventID: data.EventID, TicketCount: data.TicketCount,
+	})
+	return err
 }
 
-// expectRecord expects SendOrderConfirmation to record the confirmation of
-// order-1 as sent at confirmNow, once.
-func (f *confirmationFixture) expectRecord() {
-	f.orders.EXPECT().MarkConfirmationSent(mock.Anything, entity.OrderID("order-1"), confirmNow).Return(nil).Once()
+// sends expects the Email of the confirmation, a mail service that has no
+// message for it, and the send, which calls then with the message.
+func (f *confirmationFixture) sends(then func(entity.OrderConfirmationEmail) (string, error)) {
+	f.email.creates(entity.EmailKindOrderConfirmation, "email-1")
+	f.email.notFound("email-1")
+	f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, "email-1", entity.OrderID("order-1"), "fan@example.com", mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, _ entity.OrderID, _ string, m entity.OrderConfirmationEmail) (string, error) {
+			return then(m)
+		}).Once()
 }
+
+// orderPushOf returns the one push of the type the workflow started for fan-1,
+// named after the type and the Order, whose subject is the Order.
+func orderPushOf(t *testing.T, flow *inlineFlow, typ entity.NotificationType) usecase.DeliverRequest {
+	t.Helper()
+	want := usecase.DeliverRequest{UserID: "fan-1", Type: typ, Subject: entity.NotificationSubject{OrderID: "order-1"}}
+	require.Len(t, flow.starts, 1, "one push")
+	assert.Equal(t, usecase.WorkflowDeliverNotification, flow.starts[0].workflow)
+	assert.Equal(t, "deliver:"+string(typ)+":order-1", flow.starts[0].id)
+	assert.Equal(t, want, flow.starts[0].input)
+	return want
+}
+
+// fan expects the Order and its user to be read.
+func (f *confirmationFixture) fan(order *entity.Order, language string) {
+	f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
+	f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com", PreferredLanguage: language}, nil)
+}
+
+// plainSend is a send that the mail service accepts and nobody reads.
+func plainSend(entity.OrderConfirmationEmail) (string, error) { return "msg-1", nil }
 
 // pushedFor runs the real Deliver of a started win notification for a fan with
 // the language and returns the message the browser receives.
@@ -136,20 +159,17 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		// @spec components/usecase/notification/send-order-confirmation "Fan allowed notifications"
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("checkout")
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}, nil)
+		f.fan(order, "ja")
 		var mail entity.OrderConfirmationEmail
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(_ context.Context, _ entity.OrderID, _ string, m entity.OrderConfirmationEmail) error {
-				mail = m
-				return nil
-			})
-		f.expectRecord()
+		f.sends(func(m entity.OrderConfirmationEmail) (string, error) {
+			mail = m
+			return "msg-1", nil
+		})
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(flow, data))
 
-		// An Order of a Checkout is not pushed: a Start would fail the mock.
-		f.publisher.AssertNotCalled(t, "Start", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		assert.Empty(t, flow.starts, "an Order of a Checkout is not pushed")
 		for _, want := range []string{
 			"Liverty Live 2026", "2026/11/20(金)", "開場 18:00", "開演 19:00", "Zepp Shinjuku",
 			"枚数: 2枚", "6,000円（税込）", "VISA 末尾4242", "2026/11/05 18:20",
@@ -166,19 +186,17 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		// @spec components/usecase/notification/send-order-confirmation "Lottery win"
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("lottery")
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com", PreferredLanguage: "en"}, nil)
+		f.fan(order, "en")
 		var mail entity.OrderConfirmationEmail
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(_ context.Context, _ entity.OrderID, _ string, m entity.OrderConfirmationEmail) error {
-				mail = m
-				return nil
-			})
-		f.expectPush(entity.NotificationTypeLotteryWin)
-		f.expectRecord()
+		f.sends(func(m entity.OrderConfirmationEmail) (string, error) {
+			mail = m
+			return "msg-1", nil
+		})
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(flow, data))
 
+		orderPushOf(t, flow, entity.NotificationTypeLotteryWin)
 		assert.True(t, strings.HasPrefix(mail.TextBody, "Congratulations! Your lottery entry won"), "the email first says the entry won")
 		assert.Contains(t, mail.Subject, "won the ticket lottery")
 		assert.Contains(t, mail.TextBody, "JPY 6,000 (tax included)")
@@ -190,18 +208,14 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		// @spec components/usecase/notification/send-order-confirmation "Lottery win"
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("lottery")
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}, nil)
+		f.fan(order, "ja")
 		var mail entity.OrderConfirmationEmail
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(_ context.Context, _ entity.OrderID, _ string, m entity.OrderConfirmationEmail) error {
-				mail = m
-				return nil
-			})
-		f.expectPush(entity.NotificationTypeLotteryWin)
-		f.expectRecord()
+		f.sends(func(m entity.OrderConfirmationEmail) (string, error) {
+			mail = m
+			return "msg-1", nil
+		})
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(&inlineFlow{}, data))
 
 		assert.True(t, strings.HasPrefix(mail.TextBody, "おめでとうございます。抽選に当選し"), "the email first says the entry won")
 		assert.Contains(t, mail.Subject, "当選しました")
@@ -214,15 +228,14 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		// @spec components/usecase/notification/deliver "Purchase notification requested"
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("lottery")
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}, nil)
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).Return(nil)
-		started := f.expectPush(entity.NotificationTypeLotteryWin)
-		f.expectRecord()
+		f.fan(order, "ja")
+		f.sends(plainSend)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(flow, data))
 
-		msg := pushedFor(t, *started, order, "ja")
+		started := orderPushOf(t, flow, entity.NotificationTypeLotteryWin)
+		msg := pushedFor(t, started, order, "ja")
 		assert.Equal(t, "Vaundy", msg.Title)
 		assert.Equal(t, "/tickets", msg.Data[entity.NotificationDataKeyURL], "it opens the Tickets screen")
 	})
@@ -232,59 +245,38 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		// @spec components/usecase/notification/send-order-confirmation "Official resale winner allowed notifications"
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("resale")
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}, nil)
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).Return(nil)
-		started := f.expectPush(entity.NotificationTypeResaleWin)
-		f.expectRecord()
+		f.fan(order, "ja")
+		f.sends(plainSend)
+		flow := &inlineFlow{}
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(flow, data))
 
-		msg := pushedFor(t, *started, order, "ja")
+		started := orderPushOf(t, flow, entity.NotificationTypeResaleWin)
+		msg := pushedFor(t, started, order, "ja")
 		assert.Equal(t, "Vaundy", msg.Title)
 		assert.Equal(t, "/tickets", msg.Data[entity.NotificationDataKeyURL], "it opens the Tickets screen")
 		assert.Equal(t, "resale_win", msg.Data[entity.NotificationDataKeyType])
 	})
 
-	t.Run("order announced twice", func(t *testing.T) {
+	t.Run("an order with a send time sends no email", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/notification/send-order-confirmation "Order announced twice"
-		// The first delivery sends and records the email; the second reads the
-		// recorded send time and sends and records nothing.
+		// An Order confirmed under the old path carries its send time, so a
+		// run started after the change sends nothing.
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("checkout")
-		var sent *time.Time
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).
-			RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) {
-				read := *order
-				read.ConfirmationSendTime = sent
-				return &read, nil
-			}).Twice()
-		f.orders.EXPECT().MarkConfirmationSent(mock.Anything, entity.OrderID("order-1"), confirmNow).
-			RunAndReturn(func(_ context.Context, _ entity.OrderID, at time.Time) error {
-				sent = &at
-				return nil
-			}).Once()
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Twice()
-		emails := 0
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(context.Context, entity.OrderID, string, entity.OrderConfirmationEmail) error {
-				emails++
-				return nil
-			}).Once()
+		order.ConfirmationSendTime = new(confirmNow)
+		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
+		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Maybe()
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(&inlineFlow{}, data))
 
-		assert.Equal(t, 1, emails, "the fan receives one email")
+		f.mailer.AssertNotCalled(t, "SendConfirmationEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
-	t.Run("paid announcement delivered twice", func(t *testing.T) {
+	t.Run("both runs name the same push workflow", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-order-confirmation "Paid announcement delivered twice"
-		// The first run sends and records the email; the second reads the
-		// recorded send time and sends nothing. The runtime runs one workflow
-		// per id, so both runs naming the same workflow id push once.
+		// Both runs name the same push workflow, which the runtime starts once.
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("lottery")
 		var sent *time.Time
@@ -294,54 +286,66 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 				read.ConfirmationSendTime = sent
 				return &read, nil
 			}).Twice()
-		f.orders.EXPECT().MarkConfirmationSent(mock.Anything, entity.OrderID("order-1"), confirmNow).
-			RunAndReturn(func(_ context.Context, _ entity.OrderID, at time.Time) error {
-				sent = &at
-				return nil
-			}).Once()
 		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Twice()
-		emails := 0
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).
-			RunAndReturn(func(context.Context, entity.OrderID, string, entity.OrderConfirmationEmail) error {
-				emails++
-				return nil
-			}).Once()
-		pushed := map[string]bool{}
-		f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, mock.Anything, mock.Anything, mock.Anything).
-			RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
-				pushed[id] = true
-				return nil
-			}).Twice()
+		f.sends(plainSend)
+		first, second := &inlineFlow{}, &inlineFlow{}
 
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
-		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+		require.NoError(t, f.run(first, data))
+		sent = new(confirmNow)
+		require.NoError(t, f.run(second, data))
 
-		assert.Equal(t, 1, emails, "the fan receives one email")
-		assert.Equal(t, map[string]bool{"deliver:lottery_win:order-1": true}, pushed, "the fan receives one lottery_win push")
+		f.mailer.AssertNumberOfCalls(t, "SendConfirmationEmail", 1)
+		orderPushOf(t, first, entity.NotificationTypeLotteryWin)
+		orderPushOf(t, second, entity.NotificationTypeLotteryWin)
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-order-confirmation "Mail unavailable"
-		// The failed run records nothing and starts no push; the run again
-		// sends the email and records it.
+		// The send step fails and starts no push; the runtime tries it again,
+		// and the next try sends the email.
 		f := newConfirmationFixture(t)
 		order, data := confirmedOrder("lottery")
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil).Twice()
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Twice()
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).
-			Return(apperr.New(apperr.ErrUnavailable.Code, "postmark down")).Once()
+		f.fan(order, "ja")
+		f.email.creates(entity.EmailKindOrderConfirmation, "email-1")
+		f.email.finder.EXPECT().Find(mock.Anything, "email-1").Return("", false, nil).Twice()
+		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, "email-1", entity.OrderID("order-1"), "fan@example.com", mock.Anything).
+			Return("", apperr.New(apperr.ErrUnavailable.Code, "postmark down")).Once()
+		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, "email-1", entity.OrderID("order-1"), "fan@example.com", mock.Anything).
+			Return("msg-1", nil).Once()
+		flow := &retryingFlow{}
 
-		err := f.uc.SendOrderConfirmation(context.Background(), data)
+		require.NoError(t, f.run(flow, data))
 
-		require.ErrorIs(t, err, apperr.ErrUnavailable, "fails so the announcement is redelivered")
-		f.orders.AssertNotCalled(t, "MarkConfirmationSent", mock.Anything, mock.Anything, mock.Anything)
-		f.publisher.AssertNotCalled(t, "Start", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		assert.Equal(t, 2, flow.tries, "the send step was tried again")
+		orderPushOf(t, &flow.inlineFlow, entity.NotificationTypeLotteryWin)
+	})
 
-		f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, entity.OrderID("order-1"), "fan@example.com", mock.Anything).Return(nil).Once()
-		f.expectRecord()
-		f.expectPush(entity.NotificationTypeLotteryWin)
+	t.Run("the confirmation was sent before send times stopped being written", func(t *testing.T) {
+		t.Parallel()
+		f := newConfirmationFixture(t)
+		order, data := confirmedOrder("lottery")
+		order.ConfirmationSendTime = new(confirmNow.Add(-time.Hour))
+		f.fan(order, "ja")
+		flow := &inlineFlow{}
 
+		require.NoError(t, f.run(flow, data))
+
+		f.mailer.AssertNotCalled(t, "SendConfirmationEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		orderPushOf(t, flow, entity.NotificationTypeLotteryWin)
+	})
+
+	t.Run("SendOrderConfirmation starts the workflow named after the Order", func(t *testing.T) {
+		t.Parallel()
+		f := newConfirmationFixture(t)
+		_, data := confirmedOrder("checkout")
+		f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowSendOrderConfirmation, "send-order-confirmation:order-1",
+			usecase.OrderConfirmationRequest{OrderID: "order-1", UserID: "fan-1", EventID: "event-1", TicketCount: 2}, mock.Anything).Return(nil).Twice()
+
+		// @spec components/usecase/notification/send-order-confirmation "Order announced twice"
+		// Both deliveries start the same named workflow, which the runtime
+		// runs once.
+		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
 		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
 	})
 }
@@ -352,17 +356,14 @@ func TestEmailLanguageDefault(t *testing.T) {
 	t.Parallel()
 	f := newConfirmationFixture(t)
 	order, data := confirmedOrder("checkout")
-	f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-	f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil)
+	f.fan(order, "")
 	var mail entity.OrderConfirmationEmail
-	f.mailer.EXPECT().SendConfirmationEmail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, _ entity.OrderID, _ string, m entity.OrderConfirmationEmail) error {
-			mail = m
-			return nil
-		})
-	f.expectRecord()
+	f.sends(func(m entity.OrderConfirmationEmail) (string, error) {
+		mail = m
+		return "msg-1", nil
+	})
 
-	require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+	require.NoError(t, f.run(&inlineFlow{}, data))
 
 	assert.Contains(t, mail.Subject, "【Liverty Music】")
 }

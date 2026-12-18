@@ -8,10 +8,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -91,28 +94,28 @@ func newPostmarkOrderMailer(apiURL string, cfg config.PostmarkConfig, logger *lo
 }
 
 // SendConfirmationEmail implements [entity.OrderMailer].
-func (s *PostmarkOrderMailer) SendConfirmationEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) error {
-	return s.sendOrderEmail(ctx, orderID, to, entity.OrderEmail(msg), orderConfirmationTag)
+func (s *PostmarkOrderMailer) SendConfirmationEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) (string, error) {
+	return s.sendOrderEmail(ctx, emailID, orderID, to, entity.OrderEmail(msg), orderConfirmationTag)
 }
 
 // SendCancellationEmail implements [entity.OrderMailer].
-func (s *PostmarkOrderMailer) SendCancellationEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail) error {
-	return s.sendOrderEmail(ctx, orderID, to, msg, orderCancellationTag)
+func (s *PostmarkOrderMailer) SendCancellationEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error) {
+	return s.sendOrderEmail(ctx, emailID, orderID, to, msg, orderCancellationTag)
 }
 
 // SendRefundEmail implements [entity.OrderMailer].
-func (s *PostmarkOrderMailer) SendRefundEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail) error {
-	return s.sendOrderEmail(ctx, orderID, to, msg, orderRefundTag)
+func (s *PostmarkOrderMailer) SendRefundEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail) (string, error) {
+	return s.sendOrderEmail(ctx, emailID, orderID, to, msg, orderRefundTag)
 }
 
 // sendOrderEmail sends msg about the Order to the address, tagged tag, and
 // records nothing.
-func (s *PostmarkOrderMailer) sendOrderEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderEmail, tag string) error {
+func (s *PostmarkOrderMailer) sendOrderEmail(ctx context.Context, emailID string, orderID entity.OrderID, to string, msg entity.OrderEmail, tag string) (string, error) {
 	attrs := slog.String("order_id", string(orderID))
 	if to == "" || msg.Subject == "" || msg.TextBody == "" {
-		return apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
+		return "", apperr.New(codes.InvalidArgument, "the address and the message must not be empty", attrs)
 	}
-	return s.post(ctx, to, msg.Subject, msg.TextBody, tag, map[string]string{"order_id": string(orderID)}, attrs)
+	return s.post(ctx, emailID, to, msg.Subject, msg.TextBody, tag, map[string]string{"order_id": string(orderID)}, attrs)
 }
 
 // postmarkEmail is the request body of Postmark's single-email endpoint.
@@ -135,14 +138,20 @@ type postmarkResponse struct {
 }
 
 // post sends one email to Postmark, tagged tag, with metadata and the log
-// attributes attrs. A request Postmark refuses on its merits fails with
-// InvalidArgument; any other failure with Unavailable. An email to Postmark's
-// black hole domain is not sent and counts as sent (see
+// attributes attrs, and returns the id Postmark gave the message. A non-empty
+// emailID is added to the metadata as email_id, which [PostmarkEmailFinder]
+// searches by. A request Postmark refuses on its merits fails with
+// InvalidArgument; any other failure with Unavailable (DeadlineExceeded when
+// Postmark did not answer in time). An email to Postmark's black hole domain
+// is not sent and counts as sent, with no message id (see
 // [postmarkBlackHoleDomain]).
-func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag string, metadata map[string]string, attrs ...slog.Attr) error {
+func (s *postmarkClient) post(ctx context.Context, emailID, to, subject, textBody, tag string, metadata map[string]string, attrs ...slog.Attr) (string, error) {
 	if strings.HasSuffix(strings.ToLower(to), postmarkBlackHoleDomain) {
 		s.logger.Info(ctx, "email to the black hole domain skipped", append(attrs, slog.String("tag", tag))...)
-		return nil
+		return "", nil
+	}
+	if emailID != "" {
+		metadata = withEmailID(metadata, emailID)
 	}
 	body, err := json.Marshal(postmarkEmail{
 		From:          s.fromAddress,
@@ -155,11 +164,11 @@ func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag st
 		Metadata:      metadata,
 	})
 	if err != nil {
-		return apperr.Wrap(err, codes.Internal, "failed to encode the email", attrs...)
+		return "", apperr.Wrap(err, codes.Internal, "failed to encode the email", attrs...)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.apiURL, bytes.NewReader(body))
 	if err != nil {
-		return apperr.Wrap(err, codes.Internal, "failed to build the Postmark request", attrs...)
+		return "", apperr.Wrap(err, codes.Internal, "failed to build the Postmark request", attrs...)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
@@ -174,7 +183,7 @@ func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag st
 			slog.String("tag", tag),
 			slog.String("cause", err.Error()),
 		)...)
-		return apperr.Wrap(err, codes.Unavailable, "email cannot be sent", attrs...)
+		return "", apperr.Wrap(err, requestCode(err), "email cannot be sent", attrs...)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -186,7 +195,7 @@ func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag st
 			slog.String("tag", tag),
 			slog.String("postmark_message_id", result.MessageID),
 		)...)
-		return nil
+		return result.MessageID, nil
 	}
 
 	cause := fmt.Errorf("postmark: HTTP %d, error code %d: %s", resp.StatusCode, result.ErrorCode, result.Message)
@@ -198,9 +207,9 @@ func (s *postmarkClient) post(ctx context.Context, to, subject, textBody, tag st
 	// A request Postmark refuses on its merits (422) is not retried into
 	// success; anything else (5xx, 429, auth) means mail cannot be sent now.
 	if resp.StatusCode == http.StatusUnprocessableEntity {
-		return apperr.Wrap(cause, codes.InvalidArgument, "Postmark rejected the email", attrs...)
+		return "", apperr.Wrap(cause, codes.InvalidArgument, "Postmark rejected the email", attrs...)
 	}
-	return apperr.Wrap(cause, codes.Unavailable, "email cannot be sent", attrs...)
+	return "", apperr.Wrap(cause, codes.Unavailable, "email cannot be sent", attrs...)
 }
 
 // NoopOrderMailer is used when no Postmark token is configured (local
@@ -218,22 +227,50 @@ func NewNoopOrderMailer(logger *logging.Logger) *NoopOrderMailer {
 }
 
 // SendConfirmationEmail returns Unavailable because no Postmark token is set.
-func (s *NoopOrderMailer) SendConfirmationEmail(ctx context.Context, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) error {
+func (s *NoopOrderMailer) SendConfirmationEmail(ctx context.Context, _ string, orderID entity.OrderID, to string, msg entity.OrderConfirmationEmail) (string, error) {
 	s.logger.Warn(ctx, "order confirmation email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("order_id", string(orderID)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
 }
 
 // SendCancellationEmail returns Unavailable because no Postmark token is set.
-func (s *NoopOrderMailer) SendCancellationEmail(ctx context.Context, orderID entity.OrderID, _ string, _ entity.OrderEmail) error {
+func (s *NoopOrderMailer) SendCancellationEmail(ctx context.Context, _ string, orderID entity.OrderID, _ string, _ entity.OrderEmail) (string, error) {
 	s.logger.Warn(ctx, "order cancellation email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("order_id", string(orderID)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
 }
 
 // SendRefundEmail returns Unavailable because no Postmark token is set.
-func (s *NoopOrderMailer) SendRefundEmail(ctx context.Context, orderID entity.OrderID, _ string, _ entity.OrderEmail) error {
+func (s *NoopOrderMailer) SendRefundEmail(ctx context.Context, _ string, orderID entity.OrderID, _ string, _ entity.OrderEmail) (string, error) {
 	s.logger.Warn(ctx, "order refund email skipped: POSTMARK_SERVER_TOKEN is not configured",
 		slog.String("order_id", string(orderID)))
-	return apperr.New(codes.Unavailable, "email is not configured")
+	return "", apperr.New(codes.Unavailable, "email is not configured")
+}
+
+// withEmailID returns metadata with the email_id of the Email added, leaving
+// the given map as it is.
+func withEmailID(metadata map[string]string, emailID string) map[string]string {
+	out := make(map[string]string, len(metadata)+1)
+	maps.Copy(out, metadata)
+	out[emailIDMetadataKey] = emailID
+	return out
+}
+
+// emailIDMetadataKey is the metadata key that carries the id of an Email, which
+// the mail service finds a message by.
+const emailIDMetadataKey = "email_id"
+
+// requestCode is the code of a request that got no answer: one that timed out
+// is DeadlineExceeded, any other cannot be sent for now.
+func requestCode(err error) codes.Code {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok && urlErr.Timeout() {
+		return codes.DeadlineExceeded
+	}
+	return codes.Unavailable
+}
+
+// isTemporary reports whether err says the mail service could not be reached
+// for now (Unavailable or DeadlineExceeded).
+func isTemporary(err error) bool {
+	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
 }

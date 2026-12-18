@@ -475,6 +475,22 @@ COMMENT ON COLUMN notifications.subject IS 'The ids of the records the notificat
 COMMENT ON COLUMN notifications.create_time IS 'Timestamp when the notification record was created';
 COMMENT ON COLUMN notifications.read_time IS 'Timestamp when the user marked the notification read; NULL until read';
 
+-- Emails
+-- One row per email the product decides to send. The row holds no address, subject or
+-- body: the mail service keeps the sent message, and finds it by this id.
+CREATE TABLE IF NOT EXISTS emails (
+    id UUID PRIMARY KEY,
+    kind TEXT NOT NULL,
+    create_time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_emails_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
+    CONSTRAINT chk_emails_kind CHECK (kind <> '')
+);
+
+COMMENT ON TABLE emails IS 'Email log: one record per email the product decided to send, with its kind. The address, subject and body are not kept; the mail service holds the sent message and is asked for it by this id (metadata email_id).';
+COMMENT ON COLUMN emails.id IS 'Unique email identifier (UUIDv7, application-generated). Sent to the mail service as the email_id metadata of the message, so a send that ran again can find the message it already sent.';
+COMMENT ON COLUMN emails.kind IS 'Which email it is: order_confirmation, order_cancellation, order_refund, lottery_loss, resale_entry_ended, resale_sold, user_verification, passkey_registration_link, passkey_change, sign_in_links';
+COMMENT ON COLUMN emails.create_time IS 'Timestamp when the send was decided and the record created';
+
 -- Concert candidates (approval queue)
 -- Concerts discovered by the Gemini search pipeline are held here in a pending
 -- state until a developer approves them in the admin console. Venue resolution
