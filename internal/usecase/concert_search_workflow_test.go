@@ -82,7 +82,7 @@ func runAttempt(t *testing.T, d *concertTestDeps, in usecase.ConcertSearchAttemp
 // failed and returns what it started.
 func runFailingAttempt(t *testing.T, d *concertTestDeps, in usecase.ConcertSearchAttempt) *inlineFlow {
 	t.Helper()
-	f := &inlineFlow{}
+	f := &inlineFlow{beforePatch: true}
 	_, err := d.uc.RunSearch(context.Background(), f, in)
 	require.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
 	return f
@@ -438,7 +438,9 @@ func searchChain(t *testing.T, d *concertTestDeps, artist *entity.Artist, answer
 		})
 
 	for attempt := in; ; {
-		f := &inlineFlow{}
+		// A run started before the step retried hands a busy search to its next
+		// attempt.
+		f := &inlineFlow{beforePatch: true}
 		_, err := d.uc.RunSearch(context.Background(), f, attempt)
 		if len(f.starts) != 0 && f.starts[0].workflow == usecase.WorkflowSearchConcerts {
 			require.NoError(t, err)
@@ -978,7 +980,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 			uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo,
 				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, time.Now, logger)
 
-			_, err = uc.RunSearch(context.Background(), &inlineFlow{}, in)
+			_, err = uc.RunSearch(context.Background(), &inlineFlow{beforePatch: true}, in)
 
 			// A busy answer starts the next attempt; a permanent one ends the
 			// run as failed.
@@ -1348,4 +1350,105 @@ func TestRunSearch_RunStartedBeforeTheSplit(t *testing.T) {
 	assert.Contains(t, f.recorded, "record-end")
 	assert.NotContains(t, f.recorded, "mark the signal")
 	assert.Len(t, d.signals.captured(usecase.EventConcertSearchCompleted), 1)
+}
+
+// backoffFlow retries a step that fails with Unavailable or DeadlineExceeded as
+// the workflow runtime does: it waits the step's first interval, doubling up
+// to an hour, and gives up after the step's tries.
+type backoffFlow struct {
+	inlineFlow
+	waits []time.Duration
+}
+
+func (f *backoffFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	o := usecase.NewStepOptions(opts...)
+	wait := o.RetryInterval
+	for try := 1; ; try++ {
+		out, err := fn(ctx)
+		transient := errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
+		if !transient || try == o.MaxTries {
+			return out, err
+		}
+		f.waits = append(f.waits, wait)
+		time.Sleep(wait)
+		wait = min(2*wait, time.Hour)
+	}
+}
+
+func (f *backoffFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
+// A busy search is tried again by its own step, not by a new run.
+//
+// @spec components/usecase/concert/search-new-concerts "Service busy for 3 hours"
+func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
+	t.Parallel()
+	busy := apperr.New(codes.Unavailable, "busy")
+	setup := func(d *concertTestDeps, artist *entity.Artist, in usecase.ConcertSearchAttempt, answer func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error)) {
+		d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, artist.ID).Return(&entity.ConcertSearch{
+			ArtistID: artist.ID, SearchTime: in.SearchTime, Status: entity.ConcertSearchStatusPending,
+		}, nil)
+		d.artistRepo.EXPECT().Get(mock.Anything, artist.ID).Return(artist, nil)
+		d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, artist.ID).Return(nil, apperr.ErrNotFound)
+		d.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, artist.ID, mock.Anything).Return(nil, nil)
+		d.concertCandidateRepo.EXPECT().ListPendingDedupKeysByArtist(mock.Anything, artist.ID).Return(nil, nil)
+		d.rejectedConcertRepo.EXPECT().ListByArtist(mock.Anything, artist.ID).Return(nil, nil)
+		d.searcher.EXPECT().Search(mock.Anything, artist, (*entity.OfficialSite)(nil), mock.Anything).
+			RunAndReturn(func(context.Context, *entity.Artist, *entity.OfficialSite, time.Time) ([]*entity.DiscoveredSeries, error) {
+				elapsed := time.Since(in.SearchTime)
+				require.Less(t, elapsed, 20*time.Hour, "no call 20 hours or more after the search time")
+				return answer(elapsed)
+			})
+	}
+
+	t.Run("completes once the service answers", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			artist := searchedArtist()
+			in := firstAttempt(artist, usecase.SearchTriggerDaily)
+			setup(d, artist, in, func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error) {
+				if elapsed < 3*time.Hour {
+					return nil, busy
+				}
+				return newShows(), nil
+			})
+			expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
+			d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
+			f := &backoffFlow{}
+
+			_, err := d.uc.RunSearch(context.Background(), f, in)
+
+			require.NoError(t, err)
+			m := time.Minute
+			assert.Equal(t, []time.Duration{m, 2 * m, 4 * m, 8 * m, 16 * m, 32 * m, 60 * m, 60 * m}, f.waits)
+			assert.Equal(t, 3, handedOn(t, &f.inlineFlow))
+			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
+			require.Len(t, sent, 1, "one signal for the whole search")
+			assert.Equal(t, "found", sent[0]["outcome"])
+		})
+	})
+
+	// @spec components/usecase/concert/search-new-concerts "Service busy for a whole day"
+	t.Run("fails when still busy once the window has passed", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			artist := searchedArtist()
+			in := firstAttempt(artist, usecase.SearchTriggerDaily)
+			setup(d, artist, in, func(time.Duration) ([]*entity.DiscoveredSeries, error) { return nil, busy })
+			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
+			f := &backoffFlow{}
+
+			_, err := d.uc.RunSearch(context.Background(), f, in)
+
+			assert.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
+			assert.Empty(t, f.starts, "no further run starts")
+			assert.Equal(t, []usecase.AnalyticsProperties{{
+				"artist_id": artist.ID, "trigger": "daily_run", "outcome": "failed",
+				"series_count": 0, "event_count": 0, "error_code": "unavailable",
+			}}, d.signals.sent(usecase.EventConcertSearchCompleted))
+		})
+	})
 }

@@ -170,7 +170,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		searchFreshness(&cfg.GCP), time.Now,
 		logger,
 	)
-	if err := rt.RegisterQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueConcurrency); err != nil {
+	if err := rt.RegisterRateLimitedQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueStarts, usecase.ConcertSearchQueuePeriod); err != nil {
 		return err
 	}
 	workflow.Register(rt, usecase.WorkflowSearchConcerts, concerts.RunSearch)

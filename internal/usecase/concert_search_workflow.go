@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,14 +20,20 @@ import (
 // WorkflowSearchConcerts is the registered name of ConcertUseCase.RunSearch.
 const WorkflowSearchConcerts = "search-concerts"
 
-// ConcertSearchQueue is the queue every search-concerts run waits on. Its
-// concurrency caps how many attempts call the external search at once across
-// the platform; an attempt waiting to retry is delayed, not running, so it
-// holds no place.
+// ConcertSearchQueue is the queue every search-concerts run waits on. Its rate
+// limiter lets at most ConcertSearchQueueStarts runs start in each
+// ConcertSearchQueuePeriod across the platform. The limit is on starts, not on
+// running runs, so a run waiting to retry its search delays no later one for
+// longer than a period.
 const (
-	ConcertSearchQueue            = "concert-search"
-	ConcertSearchQueueConcurrency = 8
+	ConcertSearchQueue       = "concert-search"
+	ConcertSearchQueueStarts = 8
+	ConcertSearchQueuePeriod = time.Minute
 )
+
+// searchRetryTries is more tries of the search step than the window allows
+// (the 20 hours hold fewer than 30), so the window ends the retries.
+const searchRetryTries = 40
 
 const (
 	// searchWindow is how long after its search time a search may keep trying.
@@ -136,15 +143,26 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 		return uc.endSearch(ctx, f, in, searchEnd{Called: calledBefore})
 	}
 
-	call, err := Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
-		return uc.searchOnce(ctx, in)
-	})
+	patched, err := f.Patched(ctx, "search-step-retry")
+	if err != nil {
+		return struct{}{}, err
+	}
+	var call searchCall
+	if patched {
+		call, err = uc.searchWithRetries(ctx, f, in)
+	} else {
+		call, err = Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
+			return uc.searchOnce(ctx, in)
+		})
+	}
 	if err != nil {
 		return struct{}{}, err
 	}
 	called := calledBefore || call.Called
 
-	if call.Busy {
+	// A run started before the step retried hands a busy search to its next
+	// attempt.
+	if call.Busy && !patched {
 		delay := retryDelay(in.Attempt)
 		if call.EndTime.Add(delay).Before(in.SearchTime.Add(searchWindow)) {
 			next := in
@@ -535,4 +553,36 @@ func (uc *concertUseCase) reportSearchOutcome(ctx context.Context, in ConcertSea
 		return
 	}
 	sendSystemSignalAs(ctx, uc.analytics, uc.logger, EventConcertSearchCompleted, mark.ID, mark.Time, props)
+}
+
+// searchWithRetries is the search step of a run that retries it itself: a call
+// that fails with Unavailable or DeadlineExceeded fails the step, which is
+// tried again after 1 minute, doubling up to 1 hour, until the search window
+// has passed. The step then returns a busy result that ends the search as
+// failed, with the kind of the last failure. A try that ends the run with no
+// call (replaced, or too late) returns at once.
+func (uc *concertUseCase) searchWithRetries(ctx context.Context, f Flow, in ConcertSearchAttempt) (searchCall, error) {
+	// What the tries before saw, kept in memory: a restarted worker tries again
+	// from the first interval and may call once more.
+	var lastKind string
+	var called bool
+	call, err := Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
+		c, err := uc.searchOnce(ctx, in)
+		if err != nil {
+			return c, err
+		}
+		called = called || c.Called
+		if c.Busy && c.Called {
+			lastKind = c.ErrorKind
+			return searchCall{}, apperr.New(codes.Unavailable, "the concert search is busy: "+c.ErrorKind)
+		}
+		if c.Busy {
+			// Too late to call again: the search ends as failed with what the
+			// last call said.
+			c.ErrorKind = cmp.Or(lastKind, in.LastErrorKind)
+		}
+		c.Called = c.Called || called
+		return c, nil
+	}, WithRetryInterval(searchRetryDelay), WithMaxTries(searchRetryTries))
+	return call, err
 }
