@@ -470,3 +470,54 @@ func TestRuntime_APIServerRestarts(t *testing.T) {
 	require.NoError(t, newClient(t, dsn).Await(ctx, "outlives-its-starter", waitLimit, &got))
 	assert.Equal(t, "finished", got, "the workflow keeps running in the worker")
 }
+
+// @spec components/infrastructure/backend/process/durable-workflows "Replayed after a deadline"
+func TestRuntime_ReplayedAfterTheDeadlineOfAStartedWorkflow(t *testing.T) {
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var stopping atomic.Bool
+	stopping.Store(true)
+	waiting := make(chan struct{}, 1)
+	var deadline atomic.Value
+	parent := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		end, err := usecase.Step(ctx, f, "deadline", func(context.Context) (time.Time, error) {
+			return time.Now().Add(2 * time.Second), nil
+		})
+		if err != nil {
+			return "", err
+		}
+		deadline.Store(end)
+		if err := f.Start(ctx, "child", "child-of-"+in, in, usecase.WithDeadline(end)); err != nil {
+			return "", err
+		}
+		return usecase.Step(ctx, f, "after", func(ctx context.Context) (string, error) {
+			if stopping.Load() {
+				waiting <- struct{}{}
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			return in + "-done", nil
+		})
+	}
+	child := func(context.Context, usecase.Flow, string) (string, error) { return "", nil }
+	register := func(rt *workflow.Runtime) {
+		workflow.Register(rt, "parent", parent)
+		workflow.Register(rt, "child", child)
+	}
+
+	old := startWorker(t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "parent", "replayed-late", "in"))
+	waitFor(t, waiting, "the step after the start")
+	workflow.ShortenDrain(old, time.Second)
+	require.NoError(t, old.Close())
+	time.Sleep(time.Until(deadline.Load().(time.Time)) + 100*time.Millisecond)
+
+	stopping.Store(false)
+	startWorker(t, dsn, register)
+	var got string
+	require.NoError(t, client.Await(ctx, "replayed-late", waitLimit, &got))
+
+	assert.Equal(t, "in-done", got)
+}

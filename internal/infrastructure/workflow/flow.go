@@ -94,7 +94,7 @@ func (f *flow) Start(ctx context.Context, workflow, id string, input any, opts .
 	if f.untraced {
 		traceCtx = trace.ContextWithSpanContext(ctx, trace.SpanContext{})
 	}
-	return start(f.dbosContext(ctx), traceCtx, workflow, id, input, opts...)
+	return start(f.dbosContext(ctx), traceCtx, true, workflow, id, input, opts...)
 }
 
 // Recv waits for a message on topic, up to timeout. The wait is durable: a

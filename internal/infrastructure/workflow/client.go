@@ -51,14 +51,19 @@ func (c *Client) Close() error {
 
 // Start enqueues the named workflow once per id.
 func (c *Client) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
-	return start(c.c, ctx, workflow, id, input, opts...)
+	return start(c.c, ctx, false, workflow, id, input, opts...)
 }
 
 // start enqueues the named workflow on c, a client or a running workflow
 // (where the enqueue is checkpointed as a step). Starting an id that exists
 // returns without a second run (DBOS's default id-reuse policy). traceCtx
 // carries the caller's trace context into the workflow's attributes.
-func start(c dbos.Client, traceCtx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
+//
+// inRun is true for a start made by a running workflow. A resumed run has to
+// make the same enqueue again to read its record, whatever the time, so a
+// deadline that has passed does not end it: a run started for the first time
+// after its deadline is stopped at once and reported for an admin.
+func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id string, input any, opts ...usecase.StartOption) error {
 	o := usecase.NewStartOptions(opts...)
 	queue := o.Queue
 	if queue == "" {
@@ -82,7 +87,10 @@ func start(c dbos.Client, traceCtx context.Context, workflow, id string, input a
 		// deadline lands at most that much after the one asked for.
 		timeout := time.Until(o.Deadline) - o.Delay
 		if timeout <= 0 {
-			return apperr.New(codes.InvalidArgument, "workflow deadline already passed")
+			if !inRun {
+				return apperr.New(codes.InvalidArgument, "workflow deadline already passed")
+			}
+			timeout = time.Millisecond
 		}
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueTimeout(timeout))
 	}
