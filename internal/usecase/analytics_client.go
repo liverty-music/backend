@@ -110,12 +110,18 @@ func errorCode(err error) string {
 // id and now as the time the work ended. A failure is logged and never
 // returned, so a signal can never change the outcome it reports.
 func sendSystemSignal(ctx context.Context, client AnalyticsClient, logger *logging.Logger, eventName AnalyticsEventName, now time.Time, properties AnalyticsProperties) {
+	sendSystemSignalAs(ctx, client, logger, eventName, entity.NewID(), now, properties)
+}
+
+// sendSystemSignalAs sends the signal under id, so that sending it again is the
+// same event.
+func sendSystemSignalAs(ctx context.Context, client AnalyticsClient, logger *logging.Logger, eventName AnalyticsEventName, id string, now time.Time, properties AnalyticsProperties) {
 	if client == nil {
 		return
 	}
 	if err := client.Capture(ctx, AnalyticsEvent{
 		Name:       eventName,
-		UUID:       entity.NewID(),
+		UUID:       id,
 		Time:       now,
 		Personless: true,
 		Properties: properties,

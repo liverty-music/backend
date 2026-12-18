@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -1296,4 +1297,55 @@ func TestDiscoveryWorkflowID(t *testing.T) {
 		"one search names one workflow")
 	assert.NotEqual(t, usecase.ExportedDiscoveryWorkflowID("artist-1", testSearchTime), usecase.ExportedDiscoveryWorkflowID("artist-1", testSearchTime.Add(time.Hour)),
 		"a later search names a new one")
+}
+
+// The signal of a search is sent under an id recorded before, so a send that is
+// repeated after a stop is the one event the analytics service keeps.
+//
+// @spec components/usecase/concert/search-new-concerts "Productive search"
+func TestRunSearch_SignalKeepsItsID(t *testing.T) {
+	t.Parallel()
+	d := newConcertTestDeps(t)
+	artist := searchedArtist()
+	in := firstAttempt(artist, usecase.SearchTriggerFirstFollow)
+	expectSearch(d, artist, in, newShows(), nil)
+	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
+	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
+	f := newReplayFlow()
+	f.stopAt = "report the outcome"
+
+	_, stopped := d.uc.RunSearch(context.Background(), f, in)
+	require.ErrorIs(t, stopped, errStopped)
+	require.Empty(t, d.signals.captured(usecase.EventConcertSearchCompleted), "stopped before the send")
+	f.stopAt = ""
+	_, err := d.uc.RunSearch(context.Background(), f, in)
+
+	require.NoError(t, err)
+	sent := d.signals.captured(usecase.EventConcertSearchCompleted)
+	require.Len(t, sent, 1)
+	var mark struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(f.recorded["mark the signal"], &mark))
+	assert.Equal(t, mark.ID, sent[0].UUID, "the id was recorded before the send")
+}
+
+// A run started before the split sends the signal in its one step.
+func TestRunSearch_RunStartedBeforeTheSplit(t *testing.T) {
+	t.Parallel()
+	d := newConcertTestDeps(t)
+	artist := searchedArtist()
+	in := firstAttempt(artist, usecase.SearchTriggerFirstFollow)
+	expectSearch(d, artist, in, newShows(), nil)
+	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
+	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
+	f := newReplayFlow()
+	f.beforePatch = true
+
+	_, err := d.uc.RunSearch(context.Background(), f, in)
+
+	require.NoError(t, err)
+	assert.Contains(t, f.recorded, "record-end")
+	assert.NotContains(t, f.recorded, "mark the signal")
+	assert.Len(t, d.signals.captured(usecase.EventConcertSearchCompleted), 1)
 }
