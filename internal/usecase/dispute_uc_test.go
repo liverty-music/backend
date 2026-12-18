@@ -481,11 +481,11 @@ func (f *disputeFixture) contestable(admitted bool, listings []*entity.ResaleLis
 // submitted records the evidence the Dispute is given.
 func (f *disputeFixture) submitted() **entity.DisputeEvidence {
 	var got *entity.DisputeEvidence
-	f.disputes.EXPECT().RecordContested(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
+	f.disputes.EXPECT().RecordContested(mock.Anything, entity.DisputeID("dispute-1"), mock.Anything).Return(nil).Once()
 	f.disputes.EXPECT().SendEvidence(mock.Anything, entity.DisputeID("dispute-1"), mock.Anything).
-		RunAndReturn(func(_ context.Context, _ entity.DisputeID, e *entity.DisputeEvidence) error {
+		RunAndReturn(func(_ context.Context, _ entity.DisputeID, e *entity.DisputeEvidence) (bool, error) {
 			got = e
-			return nil
+			return false, nil
 		}).Once()
 	return &got
 }
@@ -607,7 +607,7 @@ func TestDisputeUseCase_SubmitEvidence_Escalation(t *testing.T) {
 			f.contestable(false, nil)
 			f.account()
 			f.disputes.EXPECT().SendEvidence(mock.Anything, mock.Anything, mock.Anything).
-				Return(apperr.New(codes.FailedPrecondition, "escalated")).Once()
+				Return(false, apperr.New(codes.FailedPrecondition, "escalated")).Once()
 			flow := &inlineFlow{}
 
 			require.NoError(t, f.submit(flow))
@@ -689,7 +689,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		f.contestable(false, nil)
 		f.account()
 		f.disputes.EXPECT().SendEvidence(mock.Anything, mock.Anything, mock.Anything).
-			Return(apperr.New(codes.FailedPrecondition, "cannot be contested")).Once()
+			Return(false, apperr.New(codes.FailedPrecondition, "cannot be contested")).Once()
 		f.accepted()
 		flow := &inlineFlow{}
 
@@ -708,7 +708,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		f.contestable(false, nil)
 		f.account()
 		f.disputes.EXPECT().SendEvidence(mock.Anything, mock.Anything, mock.Anything).
-			Return(apperr.New(codes.Unavailable, "down")).Once()
+			Return(false, apperr.New(codes.Unavailable, "down")).Once()
 		flow := &inlineFlow{}
 
 		// The engine retries the step until the workflow's deadline and then

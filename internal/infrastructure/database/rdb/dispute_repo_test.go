@@ -955,18 +955,40 @@ func TestDisputeRepository_ProviderCallAndRecordAreSeparate(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		require.NoError(t, repo.SendEvidence(ctx, id, evidence))
+		inquiry, err := repo.SendEvidence(ctx, id, evidence)
+		require.NoError(t, err)
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, entity.DisputeStatusOpen, got.Status, "sending records nothing")
 		assert.Len(t, provider.submitted, 1)
 
-		require.NoError(t, repo.RecordContested(ctx, id))
-		require.NoError(t, repo.RecordContested(ctx, id))
+		require.NoError(t, repo.RecordContested(ctx, id, inquiry))
+		require.NoError(t, repo.RecordContested(ctx, id, inquiry))
 		got, err = repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, entity.DisputeStatusContested, got.Status)
 		assert.Len(t, provider.submitted, 1, "the record calls no provider")
+	})
+
+	// The evidence went to the provider for an inquiry: an escalation recorded
+	// before the record stays Open for its own answer.
+	t.Run("an escalation between the evidence and its record stays open", func(t *testing.T) {
+		provider := newDisputeProvider()
+		repo := rdb.NewDisputeRepository(db, provider)
+		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
+		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
+		require.NoError(t, err)
+
+		inquiry, err := repo.SendEvidence(ctx, id, evidence)
+		require.NoError(t, err)
+		require.True(t, inquiry)
+		_, err = db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = false WHERE id = $1`, string(id))
+		require.NoError(t, err)
+
+		assert.ErrorIs(t, repo.RecordContested(ctx, id, inquiry), apperr.ErrFailedPrecondition)
+		got, err := repo.Get(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, entity.DisputeStatusOpen, got.Status)
 	})
 
 	t.Run("an inquiry concedes nothing", func(t *testing.T) {

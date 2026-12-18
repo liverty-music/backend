@@ -293,19 +293,19 @@ func (r *DisputeRepository) RecordAccepted(ctx context.Context, id entity.Disput
 }
 
 // SendEvidence implements [entity.DisputeRepository].
-func (r *DisputeRepository) SendEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
+func (r *DisputeRepository) SendEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) (bool, error) {
 	d, err := r.Get(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if repeat, err := d.CheckSubmitEvidence(); err != nil || repeat {
-		return err
+		return d.Inquiry, err
 	}
-	return r.provider.SubmitEvidence(ctx, d.ProviderDisputeID, d.Inquiry, evidence)
+	return d.Inquiry, r.provider.SubmitEvidence(ctx, d.ProviderDisputeID, d.Inquiry, evidence)
 }
 
 // RecordContested implements [entity.DisputeRepository].
-func (r *DisputeRepository) RecordContested(ctx context.Context, id entity.DisputeID) error {
+func (r *DisputeRepository) RecordContested(ctx context.Context, id entity.DisputeID, inquiry bool) error {
 	d, err := r.Get(ctx, id)
 	if err != nil {
 		return err
@@ -313,7 +313,7 @@ func (r *DisputeRepository) RecordContested(ctx context.Context, id entity.Dispu
 	if repeat, err := d.CheckSubmitEvidence(); err != nil || repeat {
 		return err
 	}
-	tag, err := r.db.Pool.Exec(ctx, disputeContestQuery, string(id), d.Inquiry)
+	tag, err := r.db.Pool.Exec(ctx, disputeContestQuery, string(id), inquiry)
 	if err != nil {
 		return toAppErr(err, "failed to record the dispute contested", slog.String("dispute_id", string(id)))
 	}

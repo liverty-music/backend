@@ -792,17 +792,18 @@ func (uc *disputeUseCase) submit(ctx context.Context, f Flow, orderID entity.Ord
 		})
 		return err
 	}
-	if _, err := disputeStep(ctx, f, "send evidence", func(ctx context.Context) (struct{}, error) {
+	inquiry, err := disputeStep(ctx, f, "send evidence", func(ctx context.Context) (bool, error) {
 		evidence, err := uc.evidence(ctx, orderID)
 		if err != nil {
-			return struct{}{}, err
+			return false, err
 		}
-		return struct{}{}, uc.Disputes.SendEvidence(ctx, d.ID, evidence)
-	}); err != nil {
+		return uc.Disputes.SendEvidence(ctx, d.ID, evidence)
+	})
+	if err != nil {
 		return err
 	}
 	_, err = disputeTransaction(ctx, f, "record contested", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.Disputes.RecordContested(ctx, d.ID)
+		return struct{}{}, uc.Disputes.RecordContested(ctx, d.ID, inquiry)
 	})
 	return err
 }

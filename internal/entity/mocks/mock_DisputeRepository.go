@@ -425,16 +425,16 @@ func (_c *MockDisputeRepository_RecordAccepted_Call) RunAndReturn(run func(ctx c
 }
 
 // RecordContested provides a mock function for the type MockDisputeRepository
-func (_mock *MockDisputeRepository) RecordContested(ctx context.Context, id entity.DisputeID) error {
-	ret := _mock.Called(ctx, id)
+func (_mock *MockDisputeRepository) RecordContested(ctx context.Context, id entity.DisputeID, inquiry bool) error {
+	ret := _mock.Called(ctx, id, inquiry)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RecordContested")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID) error); ok {
-		r0 = returnFunc(ctx, id)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, bool) error); ok {
+		r0 = returnFunc(ctx, id, inquiry)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -449,11 +449,12 @@ type MockDisputeRepository_RecordContested_Call struct {
 // RecordContested is a helper method to define mock.On call
 //   - ctx context.Context
 //   - id entity.DisputeID
-func (_e *MockDisputeRepository_Expecter) RecordContested(ctx any, id any) *MockDisputeRepository_RecordContested_Call {
-	return &MockDisputeRepository_RecordContested_Call{Call: _e.mock.On("RecordContested", ctx, id)}
+//   - inquiry bool
+func (_e *MockDisputeRepository_Expecter) RecordContested(ctx any, id any, inquiry any) *MockDisputeRepository_RecordContested_Call {
+	return &MockDisputeRepository_RecordContested_Call{Call: _e.mock.On("RecordContested", ctx, id, inquiry)}
 }
 
-func (_c *MockDisputeRepository_RecordContested_Call) Run(run func(ctx context.Context, id entity.DisputeID)) *MockDisputeRepository_RecordContested_Call {
+func (_c *MockDisputeRepository_RecordContested_Call) Run(run func(ctx context.Context, id entity.DisputeID, inquiry bool)) *MockDisputeRepository_RecordContested_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -463,9 +464,14 @@ func (_c *MockDisputeRepository_RecordContested_Call) Run(run func(ctx context.C
 		if args[1] != nil {
 			arg1 = args[1].(entity.DisputeID)
 		}
+		var arg2 bool
+		if args[2] != nil {
+			arg2 = args[2].(bool)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -476,26 +482,35 @@ func (_c *MockDisputeRepository_RecordContested_Call) Return(err error) *MockDis
 	return _c
 }
 
-func (_c *MockDisputeRepository_RecordContested_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID) error) *MockDisputeRepository_RecordContested_Call {
+func (_c *MockDisputeRepository_RecordContested_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, inquiry bool) error) *MockDisputeRepository_RecordContested_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SendEvidence provides a mock function for the type MockDisputeRepository
-func (_mock *MockDisputeRepository) SendEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
+func (_mock *MockDisputeRepository) SendEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) (bool, error) {
 	ret := _mock.Called(ctx, id, evidence)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendEvidence")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence) error); ok {
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence) (bool, error)); ok {
+		return returnFunc(ctx, id, evidence)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence) bool); ok {
 		r0 = returnFunc(ctx, id, evidence)
 	} else {
-		r0 = ret.Error(0)
+		r0 = ret.Get(0).(bool)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(1).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence) error); ok {
+		r1 = returnFunc(ctx, id, evidence)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockDisputeRepository_SendEvidence_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SendEvidence'
@@ -534,12 +549,12 @@ func (_c *MockDisputeRepository_SendEvidence_Call) Run(run func(ctx context.Cont
 	return _c
 }
 
-func (_c *MockDisputeRepository_SendEvidence_Call) Return(err error) *MockDisputeRepository_SendEvidence_Call {
-	_c.Call.Return(err)
+func (_c *MockDisputeRepository_SendEvidence_Call) Return(inquiry bool, err error) *MockDisputeRepository_SendEvidence_Call {
+	_c.Call.Return(inquiry, err)
 	return _c
 }
 
-func (_c *MockDisputeRepository_SendEvidence_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error) *MockDisputeRepository_SendEvidence_Call {
+func (_c *MockDisputeRepository_SendEvidence_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) (bool, error)) *MockDisputeRepository_SendEvidence_Call {
 	_c.Call.Return(run)
 	return _c
 }

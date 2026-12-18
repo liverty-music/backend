@@ -500,8 +500,10 @@ type DisputeRepository interface {
 	//   - NotFound: no Dispute has the id.
 	RecordAccepted(ctx context.Context, id DisputeID) error
 	// SendEvidence submits the evidence of the Open Dispute to the payment
-	// provider as final and records nothing. A Dispute already Contested, or
-	// whose evidence the provider already took, submits nothing.
+	// provider as final and records nothing. It returns whether the Dispute was
+	// an inquiry when the evidence went, which RecordContested takes. A Dispute
+	// already Contested, or whose evidence the provider already took, submits
+	// nothing.
 	//
 	// # Possible errors
 	//
@@ -509,15 +511,17 @@ type DisputeRepository interface {
 	//     provider reports it closed or escalated, or refuses evidence.
 	//   - NotFound: no Dispute has the id.
 	//   - Unavailable: the payment provider cannot be reached.
-	SendEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence) error
-	// RecordContested records the Dispute Contested and calls no provider. A
-	// Dispute already Contested stays as it is.
+	SendEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence) (inquiry bool, err error)
+	// RecordContested records the Dispute Contested and calls no provider, when
+	// it is still the inquiry (or the chargeback) the evidence was sent for: an
+	// escalation recorded meanwhile stays Open for its own answer. A Dispute
+	// already Contested stays as it is.
 	//
 	// # Possible errors
 	//
 	//   - FailedPrecondition: the Dispute is Accepted, Won or Lost.
 	//   - NotFound: no Dispute has the id.
-	RecordContested(ctx context.Context, id DisputeID) error
+	RecordContested(ctx context.Context, id DisputeID, inquiry bool) error
 	// MarkSettled records that the money outcome of a Lost or Accepted Dispute
 	// was applied, with the claw-backs made for it alone. A Dispute that has a
 	// settle time stays as it is.

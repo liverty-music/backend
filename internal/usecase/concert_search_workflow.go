@@ -439,6 +439,14 @@ type signalMark struct {
 func (uc *concertUseCase) recordEnd(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) error {
 	if _, err := Transaction(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.updateSearchStatus(ctx, in, end, false)
+	}); err != nil {
+		return err
+	}
+	// The counter moves outside the transaction: a retried transaction step
+	// would count the search again.
+	if _, err := Step(ctx, f, "count the search", func(ctx context.Context) (struct{}, error) {
+		uc.countSearch(ctx, end)
+		return struct{}{}, nil
 	}); err != nil || !end.Called {
 		return err
 	}
@@ -459,23 +467,36 @@ func (uc *concertUseCase) recordEnd(ctx context.Context, f Flow, in ConcertSearc
 // search. With signal true it also sends the signal of a search that called the
 // searcher, as the one step a run started before the split took.
 func (uc *concertUseCase) updateSearchStatus(ctx context.Context, in ConcertSearchAttempt, end searchEnd, signal bool) error {
-	metric, status := "success", entity.ConcertSearchStatusCompleted
-	switch {
-	case end.Failed:
-		metric, status = "error", entity.ConcertSearchStatusFailed
-	case end.EventCount == 0:
-		metric = "zero_results"
+	status := entity.ConcertSearchStatusCompleted
+	if end.Failed {
+		status = entity.ConcertSearchStatusFailed
 	}
 	if err := uc.concertSearchRepo.UpdateStatus(ctx, in.ArtistID, in.SearchTime, status); err != nil {
 		return fmt.Errorf("update the concert search status to %s: %w", status, err)
 	}
-	if end.Called || end.Failed {
-		uc.metrics.RecordConcertSearch(ctx, metric)
-	}
-	if signal && end.Called {
-		uc.reportSearchOutcome(ctx, in, end, nil)
+	if signal {
+		uc.countSearch(ctx, end)
+		if end.Called {
+			uc.reportSearchOutcome(ctx, in, end, nil)
+		}
 	}
 	return nil
+}
+
+// countSearch counts the search that ended as end says, when it called the
+// searcher or failed.
+func (uc *concertUseCase) countSearch(ctx context.Context, end searchEnd) {
+	if !end.Called && !end.Failed {
+		return
+	}
+	metric := "success"
+	switch {
+	case end.Failed:
+		metric = "error"
+	case end.EventCount == 0:
+		metric = "zero_results"
+	}
+	uc.metrics.RecordConcertSearch(ctx, metric)
 }
 
 // isTransient reports whether err is a failure that may pass: Unavailable or
