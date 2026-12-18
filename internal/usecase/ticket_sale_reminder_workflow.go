@@ -63,7 +63,7 @@ func (uc *ticketSaleReminderDeliveryUseCase) RunDeliverReminder(ctx context.Cont
 		},
 	}
 	pd := pushDelivery{notificationDeliveryDeps: uc.delivery, workflows: uc.workflows}
-	res, err := pd.deliver(ctx, f, req)
+	res, err := pd.deliver(ctx, f, req, in.ExpireTime)
 	if err != nil {
 		return struct{}{}, err
 	}

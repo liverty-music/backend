@@ -152,7 +152,7 @@ type delivered struct {
 // deliverToEachBrowser is the steps of the deliver-notification workflow.
 func (uc *notificationUseCase) deliverToEachBrowser(ctx context.Context, f Flow, in DeliverRequest) (string, error) {
 	pd := pushDelivery{notificationDeliveryDeps: uc.deps(), workflows: uc.workflows}
-	res, err := pd.deliver(ctx, f, in)
+	res, err := pd.deliver(ctx, f, in, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -160,8 +160,9 @@ func (uc *notificationUseCase) deliverToEachBrowser(ctx context.Context, f Flow,
 }
 
 // deliver renders, records and sends the notification of the request, and
-// returns how it ended. Reporting is the caller's, once.
-func (pd pushDelivery) deliver(ctx context.Context, f Flow, in DeliverRequest) (delivered, error) {
+// returns how it ended. The sends end by expire when it is set, and otherwise
+// after a day. Reporting is the caller's, once.
+func (pd pushDelivery) deliver(ctx context.Context, f Flow, in DeliverRequest, expire time.Time) (delivered, error) {
 	d := pd.notificationDeliveryDeps
 	rendered, err := Step(ctx, f, "render", func(ctx context.Context) (renderedNotification, error) {
 		return d.render(ctx, in)
@@ -196,7 +197,7 @@ func (pd pushDelivery) deliver(ctx context.Context, f Flow, in DeliverRequest) (
 	if failed, ok := targets.failure(); ok {
 		return delivered{NotificationID: recorded.ID, Outcome: failed}, nil
 	}
-	if err := startSends(ctx, f, recorded, in.UserID, targets.SubscriptionIDs); err != nil {
+	if err := startSends(ctx, f, recorded, in.UserID, targets.SubscriptionIDs, expire); err != nil {
 		return delivered{}, err
 	}
 
@@ -315,13 +316,20 @@ func (t pushTargets) failure() (pushOutcome, bool) {
 // startSends starts the send-push workflow of each browser. A send started
 // outlives this run's cancellation and goes on to its own end; when this run
 // is cancelled before a send starts, that send is not made.
-func startSends(ctx context.Context, f Flow, n recordedNotification, userID string, subscriptionIDs []string) error {
+func startSends(ctx context.Context, f Flow, n recordedNotification, userID string, subscriptionIDs []string, expire time.Time) error {
+
 	for _, id := range subscriptionIDs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		req := SendPushRequest{NotificationID: n.ID, UserID: userID, SubscriptionID: id, Payload: n.Payload}
-		if err := f.Start(context.WithoutCancel(ctx), WorkflowSendPush, sendPushID(n.ID, id), req, WithTimeout(messageTimeout)); err != nil {
+		var err error
+		if expire.IsZero() {
+			err = f.Start(context.WithoutCancel(ctx), WorkflowSendPush, sendPushID(n.ID, id), req, WithTimeout(messageTimeout))
+		} else {
+			err = f.Start(context.WithoutCancel(ctx), WorkflowSendPush, sendPushID(n.ID, id), req, WithDeadline(expire))
+		}
+		if err != nil {
 			return err
 		}
 	}

@@ -424,8 +424,14 @@ func (d *scanDeps) recipient(sale *entity.TicketSale, user *entity.User, sent ma
 // and stage, linked to the event. Its input is compared whole: the scan renders
 // nothing.
 func (d *scanDeps) expectReminder(userID, saleID string, stage entity.ReminderStage, linkEventID string) {
+	want := entity.TicketSaleReminderDueData{UserID: userID, TicketSaleID: saleID, Stage: int16(stage), LinkEventID: linkEventID}
 	d.pub.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverReminder, mock.Anything,
-		entity.TicketSaleReminderDueData{UserID: userID, TicketSaleID: saleID, Stage: int16(stage), LinkEventID: linkEventID},
+		mock.MatchedBy(func(got entity.TicketSaleReminderDueData) bool {
+			// The expiry of the stage is carried so that the sends end by it.
+			expire := got.ExpireTime
+			got.ExpireTime = time.Time{}
+			return !expire.IsZero() && got == want
+		}),
 		mock.Anything,
 	).Return(nil).Once()
 }

@@ -71,7 +71,7 @@ type PushNotificationSender interface {
 	//
 	// # Possible errors
 	//
-	//   - NotFound: the subscription endpoint is no longer valid (e.g., HTTP 410 Gone).
+	//   - NotFound: the subscription endpoint is no longer valid (HTTP 410 Gone or 404 Not Found).
 	//   - Internal: delivery failure (network error, encryption failure, etc.).
 	Send(ctx context.Context, payload []byte, tag string, sub *PushSubscription) error
 }

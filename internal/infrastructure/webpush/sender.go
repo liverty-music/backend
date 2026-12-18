@@ -73,7 +73,9 @@ func (s *Sender) Send(_ context.Context, payload []byte, tag string, sub *entity
 
 	if resp != nil {
 		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode == http.StatusGone {
+		// 404 and 410 both say the subscription is gone (RFC 8030 section 7.2;
+		// FCM answers 404 for an unregistered one).
+		if resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusNotFound {
 			return apperr.New(codes.NotFound, "push subscription is no longer valid")
 		}
 		if resp.StatusCode >= http.StatusBadRequest {

@@ -219,6 +219,7 @@ func (uc *ticketSaleReminderUseCase) startReminder(ctx context.Context, sale *en
 		TicketSaleID: string(sale.ID),
 		Stage:        int16(stage),
 		LinkEventID:  linkEventID,
+		ExpireTime:   expiry,
 	}
 	if err := uc.workflows.Start(ctx, WorkflowDeliverReminder, reminderWorkflowID(data), data, WithDeadline(expiry)); err != nil {
 		uc.logger.Error(ctx, "ticket_sale_reminder: start failed", err,

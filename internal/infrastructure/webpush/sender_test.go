@@ -62,6 +62,11 @@ func TestSender_Send(t *testing.T) {
 			wantErr:    apperr.ErrNotFound,
 		},
 		{
+			name:       "return ErrNotFound when server returns 404 Not Found",
+			statusCode: http.StatusNotFound,
+			wantErr:    apperr.ErrNotFound,
+		},
+		{
 			name:       "return ErrUnavailable when server returns 500",
 			statusCode: http.StatusInternalServerError,
 			wantErr:    apperr.ErrUnavailable,

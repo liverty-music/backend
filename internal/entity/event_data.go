@@ -283,4 +283,8 @@ type TicketSaleReminderDueData struct {
 	// LinkEventID is the event of the sale the fan tracks; the reminder links
 	// to it.
 	LinkEventID string `json:"link_event_id"`
+	// ExpireTime is the instant at or after which the stage must no longer be
+	// sent; the sends of the reminder end by it. A request recorded before this
+	// field existed has none, and its sends have the usual day.
+	ExpireTime time.Time `json:"expire_time,omitzero"`
 }

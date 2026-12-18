@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -128,5 +129,21 @@ func TestRunDeliverReminder_Steps(t *testing.T) {
 		require.NoError(t, err)
 		d.notifs.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
 		assert.Empty(t, d.starts())
+	})
+
+	t.Run("the sends end by the expiry of the stage", func(t *testing.T) {
+		t.Parallel()
+		d, flow := newRun(t, "https://push/1")
+		d.notYetSent(stage)
+		d.sendAccepted("https://push/1")
+		d.reminderRepo.EXPECT().RecordSent(anyCtx, "user-001", deliverySaleID, stage).Return(nil).Once()
+		data := validDueData(stage)
+		data.ExpireTime = time.Date(2026, 10, 22, 23, 59, 0, 0, time.UTC)
+
+		_, err := d.reminder.RunDeliverReminder(ctx, flow, data)
+
+		require.NoError(t, err)
+		require.Len(t, flow.starts, 1)
+		assert.Equal(t, data.ExpireTime, flow.starts[0].options.Deadline, "a stale reminder is not sent after the sale opened")
 	})
 }
