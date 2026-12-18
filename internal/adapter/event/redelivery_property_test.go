@@ -87,6 +87,10 @@ func (inlineFlow) Recv(context.Context, string, time.Duration) ([]byte, bool, er
 	return nil, false, nil
 }
 
+func (f inlineFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
 func (inlineFlow) Patched(context.Context, string) (bool, error) { return true, nil }
 
 func (inlineFlow) DeprecatePatch(context.Context, string) error { return nil }

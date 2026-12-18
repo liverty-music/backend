@@ -24,6 +24,11 @@ type Flow interface {
 	// after 1 second and then at doubling intervals of at most an hour, until
 	// the workflow's deadline; opts change that policy.
 	Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error)
+	// Transaction is Step for fn that writes only the product database: what fn
+	// writes through the repositories, with the context it is given, is
+	// committed together with the record of the step, so it happens once. A
+	// failed fn leaves nothing written. fn must not call another service.
+	Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error)
 	// Start starts the named workflow with input, once per id; opts set the deadline, delay and queue.
 	Start(ctx context.Context, workflow, id string, input any, opts ...StartOption) error
 	// Recv waits for a signal sent to this workflow, up to timeout. The bool is
@@ -161,6 +166,20 @@ func Step[R any](ctx context.Context, f Flow, name string, fn func(context.Conte
 		return out, apperr.Wrap(err, codes.Internal, "decode the result of step "+name)
 	}
 	return out, nil
+}
+
+// Transaction runs fn as the transaction step name of f and returns its
+// result, recorded as JSON.
+func Transaction[R any](ctx context.Context, f Flow, name string, fn func(context.Context) (R, error), opts ...StepOption) (R, error) {
+	return Step(ctx, transactionSteps{f}, name, fn, opts...)
+}
+
+// transactionSteps is a Flow whose steps are transactions.
+type transactionSteps struct{ Flow }
+
+// Step implements [Flow] with a transaction.
+func (t transactionSteps) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error) {
+	return t.Transaction(ctx, name, fn, opts...)
 }
 
 // Await waits up to timeout for the workflow id to end and returns its result.

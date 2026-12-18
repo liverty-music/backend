@@ -368,6 +368,10 @@ func (inlineSteps) Step(ctx context.Context, _ string, fn func(context.Context) 
 	return fn(ctx)
 }
 
+func (f inlineSteps) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
 func (inlineSteps) Patched(context.Context, string) (bool, error) { return true, nil }
 
 func (inlineSteps) Start(context.Context, string, string, any, ...usecase.StartOption) error {

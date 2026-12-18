@@ -17,9 +17,11 @@ import (
 // Runtime runs workflows. Only the workflow worker builds one: register every
 // workflow and schedule on it, then call Launch.
 type Runtime struct {
-	ctx    dbos.Context
-	admin  *admin
-	logger *logging.Logger
+	// database runs the transaction steps.
+	database *dbos.DataSource
+	ctx      dbos.Context
+	admin    *admin
+	logger   *logging.Logger
 	// scheduled holds the scheduled usecase workflows by name, which the
 	// one registered scheduled workflow runs (ScheduledWorkflowName).
 	scheduled map[string]func(dbos.Context, time.Time) (any, error)
@@ -65,6 +67,11 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 		scheduled:    map[string]func(dbos.Context, time.Time) (any, error){},
 		steps:        &stepGate{},
 		drainTimeout: stepDrainTimeout,
+	}
+	// The system database is the product database, so a transaction step and
+	// its record are one transaction.
+	if r.database, err = dbos.NewDataSource(dctx, pool); err != nil {
+		return nil, toAppErr(err, "register the product database for transaction steps")
 	}
 	if _, err := dbos.RegisterQueue(dctx, DefaultQueue); err != nil {
 		return nil, toAppErr(err, "register the default workflow queue")
@@ -179,9 +186,10 @@ type registered[In, Out any] struct {
 	name string
 	// root is the runtime's context, which belongs to no run: a read through
 	// it records no step.
-	root  dbos.Context
-	steps *stepGate
-	fn    func(context.Context, usecase.Flow, In) (Out, error)
+	root     dbos.Context
+	steps    *stepGate
+	database *dbos.DataSource
+	fn       func(context.Context, usecase.Flow, In) (Out, error)
 }
 
 // ConfigName implements dbos.ConfiguredInstance.
@@ -196,7 +204,7 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	}
 	spanCtx, span := startRunSpan(ctx, status)
 	defer span.End()
-	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps}, in)
+	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database}, in)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
@@ -247,7 +255,7 @@ func ownStatus(ctx, root dbos.Context) (dbos.WorkflowStatus, error) {
 // Register registers fn as the workflow name. Call it before Launch, with the
 // same names on every start: a stored workflow is resumed by its name.
 func Register[In, Out any](r *Runtime, name string, fn func(context.Context, usecase.Flow, In) (Out, error)) {
-	w := &registered[In, Out]{name: name, root: r.ctx, steps: r.steps, fn: fn}
+	w := &registered[In, Out]{name: name, root: r.ctx, steps: r.steps, database: r.database, fn: fn}
 	r.admin.track(name)
 	dbos.RegisterWorkflow(r.ctx, w.run, dbos.WithInstance(w), dbos.WithWorkflowName(name))
 }
@@ -267,7 +275,7 @@ func Register[In, Out any](r *Runtime, name string, fn func(context.Context, use
 // sched-<name>-<time of the run>.
 func RegisterSchedule[Out any](r *Runtime, name, cron string, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
 	r.scheduled[name] = func(ctx dbos.Context, at time.Time) (any, error) {
-		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps}, at)
+		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps, database: r.database}, at)
 	}
 	r.schedules = append(r.schedules, dbos.ScheduleSpec{
 		ScheduleName: name,

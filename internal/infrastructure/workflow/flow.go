@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
+	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/usecase"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -24,6 +25,9 @@ type flow struct {
 	untraced bool
 	// steps is the gate of the Runtime the run is in.
 	steps *stepGate
+	// database runs the transaction steps, on the product database, which
+	// also holds DBOS's tables.
+	database *dbos.DataSource
 }
 
 // dbosContext returns ctx as a DBOS context of this run, so values and
@@ -40,52 +44,81 @@ func (f *flow) dbosContext(ctx context.Context) dbos.Context {
 // ones to be recorded ([Runtime.Close]).
 func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
 	o := usecase.NewStepOptions(opts...)
-	tries := 0
-	// entered is held from an attempt until DBOS has recorded its result,
-	// which RunAsStep does after the function returns.
-	entered := false
-	defer func() {
-		if entered {
-			f.steps.leave()
-		}
-	}()
-	out, err := dbos.RunAsStep(f.dbosContext(ctx), func(stepCtx context.Context) (_ []byte, attemptErr error) {
-		if !entered {
-			if !f.steps.enter() {
-				// The worker is stopping: the step stays unrecorded and the
-				// next worker runs it.
-				<-stepCtx.Done()
-				return nil, stepCtx.Err()
-			}
-			entered = true
-		}
-		tries++
-		defer func() {
-			// A step waiting to be tried again is not running. After the last
-			// try DBOS still records the failure, so the gate is kept.
-			if isTransient(attemptErr) && (o.MaxTries == 0 || tries < o.MaxTries) {
-				f.steps.leave()
-				entered = false
-			}
-		}()
-		d, ok := stepCtx.(dbos.Context)
-		if !ok {
-			return fn(stepCtx)
-		}
-		stepID, err := dbos.GetStepID(d)
-		if err != nil {
-			return nil, err
-		}
-		spanCtx, span := startStepSpan(stepCtx, name, stepID)
-		defer span.End()
-		out, err := fn(spanCtx)
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
-		}
-		return out, storable(err)
+	gate := &gatedStep{steps: f.steps, name: name, maxTries: o.MaxTries}
+	defer gate.recorded()
+	out, err := dbos.RunAsStep(f.dbosContext(ctx), func(stepCtx context.Context) ([]byte, error) {
+		return gate.attempt(stepCtx, stepCtx, fn)
 	}, stepOptions(name, o)...)
 	return out, toAppErr(err, "workflow step "+name)
+}
+
+// Transaction runs fn as a step whose writes to the product database commit
+// together with the record of the step. The queries of fn's context run on the
+// step's transaction.
+func (f *flow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	o := usecase.NewStepOptions(opts...)
+	gate := &gatedStep{steps: f.steps, name: name, maxTries: o.MaxTries}
+	defer gate.recorded()
+	out, err := dbos.RunAsTransaction(f.dbosContext(ctx), f.database, func(stepCtx context.Context, tx dbos.Tx) ([]byte, error) {
+		return gate.attempt(stepCtx, rdb.WithStepTx(stepCtx, dbos.PgxTx(tx)), fn)
+	}, stepOptions(name, o)...)
+	return out, toAppErr(err, "workflow transaction "+name)
+}
+
+// gatedStep holds the stop gate of one step.
+type gatedStep struct {
+	steps    *stepGate
+	name     string
+	maxTries int
+	tries    int
+	// entered is held from an attempt until DBOS has recorded its result,
+	// which it does after the function returns.
+	entered bool
+}
+
+func (g *gatedStep) recorded() {
+	if g.entered {
+		g.steps.leave()
+	}
+}
+
+// attempt runs fn once with fnCtx, in the step's span. stepCtx is the context
+// DBOS gave the attempt.
+func (g *gatedStep) attempt(stepCtx, fnCtx context.Context, fn func(context.Context) ([]byte, error)) (_ []byte, attemptErr error) {
+	if !g.entered {
+		if !g.steps.enter() {
+			// The worker is stopping: the step stays unrecorded and the
+			// next worker runs it.
+			<-stepCtx.Done()
+			return nil, stepCtx.Err()
+		}
+		g.entered = true
+	}
+	g.tries++
+	defer func() {
+		// A step waiting to be tried again is not running. After the last
+		// try DBOS still records the failure, so the gate is kept.
+		if isTransient(attemptErr) && (g.maxTries == 0 || g.tries < g.maxTries) {
+			g.steps.leave()
+			g.entered = false
+		}
+	}()
+	d, ok := stepCtx.(dbos.Context)
+	if !ok {
+		return fn(fnCtx)
+	}
+	stepID, err := dbos.GetStepID(d)
+	if err != nil {
+		return nil, err
+	}
+	spanCtx, span := startStepSpan(fnCtx, g.name, stepID)
+	defer span.End()
+	out, err := fn(spanCtx)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	return out, storable(err)
 }
 
 // Start enqueues the named workflow, checkpointed as a step of this run.

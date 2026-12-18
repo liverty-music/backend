@@ -122,7 +122,13 @@ func (tp *TracedPool) Begin(ctx context.Context) (pgx.Tx, error) {
 	)
 	defer span.End()
 
-	tx, err := tp.inner.Begin(ctx)
+	begin := tp.inner.Begin
+	if joined, _ := ctx.Value(stepTxKey{}).(bool); joined {
+		if step, ok := boundTx(ctx); ok {
+			begin = step.Begin
+		}
+	}
+	tx, err := begin(ctx)
 	if err != nil {
 		recordError(span, err)
 		return nil, err
