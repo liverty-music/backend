@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	"github.com/ThreeDotsLabs/watermill/message"
@@ -12,7 +11,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/eventmsg"
-	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -36,10 +34,6 @@ type LotteryEntryResultConsumer struct {
 	ticketJourneyUC usecase.TicketJourneyUseCase
 	logger          *logging.Logger
 }
-
-// lossEmailRetryDelay is how long a loss notice waits for the mail service
-// after it was unavailable.
-const lossEmailRetryDelay = time.Minute
 
 // NewLotteryEntryResultConsumer creates a new LotteryEntryResultConsumer.
 func NewLotteryEntryResultConsumer(
@@ -100,18 +94,15 @@ func (h *LotteryEntryResultConsumer) HandleStartWorkflow(msg *message.Message) e
 
 // HandleSendLotteryLoss sends a Lost entry's loss email and push; its
 // durable receives LOTTERY_ENTRY.lost only. While the mail service is
-// unavailable the message is delivered again after lossEmailRetryDelay, as
-// often as it takes: the entry is announced Lost once, so this delivery is
-// the only way the fan is told.
+// unavailable the router delivers the message again after a minute, as often
+// as it takes: the entry is announced Lost once, so this delivery is the only
+// way the fan is told.
 func (h *LotteryEntryResultConsumer) HandleSendLotteryLoss(msg *message.Message) error {
 	entry, err := h.parse(msg)
 	if err != nil {
 		return err
 	}
 	if err := h.notificationUC.SendLotteryLoss(msg.Context(), entry.ID); err != nil {
-		if errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
-			return eventmsg.RedeliverLater(msg, err, lossEmailRetryDelay)
-		}
 		return fmt.Errorf("send the loss notice of lottery entry %s: %w", entry.ID, err)
 	}
 	return nil

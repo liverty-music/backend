@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
+	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -130,6 +131,9 @@ func toAppErr(err error, msg string) error {
 		code = codes.Canceled
 	case errors.Is(err, dbos.ErrConflictingWorkflowID):
 		code = codes.Aborted
+	case rdb.IsConnectionFailure(err):
+		// The system database cannot be reached: the caller tries again.
+		code = codes.Unavailable
 	}
 	return apperr.Wrap(err, code, msg)
 }

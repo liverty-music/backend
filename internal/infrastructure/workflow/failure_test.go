@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
@@ -32,4 +33,13 @@ func TestStoredMessage_StripeErrorKeepsNoClientSecret(t *testing.T) {
 	assert.Contains(t, got, "code=rate_limit")
 	assert.Contains(t, got, "status=429")
 	assert.Contains(t, got, "request_id=req_123")
+}
+
+func TestToAppErr_DatabaseConnectionFailureIsUnavailable(t *testing.T) {
+	t.Parallel()
+	refused := &pgconn.ConnectError{Config: &pgconn.Config{}}
+
+	err := workflow.ToAppErr(fmt.Errorf("connect: %w", refused), "connect the workflow client")
+
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }

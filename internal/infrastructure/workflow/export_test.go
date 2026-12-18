@@ -67,3 +67,6 @@ func ReadOwnStatusAsBefore() (restore func()) {
 
 // StoredMessage returns the text DBOS would store for err.
 func StoredMessage(err error) string { return storable(err).Error() }
+
+// ToAppErr is toAppErr for the tests.
+func ToAppErr(err error, msg string) error { return toAppErr(err, msg) }
