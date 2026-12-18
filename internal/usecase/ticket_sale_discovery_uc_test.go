@@ -512,6 +512,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 	// delivered the message of a tracking again after each failure.
 	t.Run("a search of a tracking that is unavailable or too slow is not redelivered", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
 		for name, failure := range map[string]error{
 			"unavailable":       apperr.New(codes.Unavailable, "gemini unavailable"),
 			"deadline exceeded": apperr.New(codes.DeadlineExceeded, "gemini timed out"),
