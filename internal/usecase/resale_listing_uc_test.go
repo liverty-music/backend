@@ -450,6 +450,46 @@ func TestResaleListingUseCase_RefundSold(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	// The refund is created at the provider once: a worker that stops before the
+	// refund is recorded does not create it again.
+	t.Run("a stop between the refund and its record", func(t *testing.T) {
+		t.Parallel()
+		now := soldAt.Add(time.Second)
+		f := newResaleFixture(t, now)
+		f.listings.EXPECT().Get(mock.Anything, entity.ResaleListingID("l-1")).Return(soldListing("l-1", soldAt), nil).Once()
+		f.expectOrderCharge()
+		f.orders.EXPECT().CreateRefund(mock.Anything, mock.Anything).Return("re_1", nil).Once()
+		f.listings.EXPECT().RecordRefund(mock.Anything, entity.ResaleListingID("l-1"), "re_1", now).Return(nil).Once()
+		flow := newReplayFlow()
+		flow.stopAt = "record refund"
+
+		_, stopped := f.uc.RefundSold(ctx, flow, "l-1")
+		flow.stopAt = ""
+		_, err := f.uc.RefundSold(ctx, flow, "l-1")
+
+		require.ErrorIs(t, stopped, errStopped)
+		require.NoError(t, err)
+	})
+
+	// A run recorded before the split replays its one step.
+	t.Run("a run started before the split", func(t *testing.T) {
+		t.Parallel()
+		now := soldAt.Add(time.Second)
+		f := newResaleFixture(t, now)
+		f.listings.EXPECT().Get(mock.Anything, entity.ResaleListingID("l-1")).Return(soldListing("l-1", soldAt), nil)
+		f.expectOrderCharge()
+		f.orders.EXPECT().CreateRefund(mock.Anything, mock.Anything).Return("re_1", nil)
+		f.listings.EXPECT().RecordRefund(mock.Anything, entity.ResaleListingID("l-1"), "re_1", now).Return(nil)
+		flow := newReplayFlow()
+		flow.beforePatch = true
+
+		_, err := f.uc.RefundSold(ctx, flow, "l-1")
+
+		require.NoError(t, err)
+		assert.Contains(t, flow.recorded, "refund", "the one step of the old path")
+		assert.NotContains(t, flow.recorded, "create refund")
+	})
+
 	t.Run("already refunded", func(t *testing.T) {
 		t.Parallel()
 		f := newResaleFixture(t, soldAt)
