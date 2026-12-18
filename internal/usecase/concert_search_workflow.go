@@ -379,12 +379,19 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 
 	// Record the discovery so the discoveryWindow skip suppresses redundant
 	// re-searches until the next announcement cycle is likely.
-	if _, err := Step(ctx, f, "hand-on", func(ctx context.Context) (struct{}, error) {
+	_, markErr := Step(ctx, f, "hand-on", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.markSearchFound(ctx, in.ArtistID)
-	}); err != nil {
+	})
+	if errors.Is(markErr, apperr.ErrAborted) || errors.Is(markErr, apperr.ErrCanceled) {
+		return struct{}{}, markErr
+	}
+	// The concerts are handed on, so the search is completed even when its
+	// discovery could not be recorded: left pending, it would keep the Artist
+	// from being searched.
+	if _, err := uc.endSearch(ctx, f, in, searchEnd{SeriesCount: len(call.Series), EventCount: events, Called: called}); err != nil {
 		return struct{}{}, err
 	}
-	return uc.endSearch(ctx, f, in, searchEnd{SeriesCount: len(call.Series), EventCount: events, Called: called})
+	return struct{}{}, markErr
 }
 
 // endSearch records the end of a search in one step: the ConcertSearch's

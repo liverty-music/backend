@@ -1023,10 +1023,12 @@ func TestRunSearch_DiscoveryNotRecorded(t *testing.T) {
 	expectSearch(d, artist, in, newShows(), nil)
 	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(apperr.ErrUnavailable).Once()
 
-	// The strict mocks fail the test if the search is recorded as ended.
+	// The search still ends, so it does not stay pending.
+	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
+
 	_, err := d.uc.RunSearch(context.Background(), &inlineFlow{}, in)
 
-	assert.ErrorIs(t, err, apperr.ErrUnavailable, "the step's error, which the engine retries")
+	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }
 
 // handOnCase runs one attempt whose search answers scraped, against existing

@@ -586,9 +586,8 @@ func (uc *concertUseCase) SearchNewConcertsOnFirstFollow(ctx context.Context, ar
 }
 
 // markSearchFound records that the search discovered at least one new concert.
-// Failure is non-fatal and only logged: the new concerts were already handed
-// on, so a missed last_find_time update merely lets the next CronJob tick
-// re-search this artist sooner than the discoveryWindow would otherwise allow.
+// The new concerts are already handed on; without the record, the Artist is
+// searched again sooner than the discoveryWindow would otherwise allow.
 func (uc *concertUseCase) markSearchFound(ctx context.Context, artistID string) error {
 	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusUpdateTimeout)
 	defer cancel()

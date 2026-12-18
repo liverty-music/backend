@@ -871,7 +871,6 @@ func TestOrganizationRepository_Delete(t *testing.T) {
 			wantErr: apperr.ErrUnavailable,
 		},
 		{
-			// @spec components/infrastructure/backend/process/durable-workflows "Payment provider limits the rate"
 			name:    "returns Unavailable when Zitadel limits the rate",
 			stub:    &stubMgmt{removeOrgErr: grpcstatus.Error(grpccodes.ResourceExhausted, "too many requests")},
 			wantErr: apperr.ErrUnavailable,

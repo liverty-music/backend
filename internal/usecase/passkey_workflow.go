@@ -25,6 +25,10 @@ const passkeyAccountPoll = 30 * time.Second
 // message is ever sent to it, so each wait lasts passkeyAccountPoll.
 const passkeyAccountTopic = "passkey-account"
 
+// passkeyAwaitRetry is how long a removal waits before it asks again about the
+// run of the addition.
+const passkeyAwaitRetry = 10 * time.Second
+
 // recordPasskeyChangeID names the record-passkey-change workflow of a change
 // after its provider passkey id and kind, so a repeated notice starts nothing
 // new.
@@ -92,13 +96,7 @@ func (uc *passkeyUseCase) recordRemoval(ctx context.Context, f Flow, in entity.U
 	// not make. It records nothing, so a resumed run waits again for a
 	// run that has already ended.
 	if patched {
-		// Each wait blocks until its timeout, so this repeats no sooner.
-		for {
-			err = uc.awaitAdded(ctx, in.ProviderPasskeyID)
-			if ctx.Err() != nil || !errors.Is(err, apperr.ErrDeadlineExceeded) {
-				break
-			}
-		}
+		err = uc.awaitAddedEnd(ctx, in.ProviderPasskeyID)
 	} else {
 		_, err = Step(ctx, f, "await-added", func(ctx context.Context) (struct{}, error) {
 			return struct{}{}, uc.awaitAdded(ctx, in.ProviderPasskeyID)
@@ -110,6 +108,24 @@ func (uc *passkeyUseCase) recordRemoval(ctx context.Context, f Flow, in entity.U
 	return Step(ctx, f, "remove", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.RecordChange(ctx, in)
 	})
+}
+
+// awaitAddedEnd calls awaitAdded until it knows that the addition has ended
+// or fails for good. No step retries it here, so it retries a timeout and a
+// temporary failure itself, until the run is cancelled.
+func (uc *passkeyUseCase) awaitAddedEnd(ctx context.Context, providerPasskeyID string) error {
+	for {
+		err := uc.awaitAdded(ctx, providerPasskeyID)
+		if ctx.Err() != nil || !isTransient(err) {
+			return err
+		}
+		// A timeout has already blocked; an unreachable engine answers at once.
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(passkeyAwaitRetry):
+		}
+	}
 }
 
 // awaitAdded waits for the record-passkey-change run of the addition of

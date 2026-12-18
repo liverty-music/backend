@@ -1593,6 +1593,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 
 		assert.NoError(t, err)
 		assert.Equal(t, 2, f.tries)
+		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute, "the later send starts a minute or more after")
 	})
 
 	t.Run("a run started before the patch replays its recorded tries and sends once", func(t *testing.T) {

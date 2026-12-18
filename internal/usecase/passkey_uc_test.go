@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -225,17 +226,27 @@ func TestPasskeyUseCase_RunRecordChange(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	// @spec components/usecase/passkey/record-change "Removed while its addition waits"
-	t.Run("a removal waits again while the addition has not ended", func(t *testing.T) {
+	t.Run("a removal waits again while the addition has not ended or cannot be asked about", func(t *testing.T) {
 		t.Parallel()
-		d := newPasskeyTestDeps(t, time.Second)
-		d.expectAwaitAddition(apperr.New(codes.DeadlineExceeded, "still running"))
-		d.expectAwaitAddition(nil)
-		d.passkeys.EXPECT().Delete(mock.Anything, "token-1").Return(nil).Once()
+		synctest.Test(t, func(t *testing.T) {
+			d := newPasskeyTestDeps(t, time.Second)
+			var order []string
+			record := func(name string) func(context.Context, string, time.Duration, any) {
+				return func(context.Context, string, time.Duration, any) { order = append(order, name) }
+			}
+			d.expectAwaitAddition(apperr.New(codes.DeadlineExceeded, "still running")).Run(record("timeout"))
+			d.expectAwaitAddition(apperr.New(codes.Unavailable, "database down")).Run(record("unavailable"))
+			d.expectAwaitAddition(nil).Run(record("ended"))
+			d.passkeys.EXPECT().Delete(mock.Anything, "token-1").RunAndReturn(func(context.Context, string) error {
+				order = append(order, "delete")
+				return nil
+			}).Once()
 
-		_, err := d.uc.RunRecordChange(ctx, &inlineFlow{}, entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"})
+			_, err := d.uc.RunRecordChange(context.Background(), &inlineFlow{}, entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"})
 
-		assert.NoError(t, err)
+			assert.NoError(t, err)
+			assert.Equal(t, []string{"timeout", "unavailable", "ended", "delete"}, order)
+		})
 	})
 
 	t.Run("a removal does not go on when the addition's run cannot be looked up", func(t *testing.T) {
