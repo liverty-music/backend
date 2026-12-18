@@ -37,7 +37,7 @@ func TestRuntime_StepSpanContinuesTheStartersTrace(t *testing.T) {
 	client := newClient(t, dsn)
 
 	ctx, caller := otel.Tracer("test").Start(context.Background(), "caller")
-	require.NoError(t, client.Start(ctx, "traced", "traced-run", ""))
+	require.NoError(t, client.Start(ctx, "traced", "traced-run", "", usecase.WithTimeout(time.Hour)))
 	caller.End()
 	var got string
 	require.NoError(t, client.Await(context.Background(), "traced-run", waitLimit, &got))
@@ -85,7 +85,7 @@ func TestRuntime_ScheduledRunTraces(t *testing.T) {
 			return 0, err
 		}
 		if found {
-			if err := f.Start(ctx, "draw", "draw:"+at.Format(time.RFC3339Nano), "sale"); err != nil {
+			if err := f.Start(ctx, "draw", "draw:"+at.Format(time.RFC3339Nano), "sale", usecase.WithTimeout(time.Hour)); err != nil {
 				return 0, err
 			}
 		}
@@ -98,7 +98,7 @@ func TestRuntime_ScheduledRunTraces(t *testing.T) {
 	}
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		// A yearly schedule, so only the triggered runs happen in the test.
-		workflow.RegisterSchedule(rt, "draw-due-sales", "0 0 0 1 1 *", scheduled)
+		workflow.RegisterSchedule(rt, "draw-due-sales", "0 0 0 1 1 *", time.Hour, scheduled)
 		workflow.Register(rt, "draw", draw)
 	})
 	client := newClient(t, dsn)
@@ -190,7 +190,7 @@ func TestRuntime_TakenUpRunReadsItsAttemptCount(t *testing.T) {
 
 	old := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "attempts", "attempted-twice", "in"))
+	require.NoError(t, client.Start(ctx, "attempts", "attempted-twice", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, started, "the step to start")
 	workflow.ShortenDrain(old, time.Second)
 	require.NoError(t, old.Close())

@@ -205,7 +205,7 @@ func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig,
 		Clock:           time.Now,
 		Logger:          logger,
 	})
-	workflow.RegisterSchedule(rt, usecase.WorkflowReleaseDueSettlements, usecase.ReleaseDueSettlementsSchedule, usecase.ReleaseDueSettlementsWorkflow(uc))
+	workflow.RegisterSchedule(rt, usecase.WorkflowReleaseDueSettlements, usecase.ReleaseDueSettlementsSchedule, usecase.ScheduleTimeoutHourly, usecase.ReleaseDueSettlementsWorkflow(uc))
 	workflow.Register(rt, usecase.WorkflowReleaseSettlement, uc.Release)
 
 	disputeUC := usecase.NewDisputeUseCase(usecase.DisputeDeps{
@@ -361,7 +361,7 @@ func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg
 	}
 	workflow.Register(rt, usecase.WorkflowCreateFromDiscovered, concerts.RunCreateFromDiscovered)
 	workflow.Register(rt, usecase.WorkflowRemoveEmptyDiscoveredSeries, concerts.RunRemoveEmptyDiscoveredSeries)
-	workflow.RegisterSchedule(rt, usecase.WorkflowScheduleEmptySeriesRemoval, usecase.RemoveEmptyDiscoveredSeriesSchedule, concerts.ScheduleEmptySeriesRemoval)
+	workflow.RegisterSchedule(rt, usecase.WorkflowScheduleEmptySeriesRemoval, usecase.RemoveEmptyDiscoveredSeriesSchedule, usecase.ScheduleTimeoutDaily, concerts.ScheduleEmptySeriesRemoval)
 	return nil
 }
 
@@ -426,7 +426,7 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 		Clock:                    time.Now,
 		Logger:                   w.logger,
 	})
-	workflow.RegisterSchedule(rt, usecase.WorkflowDrawDueSales, usecase.DrawDueSalesSchedule, lottery.DrawDueSales)
+	workflow.RegisterSchedule(rt, usecase.WorkflowDrawDueSales, usecase.DrawDueSalesSchedule, usecase.ScheduleTimeoutHourly, lottery.DrawDueSales)
 	workflow.Register(rt, usecase.WorkflowDraw, lottery.Draw)
 
 	resale := usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
@@ -437,7 +437,7 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 		Clock:      time.Now,
 		Logger:     w.logger,
 	})
-	workflow.RegisterSchedule(rt, usecase.WorkflowDrawResale, usecase.DrawResaleSchedule, resale.DrawResale)
+	workflow.RegisterSchedule(rt, usecase.WorkflowDrawResale, usecase.DrawResaleSchedule, usecase.ScheduleTimeoutHourly, resale.DrawResale)
 	workflow.Register(rt, usecase.WorkflowDrawResaleStock, resale.DrawStock)
 }
 

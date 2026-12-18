@@ -146,7 +146,7 @@ func TestOrderPaidConsumer_Redelivery(t *testing.T) {
 	// The push is started under the Order's name both times, so the
 	// runtime pushes once.
 	workflows := ucmocks.NewMockWorkflows(t)
-	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:lottery_win:order-1", mock.Anything).Return(nil).Twice()
+	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:lottery_win:order-1", mock.Anything, mock.Anything).Return(nil).Twice()
 
 	notificationUC := usecase.NewNotificationUseCase(entitymocks.NewMockNotificationRepository(t), entitymocks.NewMockPushSubscriptionRepository(t),
 		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), logger, usecase.OrderConfirmationDeps{

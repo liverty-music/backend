@@ -146,13 +146,13 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		assert.Equal(t, usecase.ConcertSearchAttempt{ArtistID: "artist-0", SearchTime: testSearchTime, Trigger: usecase.SearchTriggerDaily, Attempt: 1}, first.input)
 	})
 
-	t.Run("starts the first attempt on the search queue without a deadline or delay", func(t *testing.T) {
+	t.Run("starts the first attempt on the search queue with a day to end and no delay", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
 		workflows := ucmocks.NewMockWorkflows(t)
 		artist := searchedArtist()
 		var options usecase.StartOptions
-		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSearchConcerts, mock.Anything, mock.Anything, mock.Anything).
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSearchConcerts, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			RunAndReturn(func(_ context.Context, _, _ string, _ any, opts ...usecase.StartOption) error {
 				options = usecase.NewStartOptions(opts...)
 				return nil
@@ -163,7 +163,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 
 		require.NoError(t, newUseCaseWithWorkflows(t, d, workflows, nil).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
 
-		assert.Equal(t, usecase.StartOptions{Queue: usecase.ConcertSearchQueue}, options)
+		assert.Equal(t, usecase.StartOptions{Queue: usecase.ConcertSearchQueue, Timeout: 24 * time.Hour}, options)
 	})
 
 	// @spec components/usecase/concert/search-new-concerts "Cannot be started"
@@ -172,7 +172,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		d := newConcertTestDeps(t)
 		workflows := ucmocks.NewMockWorkflows(t)
 		artist := searchedArtist()
-		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSearchConcerts, mock.Anything, mock.Anything, mock.Anything).
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSearchConcerts, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.Unavailable, "database down")).Once()
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Once()

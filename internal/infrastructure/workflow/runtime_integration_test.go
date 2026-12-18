@@ -180,7 +180,7 @@ func TestRuntime_WorkerStopsBetweenTwoSteps(t *testing.T) {
 
 	old := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "two-steps", "stop-between-steps", "in"))
+	require.NoError(t, client.Start(ctx, "two-steps", "stop-between-steps", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, secondStarted, "the second step to start")
 	// The step never ends, so the stop gives up waiting for it.
 	workflow.ShortenDrain(old, time.Second)
@@ -228,7 +228,7 @@ func TestRuntime_WorkerStopsWhileAStepRuns(t *testing.T) {
 
 	old := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "send-then-record", "stop-while-sending", "in"))
+	require.NoError(t, client.Start(ctx, "send-then-record", "stop-while-sending", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, sending, "the step to start")
 	// The step ends while the worker is stopping.
 	time.AfterFunc(500*time.Millisecond, func() { close(release) })
@@ -262,7 +262,7 @@ func TestRuntime_WorkerStopsWhileAStepWaitsToBeRetried(t *testing.T) {
 
 	rt := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "failing", "stop-while-retrying", "in"))
+	require.NoError(t, client.Start(ctx, "failing", "stop-while-retrying", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, failed, "the first attempt")
 	// Let the step reach its retry wait.
 	time.Sleep(500 * time.Millisecond)
@@ -307,7 +307,7 @@ func TestRuntime_WorkerSignalledWhileAWorkflowWaits(t *testing.T) {
 	defer signal()
 	old, _ := startWorkerUntil(signalCtx, t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "waits", "signalled-while-waiting", "in"))
+	require.NoError(t, client.Start(ctx, "waits", "signalled-while-waiting", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, waiting, "the workflow to wait")
 
 	signal()
@@ -361,7 +361,7 @@ func TestRuntime_SameWorkflowStartedTwice(t *testing.T) {
 	var wg sync.WaitGroup
 	for i, server := range servers {
 		wg.Go(func() {
-			if errs[i] = server.Start(ctx, "once", "started-twice", "in"); errs[i] != nil {
+			if errs[i] = server.Start(ctx, "once", "started-twice", "in", usecase.WithTimeout(time.Hour)); errs[i] != nil {
 				return
 			}
 			errs[i] = server.Await(ctx, "started-twice", waitLimit, &results[i])
@@ -407,7 +407,7 @@ func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
 	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "charge", charge) })
 	client := newClient(t, dsn)
 
-	require.NoError(t, client.Start(ctx, "charge", "provider-back", ""))
+	require.NoError(t, client.Start(ctx, "charge", "provider-back", "", usecase.WithTimeout(time.Hour)))
 	var got string
 	require.NoError(t, client.Await(ctx, "provider-back", waitLimit, &got))
 
@@ -461,7 +461,7 @@ func TestRuntime_APIServerRestarts(t *testing.T) {
 	logger, _ := newLogger(t)
 	server, err := workflow.NewClient(ctx, newPool(t, dsn), logger)
 	require.NoError(t, err)
-	require.NoError(t, server.Start(ctx, "slow", "outlives-its-starter", ""))
+	require.NoError(t, server.Start(ctx, "slow", "outlives-its-starter", "", usecase.WithTimeout(time.Hour)))
 	waitFor(t, started, "the workflow to run")
 	require.NoError(t, server.Close())
 	close(release)
@@ -508,7 +508,7 @@ func TestRuntime_ReplayedAfterTheDeadlineOfAStartedWorkflow(t *testing.T) {
 
 	old := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "parent", "replayed-late", "in"))
+	require.NoError(t, client.Start(ctx, "parent", "replayed-late", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, waiting, "the step after the start")
 	workflow.ShortenDrain(old, time.Second)
 	require.NoError(t, old.Close())
@@ -549,7 +549,7 @@ func TestRuntime_RunStartedWithARecordedStatusReadIsTakenUp(t *testing.T) {
 
 	old := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "recorded-status", "started-before", "in"))
+	require.NoError(t, client.Start(ctx, "recorded-status", "started-before", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, started, "the step to start")
 	workflow.ShortenDrain(old, time.Second)
 	require.NoError(t, old.Close())

@@ -74,7 +74,7 @@ func TestRuntime_WorkerStopsInATransactionStep(t *testing.T) {
 
 	old := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "write", "stopped-in-write", "in"))
+	require.NoError(t, client.Start(ctx, "write", "stopped-in-write", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, written, "the rows to be written")
 	workflow.ShortenDrain(old, time.Second)
 	require.NoError(t, old.Close())
@@ -101,7 +101,7 @@ func TestRuntime_FailedTransactionStepLeavesNothingWritten(t *testing.T) {
 	}
 	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "fail", fail) })
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "fail", "failed-write", ""))
+	require.NoError(t, client.Start(ctx, "fail", "failed-write", "", usecase.WithTimeout(time.Hour)))
 
 	var got string
 	err := client.Await(ctx, "failed-write", waitLimit, &got)
@@ -135,7 +135,7 @@ func TestRuntime_TransactionStepWaitsOutsideATransaction(t *testing.T) {
 	}
 	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "wait", write) })
 	client := newClient(t, dsn)
-	require.NoError(t, client.Start(ctx, "wait", "waits", "in"))
+	require.NoError(t, client.Start(ctx, "wait", "waits", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, failed, "the first try to fail")
 	time.Sleep(time.Second)
 
@@ -150,4 +150,42 @@ func TestRuntime_TransactionStepWaitsOutsideATransaction(t *testing.T) {
 	require.NoError(t, client.Await(ctx, "waits", waitLimit, &got))
 	assert.Equal(t, "in", got)
 	assert.Equal(t, 2, count(), "the rows of the try that succeeded")
+}
+
+func TestClient_StartWithoutADeadlineIsRefused(t *testing.T) {
+	dsn := setupSystemDB(t)
+	client := newClient(t, dsn)
+
+	err := client.Start(context.Background(), "no-deadline", "started-without-one", "in")
+
+	require.ErrorIs(t, err, apperr.ErrInvalidArgument)
+	assert.ErrorContains(t, err, "no deadline")
+}
+
+// A scheduled run that cannot finish ends by its timeout, in error, so an
+// admin hears of it: DBOS cannot store a deadline on a scheduled run.
+//
+// Not parallel: it changes the retry intervals of the process.
+func TestRuntime_ScheduledRunEndsByItsTimeout(t *testing.T) {
+	defer workflow.ShortenStepRetries(500*time.Millisecond, 500*time.Millisecond)()
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	scheduled := func(ctx context.Context, f usecase.Flow, _ time.Time) (int, error) {
+		return usecase.Step(ctx, f, "never passes", func(context.Context) (int, error) {
+			return 0, apperr.New(codes.Unavailable, "database down")
+		})
+	}
+	startWorker(t, dsn, func(rt *workflow.Runtime) {
+		workflow.RegisterSchedule(rt, "stuck", "0 0 0 1 1 *", 2*time.Second, scheduled)
+	})
+	client := newClient(t, dsn)
+	id, err := workflow.TriggerSchedule(client, "stuck")
+	require.NoError(t, err)
+
+	var got int
+	err = client.Await(ctx, id, waitLimit, &got)
+
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, context.DeadlineExceeded, "the await did not time out: the run ended")
 }

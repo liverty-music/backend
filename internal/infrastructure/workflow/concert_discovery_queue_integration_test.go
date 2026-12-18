@@ -64,7 +64,7 @@ func TestConcertDiscoveryQueue_OneAtATime(t *testing.T) {
 	for i, r := range runs {
 		require.NoError(t, client.Start(context.Background(), r.workflowName,
 			fmt.Sprintf("%s:%d", r.workflowName, i), r.name,
-			usecase.WithQueue(usecase.ConcertDiscoveryQueue)))
+			usecase.WithQueue(usecase.ConcertDiscoveryQueue), usecase.WithTimeout(time.Hour)))
 	}
 
 	for n := 1; n <= len(runs); n++ {

@@ -465,7 +465,7 @@ func (s *lotteryStory) draw(end time.Time) {
 	s.t.Helper()
 	s.now = end.Add(90 * time.Second)
 	id := usecase.WorkflowDrawDueSales + ":" + s.now.Format(time.RFC3339Nano)
-	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawDueSales, id, s.now))
+	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawDueSales, id, s.now, usecase.WithTimeout(time.Hour)))
 	due, err := usecase.Await[int](s.ctx, s.client, id, storyWait)
 	require.NoError(s.t, err)
 	if due == 0 {

@@ -102,7 +102,7 @@ func (f *endedFixture) sends(mail *entity.ResaleEntryEndedEmail) {
 func (f *endedFixture) expectPush(typ entity.NotificationType) *usecase.DeliverRequest {
 	var got usecase.DeliverRequest
 	want := usecase.DeliverRequest{UserID: "fan-1", Type: typ, Subject: entity.NotificationSubject{ResaleEntryID: "entry-1"}}
-	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:"+string(typ)+":entry-1", want).
+	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:"+string(typ)+":entry-1", want, mock.Anything).
 		RunAndReturn(func(_ context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
 			got = input.(usecase.DeliverRequest)
 			return nil
@@ -178,7 +178,7 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
 		var mail entity.ResaleEntryEndedEmail
 		f.sends(&mail)
-		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:resale_entry_lapsed:entry-1", mock.Anything).Return(nil).Twice()
+		f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverNotification, "deliver:resale_entry_lapsed:entry-1", mock.Anything, mock.Anything).Return(nil).Twice()
 
 		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
 		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))

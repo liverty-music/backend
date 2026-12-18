@@ -24,7 +24,7 @@ type Runtime struct {
 	logger   *logging.Logger
 	// scheduled holds the scheduled usecase workflows by name, which the
 	// one registered scheduled workflow runs (ScheduledWorkflowName).
-	scheduled map[string]func(dbos.Context, time.Time) (any, error)
+	scheduled map[string]scheduledRun
 	schedules []dbos.ScheduleSpec
 	steps     *stepGate
 	// drainTimeout bounds how long Close waits for the running steps.
@@ -64,7 +64,7 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 	r := &Runtime{
 		ctx:          dctx,
 		logger:       logger,
-		scheduled:    map[string]func(dbos.Context, time.Time) (any, error){},
+		scheduled:    map[string]scheduledRun{},
 		steps:        &stepGate{},
 		drainTimeout: stepDrainTimeout,
 	}
@@ -274,16 +274,22 @@ func Register[In, Out any](r *Runtime, name string, fn func(context.Context, use
 // every schedule runs the one workflow ScheduledWorkflowName, which calls fn
 // by the name the schedule carries. Its runs are named
 // sched-<name>-<time of the run>.
-func RegisterSchedule[Out any](r *Runtime, name, cron string, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
-	r.scheduled[name] = func(ctx dbos.Context, at time.Time) (any, error) {
+func RegisterSchedule[Out any](r *Runtime, name, cron string, timeout time.Duration, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
+	r.scheduled[name] = scheduledRun{timeout: timeout, fn: func(ctx dbos.Context, at time.Time) (any, error) {
 		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps, database: r.database}, at)
-	}
+	}}
 	r.schedules = append(r.schedules, dbos.ScheduleSpec{
 		ScheduleName: name,
 		Schedule:     cron,
 		WorkflowName: ScheduledWorkflowName,
 		Context:      name,
 	})
+}
+
+// scheduledRun is a scheduled usecase workflow with the time one run may take.
+type scheduledRun struct {
+	timeout time.Duration
+	fn      func(dbos.Context, time.Time) (any, error)
 }
 
 // runScheduled is the DBOS workflow of every schedule: it runs the scheduled
@@ -293,9 +299,14 @@ func (r *Runtime) runScheduled(ctx dbos.Context, in dbos.ScheduledWorkflowInput)
 	if err != nil {
 		return nil, toAppErr(err, "read the schedule of the run")
 	}
-	fn, ok := r.scheduled[name]
+	run, ok := r.scheduled[name]
 	if !ok {
 		return nil, apperr.New(apperrcodes.NotFound, "no scheduled workflow is registered as "+name)
 	}
-	return fn(ctx, in.ScheduledTime)
+	// DBOS cannot store a deadline on a scheduled run, so the run ends itself
+	// by its timeout: a step that still fails then ends the run in error, which
+	// is reported for an admin.
+	ctx, cancel := dbos.WithTimeout(ctx, run.timeout)
+	defer cancel()
+	return run.fn(ctx, in.ScheduledTime)
 }

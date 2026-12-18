@@ -20,7 +20,7 @@ const WorkflowNotifyOrderRefunded = "notify-order-refunded"
 // SendOrderRefunded implements [NotificationUseCase].
 func (uc *notificationUseCase) SendOrderRefunded(ctx context.Context, orderID entity.OrderID) error {
 	if err := uc.workflows.Start(ctx, WorkflowNotifyOrderRefunded,
-		orderNoticeWorkflowID(WorkflowNotifyOrderRefunded, orderID), OrderNotice{OrderID: string(orderID)}); err != nil {
+		orderNoticeWorkflowID(WorkflowNotifyOrderRefunded, orderID), OrderNotice{OrderID: string(orderID)}, WithTimeout(messageTimeout)); err != nil {
 		return apperr.Wrap(err, codes.Unavailable, "start the refund notice", slog.String("order_id", string(orderID)))
 	}
 	return nil
@@ -45,7 +45,7 @@ func (uc *notificationUseCase) RunNotifyOrderRefunded(ctx context.Context, f Flo
 			UserID:  msg.UserID,
 			Type:    entity.NotificationTypeOrderRefunded,
 			Subject: entity.NotificationSubject{OrderID: in.OrderID},
-		})
+		}, WithTimeout(messageTimeout))
 }
 
 // refundContent is everything the refund copy shows.

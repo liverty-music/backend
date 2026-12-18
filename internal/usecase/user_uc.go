@@ -828,7 +828,7 @@ func (uc *userUseCase) ResendEmailVerification(ctx context.Context, providerUser
 	}
 
 	if err := uc.workflows.Start(ctx, WorkflowReissueEmailVerification,
-		requestWorkflowID(WorkflowReissueEmailVerification, entity.NewID()), UserRequest{UserID: user.ID}); err != nil {
+		requestWorkflowID(WorkflowReissueEmailVerification, entity.NewID()), UserRequest{UserID: user.ID}, WithTimeout(messageTimeout)); err != nil {
 		return apperr.Wrap(err, codes.Unavailable, "start email verification resend",
 			slog.String("user_id", user.ID))
 	}
@@ -927,7 +927,7 @@ func (uc *userUseCase) startPasskeyRecovery(ctx context.Context, email string) {
 		return
 	}
 	if err := uc.workflows.Start(ctx, WorkflowSendPasskeyRecoveryLink,
-		requestWorkflowID(WorkflowSendPasskeyRecoveryLink, entity.NewID()), UserRequest{UserID: user.ID}); err != nil {
+		requestWorkflowID(WorkflowSendPasskeyRecoveryLink, entity.NewID()), UserRequest{UserID: user.ID}, WithTimeout(messageTimeout)); err != nil {
 		uc.logger.Error(ctx, "failed to start a passkey recovery link", err,
 			slog.String("user_id", user.ID))
 		return

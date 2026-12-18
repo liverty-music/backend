@@ -193,19 +193,12 @@ func (uc *ticketSaleReminderUseCase) remindAudience(
 				continue
 			}
 
-			if !reminderDue(stage, sale, user, now) {
+			expiry, due := reminderDue(stage, sale, user, now)
+			if !due {
 				continue
 			}
 
-			data := entity.TicketSaleReminderDueData{
-				UserID:       user.ID,
-				TicketSaleID: string(sale.ID),
-				Stage:        int16(stage),
-				LinkEventID:  r.linkEventID,
-			}
-			if err := uc.workflows.Start(ctx, WorkflowDeliverReminder, reminderWorkflowID(data, now), data); err != nil {
-				uc.logger.Error(ctx, "ticket_sale_reminder: start failed", err,
-					append(attrs, slog.String("user_id", user.ID), slog.Int("stage", int(stage)))...)
+			if !uc.startReminder(ctx, sale, user, stage, r.linkEventID, now, expiry, attrs) {
 				continue
 			}
 			// RecordSent is intentionally NOT called here: the delivery use
@@ -216,6 +209,23 @@ func (uc *ticketSaleReminderUseCase) remindAudience(
 		}
 	}
 	return published
+}
+
+// startReminder starts the delivery of the stage's reminder to user, which
+// ends by the expiry of the stage, and reports whether it started.
+func (uc *ticketSaleReminderUseCase) startReminder(ctx context.Context, sale *entity.TicketSale, user *entity.User, stage entity.ReminderStage, linkEventID string, now, expiry time.Time, attrs []slog.Attr) bool {
+	data := entity.TicketSaleReminderDueData{
+		UserID:       user.ID,
+		TicketSaleID: string(sale.ID),
+		Stage:        int16(stage),
+		LinkEventID:  linkEventID,
+	}
+	if err := uc.workflows.Start(ctx, WorkflowDeliverReminder, reminderWorkflowID(data, now), data, WithDeadline(expiry)); err != nil {
+		uc.logger.Error(ctx, "ticket_sale_reminder: start failed", err,
+			append(attrs, slog.String("user_id", user.ID), slog.Int("stage", int(stage)))...)
+		return false
+	}
+	return true
 }
 
 // reminderRecipient is a fan who tracks the sale's series, hydrated for the
@@ -242,14 +252,14 @@ func (uc *ticketSaleReminderUseCase) hydrateRecipients(ctx context.Context, trac
 	return recipients
 }
 
-// reminderDue reports whether the stage's reminder is due for the user at now:
+// reminderDue returns the expiry of the stage and reports whether the stage's reminder is due for the user at now:
 // the stage applies to the sale (method, known milestone, the first-sight
 // guard), its fire time has come in the user's time zone, and its moment has
 // not passed (the sale opened or the application window closed), so a stale
 // reminder is never sent.
-func reminderDue(stage entity.ReminderStage, sale *entity.TicketSale, user *entity.User, now time.Time) bool {
+func reminderDue(stage entity.ReminderStage, sale *entity.TicketSale, user *entity.User, now time.Time) (expiry time.Time, due bool) {
 	fire, expiry, ok := scheduledFireTime(stage, sale, userTimezone(user))
-	return ok && !now.Before(fire) && now.Before(expiry)
+	return expiry, ok && !now.Before(fire) && now.Before(expiry)
 }
 
 // scheduledFireTime returns the absolute instant at which stage should fire

@@ -108,7 +108,7 @@ func TestAdmin_UnexpectedErrorIsReported(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, client.Start(ctx, "fails", "unexpected-error", ""))
+	require.NoError(t, client.Start(ctx, "fails", "unexpected-error", "", usecase.WithTimeout(time.Hour)))
 	var got string
 	err := client.Await(ctx, "unexpected-error", waitLimit, &got)
 	require.Error(t, err, "the workflow ends with the step's error")
@@ -170,9 +170,9 @@ func TestAdmin_DeleteOldWorkflows(t *testing.T) {
 	})
 	client := newClient(t, dsn)
 
-	require.NoError(t, client.Start(ctx, "finishes", "old-finished", ""))
-	require.NoError(t, client.Start(ctx, "fails", "old-failed", ""))
-	require.NoError(t, client.Start(ctx, "waits", "still-waiting", ""))
+	require.NoError(t, client.Start(ctx, "finishes", "old-finished", "", usecase.WithTimeout(time.Hour)))
+	require.NoError(t, client.Start(ctx, "fails", "old-failed", "", usecase.WithTimeout(time.Hour)))
+	require.NoError(t, client.Start(ctx, "waits", "still-waiting", "", usecase.WithTimeout(time.Hour)))
 	var got string
 	require.NoError(t, client.Await(ctx, "old-finished", waitLimit, &got))
 	require.Error(t, client.Await(ctx, "old-failed", waitLimit, &got))

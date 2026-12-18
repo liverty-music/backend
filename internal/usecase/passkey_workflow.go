@@ -39,7 +39,7 @@ func recordPasskeyChangeID(providerPasskeyID string, kind entity.PasskeyChangeKi
 // StartRecordChange implements [PasskeyUseCase].
 func (uc *passkeyUseCase) StartRecordChange(ctx context.Context, change entity.UserPasskeyChangedData) error {
 	if err := uc.workflows.Start(ctx, WorkflowRecordPasskeyChange,
-		recordPasskeyChangeID(change.ProviderPasskeyID, entity.PasskeyChangeKind(change.Kind)), change); err != nil {
+		recordPasskeyChangeID(change.ProviderPasskeyID, entity.PasskeyChangeKind(change.Kind)), change, WithTimeout(messageTimeout)); err != nil {
 		return apperr.Wrap(err, codes.Unavailable, "start recording the passkey change",
 			slog.String("provider_passkey_id", change.ProviderPasskeyID), slog.String("kind", change.Kind))
 	}

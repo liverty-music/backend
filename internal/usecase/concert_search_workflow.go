@@ -152,7 +152,7 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 			next.LastErrorKind = call.ErrorKind
 			return struct{}{}, f.Start(ctx, WorkflowSearchConcerts,
 				searchAttemptID(in.ArtistID, in.SearchTime, next.Attempt), next,
-				WithQueue(ConcertSearchQueue), WithDelay(delay))
+				WithQueue(ConcertSearchQueue), WithDelay(delay), WithTimeout(messageTimeout))
 		}
 	}
 	if call.ErrorKind != "" || call.Busy {

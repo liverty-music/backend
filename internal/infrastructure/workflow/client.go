@@ -81,7 +81,13 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	if o.Delay > 0 {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueDelay(o.Delay))
 	}
-	if !o.Deadline.IsZero() {
+	if o.Deadline.IsZero() && o.Timeout <= 0 {
+		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" has no deadline")
+	}
+	if o.Timeout > 0 {
+		// DBOS counts the timeout from the dequeue, which follows the delay.
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueTimeout(o.Timeout))
+	} else {
 		// DBOS counts an enqueue timeout from the dequeue, which follows the
 		// delay; the queue picks a workflow up within a second, so the stored
 		// deadline lands at most that much after the one asked for.

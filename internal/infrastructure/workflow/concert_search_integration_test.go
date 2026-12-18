@@ -84,7 +84,7 @@ func (w *searchWorker) start(t *testing.T, artistID string) string {
 	id := fmt.Sprintf("%s:%s:%d:1", usecase.WorkflowSearchConcerts, artistID, w.searchTime.UnixMicro())
 	require.NoError(t, w.client.Start(context.Background(), usecase.WorkflowSearchConcerts, id,
 		usecase.ConcertSearchAttempt{ArtistID: artistID, SearchTime: w.searchTime, Trigger: usecase.SearchTriggerDaily, Attempt: 1},
-		usecase.WithQueue(usecase.ConcertSearchQueue)))
+		usecase.WithQueue(usecase.ConcertSearchQueue), usecase.WithTimeout(time.Hour)))
 	return id
 }
 

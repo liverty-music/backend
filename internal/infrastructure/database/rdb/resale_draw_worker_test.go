@@ -87,7 +87,7 @@ func TestResaleDraw_Worker(t *testing.T) {
 	// earlier test run would answer without starting this run's stocks.
 	id := usecase.WorkflowDrawResale + ":" + at.UTC().Format(time.RFC3339) + ":" + time.Now().Format(time.RFC3339Nano)
 	for range 2 {
-		require.NoError(t, client.Start(ctx, usecase.WorkflowDrawResale, id, at))
+		require.NoError(t, client.Start(ctx, usecase.WorkflowDrawResale, id, at, usecase.WithTimeout(time.Hour)))
 		due, err := usecase.Await[int](ctx, client, id, storyWait)
 		require.NoError(t, err)
 		// Other tests' stocks whose resale closed with Entered entries left
