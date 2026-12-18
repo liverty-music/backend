@@ -104,8 +104,8 @@ func (uc *notificationUseCase) prepareResaleSold(ctx context.Context, in ResaleS
 		return renderedEmail{}, false, apperr.New(codes.NotFound, "the listing's concert was not found")
 	}
 	content := resaleSoldContent{
-		orderConfirmationContent: orderConfirmationContent{order: order, concert: concerts[0], tz: d.TimeZone},
-		listing:                  listing,
+		order: order, concert: concerts[0], tz: d.TimeZone,
+		listing: listing,
 	}
 	email := content.email(user.EmailLanguage())
 	return renderedEmail{To: user.Email, Subject: email.Subject, TextBody: email.TextBody}, true, nil
