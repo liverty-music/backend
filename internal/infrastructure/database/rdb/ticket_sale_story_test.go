@@ -244,7 +244,7 @@ func newStoryDeps(t *testing.T, db *rdb.Database) *storyDeps {
 		FollowRepo:  subjects.Follows,
 	}, subjects)
 	d.reminder = usecase.NewTicketSaleReminderDeliveryUseCase(
-		rdb.NewTicketSaleReminderRepository(db), d.notifs, pushSubs, d.push, subjects, storyMetrics{}, logger)
+		rdb.NewTicketSaleReminderRepository(db), d.notifs, pushSubs, d.push, subjects, d.wf, storyMetrics{}, logger)
 	return d
 }
 

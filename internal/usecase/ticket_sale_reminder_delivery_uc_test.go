@@ -45,6 +45,7 @@ func newReminderDeliveryTestDeps(t *testing.T) *reminderDeliveryTestDeps {
 		f.pushSubs,
 		f.sender,
 		f.subjects(),
+		f.workflows,
 		anyPushMetrics(t),
 		newTestLogger(t),
 	)
@@ -227,7 +228,7 @@ func TestRunDeliverReminder_DeliversTheRequestedReminder(t *testing.T) {
 		Return(nil).
 		Once()
 
-	_, err := d.reminder.RunDeliverReminder(context.Background(), &inlineFlow{}, validDueData(entity.ReminderStageApplyClose24H))
+	_, err := d.reminder.RunDeliverReminder(context.Background(), &inlineFlow{beforePatch: true}, validDueData(entity.ReminderStageApplyClose24H))
 
 	require.NoError(t, err)
 	assert.Equal(t, entity.ReminderStageApplyClose24H, stored.Subject.Stage)

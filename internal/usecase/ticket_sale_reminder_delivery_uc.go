@@ -40,7 +40,10 @@ type ticketSaleReminderDeliveryUseCase struct {
 	// stays synchronous (no event hop) and shares the same delivery logic that
 	// NotificationUseCase.Deliver uses.
 	delivery notificationDeliveryDeps
-	logger   *logging.Logger
+	// workflows awaits the sends of the push the deliver-reminder workflow
+	// starts.
+	workflows Workflows
+	logger    *logging.Logger
 }
 
 // Compile-time interface compliance check.
@@ -53,6 +56,7 @@ func NewTicketSaleReminderDeliveryUseCase(
 	pushSubRepo entity.PushSubscriptionRepository,
 	sender entity.PushNotificationSender,
 	subjects SubjectDeps,
+	workflows Workflows,
 	metrics PushMetrics,
 	logger *logging.Logger,
 ) *ticketSaleReminderDeliveryUseCase {
@@ -66,7 +70,8 @@ func NewTicketSaleReminderDeliveryUseCase(
 			metrics:          metrics,
 			logger:           logger,
 		},
-		logger: logger,
+		workflows: workflows,
+		logger:    logger,
 	}
 }
 

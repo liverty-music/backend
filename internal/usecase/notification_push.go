@@ -134,18 +134,44 @@ type pushOutcome struct {
 	Sends []string `json:"sends"`
 }
 
+// pushDelivery runs the steps that deliver one notification to every browser
+// of a fan. The deliver-notification and the deliver-reminder workflows both
+// compose it.
+type pushDelivery struct {
+	notificationDeliveryDeps
+	workflows Workflows
+}
+
+// delivered is how a request ended: the recorded Notification's id, empty when
+// its subject no longer exists, and the outcome of its sends.
+type delivered struct {
+	NotificationID string
+	Outcome        pushOutcome
+}
+
 // deliverToEachBrowser is the steps of the deliver-notification workflow.
 func (uc *notificationUseCase) deliverToEachBrowser(ctx context.Context, f Flow, in DeliverRequest) (string, error) {
-	d := uc.deps()
+	pd := pushDelivery{notificationDeliveryDeps: uc.deps(), workflows: uc.workflows}
+	res, err := pd.deliver(ctx, f, in)
+	if err != nil {
+		return "", err
+	}
+	return res.NotificationID, pd.report(ctx, f, in, res)
+}
+
+// deliver renders, records and sends the notification of the request, and
+// returns how it ended. Reporting is the caller's, once.
+func (pd pushDelivery) deliver(ctx context.Context, f Flow, in DeliverRequest) (delivered, error) {
+	d := pd.notificationDeliveryDeps
 	rendered, err := Step(ctx, f, "render", func(ctx context.Context) (renderedNotification, error) {
 		return d.render(ctx, in)
 	})
 	if err != nil {
-		return "", err
+		return delivered{}, err
 	}
 	if rendered.Gone {
 		failed := pushOutcome{Status: DeliveryStatusFailed, Reason: NotificationFailureReasonSubjectGone, Category: deliveryFailureReasonSubjectGone}
-		return "", uc.reportDelivery(ctx, f, in, "", failed)
+		return delivered{Outcome: failed}, nil
 	}
 
 	recorded, err := Transaction(ctx, f, "record", func(ctx context.Context) (recordedNotification, error) {
@@ -158,29 +184,29 @@ func (uc *notificationUseCase) deliverToEachBrowser(ctx context.Context, f Flow,
 		return recordedNotification{ID: n.ID, Payload: payload}, nil
 	})
 	if err != nil {
-		return "", err
+		return delivered{}, err
 	}
 
 	targets, err := Step(ctx, f, "list the browsers", func(ctx context.Context) (pushTargets, error) {
 		return d.listBrowsers(ctx, in.UserID)
 	})
 	if err != nil {
-		return "", err
+		return delivered{}, err
 	}
 	if failed, ok := targets.failure(); ok {
-		return recorded.ID, uc.reportDelivery(ctx, f, in, recorded.ID, failed)
+		return delivered{NotificationID: recorded.ID, Outcome: failed}, nil
 	}
 	if err := startSends(ctx, f, recorded, in.UserID, targets.SubscriptionIDs); err != nil {
-		return "", err
+		return delivered{}, err
 	}
 
 	outcome, err := Step(ctx, f, "collect the sends", func(ctx context.Context) (pushOutcome, error) {
-		return uc.collectSends(ctx, recorded.ID, targets.SubscriptionIDs)
+		return pd.collectSends(ctx, recorded.ID, targets.SubscriptionIDs)
 	})
 	if err != nil {
-		return "", err
+		return delivered{}, err
 	}
-	return recorded.ID, uc.reportDelivery(ctx, f, in, recorded.ID, outcome)
+	return delivered{NotificationID: recorded.ID, Outcome: outcome}, nil
 }
 
 // render renders the message of the request from its subject, without
@@ -213,12 +239,12 @@ func (d notificationDeliveryDeps) render(ctx context.Context, req DeliverRequest
 // the last one that failed. A send that failed for good, or ran out of its 24
 // hours, is a failed send, not a failure of this step: its own run is the one
 // reported for an admin.
-func (uc *notificationUseCase) collectSends(ctx context.Context, notificationID string, subscriptionIDs []string) (pushOutcome, error) {
+func (pd pushDelivery) collectSends(ctx context.Context, notificationID string, subscriptionIDs []string) (pushOutcome, error) {
 	out := pushOutcome{Status: DeliveryStatusFailed, Category: deliveryFailureReasonNone}
 	var delivered bool
 	for _, id := range subscriptionIDs {
 		var result PushSendOutcome
-		err := uc.workflows.Await(ctx, sendPushID(notificationID, id), messageTimeout+time.Minute, &result)
+		err := pd.workflows.Await(ctx, sendPushID(notificationID, id), messageTimeout+time.Minute, &result)
 		switch {
 		case err == nil && result == PushSendAccepted:
 			delivered = true
@@ -243,16 +269,15 @@ func (uc *notificationUseCase) collectSends(ctx context.Context, notificationID 
 	return out, nil
 }
 
-// reportDelivery records the outcome as metrics and logs, once: a step that
-// has ended is not run again when the workflow resumes.
-func (uc *notificationUseCase) reportDelivery(ctx context.Context, f Flow, in DeliverRequest, notificationID string, outcome pushOutcome) error {
+// report records the outcome as metrics and logs, once: a step that has
+// ended is not run again when the workflow resumes.
+func (pd pushDelivery) report(ctx context.Context, f Flow, in DeliverRequest, res delivered) error {
 	_, err := Step(ctx, f, "report the outcome", func(ctx context.Context) (struct{}, error) {
-		d := uc.deps()
-		for _, send := range outcome.Sends {
-			d.metrics.RecordPushSend(ctx, send)
+		for _, send := range res.Outcome.Sends {
+			pd.metrics.RecordPushSend(ctx, send)
 		}
-		n := &entity.Notification{ID: notificationID, UserID: in.UserID, Type: in.Type}
-		d.logOutcome(ctx, n, DeliveryOutcome{NotificationID: notificationID, Status: outcome.Status, FailureReason: outcome.Reason}, outcome.Category)
+		n := &entity.Notification{ID: res.NotificationID, UserID: in.UserID, Type: in.Type}
+		pd.logOutcome(ctx, n, DeliveryOutcome{NotificationID: res.NotificationID, Status: res.Outcome.Status, FailureReason: res.Outcome.Reason}, res.Outcome.Category)
 		return struct{}{}, nil
 	})
 	return err

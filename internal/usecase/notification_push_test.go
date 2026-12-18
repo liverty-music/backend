@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -31,8 +32,26 @@ type deliveryFlow struct {
 	inlineFlow
 	uc usecase.NotificationUseCase
 
+	// retry runs a step again while it fails with Unavailable or
+	// DeadlineExceeded, as the workflow runtime does.
+	retry bool
+
 	mu   sync.Mutex
 	runs map[string]pushRun
+}
+
+func (f *deliveryFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	for {
+		out, err := f.inlineFlow.Step(ctx, name, fn, opts...)
+		transient := errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
+		if !f.retry || !transient {
+			return out, err
+		}
+	}
+}
+
+func (f *deliveryFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
 }
 
 func (f *deliveryFlow) Start(ctx context.Context, workflow, id string, input any, opts ...usecase.StartOption) error {
@@ -62,24 +81,7 @@ func newDelivering(t *testing.T) *delivering {
 	t.Helper()
 	f, req := newConcertsFixture(t)
 	d := &delivering{subjectFixture: f, req: req}
-	d.flow = &deliveryFlow{uc: f.uc, runs: map[string]pushRun{}}
-	f.workflows.EXPECT().Await(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(_ context.Context, id string, _ time.Duration, out any) error {
-			d.flow.mu.Lock()
-			run, ok := d.flow.runs[id]
-			d.flow.mu.Unlock()
-			switch {
-			case !ok:
-				return apperr.New(codes.NotFound, "no workflow "+id)
-			case run.err != nil:
-				return fmt.Errorf("workflow %s: %w: %w", id, usecase.ErrWorkflowFailed, run.err)
-			}
-			raw, err := json.Marshal(run.outcome)
-			if err != nil {
-				return err
-			}
-			return json.Unmarshal(raw, out)
-		}).Maybe()
+	d.flow = newDeliveryFlow(f)
 	return d
 }
 
@@ -289,4 +291,28 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		assert.Empty(t, id)
 		assert.Equal(t, []deliveryOutcomeCall{{outcome: "failed", reason: "subject_gone"}}, f.outcomes())
 	})
+}
+
+// newDeliveryFlow returns a flow that runs the send-push workflows of f.uc and
+// makes f's Workflows answer their results.
+func newDeliveryFlow(f *subjectFixture) *deliveryFlow {
+	flow := &deliveryFlow{uc: f.uc, runs: map[string]pushRun{}}
+	f.workflows.EXPECT().Await(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, id string, _ time.Duration, out any) error {
+			flow.mu.Lock()
+			run, ok := flow.runs[id]
+			flow.mu.Unlock()
+			switch {
+			case !ok:
+				return apperr.New(codes.NotFound, "no workflow "+id)
+			case run.err != nil:
+				return fmt.Errorf("workflow %s: %w: %w", id, usecase.ErrWorkflowFailed, run.err)
+			}
+			raw, err := json.Marshal(run.outcome)
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal(raw, out)
+		}).Maybe()
+	return flow
 }

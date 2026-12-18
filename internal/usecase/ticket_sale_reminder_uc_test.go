@@ -737,25 +737,28 @@ func TestReminderWorkflowID(t *testing.T) {
 	t.Parallel()
 
 	data := entity.TicketSaleReminderDueData{UserID: "fan-a", TicketSaleID: "sale-1", Stage: int16(entity.ReminderStageApplyOpen)}
-	at := func(hh, mm int) time.Time { return time.Date(2026, 10, 22, hh, mm, 0, 0, time.UTC) }
 
 	// @spec components/usecase/ticket-sale/scan-due-reminders "Run repeated in the same period"
-	t.Run("a run repeated in the same period starts the same workflow", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, usecase.ExportedReminderWorkflowID(data, at(18, 30)), usecase.ExportedReminderWorkflowID(data, at(18, 37)))
-	})
-
 	// @spec components/usecase/ticket-sale/scan-due-reminders "Not yet recorded as sent"
-	t.Run("the next period's run starts a new workflow", func(t *testing.T) {
+	t.Run("every run that requests the reminder starts the same workflow", func(t *testing.T) {
 		t.Parallel()
-		assert.NotEqual(t, usecase.ExportedReminderWorkflowID(data, at(18, 30)), usecase.ExportedReminderWorkflowID(data, at(18, 45)))
+		again := data
+		again.LinkEventID = "another-event"
+		assert.Equal(t, usecase.ExportedReminderWorkflowID(data), usecase.ExportedReminderWorkflowID(again))
 	})
 
 	t.Run("another stage of the same sale is a separate workflow", func(t *testing.T) {
 		t.Parallel()
 		other := data
 		other.Stage = int16(entity.ReminderStageApplyClose24H)
-		assert.NotEqual(t, usecase.ExportedReminderWorkflowID(data, at(18, 30)), usecase.ExportedReminderWorkflowID(other, at(18, 30)))
+		assert.NotEqual(t, usecase.ExportedReminderWorkflowID(data), usecase.ExportedReminderWorkflowID(other))
+	})
+
+	t.Run("another fan is a separate workflow", func(t *testing.T) {
+		t.Parallel()
+		other := data
+		other.UserID = "fan-b"
+		assert.NotEqual(t, usecase.ExportedReminderWorkflowID(data), usecase.ExportedReminderWorkflowID(other))
 	})
 }
 
