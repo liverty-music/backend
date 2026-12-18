@@ -225,15 +225,17 @@ func TestPasskeyUseCase_RunRecordChange(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("a removal fails while the addition has not ended", func(t *testing.T) {
+	// @spec components/usecase/passkey/record-change "Removed while its addition waits"
+	t.Run("a removal waits again while the addition has not ended", func(t *testing.T) {
 		t.Parallel()
 		d := newPasskeyTestDeps(t, time.Second)
 		d.expectAwaitAddition(apperr.New(codes.DeadlineExceeded, "still running"))
+		d.expectAwaitAddition(nil)
+		d.passkeys.EXPECT().Delete(mock.Anything, "token-1").Return(nil).Once()
 
 		_, err := d.uc.RunRecordChange(ctx, &inlineFlow{}, entity.UserPasskeyChangedData{ProviderPasskeyID: "token-1", Kind: "removed"})
 
-		// The strict passkey repository mock fails the test if anything is removed.
-		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		assert.NoError(t, err)
 	})
 
 	t.Run("a removal does not go on when the addition's run cannot be looked up", func(t *testing.T) {

@@ -92,7 +92,13 @@ func (uc *passkeyUseCase) recordRemoval(ctx context.Context, f Flow, in entity.U
 	// not make. It records nothing, so a resumed run waits again for a
 	// run that has already ended.
 	if patched {
-		err = uc.awaitAdded(ctx, in.ProviderPasskeyID)
+		// Each wait blocks until its timeout, so this repeats no sooner.
+		for {
+			err = uc.awaitAdded(ctx, in.ProviderPasskeyID)
+			if ctx.Err() != nil || !errors.Is(err, apperr.ErrDeadlineExceeded) {
+				break
+			}
+		}
 	} else {
 		_, err = Step(ctx, f, "await-added", func(ctx context.Context) (struct{}, error) {
 			return struct{}{}, uc.awaitAdded(ctx, in.ProviderPasskeyID)
@@ -124,8 +130,10 @@ func (uc *passkeyUseCase) awaitAdded(ctx context.Context, providerPasskeyID stri
 	case errors.Is(err, apperr.ErrAborted):
 		// Another execution owns this run: DBOS decides.
 		return err
-	case errors.Is(err, apperr.ErrDeadlineExceeded), errors.Is(err, apperr.ErrUnavailable):
+	case errors.Is(err, apperr.ErrDeadlineExceeded):
 		// The addition has not ended, so it may still store the Passkey.
+		return apperr.Wrap(err, codes.DeadlineExceeded, "the addition of the passkey has not ended", slog.String("provider_passkey_id", providerPasskeyID))
+	case errors.Is(err, apperr.ErrUnavailable):
 		return apperr.Wrap(err, codes.Unavailable, "wait for the addition of the passkey", slog.String("provider_passkey_id", providerPasskeyID))
 	default:
 		// Whether the addition has ended is unknown.
