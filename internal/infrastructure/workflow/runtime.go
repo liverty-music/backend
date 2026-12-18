@@ -176,7 +176,10 @@ func (r *Runtime) Start(ctx context.Context, workflow, id string, input any, opt
 // function by its symbol, and every adapter shares one symbol per type pair,
 // so the name is what tells them apart (dbos.WithInstance).
 type registered[In, Out any] struct {
-	name  string
+	name string
+	// root is the runtime's context, which belongs to no run: a read through
+	// it records no step.
+	root  dbos.Context
 	steps *stepGate
 	fn    func(context.Context, usecase.Flow, In) (Out, error)
 }
@@ -187,7 +190,7 @@ func (w *registered[In, Out]) ConfigName() string { return w.name }
 // run is the DBOS workflow function: it starts the run span and calls the
 // usecase with a Flow of this run.
 func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
-	status, err := ownStatus(ctx)
+	status, err := ownStatus(ctx, w.root)
 	if err != nil {
 		return *new(Out), err
 	}
@@ -201,15 +204,33 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	return out, storable(err)
 }
 
+// ownStatusPatch guards the unrecorded status read: a run started before it
+// holds the listing as its first step, and keeps reading that record.
+const ownStatusPatch = "own-status-unrecorded"
+
+// ownStatusAsBefore makes a run read its status as before [ownStatusPatch].
+// It is a variable only so that a test can make such a run (export_test.go).
+var ownStatusAsBefore = false
+
 // ownStatus reads the status of the running workflow: its trace attributes
-// and how many times it has been run. The read is not a step, so a resumed
-// run sees its current attempt count.
-func ownStatus(ctx dbos.Context) (dbos.WorkflowStatus, error) {
+// and how many times it has been run. The read is made through root, so it is
+// not a step and a resumed run sees its current attempt count.
+func ownStatus(ctx, root dbos.Context) (dbos.WorkflowStatus, error) {
 	id, err := dbos.GetWorkflowID(ctx)
 	if err != nil {
 		return dbos.WorkflowStatus{}, toAppErr(err, "read the workflow id")
 	}
-	statuses, err := dbos.ListWorkflows(ctx,
+	reader := ctx
+	if !ownStatusAsBefore {
+		unrecorded, err := dbos.Patch(ctx, ownStatusPatch)
+		if err != nil {
+			return dbos.WorkflowStatus{}, toAppErr(err, "workflow patch "+ownStatusPatch)
+		}
+		if unrecorded {
+			reader = root
+		}
+	}
+	statuses, err := dbos.ListWorkflows(reader,
 		dbos.WithFilterWorkflowIDs(id),
 		dbos.WithFilterLoadInput(false),
 		dbos.WithFilterLoadOutput(false),
@@ -226,7 +247,7 @@ func ownStatus(ctx dbos.Context) (dbos.WorkflowStatus, error) {
 // Register registers fn as the workflow name. Call it before Launch, with the
 // same names on every start: a stored workflow is resumed by its name.
 func Register[In, Out any](r *Runtime, name string, fn func(context.Context, usecase.Flow, In) (Out, error)) {
-	w := &registered[In, Out]{name: name, steps: r.steps, fn: fn}
+	w := &registered[In, Out]{name: name, root: r.ctx, steps: r.steps, fn: fn}
 	r.admin.track(name)
 	dbos.RegisterWorkflow(r.ctx, w.run, dbos.WithInstance(w), dbos.WithWorkflowName(name))
 }

@@ -57,3 +57,10 @@ func ReportUndelivered(ctx context.Context, logger *logging.Logger, pool *pgxpoo
 	}
 	return a.undeliveredAge, nil
 }
+
+// ReadOwnStatusAsBefore makes runs read their status as they did before it
+// stopped being a step.
+func ReadOwnStatusAsBefore() (restore func()) {
+	ownStatusAsBefore = true
+	return func() { ownStatusAsBefore = false }
+}

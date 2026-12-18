@@ -160,3 +160,60 @@ func TestRuntime_ScheduledRunTraces(t *testing.T) {
 		assert.Equal(t, run.SpanContext().TraceID(), step.SpanContext().TraceID(), "the draw's steps are in its trace")
 	})
 }
+
+// A run taken up again reads how often it has run at the time, not what the
+// first execution read.
+//
+// Not parallel: the recorder replaces the global tracer provider.
+func TestRuntime_TakenUpRunReadsItsAttemptCount(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)))
+	t.Cleanup(func() { otel.SetTracerProvider(previous) })
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var stopping atomic.Bool
+	stopping.Store(true)
+	started := make(chan struct{}, 1)
+	oneStep := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		return usecase.Step(ctx, f, "only", func(ctx context.Context) (string, error) {
+			if stopping.Load() {
+				started <- struct{}{}
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			return in, nil
+		})
+	}
+	register := func(rt *workflow.Runtime) { workflow.Register(rt, "attempts", oneStep) }
+
+	old := startWorker(t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "attempts", "attempted-twice", "in"))
+	waitFor(t, started, "the step to start")
+	workflow.ShortenDrain(old, time.Second)
+	require.NoError(t, old.Close())
+
+	stopping.Store(false)
+	startWorker(t, dsn, register)
+	var got string
+	require.NoError(t, client.Await(ctx, "attempted-twice", waitLimit, &got))
+
+	var attempts []int64
+	require.Eventually(t, func() bool {
+		attempts = nil
+		for _, span := range recorder.Ended() {
+			if span.Name() != "workflow attempts" {
+				continue
+			}
+			for _, a := range span.Attributes() {
+				if a.Key == "workflow.attempt" {
+					attempts = append(attempts, a.Value.AsInt64())
+				}
+			}
+		}
+		return len(attempts) == 2
+	}, waitLimit, 100*time.Millisecond, "one span for each execution")
+	assert.ElementsMatch(t, []int64{1, 2}, attempts)
+}

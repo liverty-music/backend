@@ -521,3 +521,44 @@ func TestRuntime_ReplayedAfterTheDeadlineOfAStartedWorkflow(t *testing.T) {
 
 	assert.Equal(t, "in-done", got)
 }
+
+// A run started before the status read left its step holds that step, and has
+// to keep reading it.
+//
+// Not parallel: it changes how every run of the process reads its status.
+func TestRuntime_RunStartedWithARecordedStatusReadIsTakenUp(t *testing.T) {
+	restore := workflow.ReadOwnStatusAsBefore()
+	t.Cleanup(restore)
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var stopping atomic.Bool
+	stopping.Store(true)
+	started := make(chan struct{}, 1)
+	oneStep := func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+		return usecase.Step(ctx, f, "only", func(ctx context.Context) (string, error) {
+			if stopping.Load() {
+				started <- struct{}{}
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
+			return in, nil
+		})
+	}
+	register := func(rt *workflow.Runtime) { workflow.Register(rt, "recorded-status", oneStep) }
+
+	old := startWorker(t, dsn, register)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "recorded-status", "started-before", "in"))
+	waitFor(t, started, "the step to start")
+	workflow.ShortenDrain(old, time.Second)
+	require.NoError(t, old.Close())
+
+	restore()
+	stopping.Store(false)
+	startWorker(t, dsn, register)
+	var got string
+	require.NoError(t, client.Await(ctx, "started-before", waitLimit, &got))
+
+	assert.Equal(t, "in", got)
+}
