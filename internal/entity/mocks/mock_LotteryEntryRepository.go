@@ -603,69 +603,6 @@ func (_c *MockLotteryEntryRepository_ListEnteredByTicketSaleAndTicketStock_Call)
 	return _c
 }
 
-// MarkLossEmailSent provides a mock function for the type MockLotteryEntryRepository
-func (_mock *MockLotteryEntryRepository) MarkLossEmailSent(ctx context.Context, id entity.LotteryEntryID, at time.Time) error {
-	ret := _mock.Called(ctx, id, at)
-
-	if len(ret) == 0 {
-		panic("no return value specified for MarkLossEmailSent")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.LotteryEntryID, time.Time) error); ok {
-		r0 = returnFunc(ctx, id, at)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockLotteryEntryRepository_MarkLossEmailSent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MarkLossEmailSent'
-type MockLotteryEntryRepository_MarkLossEmailSent_Call struct {
-	*mock.Call
-}
-
-// MarkLossEmailSent is a helper method to define mock.On call
-//   - ctx context.Context
-//   - id entity.LotteryEntryID
-//   - at time.Time
-func (_e *MockLotteryEntryRepository_Expecter) MarkLossEmailSent(ctx any, id any, at any) *MockLotteryEntryRepository_MarkLossEmailSent_Call {
-	return &MockLotteryEntryRepository_MarkLossEmailSent_Call{Call: _e.mock.On("MarkLossEmailSent", ctx, id, at)}
-}
-
-func (_c *MockLotteryEntryRepository_MarkLossEmailSent_Call) Run(run func(ctx context.Context, id entity.LotteryEntryID, at time.Time)) *MockLotteryEntryRepository_MarkLossEmailSent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 entity.LotteryEntryID
-		if args[1] != nil {
-			arg1 = args[1].(entity.LotteryEntryID)
-		}
-		var arg2 time.Time
-		if args[2] != nil {
-			arg2 = args[2].(time.Time)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockLotteryEntryRepository_MarkLossEmailSent_Call) Return(err error) *MockLotteryEntryRepository_MarkLossEmailSent_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockLotteryEntryRepository_MarkLossEmailSent_Call) RunAndReturn(run func(ctx context.Context, id entity.LotteryEntryID, at time.Time) error) *MockLotteryEntryRepository_MarkLossEmailSent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // PersistDrawOutcome provides a mock function for the type MockLotteryEntryRepository
 func (_mock *MockLotteryEntryRepository) PersistDrawOutcome(ctx context.Context, saleID entity.TicketSaleID, orders []entity.StockDrawOrder) error {
 	ret := _mock.Called(ctx, saleID, orders)

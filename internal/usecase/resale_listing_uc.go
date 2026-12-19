@@ -247,12 +247,8 @@ type refundPlan struct {
 // each with one effect: read what to refund, create the refund at the payment
 // provider, and record it in one transaction with the step.
 func (uc *resaleListingUseCase) RefundSold(ctx context.Context, f Flow, listingID entity.ResaleListingID) (struct{}, error) {
-	patched, err := f.Patched(ctx, refundSoldPatch)
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, refundSoldPatch); err != nil {
 		return struct{}{}, err
-	}
-	if !patched {
-		return uc.refundSoldInOneStep(ctx, f, listingID)
 	}
 	plan, err := Step(ctx, f, "read", func(ctx context.Context) (refundPlan, error) {
 		return uc.planRefund(ctx, listingID)
@@ -298,51 +294,6 @@ func (uc *resaleListingUseCase) planRefund(ctx context.Context, listingID entity
 		return refundPlan{}, err
 	}
 	return refundPlan{Needs: true, OrderID: order.ID, ProviderChargeID: chargeID, Amount: l.RefundAmount()}, nil
-}
-
-// refundSoldInOneStep is the refund of a run started before the split: read,
-// create and record in one step.
-func (uc *resaleListingUseCase) refundSoldInOneStep(ctx context.Context, f Flow, listingID entity.ResaleListingID) (struct{}, error) {
-	return Step(ctx, f, "refund", func(ctx context.Context) (struct{}, error) {
-		l, err := uc.Listings.Get(ctx, listingID)
-		if err != nil {
-			return struct{}{}, err
-		}
-		needs, err := l.NeedsRefund()
-		if err != nil || !needs {
-			return struct{}{}, err
-		}
-		// ResaleListing.RecordRefund announces the refund, which the sold
-		// email is sent from.
-		return struct{}{}, uc.refund(ctx, l, uc.Clock())
-	})
-}
-
-// refund refunds the listing's refund amount of its Order's charge, for the
-// purpose of this listing, and records it.
-func (uc *resaleListingUseCase) refund(ctx context.Context, l *entity.ResaleListing, now time.Time) error {
-	order, err := uc.Orders.Get(ctx, l.OrderID)
-	if err != nil {
-		return err
-	}
-	chargeID, err := uc.Orders.GetProviderChargeID(ctx, order.Payment.ProviderPaymentID)
-	if err != nil {
-		return err
-	}
-	refundID, err := uc.Orders.CreateRefund(ctx, entity.RefundParams{
-		OrderID:          order.ID,
-		ResaleListingID:  l.ID,
-		ProviderChargeID: chargeID,
-		Amount:           l.RefundAmount(),
-	})
-	if err != nil {
-		return err
-	}
-	if err := uc.Listings.RecordRefund(ctx, l.ID, refundID, now); err != nil {
-		return err
-	}
-	l.RefundTime = &now
-	return nil
 }
 
 // deadline reads the event and returns its resale deadline. An event without

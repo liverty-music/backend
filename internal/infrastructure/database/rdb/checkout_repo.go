@@ -33,7 +33,7 @@ const checkoutSelect = `
 		c.hold_expire_time, c.commit_time, c.capture_time,
 		o.id, o.user_id, o.ticket_stock_id, o.ticket_count, o.referral_code, o.card_authorization_id,
 		o.provider, o.provider_payment_id, o.provider_payment_method_id, o.card_brand, o.card_last4,
-		o.status, o.amount, o.currency, o.pay_time, o.confirmation_send_time,
+		o.status, o.amount, o.currency, o.pay_time,
 		orf.reason, orf.amount, orf.provider_refund_id, orf.refund_time,
 		NULL::uuid, c.id, NULL::uuid
 	FROM checkouts c

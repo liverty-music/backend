@@ -33,11 +33,11 @@ func NewResaleEntryRepository(db *Database, outbox Announcer) *ResaleEntryReposi
 // (aliased o) and their card authorization's expiry, in the column order
 // scanResaleEntry expects; a WHERE follows.
 const resaleEntrySelect = `
-	SELECT re.id, re.order_id, re.state, re.lost_reason, re.create_time, re.draw_time, re.withdraw_time, re.ended_email_send_time,
+	SELECT re.id, re.order_id, re.state, re.lost_reason, re.create_time, re.draw_time, re.withdraw_time,
 		ca.expire_time,
 		o.id, o.user_id, o.ticket_stock_id, o.ticket_count, o.referral_code, o.card_authorization_id,
 		o.provider, o.provider_payment_id, o.provider_payment_method_id, o.card_brand, o.card_last4,
-		o.status, o.amount, o.currency, o.pay_time, o.confirmation_send_time,
+		o.status, o.amount, o.currency, o.pay_time,
 		orf.reason, orf.amount, orf.provider_refund_id, orf.refund_time,
 		NULL::uuid, NULL::uuid, re.id
 	FROM resale_entries re
@@ -124,13 +124,6 @@ const (
 		JOIN events e ON e.id = s.event_id
 		JOIN venues v ON v.id = e.venue_id
 		WHERE re.state = 1
-	`
-	// resaleEntryMarkEndedEmailSentQuery sets the ended email send time once
-	// and returns the row while the entry exists.
-	resaleEntryMarkEndedEmailSentQuery = `
-		UPDATE resale_entries SET ended_email_send_time = COALESCE(ended_email_send_time, $2)
-		WHERE id = $1
-		RETURNING id
 	`
 )
 
@@ -298,15 +291,6 @@ func (r *ResaleEntryRepository) ListByUser(ctx context.Context, userID entity.Us
 // ListEnteredByTicketStock returns the stock's Entered entries.
 func (r *ResaleEntryRepository) ListEnteredByTicketStock(ctx context.Context, stockID entity.TicketStockID) ([]*entity.ResaleEntry, error) {
 	return r.list(ctx, resaleEntryListEnteredQuery, string(stockID), slog.String("ticket_stock_id", string(stockID)))
-}
-
-// MarkEndedEmailSent sets the ended email send time once.
-func (r *ResaleEntryRepository) MarkEndedEmailSent(ctx context.Context, id entity.ResaleEntryID, at time.Time) error {
-	var got string
-	if err := r.db.Pool.QueryRow(ctx, resaleEntryMarkEndedEmailSentQuery, string(id), at).Scan(&got); err != nil {
-		return toAppErr(err, "failed to mark the resale entry's ended email sent", slog.String("resale_entry_id", string(id)))
-	}
-	return nil
 }
 
 // PersistDrawOutcome records one draw of the stock under the stock's row lock.
@@ -634,14 +618,14 @@ func scanResaleEntries(rows pgx.Rows, err error) ([]*entity.ResaleEntry, error) 
 // scanResaleEntry scans one row of resaleEntrySelect.
 func scanResaleEntry(s orderScanner) (*entity.ResaleEntry, error) {
 	var (
-		e                                                  entity.ResaleEntry
-		id, orderID                                        string
-		state                                              int16
-		lostReason                                         sql.NullInt16
-		drawAt, withdrawAt, endedEmailSendAt, cardExpireAt sql.NullTime
-		orderCols                                          orderColumns
+		e                                entity.ResaleEntry
+		id, orderID                      string
+		state                            int16
+		lostReason                       sql.NullInt16
+		drawAt, withdrawAt, cardExpireAt sql.NullTime
+		orderCols                        orderColumns
 	)
-	dest := append([]any{&id, &orderID, &state, &lostReason, &e.CreateTime, &drawAt, &withdrawAt, &endedEmailSendAt, &cardExpireAt}, orderCols.dest()...)
+	dest := append([]any{&id, &orderID, &state, &lostReason, &e.CreateTime, &drawAt, &withdrawAt, &cardExpireAt}, orderCols.dest()...)
 	if err := s.Scan(dest...); err != nil {
 		return nil, err
 	}
@@ -653,7 +637,6 @@ func scanResaleEntry(s orderScanner) (*entity.ResaleEntry, error) {
 	}
 	e.DrawTime = optionalTime(drawAt)
 	e.WithdrawTime = optionalTime(withdrawAt)
-	e.EndedEmailSendTime = optionalTime(endedEmailSendAt)
 	e.CardAuthorizationExpireTime = optionalTime(cardExpireAt)
 	e.Order = orderCols.order()
 	return &e, nil

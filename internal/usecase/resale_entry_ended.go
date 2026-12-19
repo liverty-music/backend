@@ -60,8 +60,7 @@ func (uc *notificationUseCase) RunSendResaleEntryEnded(ctx context.Context, f Fl
 
 // prepareResaleEntryEnded reads the entry, its user, TicketStock and concert
 // and renders the ended email. An entry in another state sends and pushes
-// nothing; one whose email was recorded as sent before the send times stopped
-// being written is only pushed.
+// nothing.
 func (uc *notificationUseCase) prepareResaleEntryEnded(ctx context.Context, entryID entity.ResaleEntryID) (renderedEmail, bool, error) {
 	d := uc.orderConfirmation
 	entry, err := d.ResaleEntries.Get(ctx, entryID)
@@ -105,7 +104,7 @@ func (uc *notificationUseCase) prepareResaleEntryEnded(ctx context.Context, entr
 		To: user.Email, Subject: email.Subject, TextBody: email.TextBody,
 		Push: &DeliverRequest{UserID: user.ID, Type: notificationType,
 			Subject: entity.NotificationSubject{ResaleEntryID: string(entry.ID)}},
-	}, entry.EndedEmailDue(), nil
+	}, true, nil
 }
 
 // concertTitle is the concert's series title, or empty.

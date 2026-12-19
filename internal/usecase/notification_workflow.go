@@ -43,19 +43,8 @@ func deliverWorkflowID(typ entity.NotificationType, parts ...string) string {
 // exists. A step that fails with Unavailable (the Notification cannot be
 // recorded) is tried again.
 func (uc *notificationUseCase) RunDeliver(ctx context.Context, f Flow, in DeliverRequest) (string, error) {
-	patched, err := f.Patched(ctx, "deliver-to-each-browser")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "deliver-to-each-browser"); err != nil {
 		return "", err
-	}
-	if !patched {
-		// A run started before the change delivers in one step.
-		return Step(ctx, f, "deliver", func(ctx context.Context) (string, error) {
-			outcome, err := uc.Deliver(ctx, in)
-			if err != nil {
-				return "", err
-			}
-			return outcome.NotificationID, nil
-		})
 	}
 	return uc.deliverToEachBrowser(ctx, f, in)
 }

@@ -113,10 +113,6 @@ type LotteryEntry struct {
 	// LostReason is why the entry lost; unspecified unless State is Lost.
 	LostReason LotteryEntryLostReason
 
-	// LossEmailSendTime is when the email telling the fan the entry lost was
-	// sent; nil until then.
-	LossEmailSendTime *time.Time
-
 	// Order is the Order the entry applies for, read with every entry.
 	Order *Order
 }
@@ -217,13 +213,6 @@ const (
 	// authorization is given back.
 	LotteryEntryStepReleaseCardAuthorization
 )
-
-// LossEmailDue reports whether the entry's loss email is still to be sent: the
-// entry is Lost and none has been sent. One email per entry; a failure between
-// sending and recording the send can lead to a second email on retry.
-func (e *LotteryEntry) LossEmailDue() bool {
-	return e.State == LotteryEntryStateLost && e.LossEmailSendTime == nil
-}
 
 // NextStep returns the work that follows the entry's state.
 func (e *LotteryEntry) NextStep() LotteryEntryStep {
@@ -387,9 +376,7 @@ type LotteryLossEmail struct {
 	TextBody string
 }
 
-// LotteryLossEmailSender sends a Lost entry's loss email. Whether it is due is
-// [LotteryEntry.LossEmailDue]; the caller records the send
-// (LotteryEntryRepository.MarkLossEmailSent). The implementation lives in
+// LotteryLossEmailSender sends a Lost entry's loss email. The implementation lives in
 // internal/infrastructure/mail/.
 //
 // Interfaces are defined where consumed (AGENTS.md rule).
@@ -571,13 +558,4 @@ type LotteryEntryRepository interface {
 	// as it is after the change, together with the change. Nothing when no
 	// entry changed.
 	EndEnteredByEvent(ctx context.Context, eventID string) error
-
-	// MarkLossEmailSent sets the entry's loss email send time when it is
-	// unset; an already set time is kept.
-	//
-	// # Possible errors
-	//
-	//   - NotFound: no entry has the id.
-	//   - Internal: database failure.
-	MarkLossEmailSent(ctx context.Context, id LotteryEntryID, at time.Time) error
 }

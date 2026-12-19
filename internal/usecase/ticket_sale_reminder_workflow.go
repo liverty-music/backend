@@ -23,17 +23,10 @@ func reminderWorkflowID(data entity.TicketSaleReminderDueData) string {
 // reminder is not recorded as sent (step), delivers the notification as
 // deliver-notification does (steps), records the reminder as sent when it
 // reached the fan or cannot (step, tried again until it is recorded) and
-// reports the outcome (step). A run started before the change delivers in one
-// step.
+// reports the outcome (step).
 func (uc *ticketSaleReminderDeliveryUseCase) RunDeliverReminder(ctx context.Context, f Flow, in entity.TicketSaleReminderDueData) (struct{}, error) {
-	patched, err := f.Patched(ctx, "deliver-reminder-steps")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "deliver-reminder-steps"); err != nil {
 		return struct{}{}, err
-	}
-	if !patched {
-		return Step(ctx, f, "deliver", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.DeliverReminder(ctx, in)
-		})
 	}
 	stage := entity.ReminderStage(in.Stage)
 	saleID := entity.TicketSaleID(in.TicketSaleID)

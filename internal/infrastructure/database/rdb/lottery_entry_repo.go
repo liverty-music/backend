@@ -33,10 +33,10 @@ func NewLotteryEntryRepository(db *Database, outbox Announcer) *LotteryEntryRepo
 // lotteryEntrySelect reads lottery entries (aliased le) with their orders
 // (aliased o), in the column order scanLotteryEntry expects; a WHERE follows.
 const lotteryEntrySelect = `
-	SELECT le.id, le.order_id, le.ticket_sale_id, le.state, le.draw_position, le.lost_reason, le.loss_email_send_time,
+	SELECT le.id, le.order_id, le.ticket_sale_id, le.state, le.draw_position, le.lost_reason,
 		o.id, o.user_id, o.ticket_stock_id, o.ticket_count, o.referral_code, o.card_authorization_id,
 		o.provider, o.provider_payment_id, o.provider_payment_method_id, o.card_brand, o.card_last4,
-		o.status, o.amount, o.currency, o.pay_time, o.confirmation_send_time,
+		o.status, o.amount, o.currency, o.pay_time,
 		orf.reason, orf.amount, orf.provider_refund_id, orf.refund_time,
 		le.id, NULL::uuid, NULL::uuid
 	FROM lottery_entries le
@@ -134,13 +134,6 @@ const (
 		FROM orders o
 		WHERE o.id = le.order_id AND o.ticket_stock_id = ANY($1::uuid[]) AND le.state = ANY($4::smallint[])
 		RETURNING le.id, le.order_id, le.ticket_sale_id
-	`
-	// lotteryEntryMarkLossEmailSentQuery sets the loss email send time once
-	// and returns the row while the entry exists.
-	lotteryEntryMarkLossEmailSentQuery = `
-		UPDATE lottery_entries SET loss_email_send_time = COALESCE(loss_email_send_time, $2)
-		WHERE id = $1
-		RETURNING id
 	`
 )
 
@@ -697,15 +690,6 @@ func (r *LotteryEntryRepository) announceEnded(ctx context.Context, tx pgx.Tx, e
 	return nil
 }
 
-// MarkLossEmailSent sets the entry's loss email send time once.
-func (r *LotteryEntryRepository) MarkLossEmailSent(ctx context.Context, id entity.LotteryEntryID, at time.Time) error {
-	var got string
-	if err := r.db.Pool.QueryRow(ctx, lotteryEntryMarkLossEmailSentQuery, string(id), at).Scan(&got); err != nil {
-		return toAppErr(err, "failed to record the loss email", slog.String("lottery_entry_id", string(id)))
-	}
-	return nil
-}
-
 // list runs a lotteryEntrySelect query and returns its rows, or an empty
 // slice when there is none.
 func (r *LotteryEntryRepository) list(ctx context.Context, query string, args ...any) ([]*entity.LotteryEntry, error) {
@@ -734,10 +718,9 @@ func scanLotteryEntry(row pgx.Row) (*entity.LotteryEntry, error) {
 		state               int16
 		drawPosition        sql.NullInt64
 		lostReason          sql.NullInt16
-		lossEmailSendAt     sql.NullTime
 		orderCols           orderColumns
 	)
-	dest := append([]any{&id, &orderID, &saleID, &state, &drawPosition, &lostReason, &lossEmailSendAt}, orderCols.dest()...)
+	dest := append([]any{&id, &orderID, &saleID, &state, &drawPosition, &lostReason}, orderCols.dest()...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}
@@ -751,10 +734,6 @@ func scanLotteryEntry(row pgx.Row) (*entity.LotteryEntry, error) {
 	}
 	if lostReason.Valid {
 		e.LostReason = entity.LotteryEntryLostReason(lostReason.Int16)
-	}
-	if lossEmailSendAt.Valid {
-		t := lossEmailSendAt.Time
-		e.LossEmailSendTime = &t
 	}
 	e.Order = orderCols.order()
 	return &e, nil

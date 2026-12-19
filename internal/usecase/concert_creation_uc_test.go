@@ -1040,25 +1040,6 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 
 		require.NoError(t, err)
 	})
-
-	t.Run("a run started before the split creates in one step", func(t *testing.T) {
-		t.Parallel()
-		h := newCreationHarness(t)
-		h.findsNoArtistEvents(1)
-		h.createsSeries(1)
-		h.resolvesPlace("Venue A", &entity.VenuePlace{ProviderUserID: "place-A", Name: "Venue A"})
-		h.createsVenue("place-A", "Venue A")
-		h.slotsFree(1)
-		h.publishes(1)
-		f := newReplayFlow()
-		f.beforePatch = true
-
-		_, err := h.uc.RunCreateFromDiscovered(ctx, f, oneSeries())
-
-		require.NoError(t, err)
-		assert.Contains(t, f.recorded, "create")
-		assert.NotContains(t, f.recorded, "look up the places")
-	})
 }
 
 // TestConcertCandidateUseCase_Approve_FillOnly approves a ConcertCandidate

@@ -258,47 +258,6 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 		assert.Equal(t, "resale_win", msg.Data[entity.NotificationDataKeyType])
 	})
 
-	t.Run("an order with a send time sends no email", func(t *testing.T) {
-		t.Parallel()
-		// An Order confirmed under the old path carries its send time, so a
-		// run started after the change sends nothing.
-		f := newConfirmationFixture(t)
-		order, data := confirmedOrder("checkout")
-		order.ConfirmationSendTime = new(confirmNow)
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(order, nil)
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Maybe()
-
-		require.NoError(t, f.run(&inlineFlow{}, data))
-
-		f.mailer.AssertNotCalled(t, "SendConfirmationEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-	})
-
-	t.Run("both runs name the same push workflow", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/notification/send-order-confirmation "Paid announcement delivered twice"
-		// Both runs name the same push workflow, which the runtime starts once.
-		f := newConfirmationFixture(t)
-		order, data := confirmedOrder("lottery")
-		var sent *time.Time
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).
-			RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) {
-				read := *order
-				read.ConfirmationSendTime = sent
-				return &read, nil
-			}).Twice()
-		f.users.EXPECT().Get(mock.Anything, "fan-1").Return(&entity.User{ID: "fan-1", Email: "fan@example.com"}, nil).Twice()
-		f.sends(plainSend)
-		first, second := &inlineFlow{}, &inlineFlow{}
-
-		require.NoError(t, f.run(first, data))
-		sent = new(confirmNow)
-		require.NoError(t, f.run(second, data))
-
-		f.mailer.AssertNumberOfCalls(t, "SendConfirmationEmail", 1)
-		orderPushOf(t, first, entity.NotificationTypeLotteryWin)
-		orderPushOf(t, second, entity.NotificationTypeLotteryWin)
-	})
-
 	t.Run("mail unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-order-confirmation "Mail unavailable"
@@ -319,20 +278,6 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 
 		assert.Equal(t, 2, flow.tries, "the send step was tried again")
 		orderPushOf(t, &flow.inlineFlow, entity.NotificationTypeLotteryWin)
-	})
-
-	t.Run("the confirmation was sent before send times stopped being written", func(t *testing.T) {
-		t.Parallel()
-		f := newConfirmationFixture(t)
-		order, data := confirmedOrder("lottery")
-		order.ConfirmationSendTime = new(confirmNow.Add(-time.Hour))
-		f.fan(order, "ja")
-		flow := &inlineFlow{}
-
-		require.NoError(t, f.run(flow, data))
-
-		f.mailer.AssertNotCalled(t, "SendConfirmationEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		orderPushOf(t, flow, entity.NotificationTypeLotteryWin)
 	})
 
 	t.Run("SendOrderConfirmation starts the workflow named after the Order", func(t *testing.T) {

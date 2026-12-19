@@ -116,9 +116,7 @@ func (uc *notificationUseCase) RunSendOrderConfirmation(ctx context.Context, f F
 
 // prepareOrderConfirmation reads the Order, its user, concert and Organizer
 // and renders the confirmation email. An Order of a Checkout is not pushed:
-// the fan has just paid on screen. It sends nothing for an Order whose
-// confirmation was recorded as sent before the send times stopped being
-// written.
+// the fan has just paid on screen.
 func (uc *notificationUseCase) prepareOrderConfirmation(ctx context.Context, in OrderConfirmationRequest) (renderedEmail, bool, error) {
 	d := uc.orderConfirmation
 	order, err := d.Orders.Get(ctx, entity.OrderID(in.OrderID))
@@ -163,7 +161,7 @@ func (uc *notificationUseCase) prepareOrderConfirmation(ctx context.Context, in 
 		rendered.Push = &DeliverRequest{UserID: user.ID, Type: entity.NotificationTypeResaleWin,
 			Subject: entity.NotificationSubject{OrderID: in.OrderID}}
 	}
-	return rendered, order.ConfirmationEmailDue(), nil
+	return rendered, true, nil
 }
 
 // concertTitle is the concert's series title, or empty.

@@ -222,13 +222,17 @@ func TestRunDeliverReminder_DeliversTheRequestedReminder(t *testing.T) {
 	d := newReminderDeliveryTestDeps(t)
 	d.notYetSent(entity.ReminderStageApplyClose24H)
 	d.reminderReadable()
-	stored := d.expectDelivered("id-ok")
+	stored := d.recordsAs("notif-1")
+	s := sub("user-001", "https://push/1")
+	s.ID = "sub-1"
+	d.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{"user-001"}).Return([]*entity.PushSubscription{s}, nil)
+	d.sendAccepted("https://push/1")
 	d.reminderRepo.EXPECT().
 		RecordSent(anyCtx, "user-001", deliverySaleID, entity.ReminderStageApplyClose24H).
 		Return(nil).
 		Once()
 
-	_, err := d.reminder.RunDeliverReminder(context.Background(), &inlineFlow{beforePatch: true}, validDueData(entity.ReminderStageApplyClose24H))
+	_, err := d.reminder.RunDeliverReminder(context.Background(), newDeliveryFlow(d.subjectFixture), validDueData(entity.ReminderStageApplyClose24H))
 
 	require.NoError(t, err)
 	assert.Equal(t, entity.ReminderStageApplyClose24H, stored.Subject.Stage)

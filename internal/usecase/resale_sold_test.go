@@ -25,9 +25,6 @@ type resaleSoldFixture struct {
 	mailer   *entitymocks.MockResaleListingSoldEmailSender
 	email    *emailDeps
 	uc       usecase.NotificationUseCase
-	// emailSent is the listing's sold email send time; a test sets it to read a
-	// listing whose email was sent before the send times stopped being written.
-	emailSent *time.Time
 	// userGone makes the listing's user read as deleted.
 	userGone bool
 }
@@ -61,7 +58,7 @@ func newResaleSoldFixture(t *testing.T, lang string) *resaleSoldFixture {
 		RunAndReturn(func(context.Context, entity.ResaleListingID) (*entity.ResaleListing, error) {
 			return &entity.ResaleListing{
 				ID: "l-1", OrderID: "order-1", UserID: "fan-1", EventID: "event-1", Price: 5000,
-				Status: entity.ResaleListingStatusSold, SellTime: &soldAt, SoldEmailSendTime: f.emailSent,
+				Status: entity.ResaleListingStatusSold, SellTime: &soldAt,
 			}, nil
 		}).Maybe()
 	f.users.EXPECT().Get(mock.Anything, "fan-1").
@@ -139,18 +136,6 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 		assert.Equal(t, "[Liverty Music] Your ticket was resold", sent.Subject)
 	})
 
-	t.Run("a listing with a send time sends no email", func(t *testing.T) {
-		t.Parallel()
-		// A listing sold under the old path carries its send time, so a run
-		// started after the change sends nothing.
-		f := newResaleSoldFixture(t, "")
-		f.emailSent = new(soldEmailNow)
-
-		require.NoError(t, f.run(&inlineFlow{}))
-
-		f.mailer.AssertNotCalled(t, "SendSoldEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-	})
-
 	t.Run("listing's user deleted", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-resale-sold "Listing's user deleted"
@@ -172,16 +157,6 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 		err := f.run(&inlineFlow{})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the send step fails, so the runtime tries it again")
-	})
-
-	t.Run("the sold email was sent before send times stopped being written", func(t *testing.T) {
-		t.Parallel()
-		f := newResaleSoldFixture(t, "")
-		f.emailSent = new(soldEmailNow.Add(-time.Hour))
-
-		require.NoError(t, f.run(&inlineFlow{}))
-
-		f.mailer.AssertNotCalled(t, "SendSoldEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("SendResaleSold starts the workflow named after the listing", func(t *testing.T) {

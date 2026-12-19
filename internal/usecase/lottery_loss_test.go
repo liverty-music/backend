@@ -26,9 +26,6 @@ type lossFixture struct {
 	workflows *ucmocks.MockWorkflows
 	email     *emailDeps
 	uc        usecase.NotificationUseCase
-	// emailSent is the entry's loss email send time; a test sets it to read
-	// an entry whose email was sent before the send times stopped being written.
-	emailSent *time.Time
 }
 
 // lossNow is the time the loss tests' clock reads.
@@ -72,7 +69,6 @@ func (f *lossFixture) lost(reason entity.LotteryEntryLostReason, language string
 		RunAndReturn(func(context.Context, entity.LotteryEntryID) (*entity.LotteryEntry, error) {
 			return &entity.LotteryEntry{
 				ID: "entry-1", OrderID: "order-1", TicketSaleID: "sale-l", State: entity.LotteryEntryStateLost, LostReason: reason,
-				LossEmailSendTime: f.emailSent,
 			}, nil
 		}).Maybe()
 	f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(&entity.Order{
@@ -153,21 +149,6 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		assert.Contains(t, mail.TextBody, "Your lottery entry won, but your card could not be charged, so the win was cancelled")
 		assert.Contains(t, mail.TextBody, "Your card was not charged")
 		assert.Contains(t, mail.Subject, "win was cancelled")
-	})
-
-	t.Run("an entry with a send time sends no email", func(t *testing.T) {
-		t.Parallel()
-		// An entry sent under the old path carries its send time, so a run
-		// started after the change sends nothing.
-		f := newLossFixture(t)
-		f.emailSent = new(lossNow)
-		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
-		flow := &inlineFlow{}
-
-		require.NoError(t, f.run(flow))
-
-		f.mailer.AssertNotCalled(t, "SendLossEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		pushStarted(t, flow)
 	})
 
 	t.Run("mail unavailable", func(t *testing.T) {
@@ -314,19 +295,6 @@ func TestNotificationUseCase_SendLotteryLoss(t *testing.T) {
 		}, nil)
 
 		require.NoError(t, f.run(&inlineFlow{}))
-	})
-
-	t.Run("the loss email was sent before send times stopped being written", func(t *testing.T) {
-		t.Parallel()
-		f := newLossFixture(t)
-		f.emailSent = new(lossNow.Add(-time.Hour))
-		f.lost(entity.LotteryEntryLostReasonNotDrawn, "ja")
-		flow := &inlineFlow{}
-
-		require.NoError(t, f.run(flow))
-
-		f.mailer.AssertNotCalled(t, "SendLossEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		pushStarted(t, flow)
 	})
 
 	t.Run("SendLotteryLoss starts the workflow named after the entry", func(t *testing.T) {
