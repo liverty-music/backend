@@ -36,7 +36,7 @@ require (
 	buf.build/gen/go/pocketsign/apis/protocolbuffers/go v1.36.12-20261013105838-b6e033b1b614.2
 	buf.build/go/protovalidate v1.4.1
 	cloud.google.com/go/cloudsqlconn v1.27.3
-	cloud.google.com/go/storage v1.71.1
+	cloud.google.com/go/storage v1.72.0
 	connectrpc.com/authn v0.2.0
 	connectrpc.com/connect v1.21.1
 	connectrpc.com/connect/v2 v2.2.0
