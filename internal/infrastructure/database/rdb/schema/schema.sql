@@ -908,7 +908,6 @@ CREATE TABLE IF NOT EXISTS orders (
     amount             BIGINT  NOT NULL,
     currency           TEXT    NOT NULL,
     pay_time             TIMESTAMPTZ,
-    confirmation_send_time TIMESTAMPTZ,
     ticket_stock_id    UUID    NOT NULL REFERENCES ticket_stocks(id) ON DELETE RESTRICT,
     ticket_count       INTEGER NOT NULL,
     referral_code      TEXT,
@@ -938,7 +937,6 @@ COMMENT ON COLUMN orders.status IS 'Order status: 1=Paid, 2=Refunded, 4=Pending 
 COMMENT ON COLUMN orders.amount IS 'Total to pay in the currency smallest unit (yen total for JPY): the seat type price times ticket_count, fixed at creation';
 COMMENT ON COLUMN orders.currency IS 'ISO 4217 currency code of amount (JPY for the MVP)';
 COMMENT ON COLUMN orders.pay_time IS 'When the payment was captured and the order became Paid; set exactly on a Paid or Refunded order';
-COMMENT ON COLUMN orders.confirmation_send_time IS 'When the purchase confirmation email was sent; NULL until sent. Set right after a successful send so a redelivered event sends nothing.';
 COMMENT ON COLUMN orders.ticket_stock_id IS 'The ticket stock the tickets are of, which gives their event and seat type';
 COMMENT ON COLUMN orders.ticket_count IS 'Tickets applied for, a companion group: 1 to the per-account limit of the stock''s event';
 COMMENT ON COLUMN orders.referral_code IS 'The referral code of the link the fan came from, from its ?ref=: 1 to 32 lowercase ASCII letters, digits or hyphens. NULL without a code; set at creation and never changed';
@@ -985,7 +983,6 @@ CREATE TABLE IF NOT EXISTS lottery_entries (
     order_id               UUID     NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
     ticket_sale_id         UUID     NOT NULL REFERENCES ticket_sales(id) ON DELETE RESTRICT,
     lost_reason            SMALLINT,
-    loss_email_send_time     TIMESTAMPTZ,
     CONSTRAINT chk_lottery_entries_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_lottery_entries_state CHECK (state IN (1, 2, 3)),
     CONSTRAINT chk_lottery_entries_lost_reason CHECK ((state = 3 AND lost_reason IN (1, 2, 3)) OR (state <> 3 AND lost_reason IS NULL))
@@ -997,7 +994,6 @@ COMMENT ON COLUMN lottery_entries.state IS 'Lifecycle state: 1=Entered (card aut
 COMMENT ON COLUMN lottery_entries.draw_position IS 'Zero-based position in the draw shuffle of the sale''s entries for the order''s ticket stock. NULL until the draw runs; the draw order of the losers for official resale.';
 COMMENT ON COLUMN lottery_entries.order_id IS 'The order the entry applies for: user, ticket stock, ticket count, referral code and card authorization; unique';
 COMMENT ON COLUMN lottery_entries.lost_reason IS 'Why a Lost entry lost: 1=not drawn, 2=the card authorization could not be captured, 3=the concert was cancelled before the entry was charged. NULL unless state is 3 (Lost).';
-COMMENT ON COLUMN lottery_entries.loss_email_send_time IS 'When the email telling the fan the entry lost was sent; set once right after a successful send';
 COMMENT ON COLUMN lottery_entries.ticket_sale_id IS 'The lottery sale entered; a sale that names the event of the order''s ticket stock (checked by the application)';
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_lottery_entries_order_id ON lottery_entries(order_id);
@@ -1016,13 +1012,11 @@ CREATE TABLE IF NOT EXISTS resale_entries (
     create_time          TIMESTAMPTZ NOT NULL,
     draw_time             TIMESTAMPTZ,
     withdraw_time         TIMESTAMPTZ,
-    ended_email_send_time TIMESTAMPTZ,
     CONSTRAINT chk_resale_entries_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_resale_entries_state CHECK (state BETWEEN 1 AND 5),
     CONSTRAINT chk_resale_entries_lost_reason CHECK ((state = 3 AND lost_reason BETWEEN 1 AND 5) OR (state <> 3 AND lost_reason IS NULL)),
     CONSTRAINT chk_resale_entries_draw_time CHECK ((state IN (2, 3, 4)) = (draw_time IS NOT NULL)),
-    CONSTRAINT chk_resale_entries_withdraw_time CHECK ((state = 5) = (withdraw_time IS NOT NULL)),
-    CONSTRAINT chk_resale_entries_ended_email CHECK (ended_email_send_time IS NULL OR state IN (3, 4))
+    CONSTRAINT chk_resale_entries_withdraw_time CHECK ((state = 5) = (withdraw_time IS NOT NULL))
 );
 COMMENT ON TABLE resale_entries IS 'One fan''s application, through its order, for official resale (公式リセール) tickets of a sold-out ticket stock, allocated all-or-nothing by a daily draw. At most one Entered entry per (user, event), checked by the application under the users row lock. State: 1=Entered, 2=Won, 3=Lost, 4=Lapsed, 5=Withdrawn.';
 COMMENT ON COLUMN resale_entries.id IS 'Unique resale entry identifier (UUIDv7, application-generated)';
@@ -1032,7 +1026,6 @@ COMMENT ON COLUMN resale_entries.lost_reason IS 'Why a Lost entry lost: 1=no tic
 COMMENT ON COLUMN resale_entries.create_time IS 'When the fan applied';
 COMMENT ON COLUMN resale_entries.draw_time IS 'The draw that ended the entry: the draw it won, lost or lapsed at; set exactly when Won, Lost or Lapsed';
 COMMENT ON COLUMN resale_entries.withdraw_time IS 'When the fan withdrew it; set exactly when Withdrawn';
-COMMENT ON COLUMN resale_entries.ended_email_send_time IS 'When the email telling the fan that the entry lapsed or lost was sent; set once right after a successful send';
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_resale_entries_order_id ON resale_entries(order_id);
 COMMENT ON INDEX uq_resale_entries_order_id IS 'One resale entry per order';
@@ -1130,7 +1123,6 @@ CREATE TABLE IF NOT EXISTS resale_listings (
     withdraw_time         TIMESTAMPTZ,
     provider_refund_id  TEXT,
     refund_time           TIMESTAMPTZ,
-    sold_email_send_time  TIMESTAMPTZ,
     ticket_stock_id     UUID        NOT NULL REFERENCES ticket_stocks(id) ON DELETE RESTRICT,
     resale_entry_id     UUID        REFERENCES resale_entries(id) ON DELETE SET NULL,
     CONSTRAINT chk_resale_listings_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
@@ -1140,7 +1132,6 @@ CREATE TABLE IF NOT EXISTS resale_listings (
     CONSTRAINT chk_resale_listings_withdraw_time CHECK ((status = 3) = (withdraw_time IS NOT NULL)),
     CONSTRAINT chk_resale_listings_refund_together CHECK ((provider_refund_id IS NULL) = (refund_time IS NULL)),
     CONSTRAINT chk_resale_listings_refund_when_sold CHECK (refund_time IS NULL OR status = 2),
-    CONSTRAINT chk_resale_listings_sold_email_when_sold CHECK (sold_email_send_time IS NULL OR status = 2),
     CONSTRAINT chk_resale_listings_provider_refund_id_not_empty CHECK (provider_refund_id IS NULL OR provider_refund_id <> '')
 );
 
@@ -1155,7 +1146,6 @@ COMMENT ON COLUMN resale_listings.sell_time IS 'When another fan''s order bought
 COMMENT ON COLUMN resale_listings.withdraw_time IS 'When the fan withdrew it; set exactly when Withdrawn';
 COMMENT ON COLUMN resale_listings.provider_refund_id IS 'The payment provider''s ID for the refund of the refund amount to the listing''s user (e.g. Stripe "re_..."); set once together with refund_time';
 COMMENT ON COLUMN resale_listings.refund_time IS 'When the listing''s user was refunded; set once together with provider_refund_id';
-COMMENT ON COLUMN resale_listings.sold_email_send_time IS 'When the email telling the user the ticket sold was sent; set once right after a successful send';
 COMMENT ON COLUMN resale_listings.resale_entry_id IS 'The resale entry a draw allocated the listing to; NULL until allocated. A listing whose entry is Lost is free for the next draw again';
 COMMENT ON COLUMN resale_listings.ticket_stock_id IS 'The ticket stock the ticket is of (ticket → order → ticket stock), resolved when listed';
 

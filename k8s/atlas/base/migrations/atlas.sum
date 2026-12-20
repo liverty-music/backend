@@ -1,4 +1,4 @@
-h1:BlKFRyVFCdw3BsPdS5cCS6SzJ62cszpubXhOujszBNo=
+h1:fuFPmhBIqGFRxD69z03RJsNV8y9QsHR5hZxJEhe3420=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -187,3 +187,4 @@ h1:BlKFRyVFCdw3BsPdS5cCS6SzJ62cszpubXhOujszBNo=
 20261218000000_upgrade_dbos_1_11_0.sql h1:Ull4/EWc+dRJLRSHdz1HswJvkku04mjQu4GOJTwhMDY=
 20261218111354_create_emails.sql h1:xrSOsZ7H/zSq+JgHbhZ75jBN7U3jF/LhoCLIIV9H564=
 20261218112858_grant_dbos_to_organizer_console_api.sql h1:RMO1oQodq3vDamuDR+g6JTsSICbUgh1xmJLJLm6/sV4=
+20261220012515_drop_email_send_times.sql h1:Dg2gX6stTeWxd48xD9dbbaKGyfFuvWfjWsk4AFSZon4=
