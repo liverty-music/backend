@@ -44,9 +44,6 @@ func FromOrder(order *entity.Order) *entityv1.Order {
 	if order.Refund != nil && order.Refund.ProviderRefundID != "" {
 		pb.ProviderRefundId = &entityv1.Order_ProviderRefundId{Value: order.Refund.ProviderRefundID}
 	}
-	if order.ConfirmationSendTime != nil {
-		pb.ConfirmationSendTime = timestamppb.New(*order.ConfirmationSendTime)
-	}
 	// The source is exactly one of the checkout, the resale entry and the
 	// lottery entry ([entity.Order.ValidateSource]).
 	switch order.Source() {

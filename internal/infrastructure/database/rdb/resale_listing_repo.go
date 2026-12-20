@@ -27,7 +27,7 @@ var _ entity.ResaleListingRepository = (*ResaleListingRepository)(nil)
 const resaleListingColumns = `
 	rl.id, rl.ticket_id, t.order_id, rl.user_id, t.event_id, rl.ticket_stock_id, rl.price, rl.status,
 	rl.create_time, rl.sell_time, rl.withdraw_time, rl.provider_refund_id,
-	rl.refund_time, rl.sold_email_send_time, rl.resale_entry_id, ra.state
+	rl.refund_time, rl.resale_entry_id, ra.state
 `
 
 const (
@@ -82,10 +82,6 @@ const (
 		FROM tickets t
 		WHERE t.id = rl.ticket_id AND t.order_id = $1 AND rl.status = 1
 		  AND NOT EXISTS (SELECT 1 FROM resale_entries x WHERE x.id = rl.resale_entry_id AND x.state = 2)
-	`
-	resaleListingMarkSoldEmailSentQuery = `
-		UPDATE resale_listings SET sold_email_send_time = $2
-		WHERE id = $1 AND sold_email_send_time IS NULL
 	`
 )
 
@@ -295,21 +291,6 @@ func (r *ResaleListingRepository) CancelListedByOrder(ctx context.Context, order
 	return int(tag.RowsAffected()), nil
 }
 
-// MarkSoldEmailSent sets the listing's sold email send time when it is unset;
-// an already set time is kept.
-func (r *ResaleListingRepository) MarkSoldEmailSent(ctx context.Context, id entity.ResaleListingID, at time.Time) error {
-	attrs := slog.String("resale_listing_id", string(id))
-	tag, err := r.db.Pool.Exec(ctx, resaleListingMarkSoldEmailSentQuery, string(id), at)
-	if err != nil {
-		return toAppErr(err, "failed to record the sold email", attrs)
-	}
-	if tag.RowsAffected() > 0 {
-		return nil
-	}
-	_, err = r.Get(ctx, id)
-	return err
-}
-
 // list runs a query selecting resaleListingColumns and returns its rows.
 func (r *ResaleListingRepository) list(ctx context.Context, msg, query string, args ...any) ([]*entity.ResaleListing, error) {
 	rows, err := r.db.Pool.Query(ctx, query, args...)
@@ -329,19 +310,19 @@ func (r *ResaleListingRepository) list(ctx context.Context, msg, query string, a
 // followed by the extra destinations, if any.
 func scanResaleListing(row pgx.Row, extra ...any) (*entity.ResaleListing, error) {
 	var (
-		l                                       entity.ResaleListing
-		id, ticketID, orderID, userID, eventID  string
-		stockID                                 string
-		status                                  int16
-		providerRefundID                        sql.NullString
-		soldAt, withdrawAt, refundAt, emailedAt sql.NullTime
-		entryID                                 sql.NullString
-		entryState                              sql.NullInt16
+		l                                      entity.ResaleListing
+		id, ticketID, orderID, userID, eventID string
+		stockID                                string
+		status                                 int16
+		providerRefundID                       sql.NullString
+		soldAt, withdrawAt, refundAt           sql.NullTime
+		entryID                                sql.NullString
+		entryState                             sql.NullInt16
 	)
 	dest := append([]any{
 		&id, &ticketID, &orderID, &userID, &eventID, &stockID, &l.Price, &status,
 		&l.CreateTime, &soldAt, &withdrawAt, &providerRefundID,
-		&refundAt, &emailedAt, &entryID, &entryState,
+		&refundAt, &entryID, &entryState,
 	}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -359,7 +340,6 @@ func scanResaleListing(row pgx.Row, extra ...any) (*entity.ResaleListing, error)
 	l.SellTime = optionalTime(soldAt)
 	l.WithdrawTime = optionalTime(withdrawAt)
 	l.RefundTime = optionalTime(refundAt)
-	l.SoldEmailSendTime = optionalTime(emailedAt)
 	if entryID.Valid {
 		l.ResaleEntryID = entity.ResaleEntryID(entryID.String)
 		l.ResaleEntryState = entity.ResaleEntryState(entryState.Int16)

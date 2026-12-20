@@ -23,7 +23,7 @@ type OrderRepository struct {
 const orderSelect = `
 	SELECT o.id, o.user_id, o.ticket_stock_id, o.ticket_count, o.referral_code, o.card_authorization_id,
 		o.provider, o.provider_payment_id, o.provider_payment_method_id, o.card_brand, o.card_last4,
-		o.status, o.amount, o.currency, o.pay_time, o.confirmation_send_time,
+		o.status, o.amount, o.currency, o.pay_time,
 		orf.reason, orf.amount, orf.provider_refund_id, orf.refund_time,
 		le.id, c.id, re.id
 	FROM orders o
@@ -39,13 +39,7 @@ const (
 		SELECT o.id FROM lottery_entries le JOIN orders o ON o.id = le.order_id WHERE le.id = $1
 	`
 	orderGetByProviderPaymentIDQuery = orderSelect + ` WHERE o.provider_payment_id = $1`
-	// orderMarkConfirmationSentQuery sets the confirmation-sent time only when
-	// it is unset, so a second call keeps the first time.
-	orderMarkConfirmationSentQuery = `
-		UPDATE orders SET confirmation_send_time = $2
-		WHERE id = $1 AND confirmation_send_time IS NULL
-	`
-	orderExistsQuery = `SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1)`
+	orderExistsQuery                 = `SELECT EXISTS (SELECT 1 FROM orders WHERE id = $1)`
 	// orderListByEventQuery takes the event as a one-element uuid array, the
 	// shape eventOrderIDsSubquery expects, and lists its Paid and Refunded
 	// orders.
@@ -159,27 +153,6 @@ func getHeldForEvent(ctx context.Context, q rowScanner, userID entity.UserID, ev
 	return held, nil
 }
 
-// MarkConfirmationSent sets the order's confirmation-sent time when it is
-// unset; an already set time is kept. Returns apperr.ErrNotFound when no
-// order has the id.
-func (r *OrderRepository) MarkConfirmationSent(ctx context.Context, id entity.OrderID, at time.Time) error {
-	tag, err := r.db.Pool.Exec(ctx, orderMarkConfirmationSentQuery, string(id), at)
-	if err != nil {
-		return toAppErr(err, "failed to mark order confirmation sent", slog.String("order_id", string(id)))
-	}
-	if tag.RowsAffected() > 0 {
-		return nil
-	}
-	var exists bool
-	if err := r.db.Pool.QueryRow(ctx, orderExistsQuery, string(id)).Scan(&exists); err != nil {
-		return toAppErr(err, "failed to check order", slog.String("order_id", string(id)))
-	}
-	if !exists {
-		return apperr.New(codes.NotFound, "order not found")
-	}
-	return nil
-}
-
 // GetByProviderPaymentID retrieves the order whose Payment.ProviderPaymentID
 // matches the given pi_ value. Used by the webhook service to resolve a
 // dispute's provider payment ID → Order without exposing repo access to the HTTP
@@ -254,7 +227,7 @@ type orderColumns struct {
 	referralCode, cardAuthorizationID, providerPaymentID sql.NullString
 	lotteryEntryID, checkoutID, resaleEntryID            sql.NullString
 	provider, status                                     int16
-	payAt, confirmationSentAt                            sql.NullTime
+	payAt                                                sql.NullTime
 	refundReason                                         sql.NullInt16
 	refundAmount                                         sql.NullInt64
 	providerRefundID                                     sql.NullString
@@ -266,7 +239,7 @@ func (c *orderColumns) dest() []any {
 	return []any{
 		&c.id, &c.userID, &c.stockID, &c.o.TicketCount, &c.referralCode, &c.cardAuthorizationID,
 		&c.provider, &c.providerPaymentID, &c.o.Payment.ProviderPaymentMethodID, &c.o.Payment.CardBrand, &c.o.Payment.CardLast4,
-		&c.status, &c.o.Amount, &c.o.Currency, &c.payAt, &c.confirmationSentAt,
+		&c.status, &c.o.Amount, &c.o.Currency, &c.payAt,
 		&c.refundReason, &c.refundAmount, &c.providerRefundID, &c.refundAt,
 		&c.lotteryEntryID, &c.checkoutID, &c.resaleEntryID,
 	}
@@ -298,7 +271,6 @@ func (c *orderColumns) order() *entity.Order {
 		o.ResaleEntryID = entity.ResaleEntryID(c.resaleEntryID.String)
 	}
 	o.PayTime = optionalTime(c.payAt)
-	o.ConfirmationSendTime = optionalTime(c.confirmationSentAt)
 	o.Payment.Provider = entity.PaymentProvider(c.provider)
 	o.Status = entity.OrderStatus(c.status)
 	// A refund row exists exactly for a Refunded order; its reason is NOT

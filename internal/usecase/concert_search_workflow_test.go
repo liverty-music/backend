@@ -82,10 +82,10 @@ func runAttempt(t *testing.T, d *concertTestDeps, in usecase.ConcertSearchAttemp
 // failed and returns what it started.
 func runFailingAttempt(t *testing.T, d *concertTestDeps, in usecase.ConcertSearchAttempt) *inlineFlow {
 	t.Helper()
-	f := &inlineFlow{beforePatch: true}
+	f := &backoffFlow{}
 	_, err := d.uc.RunSearch(context.Background(), f, in)
 	require.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
-	return f
+	return &f.inlineFlow
 }
 
 // handedOn returns the number of events handed to the create-from-discovered
@@ -416,109 +416,8 @@ func TestSearchNewConcerts_EndedArtist(t *testing.T) {
 	})
 }
 
-// searchChain runs the attempts of one search, each after the delay it was
-// started with, until none starts another. The search answers every call with
-// answer. It returns the delays of the retries and the runs' last flow.
-func searchChain(t *testing.T, d *concertTestDeps, artist *entity.Artist, answer func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error)) (delays []time.Duration, last *inlineFlow, lastErr error) {
-	t.Helper()
-	in := firstAttempt(artist, usecase.SearchTriggerDaily)
-	d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, artist.ID).Return(&entity.ConcertSearch{
-		ArtistID: artist.ID, SearchTime: in.SearchTime, Status: entity.ConcertSearchStatusPending,
-	}, nil)
-	d.artistRepo.EXPECT().Get(mock.Anything, artist.ID).Return(artist, nil)
-	d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, artist.ID).Return(nil, apperr.ErrNotFound)
-	d.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, artist.ID, mock.Anything).Return(nil, nil)
-	d.concertCandidateRepo.EXPECT().ListPendingDedupKeysByArtist(mock.Anything, artist.ID).Return(nil, nil)
-	d.rejectedConcertRepo.EXPECT().ListByArtist(mock.Anything, artist.ID).Return(nil, nil)
-	d.searcher.EXPECT().Search(mock.Anything, artist, (*entity.OfficialSite)(nil), mock.Anything).
-		RunAndReturn(func(context.Context, *entity.Artist, *entity.OfficialSite, time.Time) ([]*entity.DiscoveredSeries, error) {
-			elapsed := time.Since(in.SearchTime)
-			require.Less(t, elapsed, 20*time.Hour, "no call 20 hours or more after the search time")
-			return answer(elapsed)
-		})
-
-	for attempt := in; ; {
-		// A run started before the step retried hands a busy search to its next
-		// attempt.
-		f := &inlineFlow{beforePatch: true}
-		_, err := d.uc.RunSearch(context.Background(), f, attempt)
-		if len(f.starts) != 0 && f.starts[0].workflow == usecase.WorkflowSearchConcerts {
-			require.NoError(t, err)
-		} else {
-			last, lastErr = f, err
-		}
-		if len(f.starts) == 0 || f.starts[0].workflow != usecase.WorkflowSearchConcerts {
-			return delays, last, lastErr
-		}
-		require.Len(t, f.starts, 1)
-		next := f.starts[0]
-		input := next.input.(usecase.ConcertSearchAttempt)
-		require.Equal(t, attempt.Attempt+1, input.Attempt)
-		require.Equal(t, fmt.Sprintf("search-concerts:%s:%d:%d", artist.ID, in.SearchTime.UnixMicro(), input.Attempt), next.id)
-		require.Equal(t, usecase.ConcertSearchQueue, next.options.Queue)
-		require.True(t, next.options.Deadline.IsZero())
-		delays = append(delays, next.options.Delay)
-		time.Sleep(next.options.Delay)
-		attempt = input
-	}
-}
-
 func TestRunSearch_Retries(t *testing.T) {
 	t.Parallel()
-	busy := apperr.New(codes.Unavailable, "busy")
-
-	// @spec components/usecase/concert/search-new-concerts "Service busy for 3 hours"
-	t.Run("retries at doubling intervals of at most an hour, then completes once", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			d := newConcertTestDeps(t)
-			artist := searchedArtist()
-			expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
-			d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
-
-			delays, last, err := searchChain(t, d, artist, func(elapsed time.Duration) ([]*entity.DiscoveredSeries, error) {
-				if elapsed < 3*time.Hour {
-					return nil, busy
-				}
-				return newShows(), nil
-			})
-
-			m := time.Minute
-			assert.Equal(t, []time.Duration{m, 2 * m, 4 * m, 8 * m, 16 * m, 32 * m, 60 * m, 60 * m}, delays)
-			require.NoError(t, err)
-			assert.Equal(t, 3, handedOn(t, last))
-			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
-			require.Len(t, sent, 1, "retried attempts send no signal of their own")
-			assert.Equal(t, "found", sent[0]["outcome"])
-		})
-	})
-
-	// @spec components/usecase/concert/search-new-concerts "Service busy for a whole day"
-	// @spec components/usecase/concert/search-new-concerts "Busy for a whole day"
-	t.Run("fails once no further attempt may call within 20 hours", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			d := newConcertTestDeps(t)
-			artist := searchedArtist()
-			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
-			start := time.Now()
-
-			delays, last, err := searchChain(t, d, artist, func(time.Duration) ([]*entity.DiscoveredSeries, error) {
-				return nil, busy
-			})
-
-			// 6 doubling waits (63 minutes), then hourly while the next
-			// attempt still starts within 20 hours.
-			assert.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
-			assert.Len(t, delays, 24)
-			assert.Equal(t, 19*time.Hour+3*time.Minute, time.Since(start), "the last attempt")
-			assert.Empty(t, last.starts)
-			assert.Equal(t, []usecase.AnalyticsProperties{{
-				"artist_id": artist.ID, "trigger": "daily_run", "outcome": "failed",
-				"series_count": 0, "event_count": 0, "error_code": "unavailable",
-			}}, d.signals.sent(usecase.EventConcertSearchCompleted))
-		})
-	})
 
 	// @spec components/usecase/concert/search-new-concerts "Queued until late"
 	t.Run("an attempt first able to call 20 hours later does not call and sends no signal on the first attempt", func(t *testing.T) {
@@ -558,44 +457,6 @@ func TestRunSearch_Retries(t *testing.T) {
 			require.Len(t, sent, 1)
 			assert.Equal(t, "deadline_exceeded", sent[0]["error_code"])
 		})
-	})
-
-	// @spec components/usecase/concert/search-new-concerts "Search failed"
-	t.Run("a deadline with no time left fails with that kind and no message", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			d := newConcertTestDeps(t)
-			artist := searchedArtist()
-			in := firstAttempt(artist, usecase.SearchTriggerDaily)
-			in.Attempt = 24
-			time.Sleep(19*time.Hour + 30*time.Minute)
-			expectSearch(d, artist, in, nil, apperr.New(codes.DeadlineExceeded, "caller's context ended during the gemini concert search"))
-			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
-
-			f := runFailingAttempt(t, d, in)
-
-			assert.Empty(t, f.starts)
-			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
-			require.Len(t, sent, 1)
-			assert.Equal(t, "failed", sent[0]["outcome"])
-			assert.Equal(t, "deadline_exceeded", sent[0]["error_code"])
-			for key, value := range sent[0] {
-				assert.NotContains(t, fmt.Sprint(value), "caller's context", "property %s carries the message", key)
-			}
-		})
-	})
-
-	t.Run("fails the run when the next attempt cannot be started", func(t *testing.T) {
-		t.Parallel()
-		d := newConcertTestDeps(t)
-		artist := searchedArtist()
-		in := firstAttempt(artist, usecase.SearchTriggerDaily)
-		expectSearch(d, artist, in, nil, busy)
-		down := apperr.New(codes.Unavailable, "database down")
-
-		_, err := d.uc.RunSearch(context.Background(), &failingStartFlow{err: down}, in)
-
-		assert.ErrorIs(t, err, down)
 	})
 }
 
@@ -980,14 +841,14 @@ func TestRunSearch_Outcome(t *testing.T) {
 			uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo,
 				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, time.Now, logger)
 
-			_, err = uc.RunSearch(context.Background(), &inlineFlow{beforePatch: true}, in)
+			_, err = uc.RunSearch(context.Background(), &inlineFlow{}, in)
 
-			// A busy answer starts the next attempt; a permanent one ends the
-			// run as failed.
+			// A busy answer fails the search step, which the runtime tries
+			// again; a permanent one ends the run as failed.
 			if tt.level == "ERROR" {
 				require.ErrorIs(t, err, apperr.ErrInternal)
 			} else {
-				require.NoError(t, err)
+				require.ErrorIs(t, err, apperr.ErrUnavailable)
 			}
 			assert.Contains(t, logs.String(), `"level":"`+tt.level+`"`)
 			if tt.level != "ERROR" {
@@ -1332,26 +1193,6 @@ func TestRunSearch_SignalKeepsItsID(t *testing.T) {
 	assert.Equal(t, mark.ID, sent[0].UUID, "the id was recorded before the send")
 }
 
-// A run started before the split sends the signal in its one step.
-func TestRunSearch_RunStartedBeforeTheSplit(t *testing.T) {
-	t.Parallel()
-	d := newConcertTestDeps(t)
-	artist := searchedArtist()
-	in := firstAttempt(artist, usecase.SearchTriggerFirstFollow)
-	expectSearch(d, artist, in, newShows(), nil)
-	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
-	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
-	f := newReplayFlow()
-	f.beforePatch = true
-
-	_, err := d.uc.RunSearch(context.Background(), f, in)
-
-	require.NoError(t, err)
-	assert.Contains(t, f.recorded, "record-end")
-	assert.NotContains(t, f.recorded, "mark the signal")
-	assert.Len(t, d.signals.captured(usecase.EventConcertSearchCompleted), 1)
-}
-
 // backoffFlow retries a step that fails with Unavailable or DeadlineExceeded as
 // the workflow runtime does: it waits the step's first interval, doubling up
 // to an hour, and gives up after the step's tries.
@@ -1449,6 +1290,32 @@ func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
 				"artist_id": artist.ID, "trigger": "daily_run", "outcome": "failed",
 				"series_count": 0, "event_count": 0, "error_code": "unavailable",
 			}}, d.signals.sent(usecase.EventConcertSearchCompleted))
+		})
+	})
+
+	// @spec components/usecase/concert/search-new-concerts "Search failed"
+	t.Run("a deadline of the search fails with that kind and no message", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			artist := searchedArtist()
+			in := firstAttempt(artist, usecase.SearchTriggerDaily)
+			deadline := apperr.New(codes.DeadlineExceeded, "caller's context ended during the gemini concert search")
+			setup(d, artist, in, func(time.Duration) ([]*entity.DiscoveredSeries, error) { return nil, deadline })
+			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
+
+			f := &backoffFlow{}
+			_, err := d.uc.RunSearch(context.Background(), f, in)
+
+			require.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
+			assert.Empty(t, f.starts)
+			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
+			require.Len(t, sent, 1)
+			assert.Equal(t, "failed", sent[0]["outcome"])
+			assert.Equal(t, "deadline_exceeded", sent[0]["error_code"])
+			for key, value := range sent[0] {
+				assert.NotContains(t, fmt.Sprint(value), "caller's context", "property %s carries the message", key)
+			}
 		})
 	})
 }

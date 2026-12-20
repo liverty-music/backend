@@ -414,24 +414,6 @@ func TestDisputeUseCase_Respond_Merits(t *testing.T) {
 		require.ErrorIs(t, stopped, errStopped)
 		assert.Contains(t, flow.recorded, "concede 1")
 	})
-
-	t.Run("a run started before the split accepts in one step", func(t *testing.T) {
-		t.Parallel()
-		f := newDisputeFixture(t)
-		f.event.PublishState = new(entity.PublishStateCancelled)
-		f.syncs(f.open(entity.DisputeReasonNotReceived, 10000), false)
-		f.readable(0)
-		f.noOwnRefund()
-		f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
-		flow := newReplayFlow()
-		flow.beforePatch = true
-
-		require.NoError(t, f.respond(flow, false))
-
-		assert.Contains(t, flow.recorded, "accept 1")
-		assert.NotContains(t, flow.recorded, "concede 1")
-	})
-
 	t.Run("retry an unreachable provider and accept once", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/dispute/respond "Payment provider down while accepting"

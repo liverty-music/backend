@@ -999,7 +999,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 	})
 }
 
-func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
+func TestUserUseCase_ReissueEmailVerificationEmail(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -1010,10 +1010,10 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 
-		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(ctx, "", user).Return("", nil).Once()
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
+		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
 
-		assert.NoError(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID))
+		assert.NoError(t, runReissue(ctx, d.uc))
 	})
 
 	// @spec components/usecase/user/reissue-email-verification "Already verified"
@@ -1021,11 +1021,11 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 
-		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(ctx, "", user).
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
+		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).
 			Return("", apperr.New(codes.FailedPrecondition, "email is already verified")).Once()
 
-		assert.NoError(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID))
+		assert.NoError(t, runReissue(ctx, d.uc))
 	})
 
 	// @spec components/usecase/user/reissue-email-verification "Account deleted since the request"
@@ -1033,11 +1033,11 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 
-		d.repo.EXPECT().Get(ctx, testResolveUserID).
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).
 			Return(nil, apperr.New(codes.NotFound, "user not found")).Once()
 		// The verifier MUST NOT be called.
 
-		assert.NoError(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID))
+		assert.NoError(t, runReissue(ctx, d.uc))
 	})
 
 	// @spec components/usecase/user/reissue-email-verification "Verification not configured"
@@ -1046,7 +1046,7 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		d := newUserTestDepsNoVerifier(t)
 		// Nothing is read or sent.
 
-		assert.NoError(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID))
+		assert.NoError(t, runReissue(ctx, d.uc))
 	})
 
 	// @spec components/usecase/user/reissue-email-verification "Identity provider refuses"
@@ -1054,22 +1054,28 @@ func TestUserUseCase_ReissueEmailVerification(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 
-		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(ctx, "", user).
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
+		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).
 			Return("", apperr.New(codes.Internal, "zitadel unavailable")).Once()
 
-		assert.ErrorIs(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID), apperr.ErrInternal)
+		assert.ErrorIs(t, runReissue(ctx, d.uc), apperr.ErrInternal)
 	})
 
 	t.Run("fails so the request runs again when the User cannot be read", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
 
-		d.repo.EXPECT().Get(ctx, testResolveUserID).
+		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).
 			Return(nil, apperr.New(codes.Unavailable, "database unavailable")).Once()
 
-		assert.ErrorIs(t, d.uc.ReissueEmailVerification(ctx, testResolveUserID), apperr.ErrUnavailable)
+		assert.ErrorIs(t, runReissue(ctx, d.uc), apperr.ErrUnavailable)
 	})
+}
+
+// runReissue runs the reissue-email-verification workflow for the test user.
+func runReissue(ctx context.Context, uc usecase.UserUseCase) error {
+	_, err := uc.RunReissueEmailVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
+	return err
 }
 
 func TestUserUseCase_VerifyEmail(t *testing.T) {
@@ -1598,22 +1604,6 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		assert.Equal(t, 2, f.tries)
 		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute, "the later send starts a minute or more after")
 	})
-
-	t.Run("a run started before the patch replays its recorded tries and sends once", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "", user).Return("", nil).Once()
-		f := newReplayFlow()
-		f.beforePatch = true
-		f.recorded["send-1"] = []byte("false")
-
-		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.NoError(t, err)
-		assert.Equal(t, []byte("true"), f.recorded["send-2"])
-	})
-
 	// @spec components/usecase/user/create "Verification not configured"
 	t.Run("sends nothing when email verification is not configured", func(t *testing.T) {
 		t.Parallel()

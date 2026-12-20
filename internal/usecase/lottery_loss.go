@@ -56,8 +56,7 @@ func (uc *notificationUseCase) RunSendLotteryLoss(ctx context.Context, f Flow, i
 
 // prepareLotteryLoss reads the entry, its Order, user, TicketStock and
 // concert and renders the loss email. An entry that is not Lost sends and
-// pushes nothing; one whose email was recorded as sent before the send times
-// stopped being written is only pushed.
+// pushes nothing.
 func (uc *notificationUseCase) prepareLotteryLoss(ctx context.Context, entryID entity.LotteryEntryID) (renderedEmail, bool, error) {
 	d := uc.orderConfirmation
 	entry, err := d.Entries.Get(ctx, entryID)
@@ -98,7 +97,7 @@ func (uc *notificationUseCase) prepareLotteryLoss(ctx context.Context, entryID e
 		To: user.Email, Subject: email.Subject, TextBody: email.TextBody,
 		Push: &DeliverRequest{UserID: user.ID, Type: entity.NotificationTypeLotteryLoss,
 			Subject: entity.NotificationSubject{LotteryEntryID: string(entry.ID)}},
-	}, entry.LossEmailDue(), nil
+	}, true, nil
 }
 
 // concertTitle is the concert's series title, or empty.

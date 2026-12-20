@@ -105,18 +105,10 @@ func discoveryWorkflowID(artistID string, searchTime time.Time) string {
 // the search's batch in steps of one effect each: it looks the venues up at
 // the place catalog, stores everything in one transaction step, and sends the
 // signal of the batch under an id recorded before. A step that fails with
-// Unavailable is tried again with the same batch. A run started before the
-// split has one step.
+// Unavailable is tried again with the same batch.
 func (uc *concertCreationUseCase) RunCreateFromDiscovered(ctx context.Context, f Flow, in entity.ConcertDiscoveredData) (struct{}, error) {
-	patched, err := f.Patched(ctx, "create-from-discovered-steps")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "create-from-discovered-steps"); err != nil {
 		return struct{}{}, err
-	}
-	if !patched {
-		return Step(ctx, f, "create", func(ctx context.Context) (struct{}, error) {
-			// A spent request limit of the place catalog passes.
-			return struct{}{}, retryable(uc.CreateFromDiscovered(ctx, in))
-		})
 	}
 	answers, err := Step(ctx, f, "look up the places", func(ctx context.Context) ([]placeAnswer, error) {
 		// A spent request limit of the place catalog passes.

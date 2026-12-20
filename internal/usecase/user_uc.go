@@ -168,10 +168,10 @@ type UserUseCase interface {
 	// ResendEmailVerification starts the reissue-email-verification workflow
 	// for the caller identified by providerUserID (the Zitadel subject claim),
 	// when the resend rate limit has not been exceeded. Each allowed request
-	// starts one run; the fresh code is sent by ReissueEmailVerification in the
-	// workflow worker, so this process needs no identity-provider credential.
-	// The call succeeds for an address that is already verified;
-	// ReissueEmailVerification then sends nothing.
+	// starts one run; the fresh code is sent by RunReissueEmailVerification in
+	// the workflow worker, so this process needs no identity-provider
+	// credential. The call succeeds for an address that is already verified;
+	// the run then sends nothing.
 	//
 	// The rate limit (3 resends per rolling 10-minute window) is tracked in
 	// memory, scoped to this process. It is NOT shared across replicas, so
@@ -198,17 +198,6 @@ type UserUseCase interface {
 	// logged. The per-client limit is applied before the call, by the server.
 	RequestPasskeyRecovery(ctx context.Context, email string)
 
-	// SendPasskeyRecoveryLink sends the passkey registration link for a
-	// passkey recovery request of the User userID. A User that no longer
-	// exists, an identity that no longer exists and an identity whose address
-	// is not verified are logged and finish without sending.
-	//
-	// # Possible errors
-	//
-	//  - Any other failure of User.Get or User.SendPasskeyRegistrationLink,
-	//    unchanged, so the request runs again (and a newer link is sent).
-	SendPasskeyRecoveryLink(ctx context.Context, userID string) error
-
 	// RecordLogin records the sign-in at the identity provider reported for
 	// the identity providerUserID as its User's last login time
 	// (User.RecordLogin), which keeps a later recorded time. When no User has
@@ -220,17 +209,6 @@ type UserUseCase interface {
 	//  - Any other failure of User.GetByProviderUserID or User.RecordLogin,
 	//    unchanged.
 	RecordLogin(ctx context.Context, providerUserID string, at time.Time) error
-
-	// NotifyPasskeyChange emails the User userID that a passkey was added or
-	// removed. When the User no longer exists it finishes without sending.
-	//
-	// # Possible errors
-	//
-	//  - InvalidArgument: the kind of change is unknown.
-	//  - Unavailable: the email cannot be sent now; run again to send it.
-	//  - Any other failure of User.Get or User.SendPasskeyChangeEmail,
-	//    unchanged.
-	NotifyPasskeyChange(ctx context.Context, userID string, change entity.PasskeyChange) error
 
 	// StartSendVerification starts the send-verification workflow for the
 	// new User userID that the announcement announcementID announced, named
@@ -264,46 +242,34 @@ type UserUseCase interface {
 	StartNotifyPasskeyChange(ctx context.Context, announcementID string, notice PasskeyChangeNotice) error
 
 	// RunNotifyPasskeyChange is the notify-passkey-change workflow: it sends
-	// the email through NotifyPasskeyChange in one step, tried again while it
-	// fails with Unavailable.
+	// the email through [SendEmail]; a User that no longer exists is sent
+	// nothing.
 	//
 	// # Possible errors
 	//
-	//  - The errors of NotifyPasskeyChange; the step is tried again on
-	//    Unavailable.
+	//  - InvalidArgument: the kind of change is unknown.
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunNotifyPasskeyChange(ctx context.Context, f Flow, in PasskeyChangeNotice) (struct{}, error)
 
-	// ReissueEmailVerification sends a fresh verification code to the address
-	// of the User identified by userID. It runs for each resend request
-	// ResendEmailVerification allows. A User that no longer exists, an address
-	// that is already verified, or email verification that is not configured
-	// in this process finishes without sending. A run repeated after a code was sent sends a
-	// newer code.
-	//
-	// # Possible errors
-	//
-	//  - Any other failure of reading the User or sending the code, returned
-	//    so the request is run again.
-	ReissueEmailVerification(ctx context.Context, userID string) error
-
 	// RunReissueEmailVerification is the reissue-email-verification workflow
-	// ResendEmailVerification starts: ReissueEmailVerification in one step.
+	// ResendEmailVerification starts: it sends a fresh verification code
+	// through [SendEmail]. A User that no longer exists, an address already
+	// verified or email verification that is not configured finishes without
+	// sending.
 	//
 	// # Possible errors
 	//
-	//  - The errors of ReissueEmailVerification; the step is tried again on
-	//    Unavailable.
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunReissueEmailVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
 
 	// RunSendPasskeyRecoveryLink is the send-passkey-recovery-link workflow
-	// RequestPasskeyRecovery starts: SendPasskeyRecoveryLink in one step.
+	// RequestPasskeyRecovery starts: it sends the passkey registration link
+	// through [SendEmail]. A User that no longer exists, an identity that no
+	// longer exists and an identity whose address is not verified are logged
+	// and finish without sending.
 	//
 	// # Possible errors
 	//
-	//  - The errors of SendPasskeyRecoveryLink; the step is tried again on
-	//    Unavailable.
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunSendPasskeyRecoveryLink(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
 
@@ -839,39 +805,6 @@ func (uc *userUseCase) ResendEmailVerification(ctx context.Context, providerUser
 	return nil
 }
 
-// ReissueEmailVerification sends a fresh verification code for a resend
-// request.
-func (uc *userUseCase) ReissueEmailVerification(ctx context.Context, userID string) error {
-	if uc.emailVerifier == nil {
-		uc.logger.Warn(ctx, "email verifier not configured, skipping verification resend",
-			slog.String("user_id", userID))
-		return nil
-	}
-
-	user, err := uc.userRepo.Get(ctx, userID)
-	if errors.Is(err, apperr.ErrNotFound) {
-		uc.logger.Info(ctx, "user deleted since the resend request, skipping verification resend",
-			slog.String("user_id", userID))
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	_, err = uc.emailVerifier.ResendVerification(ctx, "", user)
-	if errors.Is(err, apperr.ErrFailedPrecondition) {
-		uc.logger.Info(ctx, "email already verified, skipping verification resend",
-			slog.String("user_id", userID))
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	uc.logger.Info(ctx, "verification email resent", slog.String("user_id", userID))
-	return nil
-}
-
 // VerifyEmail implements [UserUseCase].
 func (uc *userUseCase) VerifyEmail(ctx context.Context, userID, code string) error {
 	attrs := slog.String("user_id", userID)
@@ -938,35 +871,6 @@ func (uc *userUseCase) startPasskeyRecovery(ctx context.Context, email string) {
 	uc.logger.Info(ctx, "passkey recovery link started", slog.String("user_id", user.ID))
 }
 
-// SendPasskeyRecoveryLink implements [UserUseCase].
-func (uc *userUseCase) SendPasskeyRecoveryLink(ctx context.Context, userID string) error {
-	attrs := slog.String("user_id", userID)
-	user, err := uc.userRepo.Get(ctx, userID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			uc.logger.Info(ctx, "passkey recovery link not sent: the user no longer exists", attrs)
-			return nil
-		}
-		return fmt.Errorf("get user %q for a passkey recovery link: %w", userID, err)
-	}
-	if uc.passkeyMailers.RegistrationLinks == nil {
-		return apperr.New(codes.Internal, "passkey registration links are not configured", attrs)
-	}
-	if _, err := uc.passkeyMailers.RegistrationLinks.SendPasskeyRegistrationLink(ctx, "", user); err != nil {
-		switch {
-		case errors.Is(err, apperr.ErrNotFound):
-			uc.logger.Info(ctx, "passkey recovery link not sent: the identity no longer exists", attrs)
-			return nil
-		case errors.Is(err, apperr.ErrFailedPrecondition):
-			uc.logger.Info(ctx, "passkey recovery link not sent: the identity's address is not verified", attrs)
-			return nil
-		}
-		return fmt.Errorf("send passkey registration link to user %q: %w", userID, err)
-	}
-	uc.logger.Info(ctx, "passkey recovery link sent", attrs)
-	return nil
-}
-
 // RecordLogin implements [UserUseCase].
 func (uc *userUseCase) RecordLogin(ctx context.Context, providerUserID string, at time.Time) error {
 	attrs := slog.String("provider_user_id", providerUserID)
@@ -986,29 +890,5 @@ func (uc *userUseCase) RecordLogin(ctx context.Context, providerUserID string, a
 	if err != nil {
 		return fmt.Errorf("record the sign-in of user %q: %w", user.ID, err)
 	}
-	return nil
-}
-
-// NotifyPasskeyChange implements [UserUseCase].
-func (uc *userUseCase) NotifyPasskeyChange(ctx context.Context, userID string, change entity.PasskeyChange) error {
-	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("kind", string(change.Kind))}
-	if !change.Kind.IsValid() {
-		return apperr.New(codes.InvalidArgument, "unknown kind of passkey change", attrs...)
-	}
-	user, err := uc.userRepo.Get(ctx, userID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			uc.logger.Info(ctx, "passkey change not emailed: the user no longer exists", attrs...)
-			return nil
-		}
-		return fmt.Errorf("get user %q for a passkey change: %w", userID, err)
-	}
-	if uc.passkeyMailers.ChangeEmails == nil {
-		return apperr.New(codes.Unavailable, "passkey change emails are not configured", attrs...)
-	}
-	if _, err := uc.passkeyMailers.ChangeEmails.SendPasskeyChangeEmail(ctx, "", user, change); err != nil {
-		return fmt.Errorf("send passkey change email to user %q: %w", user.ID, err)
-	}
-	uc.logger.Info(ctx, "passkey change emailed", attrs...)
 	return nil
 }

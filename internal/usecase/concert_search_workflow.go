@@ -70,16 +70,6 @@ func searchAttemptID(artistID string, searchTime time.Time, attempt int) string 
 		strconv.FormatInt(searchTime.UnixMicro(), 10) + ":" + strconv.Itoa(attempt)
 }
 
-// retryDelay is the wait between the end of the attempt number attempt and the
-// start of the next one.
-func retryDelay(attempt int) time.Duration {
-	d := searchRetryDelay
-	for i := 1; i < attempt && d < searchMaxRetryDelay; i++ {
-		d *= 2
-	}
-	return min(d, searchMaxRetryDelay)
-}
-
 // searchCheck is what an attempt finds before it searches.
 type searchCheck struct {
 	// Replaced is true when the ConcertSearch is no longer pending with the
@@ -143,36 +133,15 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 		return uc.endSearch(ctx, f, in, searchEnd{Called: calledBefore})
 	}
 
-	patched, err := f.Patched(ctx, "search-step-retry")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "search-step-retry"); err != nil {
 		return struct{}{}, err
 	}
-	var call searchCall
-	if patched {
-		call, err = uc.searchWithRetries(ctx, f, in)
-	} else {
-		call, err = Step(ctx, f, "search", func(ctx context.Context) (searchCall, error) {
-			return uc.searchOnce(ctx, in)
-		})
-	}
+	call, err := uc.searchWithRetries(ctx, f, in)
 	if err != nil {
 		return struct{}{}, err
 	}
 	called := calledBefore || call.Called
 
-	// A run started before the step retried hands a busy search to its next
-	// attempt.
-	if call.Busy && !patched {
-		delay := retryDelay(in.Attempt)
-		if call.EndTime.Add(delay).Before(in.SearchTime.Add(searchWindow)) {
-			next := in
-			next.Attempt++
-			next.LastErrorKind = call.ErrorKind
-			return struct{}{}, f.Start(ctx, WorkflowSearchConcerts,
-				searchAttemptID(in.ArtistID, in.SearchTime, next.Attempt), next,
-				WithQueue(ConcertSearchQueue), WithDelay(delay), WithTimeout(messageTimeout))
-		}
-	}
 	if call.ErrorKind != "" || call.Busy {
 		return uc.endSearch(ctx, f, in, searchEnd{Failed: true, ErrorKind: call.ErrorKind, Called: called})
 	}
@@ -425,18 +394,10 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 // searched for the whole search window. Nothing else is recorded until then.
 // A search that ended as failed ends the run with an error.
 func (uc *concertUseCase) endSearch(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) (struct{}, error) {
-	patched, err := f.Patched(ctx, "search-end-steps")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "search-end-steps"); err != nil {
 		return struct{}{}, err
 	}
-	if patched {
-		err = uc.recordEnd(ctx, f, in, end)
-	} else {
-		_, err = Step(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.updateSearchStatus(ctx, in, end, true)
-		})
-	}
-	if err != nil || !end.Failed {
+	if err := uc.recordEnd(ctx, f, in, end); err != nil || !end.Failed {
 		return struct{}{}, err
 	}
 	return struct{}{}, apperr.New(codes.Internal, "the concert search failed",
@@ -456,7 +417,7 @@ type signalMark struct {
 // under an id recorded before.
 func (uc *concertUseCase) recordEnd(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) error {
 	if _, err := Transaction(ctx, f, "record-end", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.updateSearchStatus(ctx, in, end, false)
+		return struct{}{}, uc.updateSearchStatus(ctx, in, end)
 	}); err != nil {
 		return err
 	}
@@ -481,22 +442,14 @@ func (uc *concertUseCase) recordEnd(ctx context.Context, f Flow, in ConcertSearc
 	return err
 }
 
-// updateSearchStatus stores the status the search ended with and counts the
-// search. With signal true it also sends the signal of a search that called the
-// searcher, as the one step a run started before the split took.
-func (uc *concertUseCase) updateSearchStatus(ctx context.Context, in ConcertSearchAttempt, end searchEnd, signal bool) error {
+// updateSearchStatus stores the status the search ended with.
+func (uc *concertUseCase) updateSearchStatus(ctx context.Context, in ConcertSearchAttempt, end searchEnd) error {
 	status := entity.ConcertSearchStatusCompleted
 	if end.Failed {
 		status = entity.ConcertSearchStatusFailed
 	}
 	if err := uc.concertSearchRepo.UpdateStatus(ctx, in.ArtistID, in.SearchTime, status); err != nil {
 		return fmt.Errorf("update the concert search status to %s: %w", status, err)
-	}
-	if signal {
-		uc.countSearch(ctx, end)
-		if end.Called {
-			uc.reportSearchOutcome(ctx, in, end, nil)
-		}
 	}
 	return nil
 }

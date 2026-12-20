@@ -62,27 +62,11 @@ type orderNoticeEmail struct {
 	orderID entity.OrderID
 }
 
-// sendOrderNotice reads the notice of the Order and sends its email, and
-// returns what it read. A run that started before [sendThroughEmailPatch]
-// keeps its two steps, which record the finished email and send it at most
-// once for as long as the mail service is not asked twice.
+// sendOrderNotice reads the notice of the Order and sends its email through
+// [SendEmail], and returns what it read.
 func (uc *notificationUseCase) sendOrderNotice(ctx context.Context, f Flow, n orderNoticeEmail) (orderNoticeMessage, error) {
-	patched, err := f.Patched(ctx, sendThroughEmailPatch)
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, sendThroughEmailPatch); err != nil {
 		return orderNoticeMessage{}, err
-	}
-	if !patched {
-		msg, err := Step(ctx, f, "read", func(ctx context.Context) (orderNoticeMessage, error) {
-			return n.read(ctx, n.orderID)
-		})
-		if err != nil || !msg.Send {
-			return msg, err
-		}
-		_, err = Step(ctx, f, "email", func(ctx context.Context) (struct{}, error) {
-			_, err := n.send(ctx, "", n.orderID, msg.To, msg.email())
-			return struct{}{}, err
-		})
-		return msg, err
 	}
 	out, err := SendEmail(ctx, f, uc.orderConfirmation.Email, EmailRequest[orderNoticeMessage]{
 		Kind: n.kind,

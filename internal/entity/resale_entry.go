@@ -125,9 +125,6 @@ type ResaleEntry struct {
 	DrawTime *time.Time
 	// WithdrawTime is when the fan withdrew the entry; nil unless Withdrawn.
 	WithdrawTime *time.Time
-	// EndedEmailSendTime is when the email telling the fan that the entry
-	// lapsed or lost was sent; nil until then.
-	EndedEmailSendTime *time.Time
 	// CardAuthorizationExpireTime is when the Order's card authorization can no
 	// longer be charged; read with the entries a draw takes, nil otherwise.
 	CardAuthorizationExpireTime *time.Time
@@ -253,14 +250,6 @@ func (e *ResaleEntry) NextDrawTime(now time.Time, eventStart *time.Time, venueZo
 // Entered, is not.
 func (e *ResaleEntry) NeedsEndedEmail() bool {
 	return e.State == ResaleEntryStateLapsed || e.State == ResaleEntryStateLost
-}
-
-// EndedEmailDue reports whether the entry's ended email is still to be sent:
-// the entry needs one ([ResaleEntry.NeedsEndedEmail]) and none has been sent.
-// One email per entry; a failure between sending and recording the send can
-// lead to a second email on retry.
-func (e *ResaleEntry) EndedEmailDue() bool {
-	return e.NeedsEndedEmail() && e.EndedEmailSendTime == nil
 }
 
 // IsWithdrawable reports whether the fan may withdraw the entry: only while
@@ -514,9 +503,8 @@ type ResaleEntryEndedEmail struct {
 	TextBody string
 }
 
-// ResaleEntryEndedEmailSender sends an entry's ended email. Whether it is due
-// is [ResaleEntry.EndedEmailDue]; the caller records the send
-// (ResaleEntryRepository.MarkEndedEmailSent). The implementation lives in
+// ResaleEntryEndedEmailSender sends an entry's ended email. Whether the entry
+// needs one is [ResaleEntry.NeedsEndedEmail]. The implementation lives in
 // internal/infrastructure/mail/.
 //
 // Interfaces are defined where consumed (AGENTS.md rule).
@@ -688,13 +676,4 @@ type ResaleEntryRepository interface {
 	// RESALE_ENTRY.lost with the entry as Lost, together with the
 	// change. Nothing when the entry was already Lost.
 	RevertWin(ctx context.Context, id ResaleEntryID, reason ResaleEntryLostReason) error
-
-	// MarkEndedEmailSent sets the entry's ended email send time when it is
-	// unset; an already set time is kept.
-	//
-	// # Possible errors
-	//
-	//   - NotFound: no entry has the id.
-	//   - Internal: database failure.
-	MarkEndedEmailSent(ctx context.Context, id ResaleEntryID, at time.Time) error
 }

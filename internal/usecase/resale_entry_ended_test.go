@@ -25,10 +25,7 @@ type endedFixture struct {
 	email     *emailDeps
 	// language is the fan's preferred language; empty means none.
 	language string
-	// emailSent is the entry's ended email send time; a test sets it to read an
-	// entry whose email was sent before the send times stopped being written.
-	emailSent *time.Time
-	uc        usecase.NotificationUseCase
+	uc       usecase.NotificationUseCase
 }
 
 // endedNow is the time the ended-message tests' clock reads.
@@ -77,7 +74,7 @@ func (f *endedFixture) ended(state entity.ResaleEntryState, reason entity.Resale
 	f.entries.EXPECT().Get(mock.Anything, entity.ResaleEntryID("entry-1")).
 		RunAndReturn(func(context.Context, entity.ResaleEntryID) (*entity.ResaleEntry, error) {
 			return &entity.ResaleEntry{
-				ID: "entry-1", OrderID: "order-1", State: state, LostReason: reason, EndedEmailSendTime: f.emailSent,
+				ID: "entry-1", OrderID: "order-1", State: state, LostReason: reason,
 				Order: &entity.Order{ID: "order-1", UserID: "fan-1", TicketStockID: "stock-1", TicketCount: 2, Status: entity.OrderStatusVoid},
 			}, nil
 		})
@@ -191,21 +188,6 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 
 		require.NoError(t, f.run(flow))
 		require.NoError(t, f.run(flow))
-	})
-
-	t.Run("an entry with a send time sends no email", func(t *testing.T) {
-		t.Parallel()
-		// An entry sent under the old path carries its send time, so a run
-		// started after the change sends nothing.
-		f := newEndedFixture(t, open)
-		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
-		f.emailSent = new(endedNow)
-		flow := &inlineFlow{}
-
-		require.NoError(t, f.run(flow))
-
-		f.mailer.AssertNotCalled(t, "SendEndedEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		pushOf(t, flow, entity.NotificationTypeResaleEntryLapsed)
 	})
 
 	t.Run("won but not charged while resale is open", func(t *testing.T) {
@@ -329,19 +311,6 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		f.ended(entity.ResaleEntryStateEntered, entity.ResaleEntryLostReasonUnspecified)
 
 		require.NoError(t, f.run(&inlineFlow{}))
-	})
-
-	t.Run("the ended email was sent before send times stopped being written", func(t *testing.T) {
-		t.Parallel()
-		f := newEndedFixture(t, open)
-		f.emailSent = new(endedNow.Add(-time.Hour))
-		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
-		flow := &inlineFlow{}
-
-		require.NoError(t, f.run(flow))
-
-		f.mailer.AssertNotCalled(t, "SendEndedEmail", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		pushOf(t, flow, entity.NotificationTypeResaleEntryLapsed)
 	})
 
 	t.Run("SendResaleEntryEnded starts the workflow named after the entry", func(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -14,21 +13,13 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// ResaleListingSoldEmails reads one ResaleListing and records its sold email.
-// A minimal interface over the resale listing repository. Interfaces are
+// ResaleListingSoldEmails reads the ResaleListings of the sold email. A minimal interface over the resale listing repository. Interfaces are
 // defined where consumed (AGENTS.md rule).
 type ResaleListingSoldEmails interface {
 	// Get returns the listing with the given id.
 	Get(ctx context.Context, id entity.ResaleListingID) (*entity.ResaleListing, error)
 	// ListByOrder returns every listing of the Order's Tickets.
 	ListByOrder(ctx context.Context, orderID entity.OrderID) ([]*entity.ResaleListing, error)
-	// MarkSoldEmailSent sets the listing's sold email send time when it is
-	// unset.
-	//
-	// # Possible errors
-	//
-	//   - NotFound: no listing has the id.
-	MarkSoldEmailSent(ctx context.Context, id entity.ResaleListingID, at time.Time) error
 }
 
 // WorkflowSendResaleSold is the registered name of
@@ -79,9 +70,6 @@ func (uc *notificationUseCase) prepareResaleSold(ctx context.Context, in ResaleS
 	listing, err := d.ResaleListings.Get(ctx, entity.ResaleListingID(in.ResaleListingID))
 	if err != nil {
 		return renderedEmail{}, false, err
-	}
-	if !listing.SoldEmailDue() {
-		return renderedEmail{}, false, nil
 	}
 	user, err := d.Users.Get(ctx, in.UserID)
 	if errors.Is(err, apperr.ErrNotFound) {

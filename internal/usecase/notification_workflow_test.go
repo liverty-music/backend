@@ -40,7 +40,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 	// delivered expects one browser of the fan to accept the push.
 	delivered := func(f *subjectFixture, fan string) *entity.Notification {
 		stored := f.recordsAs("notif-" + fan)
-		f.browsers(fan, "https://push/"+fan)
+		listBrowsers(f, fan, "https://push/"+fan)
 		f.sendAccepted("https://push/" + fan)
 		return stored
 	}
@@ -51,7 +51,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		f := newConcertsFor(t, "fan-1")
 		stored := delivered(f, "fan-1")
 
-		id, err := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-1"))
+		id, err := f.uc.RunDeliver(ctx, newDeliveryFlow(f), request("fan-1"))
 
 		require.NoError(t, err)
 		assert.Equal(t, "notif-fan-1", id)
@@ -70,7 +70,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		f.concertsReadable(renderedConcert("event-1"))
 		stored := delivered(f, "fan-1")
 
-		_, err := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, usecase.DeliverRequest{
+		_, err := f.uc.RunDeliver(ctx, newDeliveryFlow(f), usecase.DeliverRequest{
 			UserID:  "fan-1",
 			Type:    entity.NotificationTypeTicketSaleAnnouncement,
 			Subject: entity.NotificationSubject{TicketSaleID: "sale-1", EventID: "event-1"},
@@ -93,13 +93,13 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		for _, fan := range []string{"fan-1", "fan-3"} {
 			f.notifs.EXPECT().Create(mock.Anything, mock.MatchedBy(func(n *entity.Notification) bool { return n.UserID == fan })).
 				RunAndReturn(func(_ context.Context, n *entity.Notification) error { n.ID = "notif-" + n.UserID; return nil }).Once()
-			f.browsers(fan, "https://push/"+fan)
+			listBrowsers(f, fan, "https://push/"+fan)
 			f.sendAccepted("https://push/" + fan)
 		}
 
-		_, err1 := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-1"))
-		_, err2 := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-2"))
-		_, err3 := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, request("fan-3"))
+		_, err1 := f.uc.RunDeliver(ctx, newDeliveryFlow(f), request("fan-1"))
+		_, err2 := f.uc.RunDeliver(ctx, newDeliveryFlow(f), request("fan-2"))
+		_, err3 := f.uc.RunDeliver(ctx, newDeliveryFlow(f), request("fan-3"))
 
 		assert.NoError(t, err1)
 		assert.ErrorIs(t, err2, apperr.ErrUnavailable, "the failed workflow is run again")
@@ -112,11 +112,23 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		f.fanReadable(renderedFan("fan-1", "ja"))
 		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(nil, apperr.New(codes.NotFound, "order not found")).Once()
 
-		id, err := f.uc.RunDeliver(ctx, &inlineFlow{beforePatch: true}, usecase.DeliverRequest{
+		id, err := f.uc.RunDeliver(ctx, newDeliveryFlow(f), usecase.DeliverRequest{
 			UserID: "fan-1", Type: entity.NotificationTypeConcertCancelled, Subject: entity.NotificationSubject{OrderID: "order-1"},
 		})
 
 		require.NoError(t, err)
 		assert.Empty(t, id)
 	})
+}
+
+// listBrowsers makes the fan's PushSubscriptions readable, one per endpoint,
+// as often as the delivery and each send of it read them.
+func listBrowsers(f *subjectFixture, userID string, endpoints ...string) {
+	subs := make([]*entity.PushSubscription, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		s := sub(userID, endpoint)
+		s.ID = "sub-" + endpoint
+		subs = append(subs, s)
+	}
+	f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{userID}).Return(subs, nil)
 }

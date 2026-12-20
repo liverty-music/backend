@@ -191,9 +191,6 @@ type Order struct {
 	// Refund is the Order's refund: its reason, amount, provider refund ID
 	// and time. Set exactly when the Order is Refunded; nil otherwise.
 	Refund *OrderRefund
-	// ConfirmationSendTime is when the purchase confirmation email was sent;
-	// nil until sent. It keeps the email to one per Order.
-	ConfirmationSendTime *time.Time
 }
 
 // BelongsTo reports whether the Order is the user's: the user placed it.
@@ -387,14 +384,6 @@ func (o *Order) GetsCancellationNotice() bool {
 func (o *Order) GetsRefundNotice() bool {
 	r := o.Refund
 	return r != nil && r.Reason == RefundReasonCancellation
-}
-
-// ConfirmationEmailDue reports whether the Order's purchase confirmation email
-// is still to be sent: the payment was captured (also when the Order was
-// refunded since) and none has been sent. One email per Order; a failure
-// between sending and recording the send can lead to a second email on retry.
-func (o *Order) ConfirmationEmailDue() bool {
-	return o.PayTime != nil && o.ConfirmationSendTime == nil
 }
 
 // IsPaid reports whether the Order was made Paid, also when it was refunded
@@ -832,15 +821,6 @@ type OrderRepository interface {
 	//  - Internal: database query failure.
 	GetEventID(ctx context.Context, id OrderID) (string, error)
 
-	// MarkConfirmationSent sets the Order's confirmation-sent time when it is
-	// unset; an already set time is kept.
-	//
-	// # Possible errors
-	//
-	//  - NotFound: no Order with the id exists.
-	//  - Internal: database execution failure.
-	MarkConfirmationSent(ctx context.Context, id OrderID, at time.Time) error
-
 	// GetHeldForEvent returns what the user holds for the event: the Issued
 	// Tickets of the user's Paid Orders for the event plus the ticket counts
 	// of the user's Pending Orders for the event that still hold or may still
@@ -975,10 +955,8 @@ type OrderMailer interface {
 	// adds none. Each returns the id the mail service gave the message.
 	//
 	// SendConfirmationEmail sends msg, the purchase confirmation of the
-	// Order, to the address as given, tagged with the Order's id. Whether
-	// the email is due ([Order.ConfirmationEmailDue]) and recording the send
-	// ([OrderRepository.MarkConfirmationSent]) are the caller's; it neither
-	// reads nor records the Order.
+	// Order, to the address as given, tagged with the Order's id. It
+	// neither reads nor records the Order.
 	//
 	// # Possible errors
 	//

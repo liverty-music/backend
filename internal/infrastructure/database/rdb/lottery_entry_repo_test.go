@@ -1111,25 +1111,6 @@ func TestLotteryEntriesLostReasonCheck(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestLotteryEntryRepository_MarkLossEmailSent(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
-	ctx := context.Background()
-	f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
-	lost := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateLost)
-	first := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
-
-	require.NoError(t, repo.MarkLossEmailSent(ctx, lost.ID, first))
-	require.NoError(t, repo.MarkLossEmailSent(ctx, lost.ID, first.Add(time.Hour)))
-
-	got, err := repo.Get(ctx, lost.ID)
-	require.NoError(t, err)
-	require.NotNil(t, got.LossEmailSendTime)
-	assert.True(t, first.Equal(*got.LossEmailSendTime), "the first time is kept")
-	assert.ErrorIs(t, repo.MarkLossEmailSent(ctx, entity.LotteryEntryID(entity.NewID()), first), apperr.ErrNotFound)
-}
-
 // failOrderUpdate makes every update of the Order fail until the test ends,
 // through a trigger that raises for its id.
 func failOrderUpdate(t *testing.T, db *rdb.Database, id entity.OrderID) {

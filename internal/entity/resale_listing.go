@@ -134,9 +134,6 @@ type ResaleListing struct {
 	// RefundTime is when the user was refunded; nil until refunded, then set
 	// once.
 	RefundTime *time.Time
-	// SoldEmailSendTime is when the email telling the user the Ticket sold
-	// was sent; nil until sent, then set once.
-	SoldEmailSendTime *time.Time
 	// ResaleEntryID is the ResaleEntry a draw allocated the listing to; empty
 	// until allocated.
 	ResaleEntryID ResaleEntryID
@@ -166,14 +163,6 @@ func NewResaleListing(ticket *Ticket, stockID TicketStockID, seatType *SeatType,
 		Status:        ResaleListingStatusListed,
 		CreateTime:    now,
 	}
-}
-
-// SoldEmailDue reports whether the listing's sold email is still to be sent:
-// the listing is Sold and none has been sent. One email per listing; a
-// failure between sending and recording the send can lead to a second email
-// on retry.
-func (l *ResaleListing) SoldEmailDue() bool {
-	return l.Status == ResaleListingStatusSold && l.SoldEmailSendTime == nil
 }
 
 // Fee returns the listing's resale fee: 10% of its price, rounded down to the
@@ -326,19 +315,10 @@ type ResaleListingRepository interface {
 	//
 	//  - Internal: database failure.
 	CancelListedByOrder(ctx context.Context, orderID OrderID) (int, error)
-
-	// MarkSoldEmailSent sets the listing's sold email send time when it is
-	// unset; an already set time is kept.
-	//
-	// # Possible errors
-	//
-	//   - NotFound: no listing has the id.
-	MarkSoldEmailSent(ctx context.Context, id ResaleListingID, at time.Time) error
 }
 
 // ResaleListingSoldEmailSender sends a listing's "your ticket sold" email.
-// Whether it is due is [ResaleListing.SoldEmailDue]; the caller records the
-// send. The implementation lives in internal/infrastructure/mail/.
+// The implementation lives in internal/infrastructure/mail/.
 //
 // Interfaces are defined where consumed (AGENTS.md rule).
 type ResaleListingSoldEmailSender interface {

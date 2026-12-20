@@ -305,13 +305,9 @@ func TestResaleListingRepository_RecordRefund(t *testing.T) {
 	}
 	justSold := s.list(t, 0, at)
 	sell(justSold, at.Add(2*time.Hour))
-	refundedNotEmailed := s.list(t, 1, at)
-	sell(refundedNotEmailed, at.Add(time.Hour))
-	require.NoError(t, repo.RecordRefund(ctx, refundedNotEmailed.ID, "re_1", at.Add(time.Hour)))
-	finished := s.list(t, 2, at)
-	sell(finished, at.Add(time.Hour))
-	require.NoError(t, repo.RecordRefund(ctx, finished.ID, "re_2", at.Add(time.Hour)))
-	require.NoError(t, repo.MarkSoldEmailSent(ctx, finished.ID, at.Add(time.Hour)))
+	refunded := s.list(t, 1, at)
+	sell(refunded, at.Add(time.Hour))
+	require.NoError(t, repo.RecordRefund(ctx, refunded.ID, "re_1", at.Add(time.Hour)))
 	listed := s.list(t, 3, at)
 
 	refundedOf := func(t *testing.T, mark int64, id entity.ResaleListingID) []*entityv1.ResaleListing {

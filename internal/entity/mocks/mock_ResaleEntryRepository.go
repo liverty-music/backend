@@ -528,69 +528,6 @@ func (_c *MockResaleEntryRepository_ListEnteredByTicketStock_Call) RunAndReturn(
 	return _c
 }
 
-// MarkEndedEmailSent provides a mock function for the type MockResaleEntryRepository
-func (_mock *MockResaleEntryRepository) MarkEndedEmailSent(ctx context.Context, id entity.ResaleEntryID, at time.Time) error {
-	ret := _mock.Called(ctx, id, at)
-
-	if len(ret) == 0 {
-		panic("no return value specified for MarkEndedEmailSent")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.ResaleEntryID, time.Time) error); ok {
-		r0 = returnFunc(ctx, id, at)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockResaleEntryRepository_MarkEndedEmailSent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MarkEndedEmailSent'
-type MockResaleEntryRepository_MarkEndedEmailSent_Call struct {
-	*mock.Call
-}
-
-// MarkEndedEmailSent is a helper method to define mock.On call
-//   - ctx context.Context
-//   - id entity.ResaleEntryID
-//   - at time.Time
-func (_e *MockResaleEntryRepository_Expecter) MarkEndedEmailSent(ctx any, id any, at any) *MockResaleEntryRepository_MarkEndedEmailSent_Call {
-	return &MockResaleEntryRepository_MarkEndedEmailSent_Call{Call: _e.mock.On("MarkEndedEmailSent", ctx, id, at)}
-}
-
-func (_c *MockResaleEntryRepository_MarkEndedEmailSent_Call) Run(run func(ctx context.Context, id entity.ResaleEntryID, at time.Time)) *MockResaleEntryRepository_MarkEndedEmailSent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 entity.ResaleEntryID
-		if args[1] != nil {
-			arg1 = args[1].(entity.ResaleEntryID)
-		}
-		var arg2 time.Time
-		if args[2] != nil {
-			arg2 = args[2].(time.Time)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockResaleEntryRepository_MarkEndedEmailSent_Call) Return(err error) *MockResaleEntryRepository_MarkEndedEmailSent_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockResaleEntryRepository_MarkEndedEmailSent_Call) RunAndReturn(run func(ctx context.Context, id entity.ResaleEntryID, at time.Time) error) *MockResaleEntryRepository_MarkEndedEmailSent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // PersistDrawOutcome provides a mock function for the type MockResaleEntryRepository
 func (_mock *MockResaleEntryRepository) PersistDrawOutcome(ctx context.Context, stockID entity.TicketStockID, drawTime time.Time, outcome entity.ResaleDrawOutcome) error {
 	ret := _mock.Called(ctx, stockID, drawTime, outcome)

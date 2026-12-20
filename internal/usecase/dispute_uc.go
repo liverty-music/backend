@@ -750,46 +750,27 @@ const disputeSplitPatch = "dispute-provider-and-database-steps"
 
 // recordAccepted concedes the chargeback at the provider and records the
 // dispute Accepted, as two steps: a worker stopped after the concession
-// repeats only the cheap read of the second. A run started before the split
-// has one step.
+// repeats only the cheap read of the second.
 func (uc *disputeUseCase) recordAccepted(ctx context.Context, f Flow, d entity.Dispute, round int) error {
-	patched, err := f.Patched(ctx, disputeSplitPatch)
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, disputeSplitPatch); err != nil {
 		return err
 	}
 	name := fmt.Sprintf("accept %d", round)
-	if !patched {
-		_, err := disputeStep(ctx, f, name, func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.Disputes.Accept(ctx, d.ID)
-		})
-		return err
-	}
 	if _, err := disputeStep(ctx, f, fmt.Sprintf("concede %d", round), func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Disputes.Concede(ctx, d.ID)
 	}); err != nil {
 		return err
 	}
-	_, err = disputeTransaction(ctx, f, name, func(ctx context.Context) (struct{}, error) {
+	_, err := disputeTransaction(ctx, f, name, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Disputes.RecordAccepted(ctx, d.ID)
 	})
 	return err
 }
 
 // submit sends the evidence to the provider and records the dispute Contested,
-// as two steps. A run started before the split has one step.
+// as two steps.
 func (uc *disputeUseCase) submit(ctx context.Context, f Flow, orderID entity.OrderID, d entity.Dispute) error {
-	patched, err := f.Patched(ctx, disputeSplitPatch)
-	if err != nil {
-		return err
-	}
-	if !patched {
-		_, err := disputeStep(ctx, f, "submit", func(ctx context.Context) (struct{}, error) {
-			evidence, err := uc.evidence(ctx, orderID)
-			if err != nil {
-				return struct{}{}, err
-			}
-			return struct{}{}, uc.Disputes.SubmitEvidence(ctx, d.ID, evidence)
-		})
+	if err := f.DeprecatePatch(ctx, disputeSplitPatch); err != nil {
 		return err
 	}
 	inquiry, err := disputeStep(ctx, f, "send evidence", func(ctx context.Context) (bool, error) {
