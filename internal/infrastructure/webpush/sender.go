@@ -51,9 +51,11 @@ func NewSender(vapidPublicKey, vapidPrivateKey, vapidContact string) *Sender {
 	}
 }
 
-// Send delivers the payload to the given push subscription endpoint.
-func (s *Sender) Send(_ context.Context, payload []byte, tag string, sub *entity.PushSubscription) error {
-	resp, err := wpush.SendNotification(payload, &wpush.Subscription{
+// Send delivers the payload to the given push subscription endpoint. The
+// request ends with ctx, so a workflow that stops or whose step times out does
+// not wait for the push service.
+func (s *Sender) Send(ctx context.Context, payload []byte, tag string, sub *entity.PushSubscription) error {
+	resp, err := wpush.SendNotificationWithContext(ctx, payload, &wpush.Subscription{
 		Endpoint: sub.Endpoint,
 		Keys: wpush.Keys{
 			P256dh: sub.P256dh,

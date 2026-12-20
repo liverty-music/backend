@@ -13,6 +13,8 @@ import (
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -74,6 +76,9 @@ func TestOrderPaidConsumer(t *testing.T) {
 
 	t.Run("an Order without a TicketStock is an error", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/infrastructure/backend/process/event-delivery "Announcement that cannot be read"
+		// The failure is not Unavailable, so the router retries it and then
+		// sets the announcement aside (TestRouter_SetsAsideWhatCannotBeRead).
 		consumer := event.NewOrderPaidConsumer(ucmocks.NewMockNotificationUseCase(t), ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 		order := paidOrder()
 		order.TicketStockId = nil
@@ -83,10 +88,13 @@ func TestOrderPaidConsumer(t *testing.T) {
 
 	t.Run("a malformed message is an error", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/infrastructure/backend/process/event-delivery "Announcement that cannot be read"
 		consumer := event.NewOrderPaidConsumer(ucmocks.NewMockNotificationUseCase(t), ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 
 		assert.Error(t, consumer.HandleMarkPaid(malformedMsg()))
-		assert.Error(t, consumer.HandleSendOrderConfirmation(malformedMsg()))
+		err := consumer.HandleSendOrderConfirmation(malformedMsg())
+		assert.Error(t, err)
+		assert.NotErrorIs(t, err, apperr.ErrUnavailable, "it is not delivered again but set aside")
 	})
 }
 
@@ -122,6 +130,34 @@ func TestOrderPaidConsumer_Redelivery(t *testing.T) {
 		require.NoError(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)))
 		require.NoError(t, consumer.HandleMarkPaid(makeOrderPaidMsg(t)))
 	}
+}
+
+// @spec components/infrastructure/backend/process/event-delivery "Database unreachable for an hour"
+// While the database cannot be reached, starting the confirmation fails with
+// Unavailable, which the router delivers again a minute later
+// (TestRedeliverLater); once the database answers, the delivery starts the
+// workflow under the Order's name and one confirmation email is sent.
+func TestOrderPaidConsumer_DatabaseUnreachable(t *testing.T) {
+	t.Parallel()
+	users := entitymocks.NewMockUserRepository(t)
+	workflows := ucmocks.NewMockWorkflows(t)
+	request := usecase.OrderConfirmationRequest{OrderID: "order-1", UserID: "fan-1", EventID: "event-1", TicketCount: 2}
+	const hourOfDeliveries = 60 // one a minute for an hour
+	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendOrderConfirmation, "send-order-confirmation:order-1", request, mock.Anything).
+		Return(apperr.New(codes.Unavailable, "database unreachable")).Times(hourOfDeliveries)
+	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendOrderConfirmation, "send-order-confirmation:order-1", request, mock.Anything).
+		Return(nil).Once()
+	notificationUC := usecase.NewNotificationUseCase(entitymocks.NewMockNotificationRepository(t), entitymocks.NewMockPushSubscriptionRepository(t),
+		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), newTestLogger(t),
+		usecase.OrderConfirmationDeps{Now: time.Now, TimeZone: time.UTC, Users: users}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
+	consumer := event.NewOrderPaidConsumer(notificationUC, ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
+
+	for range hourOfDeliveries {
+		err := consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t))
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the delivery fails for the moment, so the router delivers it again")
+	}
+
+	assert.NoError(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)), "the workflow starts once the database answers")
 }
 
 // anyPushMetrics returns a PushMetrics mock that accepts every recording.

@@ -11,6 +11,7 @@ import (
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -278,6 +279,59 @@ func TestNotificationUseCase_SendOrderConfirmation(t *testing.T) {
 
 		assert.Equal(t, 2, flow.tries, "the send step was tried again")
 		orderPushOf(t, &flow.inlineFlow, entity.NotificationTypeLotteryWin)
+	})
+
+	t.Run("read refused", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-order-confirmation "Read refused"
+		f := newConfirmationFixture(t)
+		_, data := confirmedOrder("checkout")
+		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(nil, apperr.New(codes.Internal, "read"))
+		flow := &inlineFlow{}
+
+		err := f.run(flow, data)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, flow.starts, "nothing is sent")
+	})
+
+	t.Run("mail service refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-order-confirmation "Mail service refuses"
+		// @spec components/infrastructure/backend/process/durable-workflows "A send fails for good"
+		f := newConfirmationFixture(t)
+		order, data := confirmedOrder("checkout")
+		f.fan(order, "ja")
+		f.sends(func(entity.OrderConfirmationEmail) (string, error) {
+			return "", apperr.New(codes.InvalidArgument, "refused")
+		})
+		flow := &inlineFlow{}
+
+		err := f.run(flow, data)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+		assert.Empty(t, flow.starts, "no push after a refused email")
+	})
+
+	t.Run("the workflow is started with a 24-hour timeout", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/infrastructure/backend/process/durable-workflows "A failure that never passes"
+		// An email workflow is started with a timeout of 24 hours, so a step
+		// that still fails with Unavailable after it stops the workflow, which
+		// is then reported for an admin (TestRuntime_DeadlinePassed runs the
+		// runtime's side of this with the timeout scaled down).
+		f := newConfirmationFixture(t)
+		_, data := confirmedOrder("checkout")
+		var options usecase.StartOptions
+		f.publisher.EXPECT().Start(mock.Anything, usecase.WorkflowSendOrderConfirmation, mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(_ context.Context, _, _ string, _ any, opts ...usecase.StartOption) error {
+				options = usecase.NewStartOptions(opts...)
+				return nil
+			}).Once()
+
+		require.NoError(t, f.uc.SendOrderConfirmation(context.Background(), data))
+
+		assert.Equal(t, 24*time.Hour, options.Timeout)
 	})
 
 	t.Run("SendOrderConfirmation starts the workflow named after the Order", func(t *testing.T) {

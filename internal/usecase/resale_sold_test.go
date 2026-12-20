@@ -27,6 +27,8 @@ type resaleSoldFixture struct {
 	uc       usecase.NotificationUseCase
 	// userGone makes the listing's user read as deleted.
 	userGone bool
+	// readErr makes reading the listing fail with it.
+	readErr error
 }
 
 var resaleRefunded = entity.ResaleListingRefundedData{ResaleListingID: "l-1", UserID: "fan-1", OrderID: "order-1", EventID: "event-1"}
@@ -56,6 +58,9 @@ func newResaleSoldFixture(t *testing.T, lang string) *resaleSoldFixture {
 	soldAt := time.Date(2026, 11, 13, 18, 20, 0, 0, tsJST)
 	f.listings.EXPECT().Get(mock.Anything, entity.ResaleListingID("l-1")).
 		RunAndReturn(func(context.Context, entity.ResaleListingID) (*entity.ResaleListing, error) {
+			if f.readErr != nil {
+				return nil, f.readErr
+			}
 			return &entity.ResaleListing{
 				ID: "l-1", OrderID: "order-1", UserID: "fan-1", EventID: "event-1", Price: 5000,
 				Status: entity.ResaleListingStatusSold, SellTime: &soldAt,
@@ -157,6 +162,31 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 		err := f.run(&inlineFlow{})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the send step fails, so the runtime tries it again")
+	})
+
+	t.Run("read refused", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-resale-sold "Read refused"
+		f := newResaleSoldFixture(t, "")
+		f.readErr = apperr.New(codes.Internal, "read")
+
+		// No Email and no send expectation: either would fail the test.
+		err := f.run(&inlineFlow{})
+
+		assert.ErrorIs(t, err, apperr.ErrInternal, "it ends with the failure, which is reported for an admin")
+	})
+
+	t.Run("mail service refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-resale-sold "Mail service refuses"
+		f := newResaleSoldFixture(t, "")
+		f.sends(func(entity.ResaleListingSoldEmail) (string, error) {
+			return "", apperr.New(codes.InvalidArgument, "refused")
+		})
+
+		err := f.run(&inlineFlow{})
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument, "it ends with the failure, which is reported for an admin")
 	})
 
 	t.Run("SendResaleSold starts the workflow named after the listing", func(t *testing.T) {

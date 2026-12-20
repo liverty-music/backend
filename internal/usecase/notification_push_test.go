@@ -393,3 +393,51 @@ func TestRunDeliver_RecordingFailsForOneRequest(t *testing.T) {
 	}
 	assert.Len(t, f.outcomes(), 3)
 }
+
+// replayingDeliveryFlow is a deliveryFlow that, like the workflow engine,
+// returns the recorded result of a step it ran before instead of running it
+// again, and can be killed right after a step recorded its result.
+type replayingDeliveryFlow struct {
+	*deliveryFlow
+	recorded map[string][]byte
+	// killedAfter names the step after which the worker is killed once.
+	killedAfter string
+}
+
+func (f *replayingDeliveryFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	if out, ok := f.recorded[name]; ok {
+		return out, nil
+	}
+	out, err := f.deliveryFlow.Step(ctx, name, fn, opts...)
+	if err != nil {
+		return nil, err
+	}
+	f.recorded[name] = out
+	if name == f.killedAfter {
+		f.killedAfter = ""
+		return nil, errStopped
+	}
+	return out, nil
+}
+
+func (f *replayingDeliveryFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
+// @spec components/infrastructure/backend/process/durable-workflows "Worker killed after the Notification was stored"
+func TestRunDeliver_WorkerKilledAfterTheNotificationWasStored(t *testing.T) {
+	t.Parallel()
+	d := newDelivering(t)
+	d.recordsAs("notif-1") // expects one Create: a second Notification fails the test
+	d.subscriptions("https://push/1")
+	d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	flow := &replayingDeliveryFlow{deliveryFlow: d.flow, recorded: map[string][]byte{}, killedAfter: "record"}
+
+	_, err := d.uc.RunDeliver(context.Background(), flow, d.req)
+	require.ErrorIs(t, err, errStopped)
+	id, err := d.uc.RunDeliver(context.Background(), flow, d.req)
+
+	require.NoError(t, err)
+	assert.Equal(t, "notif-1", id, "one Notification exists for the delivery")
+	assert.Equal(t, "delivered", d.lastOutcome(t).outcome, "and the push is sent")
+}

@@ -153,6 +153,7 @@ func TestSendEmail(t *testing.T) {
 	t.Run("stopped before the email was handed over", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/email/send "Stopped before the email was handed over"
+		// @spec components/entity/email "Send step run again"
 		d := newEmailDeps(t)
 		d.creates(entity.EmailKindLotteryLoss, "email-1")
 		d.finder.EXPECT().Find(mock.Anything, "email-1").Return("", false, nil).Once()
@@ -169,6 +170,51 @@ func TestSendEmail(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, s.calls, "the email is sent once")
 		assert.Equal(t, []string{"email-1"}, s.ids, "the create step is not run again: the same Email id")
+	})
+
+	t.Run("stopped right after the Email was stored", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/email/create "Stopped after the insert"
+		// The Email and the step's result are stored by one transaction, so
+		// a stop after the insert leaves both: the step is not run again.
+		d := newEmailDeps(t)
+		d.emails.EXPECT().Create(mock.Anything, entity.EmailKindLotteryLoss).
+			Return(&entity.Email{ID: "email-1", Kind: entity.EmailKindLotteryLoss}, nil).Once()
+		d.finder.EXPECT().Find(mock.Anything, "email-1").Return("", false, nil).Once()
+		s := &sentEmail{}
+		flow := &recordThenStopFlow{replayFlow: newReplayFlow(), after: "create email"}
+
+		_, err := usecase.SendEmail(ctx, flow, d.uc, request(s, 0))
+		require.ErrorIs(t, err, errStopped)
+		flow.after = ""
+		flow.resumed = true
+		_, err = usecase.SendEmail(ctx, flow, d.uc, request(s, 0))
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"email-1"}, s.ids, "one Email exists, and the run sends for it")
+	})
+
+	t.Run("two requests send two emails", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/email "Two requests"
+		// @spec components/infrastructure/backend/process/durable-workflows "Two requests"
+		// Each request is a run of its own, which creates its own Email.
+		d := newEmailDeps(t)
+		d.emails.EXPECT().Create(mock.Anything, entity.EmailKindPasskeyRegistrationLink).
+			Return(&entity.Email{ID: "email-1", Kind: entity.EmailKindPasskeyRegistrationLink}, nil).Once()
+		d.emails.EXPECT().Create(mock.Anything, entity.EmailKindPasskeyRegistrationLink).
+			Return(&entity.Email{ID: "email-2", Kind: entity.EmailKindPasskeyRegistrationLink}, nil).Once()
+		d.finder.EXPECT().Find(mock.Anything, mock.Anything).Return("", false, nil).Twice()
+		s := &sentEmail{}
+		req := request(s, 0)
+		req.Kind = entity.EmailKindPasskeyRegistrationLink
+
+		_, err := usecase.SendEmail(ctx, newReplayFlow(), d.uc, req)
+		require.NoError(t, err)
+		_, err = usecase.SendEmail(ctx, newReplayFlow(), d.uc, req)
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"email-1", "email-2"}, s.ids, "each request sends its own email")
 	})
 
 	t.Run("timeout after the mail service accepted", func(t *testing.T) {
@@ -191,6 +237,7 @@ func TestSendEmail(t *testing.T) {
 	t.Run("never arrived", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/email/send "Never arrived"
+		// @spec components/infrastructure/backend/process/durable-workflows "Email provider unavailable"
 		d := newEmailDeps(t)
 		d.creates(entity.EmailKindLotteryLoss, "email-1")
 		d.finder.EXPECT().Find(mock.Anything, "email-1").Return("", false, nil).Twice()
@@ -271,6 +318,7 @@ func TestSendEmail(t *testing.T) {
 	t.Run("the step records no code or link", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/email/send "First send"
+		// @spec components/infrastructure/backend/process/durable-workflows "Code carried by the step's email"
 		d := newEmailDeps(t)
 		d.creates(entity.EmailKindLotteryLoss, "email-1")
 		d.notFound("email-1")
@@ -303,4 +351,22 @@ func (f *stoppingFlow) Step(ctx context.Context, name string, fn func(context.Co
 
 func (f *stoppingFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
 	return f.Step(ctx, name, fn, opts...)
+}
+
+// recordThenStopFlow stops after the transaction named after has committed
+// and recorded its result, as a worker that is killed right after the commit.
+type recordThenStopFlow struct {
+	*replayFlow
+	after string
+}
+
+func (f *recordThenStopFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	out, err := f.replayFlow.Transaction(ctx, name, fn, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if name == f.after {
+		return nil, errStopped
+	}
+	return out, nil
 }

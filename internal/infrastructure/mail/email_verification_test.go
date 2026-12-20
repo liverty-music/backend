@@ -137,6 +137,20 @@ func TestPostmarkEmailVerificationSender(t *testing.T) {
 		assert.Empty(t, stub.sent)
 	})
 
+	// @spec components/entity/user/resend-verification "The email carries the Email id"
+	t.Run("the resent email carries the Email id", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubPostmark{status: http.StatusOK}
+		sender, _ := newEmailVerificationSender(t, reissues(t, nil), stub)
+
+		err := errOf(sender.ResendVerification(ctx, "email-1", &entity.User{ID: userID, ProviderUserID: "zitadel-fan-1"}))
+
+		require.NoError(t, err)
+		require.Len(t, stub.sent, 1)
+		assert.Equal(t, "email-1", stub.sent[0]["Metadata"].(map[string]any)["email_id"])
+		stub.requireFindable(t, "email-1")
+	})
+
 	resendTests := []struct {
 		name     string
 		issueErr error
