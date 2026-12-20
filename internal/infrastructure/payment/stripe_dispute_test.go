@@ -587,6 +587,7 @@ func TestStripeReadErrors(t *testing.T) {
 	}
 }
 
+// @spec components/infrastructure/backend/process/durable-workflows "Money write with an unknown outcome"
 func TestStripeMoneyErrors(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

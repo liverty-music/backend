@@ -167,6 +167,30 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		assert.Equal(t, usecase.StartOptions{Queue: usecase.ConcertSearchQueue, Timeout: 24 * time.Hour}, options)
 	})
 
+	// @spec components/usecase/concert/search-new-concerts "Same search started twice"
+	t.Run("the same search is started under the same workflow id", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		workflows := ucmocks.NewMockWorkflows(t)
+		artist := searchedArtist()
+		var ids []string
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSearchConcerts, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(_ context.Context, _, id string, _ any, _ ...usecase.StartOption) error {
+				ids = append(ids, id)
+				return nil
+			}).Twice()
+		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Twice()
+		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Twice()
+		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(testSearchTime, nil).Twice()
+		uc := newUseCaseWithWorkflows(t, d, workflows, nil)
+
+		require.NoError(t, uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+		require.NoError(t, uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+
+		require.Len(t, ids, 2)
+		assert.Equal(t, ids[0], ids[1], "the engine runs one workflow for one id")
+	})
+
 	// @spec components/usecase/concert/search-new-concerts "Cannot be started"
 	t.Run("fails when the background search cannot be started", func(t *testing.T) {
 		t.Parallel()
@@ -1290,6 +1314,26 @@ func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
 				"artist_id": artist.ID, "trigger": "daily_run", "outcome": "failed",
 				"series_count": 0, "event_count": 0, "error_code": "unavailable",
 			}}, d.signals.sent(usecase.EventConcertSearchCompleted))
+		})
+	})
+
+	// @spec components/usecase/concert/search-new-concerts "Permanent failure is reported"
+	t.Run("a permanent failure fails the search and is reported", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			artist := searchedArtist()
+			in := firstAttempt(artist, usecase.SearchTriggerDaily)
+			refused := apperr.New(codes.InvalidArgument, "the search input was refused")
+			setup(d, artist, in, func(time.Duration) ([]*entity.DiscoveredSeries, error) { return nil, refused })
+			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
+
+			f := &backoffFlow{}
+			_, err := d.uc.RunSearch(context.Background(), f, in)
+
+			assert.Error(t, err, "the workflow ends with a failure, which is reported for an admin")
+			assert.Empty(t, f.waits, "a permanent failure is not tried again")
+			assert.Empty(t, f.starts, "no further run starts")
 		})
 	})
 

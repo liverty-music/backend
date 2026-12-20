@@ -84,6 +84,7 @@ func TestRedeliverLater(t *testing.T) {
 
 	t.Run("a handler that fails with Unavailable or DeadlineExceeded is delivered again after a minute", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/infrastructure/backend/process/event-delivery "Handling times out"
 		for name, failure := range map[string]error{
 			"unavailable":       apperr.New(codes.Unavailable, "mail service down"),
 			"deadline exceeded": fmt.Errorf("send: %w", apperr.New(codes.DeadlineExceeded, "too slow")),
@@ -128,4 +129,34 @@ func TestRedeliverLater(t *testing.T) {
 			})
 		}
 	})
+}
+
+// @spec components/infrastructure/backend/process/event-delivery "Announcement that cannot be read"
+func TestRouter_SetsAsideWhatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	logger := watermill.NopLogger{}
+	pubsub := gochannel.NewGoChannel(gochannel.Config{OutputChannelBuffer: 8}, logger)
+	poison := &recordingPublisher{}
+	router, err := messaging.NewRouter(logger, poison, "POISON.queue")
+	require.NoError(t, err)
+
+	var calls atomic.Int32
+	router.AddConsumerHandler("unreadable", "TEST.subject", pubsub, func(*message.Message) error {
+		calls.Add(1)
+		return errors.New("the announcement names no record")
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		_ = router.Close()
+	})
+	go func() { _ = router.Run(ctx) }()
+	<-router.Running()
+
+	require.NoError(t, pubsub.Publish("TEST.subject", message.NewMessage("m", []byte("{}"))))
+
+	require.Eventually(t, func() bool { return len(poison.published()) == 1 }, 10*time.Second, 50*time.Millisecond,
+		"the announcement is set aside, where an admin is alerted (the poison consumer logs an error)")
+	assert.Equal(t, []string{"POISON.queue"}, poison.published())
+	assert.Equal(t, int32(4), calls.Load(), "tried 4 times in the process before it was set aside")
 }

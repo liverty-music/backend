@@ -264,11 +264,13 @@ func TestNotificationUseCase_SendEventCancelled(t *testing.T) {
 
 	t.Run("listing fails", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/notification/send-event-cancelled "Listing refused"
 		f := newNoticeFixture(t)
 		f.orders.EXPECT().ListByEvent(mock.Anything, "event-1").Return(nil, apperr.New(codes.Internal, "database down"))
 
 		assert.ErrorIs(t, f.uc.SendEventCancelled(ctx, "event-1"), apperr.ErrInternal)
 	})
+
 }
 
 func TestNotificationUseCase_RunNotifyEventCancelled(t *testing.T) {
@@ -406,6 +408,70 @@ func TestNotificationUseCase_RunNotifyEventCancelled(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, f.emails["order-a"], 1)
 		assert.Equal(t, []string{"deliver:concert_cancelled:order-a"}, flow.started)
+	})
+	t.Run("read refused", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-event-cancelled "Read refused"
+		f := newNoticeFixture(t)
+		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-a")).Return(nil, apperr.New(codes.Internal, "read"))
+		flow := &noticeFlow{}
+
+		_, err := f.uc.RunNotifyEventCancelled(ctx, flow, in)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, f.emails, "nothing is sent")
+		assert.Empty(t, flow.inputs)
+	})
+
+	t.Run("mail service refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-event-cancelled "Mail service refuses"
+		f := newNoticeFixture(t)
+		f.mailer = entitymocks.NewMockOrderMailer(t)
+		f.uc = rebuildWithMailer(t, f)
+		f.readable(noticeOrder("order-a", entity.OrderStatusPaid), 2, 0)
+		f.mailer.EXPECT().SendCancellationEmail(mock.Anything, "email-1", entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
+			Return("", apperr.New(codes.InvalidArgument, "refused"))
+		flow := &noticeFlow{}
+
+		_, err := f.uc.RunNotifyEventCancelled(ctx, flow, in)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, flow.inputs, "no push after a refused email")
+	})
+
+	t.Run("one order waits for the mail service", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-event-cancelled "One Order waits for the mail service"
+		// Each Order has a notice workflow of its own, so an Order whose email
+		// keeps failing delays no other Order.
+		f := newNoticeFixture(t)
+		f.mailer = entitymocks.NewMockOrderMailer(t)
+		f.uc = rebuildWithMailer(t, f)
+		waiting, told := noticeOrder("order-a", entity.OrderStatusPaid), noticeOrder("order-b", entity.OrderStatusPaid)
+		f.readable(waiting, 2, 0)
+		f.readable(told, 2, 0)
+		f.mailer.EXPECT().SendCancellationEmail(mock.Anything, mock.Anything, entity.OrderID("order-a"), mock.Anything, mock.Anything).
+			Return("", apperr.New(codes.Unavailable, "email cannot be sent"))
+		f.mailer.EXPECT().SendCancellationEmail(mock.Anything, mock.Anything, entity.OrderID("order-b"), mock.Anything, mock.Anything).
+			RunAndReturn(func(_ context.Context, _ string, id entity.OrderID, _ string, m entity.OrderEmail) (string, error) {
+				f.record(id, m)
+				return "msg-1", nil
+			})
+		f.orders.EXPECT().ListByEvent(mock.Anything, "event-1").Return([]*entity.Order{waiting, told}, nil)
+		require.NoError(t, f.uc.SendEventCancelled(ctx, "event-1"))
+		starts := f.starts()
+		require.Len(t, starts, 2)
+		assert.NotEqual(t, starts[0].id, starts[1].id, "one workflow per Order")
+
+		_, errWaiting := f.uc.RunNotifyEventCancelled(ctx, &noticeFlow{}, usecase.OrderNotice{OrderID: "order-a"})
+		flow := newReplayFlow()
+		_, errTold := f.uc.RunNotifyEventCancelled(ctx, flow, usecase.OrderNotice{OrderID: "order-b"})
+
+		assert.ErrorIs(t, errWaiting, apperr.ErrUnavailable)
+		require.NoError(t, errTold, "the other fan is told without waiting")
+		assert.Len(t, f.emails["order-b"], 1)
+		assert.Equal(t, []string{"deliver:concert_cancelled:order-b"}, flow.started)
 	})
 }
 
@@ -590,6 +656,60 @@ func TestNotificationUseCase_SendOrderRefunded(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Len(t, f.emails["order-a"], 1)
+		assert.Equal(t, []string{"deliver:order_refunded:order-a"}, flow.started)
+	})
+
+	t.Run("read refused", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-order-refunded "Read refused"
+		f := newNoticeFixture(t)
+		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-a")).Return(nil, apperr.New(codes.Internal, "read"))
+		flow := &noticeFlow{}
+
+		_, err := f.uc.RunNotifyOrderRefunded(ctx, flow, in)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, f.emails, "nothing is sent")
+		assert.Empty(t, flow.inputs)
+	})
+
+	t.Run("mail service refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-order-refunded "Mail service refuses"
+		f := newNoticeFixture(t)
+		f.mailer = entitymocks.NewMockOrderMailer(t)
+		f.uc = rebuildWithMailer(t, f)
+		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 6000), 0, 0)
+		f.mailer.EXPECT().SendRefundEmail(mock.Anything, "email-1", entity.OrderID("order-a"), "fan-order-a@example.com", mock.Anything).
+			Return("", apperr.New(codes.InvalidArgument, "refused"))
+		flow := &noticeFlow{}
+
+		_, err := f.uc.RunNotifyOrderRefunded(ctx, flow, in)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, flow.inputs, "no push after a refused email")
+	})
+	t.Run("worker killed after the email was accepted", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/infrastructure/backend/process/durable-workflows "Worker killed after the email was accepted"
+		// The mail service accepts the email and the worker is killed before
+		// that is recorded. The run taken up again asks the mail service,
+		// which has the message, so the fan receives one email.
+		f := newNoticeFixture(t)
+		f.email.finder.ExpectedCalls = nil
+		f.email.finder.EXPECT().Find(mock.Anything, "email-1").Return("", false, nil).Once()
+		f.email.finder.EXPECT().Find(mock.Anything, "email-1").Return("msg-1", true, nil).Once()
+		f.readable(noticeRefunded("order-a", entity.RefundReasonCancellation, 6000), 0, 0)
+		flow := &stoppingFlow{replayFlow: newReplayFlow(), after: "send email"}
+
+		_, err := f.uc.RunNotifyOrderRefunded(ctx, flow, in)
+		require.ErrorIs(t, err, errStopped)
+		flow.after = ""
+		flow.resumed = true
+		_, err = f.uc.RunNotifyOrderRefunded(ctx, flow, in)
+
+		require.NoError(t, err)
+		assert.Len(t, f.emails["order-a"], 1, "the fan receives one email")
 		assert.Equal(t, []string{"deliver:order_refunded:order-a"}, flow.started)
 	})
 }

@@ -159,6 +159,18 @@ func TestTicketSaleDiscoveryUseCase_DiscoverOnTracking(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Concert cannot be read"
+	t.Run("a concert that cannot be read fails with Unavailable", func(t *testing.T) {
+		t.Parallel()
+		m := newDiscoveryMocks(t)
+		m.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{trackedEventID}).
+			Return(nil, apperr.New(codes.Unavailable, "database unavailable")).Once()
+
+		err := newUC(m, nil).DiscoverOnTracking(context.Background(), trackingJourney(entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan))
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the status change is delivered again after a minute")
+	})
+
 	// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
 	t.Run("search failure is returned", func(t *testing.T) {
 		t.Parallel()

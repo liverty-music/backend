@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -320,6 +322,56 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 			usecase.ResaleEntryEndedRequest{EntryID: "entry-1"}, mock.Anything).Return(nil).Once()
 
 		require.NoError(t, f.uc.SendResaleEntryEnded(ctx, "entry-1"))
+	})
+	t.Run("read refused", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-resale-entry-ended "Read refused"
+		f := newEndedFixture(t, open)
+		f.entries.EXPECT().Get(mock.Anything, entity.ResaleEntryID("entry-1")).Return(nil, apperr.New(codes.Internal, "read"))
+		flow := &inlineFlow{}
+
+		err := f.run(flow)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, flow.starts, "nothing is sent")
+	})
+
+	t.Run("mail unavailable", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-resale-entry-ended "Mail unavailable"
+		// The send step fails and starts no push; the runtime tries it again,
+		// and the next try sends the email once.
+		f := newEndedFixture(t, open)
+		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
+		f.email.creates(entity.EmailKindResaleEntryEnded, "email-1")
+		f.email.finder.EXPECT().Find(mock.Anything, "email-1").Return("", false, nil).Twice()
+		f.mailer.EXPECT().SendEndedEmail(mock.Anything, "email-1", entity.ResaleEntryID("entry-1"), "fan@example.com", mock.Anything).
+			Return("", apperr.New(codes.Unavailable, "postmark down")).Once()
+		f.mailer.EXPECT().SendEndedEmail(mock.Anything, "email-1", entity.ResaleEntryID("entry-1"), "fan@example.com", mock.Anything).
+			Return("msg-1", nil).Once()
+		flow := &retryingFlow{}
+
+		require.NoError(t, f.run(flow))
+
+		assert.Equal(t, 2, flow.tries, "the send step was tried again")
+		pushOf(t, &flow.inlineFlow, entity.NotificationTypeResaleEntryLapsed)
+	})
+
+	t.Run("mail service refuses", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/notification/send-resale-entry-ended "Mail service refuses"
+		f := newEndedFixture(t, open)
+		f.ended(entity.ResaleEntryStateLapsed, entity.ResaleEntryLostReasonUnspecified)
+		f.email.creates(entity.EmailKindResaleEntryEnded, "email-1")
+		f.email.notFound("email-1")
+		f.mailer.EXPECT().SendEndedEmail(mock.Anything, "email-1", entity.ResaleEntryID("entry-1"), "fan@example.com", mock.Anything).
+			Return("", apperr.New(codes.InvalidArgument, "refused"))
+		flow := &inlineFlow{}
+
+		err := f.run(flow)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument, "it ends with the failure, which is reported for an admin")
+		assert.Empty(t, flow.starts, "no push after a refused email")
 	})
 }
 
