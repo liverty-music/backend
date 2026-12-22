@@ -41,8 +41,9 @@ Each context has its own Stripe sandbox. Keys live in env/secret vaults,
 |---|---|---|
 | test — local | `local` sandbox | shell env / gitignored `.env` |
 | test — ci | `ci` sandbox | GitHub Actions repo secret `STRIPE_TEST_SECRET_KEY` |
+| test — ci, with production's permissions | `ci` sandbox | Pulumi ESC `liverty-music/prod` `pulumiConfig.stripeTestFollowPlanKey` → GitHub Actions repo secret `STRIPE_TEST_FOLLOW_PLAN_KEY` |
 | dev | `dev` sandbox | Pulumi ESC → GSM → ESO (`pulumi env set liverty-music/dev pulumiConfig.stripeSecretKey`) |
-| prod | the real account (test mode until the livemode flip) | Pulumi ESC → GSM → ESO (`pulumi env set liverty-music/prod pulumiConfig.stripeSecretKey`) |
+| prod | the sandbox `pannpers.dev sandbox` until the switch to the live account `pannpers.dev` | Pulumi ESC → GSM → ESO (`pulumi env set liverty-music/prod pulumiConfig.stripeSecretKey`) |
 
 > **Every deployed environment needs Stripe.** Outside `ENVIRONMENT=local` the API
 > refuses to start without `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SIGNING_SECRET`, so
@@ -66,6 +67,13 @@ Subscription Schedules, Invoices, Customer portal and Test clocks; it first read
 and fails naming every one the key lacks. A key without Payment
 Disputes fails the dispute suite with 403, and one without Accounts v2 fails the
 payout account suite. Copy the `rk_test_…` once (shown only at creation).
+
+`TestFollowPlanRestrictedKey_Integration` needs a second restricted key,
+`STRIPE_FOLLOW_PLAN_KEY`, with exactly the permissions of production's backend key:
+**Write** on Customers, Subscriptions and Customer portal; **Read** on Prices, Invoices
+and PaymentIntents; everything else, and every permission in connected accounts, None.
+When a new Stripe request makes this test fail, the same permission has to be added to
+production's key before the request is released.
 
 ## Run
 
