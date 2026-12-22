@@ -1,6 +1,7 @@
 ---
 name: gemini-tuning
-description: Procedure for tuning any Gemini API workload in this repository (the concert searcher, the ticket sale searcher and any later one) - choosing or upgrading the model, the thinking level, the system instruction and prompt, the tools and the generation config, and proving the choice with the A/B harness before it ships. Use it whenever a new Gemini model comes out or a model is about to be deprecated or repriced, whenever someone changes a Gemini model, thinking level, prompt or tool setting, and whenever a Gemini workload's recall, search queries, cost or latency look wrong in prod ("Gemini のチューニング", "モデルを上げる", "hydrogen に移行", "プロンプトを直す", "検索回数が多い"), even if the request names only one of these.
+description: >-
+  Tune a Gemini API workload in this repository (model, thinking level, prompt, tools, generation config) and prove the choice with the A/B harness before it ships. Use it when a Gemini model is new, deprecated or repriced, when someone changes one of these settings, or when recall, search queries, cost or latency look wrong in prod ("Gemini のチューニング", "モデルを上げる", "検索回数が多い").
 ---
 
 # Gemini tuning

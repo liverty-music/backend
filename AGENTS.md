@@ -53,7 +53,7 @@ A fact is announced by the entity behavior that stores it, in the same transacti
 
 ### Go conventions
 
-General Go guidance comes from the `go` plugin skills (go-errors, go-doc-comments, go-layout, go-testing, go-postgres, go-connect-rpc). This repository's choices on top of them:
+General Go guidance comes from the `go` plugin skills (go-errors, go-doc-comments, go-testing, go-postgres, go-connect-rpc). This repository's choices on top of them:
 
 - **Layers**: `internal/entity` (types and the ports they need), `internal/usecase`, `internal/adapter` (RPC handlers, event consumers), `internal/infrastructure` (database, external APIs), wired in `internal/di`. Dependencies point inward; see the review criteria below for the rules a review checks.
 - **Errors** crossing a layer are `apperr` errors (`github.com/pannpers/go-apperr`) with a code; the RPC layer maps the code to a Connect code.
