@@ -15,9 +15,10 @@ Every change and spec of this repository lives in `liverty-music/specification`,
 
 - **Before implementing**, read the change and the affected specs (`openspec instructions apply --change <change>`, `openspec show <spec-id> --type spec`) and implement against them.
 - **Run a change's `openspec` commands in its own worktree**, `specification/.claude/worktrees/<change>`, without `--store`, and commit `tasks.md` and `design.md` there. Run from this repository, `openspec` reads the store checkout on `main`, which does not hold the progress of a change in flight; write nothing there. This overrides the `/opsx` commands, which tell you to keep `--store` on every command.
+- **The store must resolve.** Run `openspec doctor` on a fresh machine and at the start of every cloud thread; when the store is not registered, register it as the README says ("Local setup", "Cloud").
 - **Every PR cites its change**: the `OpenSpec-Change` (or `OpenSpec-Spec`) field and the store commit in the template's OpenSpec Traceability section.
 - **Never run `openspec archive` here**: through the store pointer it would rewrite the store checkout instead of the change's branch. The change's `specification` session closes it out (README "Lifecycle of a change", step 5).
-- **Checks before a commit**: in a local session the commit hook runs `make pre-commit` (lint and tests of the changed packages) and the push hook runs `make pre-push` (`make check`); do not run them yourself just before. Cloud threads run no hooks: run `openspec doctor` at the start (README "Cloud" registers a missing store) and `make check` before committing. CI is the gate.
+- **Checks before a commit**: in a local session the commit hook runs `make pre-commit` (lint and tests of the changed packages) and the push hook runs `make pre-push` (`make check`); do not run them yourself just before. Cloud threads run no hooks: run `make check` before committing. CI is the gate.
 
 ## Cross-repo workflow (poly-repo)
 
