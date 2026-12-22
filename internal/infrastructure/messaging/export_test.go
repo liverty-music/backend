@@ -15,3 +15,6 @@ var WarnOnDisconnect = warnOnDisconnect
 
 // SubjectMatches exposes subjectMatches for testing.
 var SubjectMatches = subjectMatches
+
+// NewForwarderWithAckDeadline is NewForwarder with a deadline of the test's.
+var NewForwarderWithAckDeadline = newForwarder

@@ -143,8 +143,14 @@ func (o *Outbox) newMessage(ctx context.Context, subject string, a Announcement)
 
 // outboxSchema is the watermill-sql layout of watermill_events_outbox,
 // created by the Atlas migration 20261030130000_create_events_outbox.sql.
+//
+// The forwarder reads one row at a time. Of a batch, watermill-sql v4.1.5
+// acknowledges every row it read once one of them was published, and
+// DeleteOnAck then deletes the rows whose publishing failed or was never tried
+// (Subscriber.query passes all of them to AckMessageQuery). With one row, what
+// is acknowledged is what was published.
 func outboxSchema() wsql.PostgreSQLQueueSchema {
-	return wsql.PostgreSQLQueueSchema{}
+	return wsql.PostgreSQLQueueSchema{SubscribeBatchSize: 1}
 }
 
 // NewForwarder returns the forwarder that delivers recorded announcements:
@@ -155,9 +161,21 @@ func outboxSchema() wsql.PostgreSQLQueueSchema {
 // other failure keeps the row for the next attempt. Run it with Run and stop
 // it with Close.
 func NewForwarder(conn wsql.Conn, pub message.Publisher, logger watermill.LoggerAdapter) (*forwarder.Forwarder, error) {
+	return newForwarder(conn, pub, logger, forwardAckDeadline)
+}
+
+// forwardAckDeadline is how long the forwarder keeps trying to publish a row
+// before it ends the transaction that holds the row's lock and reads the
+// outbox again.
+const forwardAckDeadline = 30 * time.Second
+
+// newForwarder is [NewForwarder] with the deadline as a parameter, so a test
+// need not wait for the real one.
+func newForwarder(conn wsql.Conn, pub message.Publisher, logger watermill.LoggerAdapter, ackDeadline time.Duration) (*forwarder.Forwarder, error) {
 	sub, err := wsql.NewSubscriber(wsql.BeginnerFromPgx(conn), wsql.SubscriberConfig{
 		SchemaAdapter:  outboxSchema(),
 		OffsetsAdapter: wsql.PostgreSQLQueueOffsetsAdapter{DeleteOnAck: true},
+		AckDeadline:    &ackDeadline,
 	}, logger)
 	if err != nil {
 		return nil, fmt.Errorf("create outbox subscriber: %w", err)

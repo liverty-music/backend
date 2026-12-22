@@ -2,12 +2,16 @@ package messaging_test
 
 import (
 	"context"
+	"errors"
 	"net"
+	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
+	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/jackc/pgx/v5/pgxpool"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -167,4 +171,79 @@ func TestForwarder(t *testing.T) {
 		require.Eventually(t, func() bool { return outboxRows(t, pool) == 0 }, 10*time.Second, 50*time.Millisecond)
 		assert.Equal(t, uint64(1), streamMessages(t, js), "JetStream keeps one message: both deliveries had one id")
 	})
+	t.Run("keeps the announcements behind one that cannot be delivered", func(t *testing.T) {
+		// @spec components/infrastructure/backend/process/event-delivery "Delivery fails between two announcements"
+		const ackDeadline = 200 * time.Millisecond
+		pool := isolatedOutboxPool(t)
+		subjects := []string{"TEST.first", "TEST.second", "TEST.third"}
+		for _, subject := range subjects {
+			recordAndCommit(t, pool, subject)
+		}
+		pub := &outagePublisher{deliverable: subjects[0]}
+		fwd, err := messaging.NewForwarderWithAckDeadline(pool, pub, watermill.NopLogger{}, ackDeadline)
+		require.NoError(t, err)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = fwd.Run(context.Background())
+		}()
+		defer func() {
+			require.NoError(t, fwd.Close())
+			<-done
+		}()
+
+		// The first is delivered, then the second fails for several deadlines.
+		require.Eventually(t, func() bool { return pub.failuresOver(5 * ackDeadline) }, 10*time.Second, 20*time.Millisecond)
+		assert.Equal(t, subjects[:1], pub.delivered())
+		assert.Equal(t, 2, outboxRows(t, pool), "the second and the third stay recorded")
+
+		pub.recover()
+		require.Eventually(t, func() bool { return outboxRows(t, pool) == 0 }, 10*time.Second, 20*time.Millisecond)
+		assert.Equal(t, subjects, pub.delivered())
+	})
+}
+
+// outagePublisher delivers one subject and fails every other until recover is
+// called, as the broker does when it goes away in the middle of the outbox.
+type outagePublisher struct {
+	deliverable string
+
+	mu           sync.Mutex
+	recovered    bool
+	firstFailure time.Time
+	subjects     []string
+}
+
+func (p *outagePublisher) Publish(subject string, _ ...*message.Message) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if subject != p.deliverable && !p.recovered {
+		if p.firstFailure.IsZero() {
+			p.firstFailure = time.Now()
+		}
+		return errors.New("the broker is unreachable")
+	}
+	p.subjects = append(p.subjects, subject)
+	return nil
+}
+
+func (p *outagePublisher) Close() error { return nil }
+
+// failuresOver reports whether publishing has been failing for d.
+func (p *outagePublisher) failuresOver(d time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.firstFailure.IsZero() && time.Since(p.firstFailure) > d
+}
+
+func (p *outagePublisher) recover() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.recovered = true
+}
+
+func (p *outagePublisher) delivered() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.subjects)
 }
