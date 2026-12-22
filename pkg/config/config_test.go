@@ -1471,6 +1471,9 @@ func validFollowPlanConfig() StripeFollowPlanConfig {
 // @spec components/infrastructure/backend/process/payment-mode "Live key where test is declared"
 // @spec components/infrastructure/backend/process/payment-mode "Matching key"
 // @spec components/infrastructure/backend/process/payment-mode "No declared mode"
+// @spec components/infrastructure/backend/process/payment-mode "Unrestricted live key"
+// @spec components/infrastructure/backend/process/payment-mode "Restricted live key"
+// @spec components/infrastructure/backend/process/payment-mode "Unrestricted test key"
 func TestConfig_Validate_StripeMode(t *testing.T) {
 	t.Parallel()
 
@@ -1485,7 +1488,10 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 	}{
 		{name: "test key, test declared", key: "sk_test_" + secret, mode: "test"},
 		{name: "restricted test key, test declared", key: "rk_test_" + secret, mode: "test"},
-		{name: "live key, live declared", key: "sk_live_" + secret, mode: "live"},
+		{
+			name: "unrestricted live key, live declared", key: "sk_live_" + secret, mode: "live",
+			wantErr: "STRIPE_SECRET_KEY is an unrestricted key; live mode requires a restricted key",
+		},
 		{name: "restricted live key, live declared", key: "rk_live_" + secret, mode: "live"},
 		{
 			name: "test key, live declared", key: "sk_test_" + secret, mode: "live",
@@ -1551,5 +1557,34 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 				assert.NotContains(t, err.Error(), secret)
 			})
 		}
+	}
+}
+
+// @spec components/usecase/follow-plan/subscribe "Production in test mode"
+// @spec components/usecase/follow-plan/subscribe "Production in live mode"
+// @spec components/usecase/follow-plan/subscribe "Another environment in test mode"
+func TestServerConfig_SellsPaidFollowPlans(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		environment string
+		mode        string
+		want        bool
+	}{
+		{name: "production in test mode", environment: "production", mode: "test", want: false},
+		{name: "production in live mode", environment: "production", mode: "live", want: true},
+		{name: "development in test mode", environment: "development", mode: "test", want: true},
+		{name: "local without a mode", environment: "local", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := &ServerConfig{}
+			cfg.Environment, cfg.Stripe.Mode = tt.environment, tt.mode
+
+			assert.Equal(t, tt.want, cfg.SellsPaidFollowPlans())
+		})
 	}
 }

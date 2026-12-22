@@ -42,6 +42,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -1755,11 +1756,20 @@ const (
 	stripeModeLive = "live"
 )
 
+// SellsPaidFollowPlans reports whether a fan may start paying for a follow
+// plan. In production that needs live mode: in test mode Stripe accepts its
+// published test cards, which would give a paid tier away.
+func (c *ServerConfig) SellsPaidFollowPlans() bool {
+	return !c.IsProduction() || c.Stripe.Mode == stripeModeLive
+}
+
 // validateStripeMode refuses a Stripe secret key whose mode differs from the
 // one the environment declares, so that a deployment meant for the sandbox
 // never charges real money and a production deployment never silently takes
 // test payments. Outside local the mode must be declared. Without a key there
-// is nothing to check.
+// is nothing to check. In live mode the key must be a restricted one, whose
+// permissions are chosen one by one, so that a leaked key or a wrong call can
+// do no more than the backend needs.
 //
 // The errors never contain any part of the key.
 func validateStripeMode(secretKey, declared string, isLocal bool) error {
@@ -1781,6 +1791,9 @@ func validateStripeMode(secretKey, declared string, isLocal bool) error {
 		if strings.HasPrefix(secretKey, "sk_"+mode+"_") || strings.HasPrefix(secretKey, "rk_"+mode+"_") {
 			if mode != declared {
 				return fmt.Errorf("STRIPE_SECRET_KEY is a %s-mode key but STRIPE_MODE declares %s", mode, declared)
+			}
+			if mode == stripeModeLive && strings.HasPrefix(secretKey, "sk_") {
+				return errors.New("STRIPE_SECRET_KEY is an unrestricted key; live mode requires a restricted key (rk_live_)")
 			}
 			return nil
 		}

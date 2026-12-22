@@ -33,13 +33,19 @@ type followPlanTestDeps struct {
 
 func newFollowPlanTestDeps(t *testing.T) *followPlanTestDeps {
 	t.Helper()
+	return newFollowPlanTestDepsSelling(t, true)
+}
+
+// newFollowPlanTestDepsSelling builds the usecase with paid tiers on sale or not.
+func newFollowPlanTestDepsSelling(t *testing.T, sellsPaid bool) *followPlanTestDeps {
+	t.Helper()
 	d := &followPlanTestDeps{
 		plans:         mocks.NewMockFollowPlanRepository(t),
 		subscriptions: mocks.NewMockFollowPlanSubscriptions(t),
 		follows:       mocks.NewMockFollowRepository(t),
 		users:         mocks.NewMockUserRepository(t),
 	}
-	d.uc = usecase.NewFollowPlanUseCase(d.plans, d.subscriptions, d.follows, d.users, planReturnURL, func() time.Time { return planNow }, newTestLogger(t))
+	d.uc = usecase.NewFollowPlanUseCase(d.plans, d.subscriptions, d.follows, d.users, planReturnURL, sellsPaid, func() time.Time { return planNow }, newTestLogger(t))
 	return d
 }
 
@@ -151,6 +157,18 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, "secret", secret)
+	})
+
+	t.Run("paid tiers not on sale", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow-plan/subscribe "Production in test mode"
+		// No expectation is set: a read, a write or a call to the payment
+		// provider would fail the test.
+		d := newFollowPlanTestDepsSelling(t, false)
+
+		_, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("paying again after ending a plan", func(t *testing.T) {
