@@ -1560,6 +1560,9 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 	}
 }
 
+// Which environment and mode sell paid tiers; what Subscribe does with the
+// answer is TestFollowPlanUseCase_Subscribe in internal/usecase.
+//
 // @spec components/usecase/follow-plan/subscribe "Production in test mode"
 // @spec components/usecase/follow-plan/subscribe "Production in live mode"
 // @spec components/usecase/follow-plan/subscribe "Another environment in test mode"

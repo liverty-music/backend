@@ -145,6 +145,10 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 	t.Run("first payment", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "First payment"
+		// With paid tiers on sale; when they are is
+		// TestServerConfig_SellsPaidFollowPlans in pkg/config.
+		// @spec components/usecase/follow-plan/subscribe "Production in live mode"
+		// @spec components/usecase/follow-plan/subscribe "Another environment in test mode"
 		d := newFollowPlanTestDeps(t)
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).Return(started, nil)
