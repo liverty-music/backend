@@ -56,7 +56,8 @@ type StripeFollowPlanSubscriptions struct {
 
 // NewStripeFollowPlanSubscriptions creates the Stripe side of FollowPlan and
 // checks the configured Prices against the tier table first: it fails when an
-// id is missing, Stripe does not know a Price, or a Price's amount, currency,
+// id is missing, Stripe does not know a Price or refuses to show it to the key,
+// or a Price's amount, currency,
 // interval or tax behavior differs from [entity.FollowPlanTier.MonthlyPrice],
 // so the charged amount always equals the shown price. The caller refuses to
 // start on the error.
@@ -100,7 +101,7 @@ func newStripeFollowPlanSubscriptions(ctx context.Context, secretKey, apiURL str
 // ensurePricesChecked runs the Price check unless it has passed, so no tier
 // is charged or scheduled on a Price that differs from the tier table. It
 // fails with Unavailable while Stripe cannot be reached and with Internal when
-// a Price differs.
+// a Price differs or Stripe refuses to show it to the key.
 func (s *StripeFollowPlanSubscriptions) ensurePricesChecked(ctx context.Context) error {
 	if s.pricesChecked.Load() {
 		return nil
@@ -109,8 +110,8 @@ func (s *StripeFollowPlanSubscriptions) ensurePricesChecked(ctx context.Context)
 		if errors.Is(err, errStripeUnreachable) {
 			return apperr.Wrap(err, codes.Unavailable, "the follow plan Prices could not be checked")
 		}
-		s.logger.Error(ctx, "the follow plan Prices differ from the tier table", err)
-		return apperr.Wrap(err, codes.Internal, "the follow plan Prices differ from the tier table")
+		s.logger.Error(ctx, "the follow plan Prices failed the check", err)
+		return apperr.Wrap(err, codes.Internal, "the follow plan Prices failed the check")
 	}
 	return nil
 }

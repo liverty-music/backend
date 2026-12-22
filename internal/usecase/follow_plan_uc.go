@@ -34,8 +34,9 @@ type FollowPlanUseCase interface {
 	// # Possible errors
 	//
 	//   - InvalidArgument: tier is not Hall or Arena.
-	//   - FailedPrecondition: the fan already pays for Hall or Arena, or paid
-	//     and the payment provider's notice has not arrived yet.
+	//   - FailedPrecondition: paid tiers are not on sale, the fan already pays
+	//     for Hall or Arena, or paid and the payment provider's notice has not
+	//     arrived yet.
 	//   - each step's own code (Unavailable when the payment provider cannot
 	//     be reached).
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
@@ -108,6 +109,7 @@ type followPlanUseCase struct {
 	follows       entity.FollowRepository
 	users         entity.UserRepository
 	returnURL     string
+	sellsPaid     bool
 	now           func() time.Time
 	logger        *logging.Logger
 }
@@ -115,13 +117,15 @@ type followPlanUseCase struct {
 var _ FollowPlanUseCase = (*followPlanUseCase)(nil)
 
 // NewFollowPlanUseCase creates the FollowPlan usecase. returnURL is the Plan
-// screen the billing page leads back to; now is the clock that times a quote.
+// screen the billing page leads back to; sellsPaid is whether Subscribe may
+// start a paid tier; now is the clock that times a quote.
 func NewFollowPlanUseCase(
 	plans entity.FollowPlanRepository,
 	subscriptions entity.FollowPlanSubscriptions,
 	follows entity.FollowRepository,
 	users entity.UserRepository,
 	returnURL string,
+	sellsPaid bool,
 	now func() time.Time,
 	logger *logging.Logger,
 ) FollowPlanUseCase {
@@ -131,6 +135,7 @@ func NewFollowPlanUseCase(
 		follows:       follows,
 		users:         users,
 		returnURL:     returnURL,
+		sellsPaid:     sellsPaid,
 		now:           now,
 		logger:        logger,
 	}
@@ -173,6 +178,9 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("tier", string(tier))}
 	if !tier.IsPaid() {
 		return "", apperr.New(codes.InvalidArgument, "only a paid tier can be subscribed to", attrs...)
+	}
+	if !uc.sellsPaid {
+		return "", apperr.New(codes.FailedPrecondition, "paid follow plans are not on sale", attrs...)
 	}
 	// The whole call runs under the fan's lock, so a second Subscribe of the
 	// fan (a repeated tap) starts with the customer the first one stored, and

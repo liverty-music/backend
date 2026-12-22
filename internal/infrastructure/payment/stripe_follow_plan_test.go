@@ -250,6 +250,35 @@ func TestStripeFollowPlanSubscriptions_PriceCheck(t *testing.T) {
 		assert.Contains(t, err.Error(), arenaPrice)
 	})
 
+	// refused is Stripe's answer to a restricted key without the permission.
+	refused := &stubResponse{status: http.StatusForbidden, body: stripeErrorBody("invalid_request_error", "")}
+
+	// @spec components/entity/follow-plan "The key may not read the prices"
+	t.Run("the key may not read the Prices", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{"GET /v1/prices/" + hallPrice: refused})
+		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
+		t.Cleanup(srv.Close)
+
+		_, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "rk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), hallPrice)
+	})
+
+	// @spec components/entity/follow-plan "The refusal shows only after the start"
+	t.Run("the refusal shows only after the start", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{"GET /v1/prices/" + hallPrice: serverError})
+		plans := newFollowPlans(t, stub)
+		stub.setRoute("GET /v1/prices/"+hallPrice, refused)
+
+		_, err := plans.StartSubscription(context.Background(), "user-1", entity.FollowPlanTierHall, nil)
+
+		assertCode(t, apperr.ErrInternal, err)
+		assert.Empty(t, stub.writes(), "nothing is charged")
+	})
+
 	// @spec components/entity/follow-plan "Provider unreachable at startup"
 	t.Run("Stripe unreachable at startup defers the check to the first charge", func(t *testing.T) {
 		t.Parallel()
