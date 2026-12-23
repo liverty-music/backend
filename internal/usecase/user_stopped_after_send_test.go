@@ -32,7 +32,7 @@ func stoppedAfterSend(t *testing.T) (*entitymocks.MockEmailVerifier, *entitymock
 	verifier := entitymocks.NewMockEmailVerifier(t)
 	links := entitymocks.NewMockPasskeyRegistrationLinkSender(t)
 	uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), verifier, nil, nil,
-		usecase.PasskeyMailers{RegistrationLinks: links, Email: emails.uc}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+		usecase.PasskeyMailers{RegistrationLinks: links, Email: emails.uc}, usecase.FollowPlanEnding{}, nil, time.Now, newTestLogger(t))
 	return verifier, links, repo, uc
 }
 

@@ -143,6 +143,7 @@ type identityVerificationUseCase struct {
 	identityVerificationRepo entity.IdentityVerificationRepository
 	userRepo                 entity.UserRepository
 	verifier                 IdentityVerifier
+	transactor               Transactor
 	clock                    Clock
 	logger                   *logging.Logger
 }
@@ -152,6 +153,7 @@ func NewIdentityVerificationUseCase(
 	identityVerificationRepo entity.IdentityVerificationRepository,
 	userRepo entity.UserRepository,
 	verifier IdentityVerifier,
+	transactor Transactor,
 	clock Clock,
 	logger *logging.Logger,
 ) IdentityVerificationUseCase {
@@ -159,6 +161,7 @@ func NewIdentityVerificationUseCase(
 		identityVerificationRepo: identityVerificationRepo,
 		userRepo:                 userRepo,
 		verifier:                 verifier,
+		transactor:               transactor,
 		clock:                    clock,
 		logger:                   logger,
 	}
@@ -212,32 +215,11 @@ func (uc *identityVerificationUseCase) Create(
 		return nil, err
 	}
 
-	// Dedupe: check whether the provider_user_id is already bound to an
-	// active account. If it belongs to a DIFFERENT user, reject with
-	// AlreadyExists and a clear recovery-path message. If it belongs to THIS
-	// user (renewal path), the existing record is deactivated and a fresh one
-	// is created.
-	existing, err := uc.identityVerificationRepo.GetByProviderUserID(ctx, result.ProviderUserID)
-	if err != nil && !errors.Is(err, apperr.ErrNotFound) {
-		return nil, err
-	}
-
-	supersede, err := entity.CheckDedupe(userID, existing)
-	if err != nil {
-		return nil, err
-	}
-	if supersede.Changed() {
-		// Renewal path (same user, same provider_user_id): deactivate the old
-		// record before creating the new one so the partial unique index
-		// constraint is not violated. The new row is inserted in ACTIVE status.
-		if err := uc.identityVerificationRepo.UpdateStatus(ctx, existing.ID, supersede.To); err != nil {
-			return nil, err
-		}
-	}
-
-	// Only provider_user_id + method are stored; no 基本4情報, no raw
-	// serial, no 個人番号.
-	created, err := uc.identityVerificationRepo.Create(ctx, entity.NewIdentityVerification(userID, result.ProviderUserID, result.Method, uc.clock()))
+	var created *entity.IdentityVerification
+	err = uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+		created, err = uc.record(ctx, userID, result)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -250,18 +232,42 @@ func (uc *identityVerificationUseCase) Create(
 	return created, nil
 }
 
+// record stores the verified person as the user's Active IdentityVerification,
+// under the lock of the user. A person verified on another account is refused
+// with AlreadyExists. The user's own earlier Active one for the same person is
+// superseded first, so that at most one row per person is Active.
+func (uc *identityVerificationUseCase) record(ctx context.Context, userID string, result *IdentityVerifierResult) (*entity.IdentityVerification, error) {
+	existing, err := uc.identityVerificationRepo.GetByProviderUserID(ctx, result.ProviderUserID)
+	if err != nil && !errors.Is(err, apperr.ErrNotFound) {
+		return nil, err
+	}
+	supersede, err := entity.CheckDedupe(userID, existing)
+	if err != nil {
+		return nil, err
+	}
+	if supersede.Changed() {
+		if err := uc.identityVerificationRepo.UpdateStatus(ctx, existing.ID, supersede.To); err != nil {
+			return nil, err
+		}
+	}
+	// Only provider_user_id + method are stored; no 基本4情報, no raw
+	// serial, no 個人番号.
+	return uc.identityVerificationRepo.Create(ctx, entity.NewIdentityVerification(userID, result.ProviderUserID, result.Method, uc.clock()))
+}
+
 // Recheck performs a 現況確認 for the user. On a revoked/changed result the
 // IdentityVerification is flagged as NEEDS_REVERIFICATION (not a hard lock).
+//
+// The provider answers before the user is locked. Only the verification it was
+// asked about is flagged: when the fan verified again meanwhile, nothing
+// changes and the current one is returned.
 func (uc *identityVerificationUseCase) Recheck(ctx context.Context, userID string) (*entity.IdentityVerification, error) {
-	identityVerification, err := uc.identityVerificationRepo.GetByUserID(ctx, userID)
+	asked, err := uc.currentToRecheck(ctx, userID)
 	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			return nil, apperr.Wrap(err, codes.FailedPrecondition, "the account has no identity verification to re-check")
-		}
 		return nil, err
 	}
 
-	recheckResult, err := uc.verifier.Recheck(ctx, identityVerification.ProviderUserID)
+	recheckResult, err := uc.verifier.Recheck(ctx, asked.ProviderUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -274,18 +280,46 @@ func (uc *identityVerificationUseCase) Recheck(ctx context.Context, userID strin
 			slog.Int("certificate_state", int(recheckResult.CertificateState)),
 		)
 	}
-	if identityVerification.NeedsReverification(recheckResult.CertificateState) {
-		if err := uc.identityVerificationRepo.UpdateStatus(ctx, identityVerification.ID, entity.VerificationStatusNeedsReverification); err != nil {
-			return nil, err
+
+	var current *entity.IdentityVerification
+	flagged := false
+	err = uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+		current, err = uc.currentToRecheck(ctx, userID)
+		if err != nil {
+			return err
 		}
-		identityVerification.Status = entity.VerificationStatusNeedsReverification
+		if current.ID != asked.ID || !current.NeedsReverification(recheckResult.CertificateState) {
+			return nil
+		}
+		if err := uc.identityVerificationRepo.UpdateStatus(ctx, current.ID, entity.VerificationStatusNeedsReverification); err != nil {
+			return err
+		}
+		current.Status, flagged = entity.VerificationStatusNeedsReverification, true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if flagged {
 		uc.logger.Info(ctx, "identity verification flagged for re-verification",
 			slog.String("user_id", userID),
-			slog.String("identity_verification_id", identityVerification.ID),
+			slog.String("identity_verification_id", current.ID),
 		)
 	}
+	return current, nil
+}
 
-	return identityVerification, nil
+// currentToRecheck returns the user's current IdentityVerification, or
+// FailedPrecondition when the user has none.
+func (uc *identityVerificationUseCase) currentToRecheck(ctx context.Context, userID string) (*entity.IdentityVerification, error) {
+	current, err := uc.identityVerificationRepo.GetByUserID(ctx, userID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return nil, apperr.Wrap(err, codes.FailedPrecondition, "the account has no identity verification to re-check")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return current, nil
 }
 
 // Get returns the user's IdentityVerification.

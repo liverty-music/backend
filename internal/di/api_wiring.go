@@ -266,7 +266,7 @@ func (w *apiWiring) buildCatalogue() error {
 		Checkouts:      w.checkoutRepo,
 		Orders:         w.orderRepo,
 		Now:            time.Now,
-	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, logger)
+	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(w.db), time.Now, logger)
 	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newOutbox(logger)), w.userRepo, w.workflows, time.Now, logger)
 
 	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), time.Now, logger)
@@ -305,7 +305,7 @@ func (w *apiWiring) buildOrganizer() error {
 	// The API starts the send-sign-in-links workflow; the workflow worker sends.
 	w.organizerUC = usecase.NewOrganizerUseCase(w.organizerRepo, nil, w.workflows, nil, w.artistRepo, organizationRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.imageStorer,
 		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket},
-		w.businessMetrics, time.Now, logger)
+		w.businessMetrics, rdb.NewTransactor(db), time.Now, logger)
 	// Run the provisioning reconciler only on the workload that provisions
 	// organizers (the isolated admin workload); it completes any organizer left
 	// in the provisioning state after a partial failure.
@@ -346,7 +346,7 @@ func (w *apiWiring) buildOrganizer() error {
 		pocketSignVerifier = infrapocketsign.NewStubVerifier()
 		logger.Info(ctx, "pocket sign verify client not configured; using stub (identity verification unavailable)")
 	}
-	w.identityVerificationUC = usecase.NewIdentityVerificationUseCase(w.identityVerificationRepo, w.userRepo, pocketSignVerifier, time.Now, logger)
+	w.identityVerificationUC = usecase.NewIdentityVerificationUseCase(w.identityVerificationRepo, w.userRepo, pocketSignVerifier, rdb.NewTransactor(w.db), time.Now, logger)
 	// SeriesImageUseCase.Process is never called from the RPC server (only the dedicated
 	// series-image-consumer job in series_image_consumer.go invokes it), so no SeriesImageProcessor is
 	// wired here.

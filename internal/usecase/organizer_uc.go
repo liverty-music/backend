@@ -180,6 +180,7 @@ type organizerUseCase struct {
 	imageStorer      ImageStorer
 	storageBuckets   StorageBuckets
 	metrics          OrganizerMetrics
+	transactor       Transactor
 	logger           *logging.Logger
 
 	// signInLinkLimiter bounds the sign-in link emails sent to one address.
@@ -212,6 +213,7 @@ func NewOrganizerUseCase(
 	imageStorer ImageStorer,
 	storageBuckets StorageBuckets,
 	metrics OrganizerMetrics,
+	transactor Transactor,
 	clock Clock,
 	logger *logging.Logger,
 ) OrganizerUseCase {
@@ -227,6 +229,7 @@ func NewOrganizerUseCase(
 		imageStorer:       imageStorer,
 		storageBuckets:    storageBuckets,
 		metrics:           metrics,
+		transactor:        transactor,
 		logger:            logger,
 	}
 }
@@ -267,6 +270,23 @@ func isPermanentProvisioningFailure(err error) bool {
 	return errors.Is(err, apperr.ErrAlreadyExists) ||
 		errors.Is(err, apperr.ErrInvalidArgument) ||
 		errors.Is(err, apperr.ErrFailedPrecondition)
+}
+
+// identitiesLeftOnError reports that an Organizer was deactivated while it was
+// provisioned and that turning off the identities of its Organization failed.
+// Deactivate, called again by an admin, turns them off.
+type identitiesLeftOnError struct{ err error }
+
+func (e *identitiesLeftOnError) Error() string {
+	return "the organizer is deactivated but identities of its organization may still be on: " + e.err.Error()
+}
+
+func (e *identitiesLeftOnError) Unwrap() error { return e.err }
+
+// leavesIdentitiesOn reports whether err is an [identitiesLeftOnError].
+func leavesIdentitiesOn(err error) bool {
+	_, ok := errors.AsType[*identitiesLeftOnError](err)
+	return ok
 }
 
 // discardUnprovisionable compensates a Create whose provisioning failed
@@ -334,19 +354,13 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 	// Flip to active only if the row is still provisioning. A concurrent
 	// Deactivate (which does not guard against an in-flight saga) may have moved
 	// the row to deactivated during the multi-second Provision window; an
-	// unconditional flip would silently clobber that, leaving an "active" row
-	// whose identities are disabled and whose artists were freed — and which the
-	// reconciler (provisioning-only) never revisits. Treat a superseded row as a
-	// no-op: deactivation wins.
+	// unconditional flip would silently clobber that. Deactivation wins.
 	activated, err := uc.organizerRepo.CompareAndSetStatus(ctx, org.ID, entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive)
 	if err != nil {
 		return err
 	}
 	if !activated {
-		uc.logger.Info(ctx, "organizer provisioning superseded before activation; skipping",
-			slog.String("organizer_id", org.ID),
-		)
-		return nil
+		return uc.endSuperseded(ctx, org)
 	}
 
 	org.Status = entity.OrganizerStatusActive
@@ -356,6 +370,31 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 		slog.String("provider_organizer_id", org.ProviderOrganizerID),
 	)
 
+	return nil
+}
+
+// endSuperseded ends a provisioning whose Organizer is no longer provisioning.
+// When the Organizer was deactivated, its Organization's identities are turned
+// off: the deactivation could not reach the ones Provision created after it.
+// When another provisioning made it active, or it is gone, nothing is left to
+// do.
+func (uc *organizerUseCase) endSuperseded(ctx context.Context, org *entity.Organizer) error {
+	uc.logger.Info(ctx, "organizer provisioning superseded before activation; skipping",
+		slog.String("organizer_id", org.ID),
+	)
+	current, err := uc.organizerRepo.Get(ctx, org.ID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return &identitiesLeftOnError{err}
+	}
+	if current.Status != entity.OrganizerStatusDeactivated {
+		return nil
+	}
+	if err := uc.organizationRepo.DeactivateIdentities(ctx, org.ProviderOrganizerID); err != nil {
+		return &identitiesLeftOnError{err}
+	}
 	return nil
 }
 
@@ -379,6 +418,12 @@ func (uc *organizerUseCase) ReconcileProvisioning(ctx context.Context) error {
 		switch {
 		case err == nil:
 			uc.logger.Info(ctx, "reconcile: organizer provisioning completed",
+				slog.String("organizer_id", org.ID),
+			)
+		case leavesIdentitiesOn(err):
+			// The sweep never sees a deactivated Organizer again, so this is
+			// logged as an error, which alerts an admin.
+			uc.logger.Error(ctx, "reconcile: identities of a deactivated organizer may still be on; deactivate it again via the admin console", err,
 				slog.String("organizer_id", org.ID),
 			)
 		case isPermanentProvisioningFailure(err):
@@ -491,79 +536,102 @@ func (uc *organizerUseCase) ResolveCaller(ctx context.Context, providerOrganizer
 	}
 }
 
+// lockOrganizer locks the Organizer and runs fn with it, read under the lock, so
+// what fn checks about its status still holds when fn writes. It fails with
+// NotFound when the Organizer does not exist.
+func (uc *organizerUseCase) lockOrganizer(ctx context.Context, organizerID string, fn func(ctx context.Context, org *entity.Organizer) error) error {
+	return uc.transactor.Run(ctx, LockOrganizer(organizerID), func(ctx context.Context) error {
+		org, err := uc.organizerRepo.Get(ctx, organizerID)
+		if err != nil {
+			return err
+		}
+		return fn(ctx, org)
+	})
+}
+
 // AssociateArtist links an existing artist to an Organizer. Returns
 // NotFound if either the organizer or the artist does not exist,
 // AlreadyExists if the artist is already represented by any organizer, and
 // FailedPrecondition if the organizer is deactivated.
 func (uc *organizerUseCase) AssociateArtist(ctx context.Context, organizerID, artistID string) error {
-	org, err := uc.organizerRepo.Get(ctx, organizerID)
-	if err != nil {
-		return err
-	}
-	if err := org.CheckRosterChangeable(); err != nil {
-		return err
-	}
-	// No create-on-demand: an unknown artist is rejected with NotFound.
-	if _, err := uc.artistRepo.Get(ctx, artistID); err != nil {
-		return err
-	}
-	if err := uc.organizerRepo.AssociateArtist(ctx, organizerID, artistID); err != nil {
-		return err
-	}
-
-	return nil
+	return uc.lockOrganizer(ctx, organizerID, func(ctx context.Context, org *entity.Organizer) error {
+		if err := org.CheckRosterChangeable(); err != nil {
+			return err
+		}
+		// No create-on-demand: an unknown artist is rejected with NotFound.
+		if _, err := uc.artistRepo.Get(ctx, artistID); err != nil {
+			return err
+		}
+		return uc.organizerRepo.AssociateArtist(ctx, organizerID, artistID)
+	})
 }
 
 // DisassociateArtist removes the link between an Organizer and an artist
 // (idempotent at the DB level). Returns NotFound if the organizer does not
 // exist and FailedPrecondition if it is deactivated.
 func (uc *organizerUseCase) DisassociateArtist(ctx context.Context, organizerID, artistID string) error {
-	org, err := uc.organizerRepo.Get(ctx, organizerID)
-	if err != nil {
-		return err
-	}
-	if err := org.CheckRosterChangeable(); err != nil {
-		return err
-	}
-	return uc.organizerRepo.DisassociateArtist(ctx, organizerID, artistID)
+	return uc.lockOrganizer(ctx, organizerID, func(ctx context.Context, org *entity.Organizer) error {
+		if err := org.CheckRosterChangeable(); err != nil {
+			return err
+		}
+		return uc.organizerRepo.DisassociateArtist(ctx, organizerID, artistID)
+	})
 }
 
 // Deactivate turns an Organizer off: it deactivates every identity in its
 // Organization, releases artist associations so they can be re-associated
 // elsewhere, and marks the Organizer deactivated. It accepts an Organizer in
-// any status, including provisioning. The operation is idempotent — calling it
-// on an already-deactivated organizer returns nil. Returns NotFound if the
-// organizer does not exist.
+// any status, including provisioning. An already deactivated Organizer has the
+// identities of its Organization turned off again and is otherwise unchanged.
+// Returns NotFound if the organizer does not exist.
 func (uc *organizerUseCase) Deactivate(ctx context.Context, organizerID string) error {
 	org, err := uc.organizerRepo.Get(ctx, organizerID)
 	if err != nil {
 		return err
 	}
+	if err := uc.turnOffIdentities(ctx, org); err != nil {
+		return err
+	}
 	if org.Status == entity.OrganizerStatusDeactivated {
-		return nil // idempotent
+		return nil
 	}
 
-	// Deactivate the members' identities (skip when there is no Organization).
+	var last *entity.Organizer
+	if err := uc.lockOrganizer(ctx, organizerID, func(ctx context.Context, current *entity.Organizer) error {
+		last = current
+		if current.Status == entity.OrganizerStatusDeactivated {
+			return nil
+		}
+		// Free the artist associations so they can be re-associated.
+		if err := uc.organizerRepo.FreeArtists(ctx, organizerID); err != nil {
+			return err
+		}
+		return uc.organizerRepo.SetStatus(ctx, organizerID, entity.OrganizerStatusDeactivated)
+	}); err != nil {
+		return err
+	}
+	uc.logger.Info(ctx, "organizer deactivated", slog.String("organizer_id", organizerID))
+
+	// A provisioning that made the Organizer active after the identities were
+	// turned off may have created identities in between. One still running finds
+	// the Organizer deactivated and turns them off itself (endSuperseded).
+	if org.Status == entity.OrganizerStatusProvisioning && last.Status == entity.OrganizerStatusActive {
+		return uc.turnOffIdentities(ctx, last)
+	}
+	return nil
+}
+
+// turnOffIdentities deactivates the identities of the Organizer's Organization,
+// if it has one.
+func (uc *organizerUseCase) turnOffIdentities(ctx context.Context, org *entity.Organizer) error {
 	providerOrganizerID, err := uc.organizationID(ctx, org)
 	if err != nil {
 		return err
 	}
-	if providerOrganizerID != "" {
-		if err := uc.organizationRepo.DeactivateIdentities(ctx, providerOrganizerID); err != nil {
-			return err
-		}
+	if providerOrganizerID == "" {
+		return nil
 	}
-
-	// Free the artist associations so they can be re-associated.
-	if err := uc.organizerRepo.FreeArtists(ctx, organizerID); err != nil {
-		return err
-	}
-
-	if err := uc.organizerRepo.SetStatus(ctx, organizerID, entity.OrganizerStatusDeactivated); err != nil {
-		return err
-	}
-	uc.logger.Info(ctx, "organizer deactivated", slog.String("organizer_id", organizerID))
-	return nil
+	return uc.organizationRepo.DeactivateIdentities(ctx, providerOrganizerID)
 }
 
 // Delete removes a deactivated Organizer in the order of design D1: the dry-run
@@ -637,32 +705,41 @@ func (uc *organizerUseCase) deleteSeriesImageFiles(ctx context.Context, organize
 
 // SetBusinessDetails implements [OrganizerUseCase].
 func (uc *organizerUseCase) SetBusinessDetails(ctx context.Context, organizerID string, details entity.BusinessDetails) (*entity.Organizer, error) {
-	org, err := uc.organizerRepo.Get(ctx, organizerID)
+	var updated *entity.Organizer
+	err := uc.lockOrganizer(ctx, organizerID, func(ctx context.Context, org *entity.Organizer) error {
+		if org.Status == entity.OrganizerStatusDeactivated {
+			return apperr.New(codes.FailedPrecondition, "organizer is deactivated")
+		}
+		var err error
+		updated, err = uc.organizerRepo.SetBusinessDetails(ctx, organizerID, details)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if org.Status == entity.OrganizerStatusDeactivated {
-		return nil, apperr.New(codes.FailedPrecondition, "organizer is deactivated")
-	}
-	return uc.organizerRepo.SetBusinessDetails(ctx, organizerID, details)
+	return updated, nil
 }
 
 // SetPlatformFeeRate implements [OrganizerUseCase].
 func (uc *organizerUseCase) SetPlatformFeeRate(ctx context.Context, organizerID string, rateBps int) (*entity.Organizer, error) {
-	org, err := uc.organizerRepo.Get(ctx, organizerID)
+	var updated *entity.Organizer
+	err := uc.lockOrganizer(ctx, organizerID, func(ctx context.Context, org *entity.Organizer) error {
+		if org.Status == entity.OrganizerStatusDeactivated {
+			return apperr.New(codes.FailedPrecondition, "organizer is deactivated")
+		}
+		if err := uc.organizerRepo.SetPlatformFeeRate(ctx, organizerID, rateBps); err != nil {
+			return err
+		}
+		org.PlatformFeeRateBps = rateBps
+		updated = org
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	if org.Status == entity.OrganizerStatusDeactivated {
-		return nil, apperr.New(codes.FailedPrecondition, "organizer is deactivated")
-	}
-	if err := uc.organizerRepo.SetPlatformFeeRate(ctx, organizerID, rateBps); err != nil {
 		return nil, err
 	}
 	uc.logger.Info(ctx, "organizer platform fee rate set",
 		slog.String("organizer_id", organizerID), slog.Int("platform_fee_rate_bps", rateBps))
-	org.PlatformFeeRateBps = rateBps
-	return org, nil
+	return updated, nil
 }
 
 // WorkflowSendSignInLinks is the registered name of

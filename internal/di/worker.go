@@ -347,7 +347,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
 			ChangeEmails:      changeEmails,
 			Email:             newEmailUseCase(db, cfg.Postmark, logger),
-		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlanEnder}, time.Now, logger)
+		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlanEnder}, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowReissueEmailVerification, users.RunReissueEmailVerification)
 	workflow.Register(rt, usecase.WorkflowSendPasskeyRecoveryLink, users.RunSendPasskeyRecoveryLink)
 	workflow.Register(rt, usecase.WorkflowNotifyPasskeyChange, users.RunNotifyPasskeyChange)
@@ -369,7 +369,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		return err
 	}
 	organizers := usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, outbox), signInLinks, nil, newEmailUseCase(db, cfg.Postmark, logger),
-		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, time.Now, logger)
+		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowSendSignInLinks, organizers.RunSendSignInLinks)
 	return nil
 }

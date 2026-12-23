@@ -175,7 +175,7 @@ func runUserCreated(t *testing.T, rt *rapid.T, sc userScenario, deliveries int) 
 	finder.EXPECT().Find(mock.Anything, mock.Anything).Return("", false, nil).Maybe()
 
 	workflows := &onceWorkflows{started: map[string]bool{}}
-	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, verifier, nil, nil, usecase.PasskeyMailers{Email: usecase.NewEmailUseCase(emails, finder)}, usecase.FollowPlanEnding{}, nil, newTestLogger(t))
+	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, verifier, nil, nil, usecase.PasskeyMailers{Email: usecase.NewEmailUseCase(emails, finder)}, usecase.FollowPlanEnding{}, nil, nil, newTestLogger(t))
 	workflows.run = func(ctx context.Context, workflow, _ string, input any) error {
 		require.Equal(rt, usecase.WorkflowSendVerification, workflow)
 		// A run that fails is reported for an admin; the announcement that

@@ -368,6 +368,7 @@ type userUseCase struct {
 	emailCodes      entity.EmailCodeVerifier
 	identityRemover entity.IdentityRemover
 	passkeyMailers  PasskeyMailers
+	transactor      Transactor
 	clock           Clock
 	logger          *logging.Logger
 
@@ -411,6 +412,7 @@ func NewUserUseCase(
 	identityRemover entity.IdentityRemover,
 	passkeyMailers PasskeyMailers,
 	followPlans FollowPlanEnding,
+	transactor Transactor,
 	clock Clock,
 	logger *logging.Logger,
 ) UserUseCase {
@@ -424,6 +426,7 @@ func NewUserUseCase(
 		emailCodes:             emailCodes,
 		identityRemover:        identityRemover,
 		passkeyMailers:         passkeyMailers,
+		transactor:             transactor,
 		clock:                  clock,
 		logger:                 logger,
 		passkeyRecoveryLimiter: newSlidingWindowLimiter(passkeyRecoveryLimit, passkeyRecoveryWindow, clock),
@@ -749,7 +752,8 @@ func (uc *userUseCase) GetByEmail(ctx context.Context, email string) (*entity.Us
 }
 
 // Update implements [UserUseCase]. It merges the given values with the
-// caller's current ones, so a value not given is kept.
+// caller's current ones, read under the caller's lock, so a value not given is
+// kept, also one another Update stores at the same moment.
 func (uc *userUseCase) Update(ctx context.Context, providerUserID string, fullName, phoneNumber *string) (*entity.User, error) {
 	if fullName == nil && phoneNumber == nil {
 		return nil, apperr.New(codes.InvalidArgument, "at least one of full name and phone number must be given")
@@ -761,17 +765,25 @@ func (uc *userUseCase) Update(ctx context.Context, providerUserID string, fullNa
 	if err != nil {
 		return nil, err
 	}
-	name, phone := user.FullName, user.PhoneNumber
-	if fullName != nil {
-		name = fullName
-	}
-	if phoneNumber != nil {
-		phone = phoneNumber
-	}
-	if err := entity.ValidatePersonalDetails(name, phone); err != nil {
-		return nil, err
-	}
-	updated, err := uc.userRepo.UpdatePersonalDetails(ctx, user.ID, name, phone)
+	var updated *entity.User
+	err = uc.transactor.Run(ctx, LockUser(entity.UserID(user.ID)), func(ctx context.Context) error {
+		current, err := uc.userRepo.Get(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		name, phone := current.FullName, current.PhoneNumber
+		if fullName != nil {
+			name = fullName
+		}
+		if phoneNumber != nil {
+			phone = phoneNumber
+		}
+		if err := entity.ValidatePersonalDetails(name, phone); err != nil {
+			return err
+		}
+		updated, err = uc.userRepo.UpdatePersonalDetails(ctx, user.ID, name, phone)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

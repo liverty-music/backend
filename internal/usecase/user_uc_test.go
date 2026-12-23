@@ -102,7 +102,7 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		Orders:         d.orderRepo,
 		Now:            func() time.Time { return userTestNow },
 	}, d.workflows, d.emailVerifier, d.emailCodes, d.identityRemover, usecase.PasskeyMailers{Email: d.email.uc},
-		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, time.Now, newTestLogger(t))
+		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -113,7 +113,7 @@ func newUserTestDepsNoVerifier(t *testing.T) *userTestDeps {
 	d := &userTestDeps{
 		repo: mocks.NewMockUserRepository(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -821,7 +821,7 @@ func newUserTestDepsWithWorkflows(t *testing.T) (*userTestDeps, *ucmocks.MockWor
 		repo:          mocks.NewMockUserRepository(t),
 		emailVerifier: mocks.NewMockEmailVerifier(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, func() time.Time { return resendNow }, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
 	return d, workflows
 }
 
@@ -861,7 +861,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		t.Parallel()
 		workflows := ucmocks.NewMockWorkflows(t)
 		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, func() time.Time { return resendNow }, newTestLogger(t))
+		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
 
 		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
@@ -956,7 +956,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		w := ucmocks.NewMockWorkflows(t)
 		starts := captureStarts(w)
 		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
 		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Twice()
 
@@ -1492,6 +1492,7 @@ func TestUserUseCase_Update(t *testing.T) {
 			args: args{fullName: strPtr("佐藤 花子")},
 			setup: func(d *userTestDeps) {
 				d.repo.EXPECT().GetByProviderUserID(ctx, extID).Return(current(), nil).Once()
+				d.repo.EXPECT().Get(ctx, "user-update-1").Return(current(), nil).Once()
 				d.repo.EXPECT().UpdatePersonalDetails(ctx, "user-update-1", new("佐藤 花子"), new("+819012345678")).
 					Return(&entity.User{ID: "user-update-1", FullName: new("佐藤 花子"), PhoneNumber: new("+819012345678")}, nil).Once()
 			},
@@ -1503,6 +1504,7 @@ func TestUserUseCase_Update(t *testing.T) {
 			args: args{phoneNumber: strPtr("+818011112222")},
 			setup: func(d *userTestDeps) {
 				d.repo.EXPECT().GetByProviderUserID(ctx, extID).Return(current(), nil).Once()
+				d.repo.EXPECT().Get(ctx, "user-update-1").Return(current(), nil).Once()
 				d.repo.EXPECT().UpdatePersonalDetails(ctx, "user-update-1", new("山田 花子"), new("+818011112222")).
 					Return(&entity.User{ID: "user-update-1", FullName: new("山田 花子"), PhoneNumber: new("+818011112222")}, nil).Once()
 			},
@@ -1514,6 +1516,7 @@ func TestUserUseCase_Update(t *testing.T) {
 			args: args{phoneNumber: strPtr("090-1234-5678")},
 			setup: func(d *userTestDeps) {
 				d.repo.EXPECT().GetByProviderUserID(ctx, extID).Return(current(), nil).Once()
+				d.repo.EXPECT().Get(ctx, "user-update-1").Return(current(), nil).Once()
 			},
 			wantErr: apperr.ErrInvalidArgument,
 		},
@@ -1630,7 +1633,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		t.Parallel()
 		w := ucmocks.NewMockWorkflows(t)
 		starts := captureStarts(w)
-		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
 
 		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))
 		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))

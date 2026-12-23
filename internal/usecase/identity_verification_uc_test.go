@@ -35,7 +35,7 @@ func newIdentityVerificationTestDeps(t *testing.T) *identityVerificationTestDeps
 		userRepo:                 entitymocks.NewMockUserRepository(t),
 		verifier:                 ucmocks.NewMockIdentityVerifier(t),
 	}
-	d.uc = usecase.NewIdentityVerificationUseCase(d.identityVerificationRepo, d.userRepo, d.verifier, func() time.Time { return identityVerificationNow }, newTestLogger(t))
+	d.uc = usecase.NewIdentityVerificationUseCase(d.identityVerificationRepo, d.userRepo, d.verifier, runsAnyLock(t), func() time.Time { return identityVerificationNow }, newTestLogger(t))
 	return d
 }
 
