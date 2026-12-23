@@ -18,8 +18,8 @@ func TestConcertRepository_CreateAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewConcertRepository(db, testOutbox)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	repo := rdb.NewConcertRepository(db, testAnnouncer)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
 
 	// concertAt builds a Concert of the series at the venue on day d,
@@ -41,7 +41,7 @@ func TestConcertRepository_CreateAnnounces(t *testing.T) {
 		artist, venue := newArtist(t), seedVenue(t, db, "venue "+uuid.NewV7().String())
 		series := seedSeries(t, ctx, seriesRepo, "Tour")
 		concerts := []*entity.Concert{concertAt(series, venue, 1, artist), concertAt(series, venue, 2, artist), concertAt(series, venue, 3, artist)}
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := repo.Create(ctx, concerts...)
 
@@ -58,7 +58,7 @@ func TestConcertRepository_CreateAnnounces(t *testing.T) {
 		first := concertAt(series, venue, 5, a)
 		_, err := repo.Create(ctx, first)
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err = repo.Create(ctx, concertAt(series, venue, 5, b))
 
@@ -73,7 +73,7 @@ func TestConcertRepository_CreateAnnounces(t *testing.T) {
 		series := seedSeries(t, ctx, seriesRepo, "Show")
 		_, err := repo.Create(ctx, concertAt(series, venue, 7, artist))
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err = repo.Create(ctx, concertAt(series, venue, 7, artist))
 
@@ -87,7 +87,7 @@ func TestConcertRepository_CreateAnnounces(t *testing.T) {
 		series := seedSeries(t, ctx, seriesRepo, "Show")
 		c := concertAt(series, venue, 9, artist)
 
-		_, err := rdb.NewConcertRepository(db, failingOutbox{}).Create(ctx, c)
+		_, err := rdb.NewConcertRepository(db, failingAnnouncer{}).Create(ctx, c)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		var n int

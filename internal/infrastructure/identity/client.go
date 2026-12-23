@@ -7,23 +7,16 @@ package identity
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"net/http"
-	"strings"
 
 	backendorganizationv1connect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/backend/organization/v1/organizationv1connect"
 	backenduserv1connect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/backend/user/v1/userv1connect"
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	backendorganizationv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/rpc/backend/organization/v1"
 	backenduserv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/rpc/backend/user/v1"
-	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
-	"connectrpc.com/otelconnect"
-	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/infrastructure/backendrpc"
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
 )
 
@@ -36,41 +29,6 @@ var (
 	_ entity.OrganizationRepository      = (*OrganizationClient)(nil)
 )
 
-// newConnectClient returns a Connect client for baseURL (e.g.
-// http://identity:9100) that speaks HTTP/2 without TLS: the identity service
-// is reached only inside the cluster.
-func newConnectClient(baseURL string) *connect.Client {
-	p := new(http.Protocols)
-	p.SetUnencryptedHTTP2(true)
-	httpClient := &http.Client{Transport: &http.Transport{Protocols: p}}
-	// otelconnect fails only on invalid options, and none are passed; on
-	// failure the client calls without tracing rather than not at all.
-	var interceptors []connect.ClientInterceptor
-	if tracing, err := otelconnect.NewClientInterceptor(); err == nil {
-		interceptors = append(interceptors, tracing)
-	}
-	return connect.NewClient(connecthttp.NewTransport(httpClient, baseURL), interceptors...)
-}
-
-// toAppErr maps an identity service error to the apperr code it carries, so
-// the caller sees the codes the Zitadel clients returned. The message of a
-// client error (e.g. the owner identity's user name in use) is kept; a
-// failure to reach the identity service is Unavailable.
-func toAppErr(err error, msg string, attrs ...slog.Attr) error {
-	var connectErr *connect.Error
-	if !errors.As(err, &connectErr) {
-		return apperr.Wrap(err, codes.Unavailable, msg, attrs...)
-	}
-	code := codes.Code(connectErr.Code())
-	if !code.IsServerError() && connectErr.Message() != "" {
-		// The identity service's message is the one the Zitadel client gave,
-		// which apperr already ended with the code; New adds it back, and
-		// wrapping would also append the cause.
-		return apperr.New(code, strings.TrimSuffix(connectErr.Message(), " ("+code.String()+")"), attrs...)
-	}
-	return apperr.Wrap(err, code, msg, attrs...)
-}
-
 // UserClient changes a fan's identity through the identity service's
 // UserService. The workflow worker uses it for verification codes, passkey
 // registration links and identity removal, and the fan API to verify an email
@@ -82,7 +40,7 @@ type UserClient struct {
 // NewUserClient creates a UserClient for the identity service listener at
 // baseURL.
 func NewUserClient(baseURL string) *UserClient {
-	return &UserClient{client: backenduserv1connect.NewUserServiceClient(newConnectClient(baseURL))}
+	return &UserClient{client: backenduserv1connect.NewUserServiceClient(backendrpc.NewClient(baseURL))}
 }
 
 func userIDOf(id string) *entityv1.User_ProviderUserId {
@@ -94,7 +52,7 @@ func userIDOf(id string) *entityv1.User_ProviderUserId {
 func (c *UserClient) IssueEmailVerificationCode(ctx context.Context, providerUserID string) (address, code string, err error) {
 	resp, err := c.client.SendEmailVerification(ctx, &backenduserv1.SendEmailVerificationRequest{ProviderUserId: userIDOf(providerUserID)})
 	if err != nil {
-		return "", "", toAppErr(err, "send email verification code", slog.String("provider_user_id", providerUserID))
+		return "", "", backendrpc.ToAppErr(err, "send email verification code", slog.String("provider_user_id", providerUserID))
 	}
 	return resp.GetEmail().GetValue(), resp.GetCode().GetValue(), nil
 }
@@ -104,7 +62,7 @@ func (c *UserClient) IssueEmailVerificationCode(ctx context.Context, providerUse
 func (c *UserClient) ReissueEmailVerificationCode(ctx context.Context, providerUserID string) (address, code string, err error) {
 	resp, err := c.client.ResendEmailVerification(ctx, &backenduserv1.ResendEmailVerificationRequest{ProviderUserId: userIDOf(providerUserID)})
 	if err != nil {
-		return "", "", toAppErr(err, "resend email verification code", slog.String("provider_user_id", providerUserID))
+		return "", "", backendrpc.ToAppErr(err, "resend email verification code", slog.String("provider_user_id", providerUserID))
 	}
 	return resp.GetEmail().GetValue(), resp.GetCode().GetValue(), nil
 }
@@ -116,7 +74,7 @@ func (c *UserClient) VerifyEmail(ctx context.Context, providerUserID, code strin
 		Code:           &entityv1.EmailVerificationCode{Value: code},
 	})
 	if err != nil {
-		return toAppErr(err, "verify email", slog.String("provider_user_id", providerUserID))
+		return backendrpc.ToAppErr(err, "verify email", slog.String("provider_user_id", providerUserID))
 	}
 	return nil
 }
@@ -126,7 +84,7 @@ func (c *UserClient) VerifyEmail(ctx context.Context, providerUserID, code strin
 func (c *UserClient) IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (address, link string, err error) {
 	resp, err := c.client.IssuePasskeyRegistrationLink(ctx, &backenduserv1.IssuePasskeyRegistrationLinkRequest{ProviderUserId: userIDOf(providerUserID)})
 	if err != nil {
-		return "", "", toAppErr(err, "issue passkey registration link", slog.String("provider_user_id", providerUserID))
+		return "", "", backendrpc.ToAppErr(err, "issue passkey registration link", slog.String("provider_user_id", providerUserID))
 	}
 	return resp.GetEmail().GetValue(), resp.GetLink().GetValue(), nil
 }
@@ -135,7 +93,7 @@ func (c *UserClient) IssuePasskeyRegistrationLink(ctx context.Context, providerU
 func (c *UserClient) DeleteIdentity(ctx context.Context, providerUserID string) error {
 	_, err := c.client.DeleteIdentity(ctx, &backenduserv1.DeleteIdentityRequest{ProviderUserId: userIDOf(providerUserID)})
 	if err != nil {
-		return toAppErr(err, "delete identity", slog.String("provider_user_id", providerUserID))
+		return backendrpc.ToAppErr(err, "delete identity", slog.String("provider_user_id", providerUserID))
 	}
 	return nil
 }
@@ -150,7 +108,7 @@ type OrganizationClient struct {
 // NewOrganizationClient creates an OrganizationClient for the identity service
 // listener at baseURL.
 func NewOrganizationClient(baseURL string) *OrganizationClient {
-	return &OrganizationClient{client: backendorganizationv1connect.NewOrganizationServiceClient(newConnectClient(baseURL))}
+	return &OrganizationClient{client: backendorganizationv1connect.NewOrganizationServiceClient(backendrpc.NewClient(baseURL))}
 }
 
 func organizerIDOf(id string) *entityv1.Organizer_ProviderOrganizerId {
@@ -161,7 +119,7 @@ func organizerIDOf(id string) *entityv1.Organizer_ProviderOrganizerId {
 func (c *OrganizationClient) Create(ctx context.Context, shortName string) (string, error) {
 	resp, err := c.client.Create(ctx, &backendorganizationv1.CreateRequest{ShortName: &entityv1.OrganizerShortName{Value: shortName}})
 	if err != nil {
-		return "", toAppErr(err, "create organization", slog.String("short_name", shortName))
+		return "", backendrpc.ToAppErr(err, "create organization", slog.String("short_name", shortName))
 	}
 	return resp.GetProviderOrganizerId().GetValue(), nil
 }
@@ -170,7 +128,7 @@ func (c *OrganizationClient) Create(ctx context.Context, shortName string) (stri
 func (c *OrganizationClient) GetByName(ctx context.Context, shortName string) (string, error) {
 	resp, err := c.client.Get(ctx, &backendorganizationv1.GetRequest{ShortName: &entityv1.OrganizerShortName{Value: shortName}})
 	if err != nil {
-		return "", toAppErr(err, "get organization by name", slog.String("short_name", shortName))
+		return "", backendrpc.ToAppErr(err, "get organization by name", slog.String("short_name", shortName))
 	}
 	return resp.GetProviderOrganizerId().GetValue(), nil
 }
@@ -183,7 +141,7 @@ func (c *OrganizationClient) Provision(ctx context.Context, providerOrganizerID,
 		OwnerEmail:          &entityv1.Email{Value: ownerEmail},
 	})
 	if err != nil {
-		return toAppErr(err, "provision organization", slog.String("provider_organizer_id", providerOrganizerID))
+		return backendrpc.ToAppErr(err, "provision organization", slog.String("provider_organizer_id", providerOrganizerID))
 	}
 	return nil
 }
@@ -192,7 +150,7 @@ func (c *OrganizationClient) Provision(ctx context.Context, providerOrganizerID,
 func (c *OrganizationClient) DeactivateIdentities(ctx context.Context, providerOrganizerID string) error {
 	_, err := c.client.DeactivateIdentities(ctx, &backendorganizationv1.DeactivateIdentitiesRequest{ProviderOrganizerId: organizerIDOf(providerOrganizerID)})
 	if err != nil {
-		return toAppErr(err, "deactivate organization identities", slog.String("provider_organizer_id", providerOrganizerID))
+		return backendrpc.ToAppErr(err, "deactivate organization identities", slog.String("provider_organizer_id", providerOrganizerID))
 	}
 	return nil
 }
@@ -201,7 +159,7 @@ func (c *OrganizationClient) DeactivateIdentities(ctx context.Context, providerO
 func (c *OrganizationClient) Delete(ctx context.Context, providerOrganizerID string) error {
 	_, err := c.client.Delete(ctx, &backendorganizationv1.DeleteRequest{ProviderOrganizerId: organizerIDOf(providerOrganizerID)})
 	if err != nil {
-		return toAppErr(err, "delete organization", slog.String("provider_organizer_id", providerOrganizerID))
+		return backendrpc.ToAppErr(err, "delete organization", slog.String("provider_organizer_id", providerOrganizerID))
 	}
 	return nil
 }

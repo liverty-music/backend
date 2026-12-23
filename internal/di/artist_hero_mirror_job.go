@@ -58,7 +58,7 @@ func InitializeArtistHeroMirrorJobApp(ctx context.Context) (*ArtistHeroMirrorJob
 		return nil, err
 	}
 
-	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
+	artistRepo := rdb.NewArtistRepository(db, newAnnouncer())
 	heroMirrorUC := usecase.NewArtistHeroMirrorUseCase(
 		artistRepo,
 		fanarttv.NewHeroSource(otelhttp.NewTransport(http.DefaultTransport)),

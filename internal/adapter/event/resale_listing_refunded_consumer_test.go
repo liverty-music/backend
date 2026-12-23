@@ -1,11 +1,11 @@
 package event_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
@@ -20,7 +20,7 @@ var listingRefunded = entity.ResaleListingRefundedData{
 
 // makeListingRefundedMsg builds the RESALE_LISTING.refunded
 // announcement of listingRefunded.
-func makeListingRefundedMsg(t *testing.T) *message.Message {
+func makeListingRefundedMsg(t *testing.T) entity.Announcement {
 	t.Helper()
 	return makeAnnouncementMsg(t, "announcement-1", "", &entityv1.ResaleListing{
 		Id:      &entityv1.ResaleListingId{Value: listingRefunded.ResaleListingID},
@@ -39,7 +39,7 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 		consumer := event.NewResaleListingRefundedConsumer(notifications, newTestLogger(t))
 		notifications.EXPECT().SendResaleSold(anyCtx, listingRefunded).Return(errors.New("postmark down"))
 
-		assert.Error(t, consumer.Handle(makeListingRefundedMsg(t)))
+		assert.Error(t, consumer.Handle(context.Background(), makeListingRefundedMsg(t)))
 	})
 
 	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
@@ -48,7 +48,7 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 		consumer := event.NewResaleListingRefundedConsumer(notifications, newTestLogger(t))
 		notifications.EXPECT().SendResaleSold(anyCtx, listingRefunded).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
 
-		err := consumer.Handle(makeListingRefundedMsg(t))
+		err := consumer.Handle(context.Background(), makeListingRefundedMsg(t))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
 	})
@@ -57,6 +57,6 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewResaleListingRefundedConsumer(ucmocks.NewMockNotificationUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.Handle(malformedMsg()))
+		assert.Error(t, consumer.Handle(context.Background(), malformedMsg()))
 	})
 }

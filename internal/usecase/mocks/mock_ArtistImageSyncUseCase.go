@@ -7,6 +7,7 @@ package mocks
 import (
 	"context"
 
+	"github.com/liverty-music/backend/internal/usecase"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -44,6 +45,75 @@ type MockArtistImageSyncUseCase_Expecter struct {
 
 func (_m *MockArtistImageSyncUseCase) EXPECT() *MockArtistImageSyncUseCase_Expecter {
 	return &MockArtistImageSyncUseCase_Expecter{mock: &_m.Mock}
+}
+
+// RunSyncArtistImage provides a mock function for the type MockArtistImageSyncUseCase
+func (_mock *MockArtistImageSyncUseCase) RunSyncArtistImage(ctx context.Context, f usecase.Flow, artistID string, mbid string) error {
+	ret := _mock.Called(ctx, f, artistID, mbid)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSyncArtistImage")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, string, string) error); ok {
+		r0 = returnFunc(ctx, f, artistID, mbid)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockArtistImageSyncUseCase_RunSyncArtistImage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSyncArtistImage'
+type MockArtistImageSyncUseCase_RunSyncArtistImage_Call struct {
+	*mock.Call
+}
+
+// RunSyncArtistImage is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - artistID string
+//   - mbid string
+func (_e *MockArtistImageSyncUseCase_Expecter) RunSyncArtistImage(ctx any, f any, artistID any, mbid any) *MockArtistImageSyncUseCase_RunSyncArtistImage_Call {
+	return &MockArtistImageSyncUseCase_RunSyncArtistImage_Call{Call: _e.mock.On("RunSyncArtistImage", ctx, f, artistID, mbid)}
+}
+
+func (_c *MockArtistImageSyncUseCase_RunSyncArtistImage_Call) Run(run func(ctx context.Context, f usecase.Flow, artistID string, mbid string)) *MockArtistImageSyncUseCase_RunSyncArtistImage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistImageSyncUseCase_RunSyncArtistImage_Call) Return(err error) *MockArtistImageSyncUseCase_RunSyncArtistImage_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockArtistImageSyncUseCase_RunSyncArtistImage_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, artistID string, mbid string) error) *MockArtistImageSyncUseCase_RunSyncArtistImage_Call {
+	_c.Call.Return(run)
+	return _c
 }
 
 // SyncArtistImage provides a mock function for the type MockArtistImageSyncUseCase

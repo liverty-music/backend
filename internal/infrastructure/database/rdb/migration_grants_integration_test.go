@@ -51,6 +51,10 @@ var (
 	// production, it is created after grantsBeforeWorkerVersion is applied, so
 	// no earlier grant loop reaches it.
 	grantsWorkerRole = "workflow-worker@" + grantsRoleProject
+
+	// grantsSeriesImageConsumerRole is the IAM user of the consumer that
+	// processes series images, which announces nothing.
+	grantsSeriesImageConsumerRole = "series-image-consumer@" + grantsRoleProject
 )
 
 const (
@@ -72,7 +76,7 @@ var grantsReadWriteRoles = []string{
 	grantsBackendRole,
 	grantsFanRole,
 	grantsWorkerRole,
-	"series-image-consumer@" + grantsRoleProject,
+	grantsSeriesImageConsumerRole,
 }
 
 // organizerTableWrites is the write set of one app table for the
@@ -214,6 +218,43 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.True(t, canExecute(t, ctx, conn, grantsOrganizerRole, "app.delete_ticket_stock(uuid)"))
 		for _, role := range append([]string{grantsZitadelRole, grantsReceptionRole}, grantsReadWriteRoles...) {
 			assert.False(t, canExecute(t, ctx, conn, role, "app.delete_ticket_stock(uuid)"), "EXECUTE by %s", role)
+		}
+	})
+
+	// 20261223150000_create_record_announcements.sql
+	t.Run("only the roles that announce execute record_announcements", func(t *testing.T) {
+		const function = "app.record_announcements(text, timestamptz, jsonb, text[], text[], text[])"
+		announcing := []string{grantsAdminRole, grantsBackendRole, grantsFanRole, grantsOrganizerRole, grantsReceptionRole, grantsWorkerRole}
+		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole, "app_writer"}, grantsReadWriteRoles...) {
+			assert.Equal(t, slices.Contains(announcing, role), canExecute(t, ctx, conn, role, function), "EXECUTE by %s", role)
+		}
+	})
+
+	// reception-api announces and has no other access to schema dbos: the
+	// function lets it record announcements and nothing else.
+	t.Run("a role with only EXECUTE records announcements and starts no other workflow", func(t *testing.T) {
+		as := func(t *testing.T, sql string, args ...any) error {
+			t.Helper()
+			tx, err := conn.Begin(ctx)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, tx.Rollback(ctx)) }()
+			_, err = tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{grantsReceptionRole}.Sanitize())
+			require.NoError(t, err)
+			_, err = tx.Exec(ctx, sql, args...)
+			return err
+		}
+		record := `SELECT app.record_announcements($1, now(), '{}', ARRAY['0192f6a0-0000-7000-8000-0000000000cc'], ARRAY[''], ARRAY[''])`
+
+		assert.NoError(t, as(t, record, "TICKET.admitted"))
+		for _, sql := range []string{
+			`SELECT dbos.enqueue_workflow(workflow_name => 'refund', queue_name => 'workflows')`,
+			`SELECT * FROM dbos.workflow_status`,
+			`SELECT * FROM dbos.workflow_input`,
+			`INSERT INTO dbos.workflow_status (workflow_uuid, name) VALUES ('x', 'refund')`,
+			`UPDATE dbos.workflow_status SET name = 'refund'`,
+			`DELETE FROM dbos.workflow_status`,
+		} {
+			assert.ErrorContains(t, as(t, sql), "permission denied", sql)
 		}
 	})
 

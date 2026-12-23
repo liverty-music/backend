@@ -52,7 +52,7 @@ func InitializeImageSyncJobApp(ctx context.Context) (*ImageSyncJobApp, error) {
 	}
 
 	// Repositories
-	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
+	artistRepo := rdb.NewArtistRepository(db, newAnnouncer())
 
 	// Infrastructure - fanart.tv
 	//

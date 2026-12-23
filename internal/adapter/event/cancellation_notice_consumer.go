@@ -1,15 +1,14 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -31,40 +30,40 @@ func NewCancellationNoticeConsumer(notificationUC usecase.NotificationUseCase, l
 
 // HandleEventCancelled starts the cancellation notice of each Paid Order of
 // the cancelled Event.
-func (h *CancellationNoticeConsumer) HandleEventCancelled(msg *message.Message) error {
+func (h *CancellationNoticeConsumer) HandleEventCancelled(ctx context.Context, a entity.Announcement) error {
 	var e entityv1.Event
-	if err := eventmsg.ParseProtobufData(msg, &e); err != nil {
-		h.logger.Error(msg.Context(), "failed to parse EVENT.cancelled event", err)
+	if err := parsePayload(a, &e); err != nil {
+		h.logger.Error(ctx, "failed to parse EVENT.cancelled event", err)
 		return fmt.Errorf("parse %s event: %w", entity.SubjectEventCancelled, err)
 	}
 	eventID := e.GetId().GetValue()
 	if eventID == "" {
 		err := errors.New("the Event has no id")
-		h.logger.Error(msg.Context(), "failed to parse EVENT.cancelled event", err)
+		h.logger.Error(ctx, "failed to parse EVENT.cancelled event", err)
 		return err
 	}
-	h.logger.Info(msg.Context(), "processing EVENT.cancelled", slog.String("event_id", eventID))
-	if err := h.notificationUC.SendEventCancelled(msg.Context(), eventID); err != nil {
+	h.logger.Info(ctx, "processing EVENT.cancelled", slog.String("event_id", eventID))
+	if err := h.notificationUC.SendEventCancelled(ctx, eventID); err != nil {
 		return fmt.Errorf("start the cancellation notices of event %s: %w", eventID, err)
 	}
 	return nil
 }
 
 // HandleOrderRefunded starts the refund notice of the refunded Order.
-func (h *CancellationNoticeConsumer) HandleOrderRefunded(msg *message.Message) error {
+func (h *CancellationNoticeConsumer) HandleOrderRefunded(ctx context.Context, a entity.Announcement) error {
 	var o entityv1.Order
-	if err := eventmsg.ParseProtobufData(msg, &o); err != nil {
-		h.logger.Error(msg.Context(), "failed to parse ORDER.refunded event", err)
+	if err := parsePayload(a, &o); err != nil {
+		h.logger.Error(ctx, "failed to parse ORDER.refunded event", err)
 		return fmt.Errorf("parse %s event: %w", entity.SubjectOrderRefunded, err)
 	}
 	orderID := entity.OrderID(o.GetId().GetValue())
 	if orderID == "" {
 		err := errors.New("the Order has no id")
-		h.logger.Error(msg.Context(), "failed to parse ORDER.refunded event", err)
+		h.logger.Error(ctx, "failed to parse ORDER.refunded event", err)
 		return err
 	}
-	h.logger.Info(msg.Context(), "processing ORDER.refunded", slog.String("order_id", string(orderID)))
-	if err := h.notificationUC.SendOrderRefunded(msg.Context(), orderID); err != nil {
+	h.logger.Info(ctx, "processing ORDER.refunded", slog.String("order_id", string(orderID)))
+	if err := h.notificationUC.SendOrderRefunded(ctx, orderID); err != nil {
 		return fmt.Errorf("start the refund notice of order %s: %w", orderID, err)
 	}
 	return nil

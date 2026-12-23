@@ -8,10 +8,8 @@ import (
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -45,18 +43,18 @@ func NewOrderPaidConsumer(
 
 // parse reads the ORDER.paid announcement: the paid Order, with the event of
 // its TicketStock read by id.
-func (h *OrderPaidConsumer) parse(msg *message.Message) (entity.OrderPaidData, error) {
-	data, err := h.decode(msg)
+func (h *OrderPaidConsumer) parse(ctx context.Context, a entity.Announcement) (entity.OrderPaidData, error) {
+	data, err := h.decode(ctx, a)
 	if err != nil {
-		h.logger.Error(msg.Context(), "failed to parse ORDER.paid event", err)
+		h.logger.Error(ctx, "failed to parse ORDER.paid event", err)
 		return data, fmt.Errorf("parse ORDER.paid event: %w", err)
 	}
 	return data, nil
 }
 
-func (h *OrderPaidConsumer) decode(msg *message.Message) (entity.OrderPaidData, error) {
+func (h *OrderPaidConsumer) decode(ctx context.Context, a entity.Announcement) (entity.OrderPaidData, error) {
 	var order entityv1.Order
-	if err := eventmsg.ParseProtobufData(msg, &order); err != nil {
+	if err := parsePayload(a, &order); err != nil {
 		return entity.OrderPaidData{}, err
 	}
 	data := entity.OrderPaidData{
@@ -70,7 +68,7 @@ func (h *OrderPaidConsumer) decode(msg *message.Message) (entity.OrderPaidData, 
 	if data.OrderID == "" || stockID == "" {
 		return entity.OrderPaidData{}, errors.New("the Order has no id or no TicketStock")
 	}
-	stock, err := h.stocks.Get(msg.Context(), entity.TicketStockID(stockID), time.Now())
+	stock, err := h.stocks.Get(ctx, entity.TicketStockID(stockID), time.Now())
 	if err != nil {
 		return entity.OrderPaidData{}, fmt.Errorf("read the TicketStock %s of order %s: %w", stockID, data.OrderID, err)
 	}
@@ -79,26 +77,26 @@ func (h *OrderPaidConsumer) decode(msg *message.Message) (entity.OrderPaidData, 
 }
 
 // HandleSendOrderConfirmation sends the fan's confirmation email and push.
-func (h *OrderPaidConsumer) HandleSendOrderConfirmation(msg *message.Message) error {
-	data, err := h.parse(msg)
+func (h *OrderPaidConsumer) HandleSendOrderConfirmation(ctx context.Context, a entity.Announcement) error {
+	data, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	h.logger.Info(msg.Context(), "processing ORDER.paid for the order confirmation",
+	h.logger.Info(ctx, "processing ORDER.paid for the order confirmation",
 		slog.String("order_id", data.OrderID))
-	if err := h.notificationUC.SendOrderConfirmation(msg.Context(), data); err != nil {
+	if err := h.notificationUC.SendOrderConfirmation(ctx, data); err != nil {
 		return fmt.Errorf("send order confirmation for order %s: %w", data.OrderID, err)
 	}
 	return nil
 }
 
 // HandleMarkPaid sets the fan's ticket journey for the event to Paid.
-func (h *OrderPaidConsumer) HandleMarkPaid(msg *message.Message) error {
-	data, err := h.parse(msg)
+func (h *OrderPaidConsumer) HandleMarkPaid(ctx context.Context, a entity.Announcement) error {
+	data, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	if err := h.ticketJourneyUC.MarkPaid(msg.Context(), data); err != nil {
+	if err := h.ticketJourneyUC.MarkPaid(ctx, data); err != nil {
 		return fmt.Errorf("mark ticket journey paid for order %s: %w", data.OrderID, err)
 	}
 	return nil

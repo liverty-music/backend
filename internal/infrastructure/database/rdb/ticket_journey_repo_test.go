@@ -25,7 +25,7 @@ func seedJourneyDeps(t *testing.T, db *rdb.Database) (userID, eventID string) {
 func TestTicketJourneyRepository_Upsert(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -99,7 +99,7 @@ func TestTicketJourneyRepository_Upsert(t *testing.T) {
 func TestTicketJourneyRepository_Delete(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -157,7 +157,7 @@ func TestTicketJourneyRepository_ListUserIDsTrackingSeries(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// day returns the date offset from today, so "upcoming" and "past" hold
@@ -282,7 +282,7 @@ func TestTicketJourneyRepository_ListUserIDsTrackingSeries(t *testing.T) {
 func TestTicketJourneyRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -354,7 +354,7 @@ func TestTicketJourneyRepository_ListUserIDsTrackingEvents(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	day := func(offset int) string {

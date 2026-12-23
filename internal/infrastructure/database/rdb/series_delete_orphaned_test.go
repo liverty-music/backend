@@ -23,7 +23,7 @@ func TestSeriesRepository_DeleteOrphaned_Requirements(t *testing.T) {
 	// Series it removed.
 	remove := func(f *visibilityFixture, createdBefore time.Time) int64 {
 		f.t.Helper()
-		n, err := rdb.NewSeriesRepository(db, testOutbox).DeleteOrphaned(f.ctx, createdBefore)
+		n, err := rdb.NewSeriesRepository(db, testAnnouncer).DeleteOrphaned(f.ctx, createdBefore)
 		require.NoError(f.t, err)
 		return n
 	}

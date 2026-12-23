@@ -161,7 +161,7 @@ func TestSeriesLock_PublishedWhileTheVisibilityIsEdited(t *testing.T) {
 		})
 
 		require.NoError(t, published)
-		series, _, err := rdb.NewSeriesRepository(db, testOutbox).GetAuthored(s.ctx, seriesID)
+		series, _, err := rdb.NewSeriesRepository(db, testAnnouncer).GetAuthored(s.ctx, seriesID)
 		require.NoError(t, err)
 		require.NotNil(t, series.Visibility)
 		if updated == nil {
@@ -190,7 +190,7 @@ func TestSeriesLock_RequirementSetWhileTheSaleIsMovedToNow(t *testing.T) {
 			close(moving)
 			// Let the change of the requirement reach the lock.
 			time.Sleep(200 * time.Millisecond)
-			_, err := rdb.NewTicketSaleRepository(db, testOutbox).SetWindow(ctx, sale.ID, "Asia/Tokyo",
+			_, err := rdb.NewTicketSaleRepository(db, testAnnouncer).SetWindow(ctx, sale.ID, "Asia/Tokyo",
 				time.Now().Add(-time.Minute).Truncate(time.Minute), sale.SaleEndTime)
 			return err
 		})

@@ -388,7 +388,7 @@ func TestConcertRepository_Merge(t *testing.T) {
 		// @spec components/entity/concert/merge "Unknown-start event joins a shared bill"
 		f := newVisibilityFixture(t, db)
 		source, target, _, a, b := pair(f)
-		outboxBefore := f.count(`SELECT COUNT(*) FROM watermill_events_outbox`)
+		announcedBefore := countAnnouncements(t, db)
 
 		require.NoError(t, f.repo.Merge(f.ctx, source, target))
 
@@ -397,7 +397,7 @@ func TestConcertRepository_Merge(t *testing.T) {
 		assert.Equal(t, new("18:00"), got.start)
 		assert.Equal(t, []string{"羽田"}, got.others, "a name the target is already listed under is not added")
 		assert.False(t, f.read(source).exists, "the event without a start time is gone")
-		assert.Equal(t, outboxBefore, f.count(`SELECT COUNT(*) FROM watermill_events_outbox`), "nothing is announced")
+		assert.Equal(t, announcedBefore, countAnnouncements(t, db), "nothing is announced")
 	})
 
 	t.Run("a source under the target's name and no other names", func(t *testing.T) {
@@ -639,7 +639,7 @@ func TestSeriesRepository_ListUpcomingToursByArtist(t *testing.T) {
 		f.store(slotEvent{series: s, venue: v, date: slotDate, artists: []string{a}})
 		f.store(slotEvent{series: s, venue: v, date: nextDate, artists: []string{a}})
 
-		got, err := rdb.NewSeriesRepository(db, testOutbox).ListUpcomingToursByArtist(f.ctx, a, now)
+		got, err := rdb.NewSeriesRepository(db, testAnnouncer).ListUpcomingToursByArtist(f.ctx, a, now)
 		require.NoError(t, err)
 		require.Len(t, got, 1, "the Series is returned once")
 		assert.Equal(t, s, got[0].ID)
@@ -652,7 +652,7 @@ func TestSeriesRepository_ListUpcomingToursByArtist(t *testing.T) {
 		a, v := f.artist(), f.venue("JP-13", nil, nil)
 		f.store(slotEvent{series: tour(f, "Over", "TOUR"), venue: v, date: before, artists: []string{a}})
 
-		got, err := rdb.NewSeriesRepository(db, testOutbox).ListUpcomingToursByArtist(f.ctx, a, now)
+		got, err := rdb.NewSeriesRepository(db, testAnnouncer).ListUpcomingToursByArtist(f.ctx, a, now)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -663,7 +663,7 @@ func TestSeriesRepository_ListUpcomingToursByArtist(t *testing.T) {
 		a, v := f.artist(), f.venue("JP-13", nil, nil)
 		f.store(slotEvent{series: tour(f, "Live", "SINGLE"), venue: v, date: slotDate, artists: []string{a}})
 
-		got, err := rdb.NewSeriesRepository(db, testOutbox).ListUpcomingToursByArtist(f.ctx, a, now)
+		got, err := rdb.NewSeriesRepository(db, testAnnouncer).ListUpcomingToursByArtist(f.ctx, a, now)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -674,7 +674,7 @@ func TestSeriesRepository_ListUpcomingToursByArtist(t *testing.T) {
 		a, v := f.artist(), f.venue("JP-13", nil, nil)
 		f.store(slotEvent{series: f.firstPartySeries(entity.SeriesVisibilityPublic), venue: v, date: slotDate, state: "PUBLISHED", artists: []string{a}})
 
-		got, err := rdb.NewSeriesRepository(db, testOutbox).ListUpcomingToursByArtist(f.ctx, a, now)
+		got, err := rdb.NewSeriesRepository(db, testAnnouncer).ListUpcomingToursByArtist(f.ctx, a, now)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -684,7 +684,7 @@ func TestSeriesRepository_ListUpcomingToursByArtist(t *testing.T) {
 		a, other, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
 		f.store(slotEvent{series: tour(f, "Theirs", "TOUR"), venue: v, date: slotDate, artists: []string{other}})
 
-		got, err := rdb.NewSeriesRepository(db, testOutbox).ListUpcomingToursByArtist(f.ctx, a, now)
+		got, err := rdb.NewSeriesRepository(db, testAnnouncer).ListUpcomingToursByArtist(f.ctx, a, now)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -729,7 +729,7 @@ func TestConcertRepository_CreateAtFirstPartySlot(t *testing.T) {
 		f := newVisibilityFixture(t, db)
 		organizers, joining, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
 		id := f.store(slotEvent{series: f.firstPartySeries(entity.SeriesVisibilityPublic), venue: v, date: slotDate, start: "18:00", state: "PUBLISHED", artists: []string{organizers}})
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := f.repo.Create(f.ctx, &entity.Concert{
 			ID: entity.NewID(), SeriesID: f.discoveredSeries(), VenueID: v, LocalDate: slotDate,

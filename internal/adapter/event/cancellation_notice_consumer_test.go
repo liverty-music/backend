@@ -62,8 +62,8 @@ func TestCancellationNoticeConsumer(t *testing.T) {
 		consumer := newNoticeConsumer(t, workflows)
 		msg := func() *entityv1.Event { return &entityv1.Event{Id: &entityv1.EventId{Value: "event-1"}} }
 
-		require.NoError(t, consumer.HandleEventCancelled(makeAnnouncementMsg(t, "announcement-1", "", msg())))
-		require.NoError(t, consumer.HandleEventCancelled(makeAnnouncementMsg(t, "announcement-1", "", msg())))
+		require.NoError(t, consumer.HandleEventCancelled(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", msg())))
+		require.NoError(t, consumer.HandleEventCancelled(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", msg())))
 
 		// Both deliveries name the same two workflows, so each runs once.
 		assert.Equal(t, map[string]int{
@@ -78,8 +78,8 @@ func TestCancellationNoticeConsumer(t *testing.T) {
 		consumer := newNoticeConsumer(t, workflows)
 		msg := func() *entityv1.Order { return &entityv1.Order{Id: &entityv1.OrderId{Value: "order-a"}} }
 
-		require.NoError(t, consumer.HandleOrderRefunded(makeAnnouncementMsg(t, "announcement-2", "", msg())))
-		require.NoError(t, consumer.HandleOrderRefunded(makeAnnouncementMsg(t, "announcement-2", "", msg())))
+		require.NoError(t, consumer.HandleOrderRefunded(context.Background(), makeAnnouncementMsg(t, "announcement-2", "", msg())))
+		require.NoError(t, consumer.HandleOrderRefunded(context.Background(), makeAnnouncementMsg(t, "announcement-2", "", msg())))
 
 		// Both deliveries name the same workflow, so it runs once.
 		assert.Equal(t, map[string]int{"notify-order-refunded:order-a": 2}, workflows.requests)
@@ -91,7 +91,7 @@ func TestCancellationNoticeConsumer(t *testing.T) {
 		notifications.EXPECT().SendOrderRefunded(anyCtx, entity.OrderID("order-a")).Return(errors.New("database down"))
 		consumer := event.NewCancellationNoticeConsumer(notifications, newTestLogger(t))
 
-		err := consumer.HandleOrderRefunded(makeAnnouncementMsg(t, "announcement-3", "", &entityv1.Order{Id: &entityv1.OrderId{Value: "order-a"}}))
+		err := consumer.HandleOrderRefunded(context.Background(), makeAnnouncementMsg(t, "announcement-3", "", &entityv1.Order{Id: &entityv1.OrderId{Value: "order-a"}}))
 
 		assert.Error(t, err)
 	})
@@ -100,7 +100,7 @@ func TestCancellationNoticeConsumer(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewCancellationNoticeConsumer(ucmocks.NewMockNotificationUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.HandleEventCancelled(malformedMsg()))
-		assert.Error(t, consumer.HandleOrderRefunded(malformedMsg()))
+		assert.Error(t, consumer.HandleEventCancelled(context.Background(), malformedMsg()))
+		assert.Error(t, consumer.HandleOrderRefunded(context.Background(), malformedMsg()))
 	})
 }

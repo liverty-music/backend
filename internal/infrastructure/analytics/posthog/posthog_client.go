@@ -7,10 +7,12 @@ package posthog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 	"sync"
+	"time"
 	"uuid"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -44,10 +46,11 @@ const (
 // enqueuer is the minimal subset of the posthog SDK Client that this
 // adapter depends on. Declaring it here lets tests inject a fake without
 // implementing the dozen feature-flag methods on the full posthog.Client
-// interface. Both methods are exposed on the SDK's Client interface, so
+// interface. The methods are exposed on the SDK's Client interface, so
 // the real posthog SDK client satisfies enqueuer implicitly.
 type enqueuer interface {
 	Enqueue(posthogsdk.Message) error
+	FlushWithContext(context.Context) error
 	Close() error
 }
 
@@ -66,6 +69,9 @@ type AnalyticsClient struct {
 	process    string
 	appVersion string
 	logger     *logging.Logger
+	// answers holds the callers of CaptureAndWait that wait for PostHog. It is
+	// the SDK client's Callback.
+	answers *answers
 
 	closeOnce sync.Once
 	closeErr  error
@@ -111,19 +117,22 @@ func New(apiHost, projectAPIKey, process, appVersion string, logger *logging.Log
 		return nil, apperr.New(codes.InvalidArgument, "posthog: process must not be empty")
 	}
 
+	answers := newAnswers()
 	sdkClient, err := posthogsdk.NewWithConfig(projectAPIKey, posthogsdk.Config{
 		Endpoint: apiHost,
+		Callback: answers,
 	})
 	if err != nil {
 		return nil, apperr.Wrap(err, codes.Internal, "create posthog client")
 	}
-	return newWithEnqueuer(sdkClient, process, appVersion, logger), nil
+	return newWithEnqueuer(sdkClient, answers, process, appVersion, logger), nil
 }
 
-// newWithEnqueuer wraps an existing enqueuer. Exposed for tests via
-// export_test.go.
-func newWithEnqueuer(client enqueuer, process, appVersion string, logger *logging.Logger) *AnalyticsClient {
+// newWithEnqueuer wraps an existing enqueuer whose answers arrive at answers.
+// Exposed for tests via export_test.go.
+func newWithEnqueuer(client enqueuer, answers *answers, process, appVersion string, logger *logging.Logger) *AnalyticsClient {
 	return &AnalyticsClient{
+		answers:    answers,
 		client:     client,
 		process:    process,
 		appVersion: appVersion,
@@ -157,17 +166,70 @@ func newWithEnqueuer(client enqueuer, process, appVersion string, logger *loggin
 //
 // The supplied properties map is never mutated.
 func (c *AnalyticsClient) Capture(ctx context.Context, event usecase.AnalyticsEvent) error {
+	msg, err := c.newCapture(ctx, event)
+	if err != nil {
+		return err
+	}
+	if err := c.client.Enqueue(msg); err != nil {
+		return apperr.Wrap(err, codes.Internal, fmt.Sprintf("posthog enqueue %s", event.Name))
+	}
+	return nil
+}
+
+// answerTimeout is how long CaptureAndWait waits for PostHog. The SDK makes 4
+// attempts within it unless each one runs into its own timeout of 10 seconds.
+const answerTimeout = time.Minute
+
+// CaptureAndWait implements usecase.AnalyticsClient. It hands the event to the
+// SDK, as Capture does, has the SDK send its queue at once, and waits for what
+// the SDK reports about this event's UUID. An event PostHog leaves out of its
+// answer is reported by nobody, so the wait has an end.
+func (c *AnalyticsClient) CaptureAndWait(ctx context.Context, event usecase.AnalyticsEvent) error {
+	msg, err := c.newCapture(ctx, event)
+	if err != nil {
+		return err
+	}
+	answer, done, ok := c.answers.expect(msg.Uuid)
+	if !ok {
+		return apperr.New(codes.Unavailable, "posthog: the same event is already being sent")
+	}
+	defer done()
+	if err := c.client.Enqueue(msg); err != nil {
+		code := codes.Internal
+		if errors.Is(err, posthogsdk.ErrQueueFull) || errors.Is(err, posthogsdk.ErrClosed) {
+			code = codes.Unavailable
+		}
+		return apperr.Wrap(err, code, fmt.Sprintf("posthog enqueue %s", event.Name))
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, answerTimeout)
+	defer cancel()
+	// The result of the flush says nothing about this event: it ends without an
+	// error also when the SDK keeps the event for another attempt.
+	_ = c.client.FlushWithContext(waitCtx)
+	select {
+	case err := <-answer:
+		return answerError(event.Name, err)
+	case <-waitCtx.Done():
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return apperr.New(codes.Unavailable, fmt.Sprintf("posthog did not answer for %s", event.Name))
+	}
+}
+
+// newCapture checks event and builds the SDK message Capture documents.
+func (c *AnalyticsClient) newCapture(ctx context.Context, event usecase.AnalyticsEvent) (posthogsdk.Capture, error) {
 	if event.Name == "" {
-		return apperr.New(codes.InvalidArgument, "posthog: event name must not be empty")
+		return posthogsdk.Capture{}, apperr.New(codes.InvalidArgument, "posthog: event name must not be empty")
 	}
 	if !usecase.IsKnownEvent(event.Name) {
-		return apperr.New(codes.InvalidArgument, fmt.Sprintf("posthog: unknown event name %q (not in usecase.IsKnownEvent allowlist)", event.Name))
+		return posthogsdk.Capture{}, apperr.New(codes.InvalidArgument, fmt.Sprintf("posthog: unknown event name %q (not in usecase.IsKnownEvent allowlist)", event.Name))
 	}
 	if _, err := uuid.Parse(event.UUID); err != nil {
-		return apperr.New(codes.InvalidArgument, fmt.Sprintf("posthog: event UUID must be a UUID (got %q)", event.UUID))
+		return posthogsdk.Capture{}, apperr.New(codes.InvalidArgument, fmt.Sprintf("posthog: event UUID must be a UUID (got %q)", event.UUID))
 	}
 	if event.Time.IsZero() {
-		return apperr.New(codes.InvalidArgument, "posthog: event time must not be zero")
+		return posthogsdk.Capture{}, apperr.New(codes.InvalidArgument, "posthog: event time must not be zero")
 	}
 
 	distinctID := event.DistinctID
@@ -180,19 +242,16 @@ func (c *AnalyticsClient) Capture(ctx context.Context, event usecase.AnalyticsEv
 		props[appVersionPropertyKey] = c.appVersion
 		props[personProfilePropertyKey] = false
 	} else if err := validateDistinctID(distinctID); err != nil {
-		return err
+		return posthogsdk.Capture{}, err
 	}
 
-	if err := c.client.Enqueue(posthogsdk.Capture{
+	return posthogsdk.Capture{
 		Uuid:       event.UUID,
 		DistinctId: distinctID,
 		Event:      string(event.Name),
 		Timestamp:  event.Time,
 		Properties: buildSDKProperties(ctx, props),
-	}); err != nil {
-		return apperr.Wrap(err, codes.Internal, fmt.Sprintf("posthog enqueue %s", event.Name))
-	}
-	return nil
+	}, nil
 }
 
 // validateDistinctID rejects an empty or non-UUID fan distinct id.

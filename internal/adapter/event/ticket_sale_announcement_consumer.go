@@ -1,10 +1,11 @@
 package event
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
-	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -30,10 +31,8 @@ func NewTicketSaleAnnouncementConsumer(
 }
 
 // Handle processes a TICKET_SALE.discovered event.
-func (h *TicketSaleAnnouncementConsumer) Handle(msg *message.Message) error {
-	ctx := msg.Context()
-
-	data, err := parseTicketSaleDiscovered(msg)
+func (h *TicketSaleAnnouncementConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	data, err := parseTicketSaleDiscovered(a)
 	if err != nil {
 		h.logger.Error(ctx, "ticket_sale_announcement: failed to parse event", err)
 		return fmt.Errorf("parse TICKET_SALE.discovered: %w", err)

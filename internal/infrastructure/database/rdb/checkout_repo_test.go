@@ -83,7 +83,7 @@ func TestCheckoutRepository_GetOrCreateHeld(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("first start", func(t *testing.T) {
@@ -294,7 +294,7 @@ func TestCheckoutRepository_GetOrCreateHeld(t *testing.T) {
 		// A Completed checkout's tickets count as its Paid Order's Issued
 		// tickets only.
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 150, 4)
-		c := completedCheckoutOf(t, db, repo, rdb.NewIssuanceRepository(db, testOutbox), f, nextFan(t, db), 2, time.Now())
+		c := completedCheckoutOf(t, db, repo, rdb.NewIssuanceRepository(db, testAnnouncer), f, nextFan(t, db), 2, time.Now())
 
 		_, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, c.Order.UserID, 2, nil)
 
@@ -336,7 +336,7 @@ func TestCheckoutRepository_GetOrCreateHeld(t *testing.T) {
 
 // checkoutAnnouncements returns the announcements of subject recorded after
 // mark that carry the Checkout id.
-func checkoutAnnouncements(t *testing.T, db *rdb.Database, mark int64, subject string, id entity.CheckoutID) []*entityv1.Checkout {
+func checkoutAnnouncements(t *testing.T, db *rdb.Database, mark string, subject string, id entity.CheckoutID) []*entityv1.Checkout {
 	t.Helper()
 	return announcedSince(t, db, mark, subject, func() *entityv1.Checkout { return &entityv1.Checkout{} },
 		func(c *entityv1.Checkout) bool { return c.GetId().GetValue() == string(id) })
@@ -345,14 +345,14 @@ func checkoutAnnouncements(t *testing.T, db *rdb.Database, mark int64, subject s
 func TestCheckoutRepository_GetOrCreateHeldAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("count changed", func(t *testing.T) {
 		// @spec components/entity/checkout/get-or-create-held "Count changed"
 		f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 150, 4)
 		fan := nextFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		first, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 		second, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 3, nil)
@@ -374,7 +374,7 @@ func TestCheckoutRepository_GetOrCreateHeldAnnounces(t *testing.T) {
 		lapsed, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 		setHoldExpiry(t, db, lapsed.ID, -time.Second)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		_, err = repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 
@@ -389,7 +389,7 @@ func TestCheckoutRepository_GetOrCreateHeldAnnounces(t *testing.T) {
 		fan := nextFan(t, db)
 		first, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		again, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 
@@ -406,7 +406,7 @@ func TestCheckoutRepository_GetOrCreateHeldAnnounces(t *testing.T) {
 		earlier, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 2, nil)
 		require.NoError(t, err)
 
-		_, err = rdb.NewCheckoutRepository(db, failingOutbox{}).GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 3, nil)
+		_, err = rdb.NewCheckoutRepository(db, failingAnnouncer{}).GetOrCreateHeld(ctx, f.ID, f.SaleID, fan, 3, nil)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		got, err := repo.Get(ctx, earlier.ID)
@@ -431,8 +431,8 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
-	issuance := rdb.NewIssuanceRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
+	issuance := rdb.NewIssuanceRepository(db, testAnnouncer)
 	ctx := context.Background()
 	start := saleWindowStart.Add(time.Hour)
 
@@ -564,14 +564,14 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 	})
 
 	t.Run("release announces", func(t *testing.T) {
-		checkoutsOf := func(mark int64, id entity.CheckoutID) []*entityv1.Checkout {
+		checkoutsOf := func(mark string, id entity.CheckoutID) []*entityv1.Checkout {
 			return announcedSince(t, db, mark, entity.SubjectCheckoutExpired, func() *entityv1.Checkout { return &entityv1.Checkout{} },
 				func(c *entityv1.Checkout) bool { return c.GetId().GetValue() == string(id) })
 		}
 
 		// @spec components/entity/checkout/release "Hold lapsed"
 		lapsed := heldCheckout(t, db, repo, 1)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		changed, err := repo.Release(ctx, lapsed.ID, lapsed.HoldExpireTime.Add(time.Minute))
 		require.NoError(t, err)
 		require.True(t, changed)
@@ -581,7 +581,7 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 
 		// @spec components/entity/checkout/release "Nothing to release"
 		holding := heldCheckout(t, db, repo, 1)
-		mark = outboxMark(t, db)
+		mark = announcementMark(t, db)
 		_, err = repo.Release(ctx, holding.ID, holding.HoldExpireTime.Add(-time.Minute))
 		require.NoError(t, err)
 		_, err = repo.Release(ctx, lapsed.ID, lapsed.HoldExpireTime.Add(time.Hour))
@@ -591,7 +591,7 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 
 		// @spec components/entity/checkout/release "Announcement cannot be recorded"
 		failing := heldCheckout(t, db, repo, 1)
-		_, err = rdb.NewCheckoutRepository(db, failingOutbox{}).Release(ctx, failing.ID, failing.HoldExpireTime.Add(time.Minute))
+		_, err = rdb.NewCheckoutRepository(db, failingAnnouncer{}).Release(ctx, failing.ID, failing.HoldExpireTime.Add(time.Minute))
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		after, err := repo.Get(ctx, failing.ID)
 		require.NoError(t, err)
@@ -740,7 +740,7 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 		c := heldCheckout(t, db, repo, 2)
 		_, err := repo.Commit(ctx, c.ID)
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		require.NoError(t, repo.RevertCommit(ctx, c.ID))
 		require.NoError(t, repo.RevertCommit(ctx, c.ID), "a second revert changes nothing")
 		got := checkoutAnnouncements(t, db, mark, entity.SubjectCheckoutReleased, c.ID)
@@ -751,7 +751,7 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 		failing := heldCheckout(t, db, repo, 2)
 		_, err = repo.Commit(ctx, failing.ID)
 		require.NoError(t, err)
-		err = rdb.NewCheckoutRepository(db, failingOutbox{}).RevertCommit(ctx, failing.ID)
+		err = rdb.NewCheckoutRepository(db, failingAnnouncer{}).RevertCommit(ctx, failing.ID)
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		after, err := repo.Get(ctx, failing.ID)
 		require.NoError(t, err)
@@ -842,7 +842,7 @@ func TestCheckoutRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("two checkouts", func(t *testing.T) {

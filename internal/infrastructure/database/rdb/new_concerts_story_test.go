@@ -32,7 +32,7 @@ type newConcertsStory struct {
 	ctx      context.Context
 	d        *storyDeps
 	consumer *event.NotificationConsumer
-	mark     int64
+	mark     string
 }
 
 func newNewConcertsStory(t *testing.T, db *rdb.Database) *newConcertsStory {
@@ -44,14 +44,14 @@ func newNewConcertsStory(t *testing.T, db *rdb.Database) *newConcertsStory {
 		ctx:      context.Background(),
 		d:        d,
 		consumer: event.NewNotificationConsumer(d.deliver, d.logger),
-		mark:     outboxMark(t, db),
+		mark:     announcementMark(t, db),
 	}
 }
 
 // follow has the fan follow the artist at the hype level.
 func (s *newConcertsStory) follow(fanID, artistID string, hype entity.Hype) {
 	s.t.Helper()
-	follows := rdb.NewFollowRepository(s.db, testOutbox)
+	follows := rdb.NewFollowRepository(s.db, testAnnouncer)
 	require.NoError(s.t, follows.Follow(s.ctx, fanID, artistID))
 	require.NoError(s.t, follows.SetHype(s.ctx, fanID, artistID, hype))
 }
@@ -75,8 +75,8 @@ func (s *newConcertsStory) discover(artistID, artistName, tour string, count int
 	uc := usecase.NewConcertCreationUseCase(
 		rdb.NewConcertCandidateRepository(s.db),
 		rdb.NewVenueRepository(s.db),
-		rdb.NewConcertRepository(s.db, testOutbox),
-		rdb.NewSeriesRepository(s.db, testOutbox),
+		rdb.NewConcertRepository(s.db, testAnnouncer),
+		rdb.NewSeriesRepository(s.db, testAnnouncer),
 		places, nil, time.Now, s.d.logger,
 	)
 	require.NoError(s.t, uc.CreateFromDiscovered(s.ctx, entity.ConcertDiscoveredData{
@@ -103,10 +103,10 @@ func (s *newConcertsStory) discover(artistID, artistName, tour string, count int
 // the consumer and runs the deliveries it starts.
 func (s *newConcertsStory) deliverAnnounced() {
 	s.t.Helper()
-	for _, msg := range announcedMessages(s.t, s.db, s.mark, entity.SubjectConcertCreated) {
-		require.NoError(s.t, s.consumer.Handle(msg))
+	for _, msg := range announcementsSince(s.t, s.db, s.mark, entity.SubjectConcertCreated) {
+		require.NoError(s.t, s.consumer.Handle(context.Background(), msg))
 	}
-	s.mark = outboxMark(s.t, s.db)
+	s.mark = announcementMark(s.t, s.db)
 	s.d.deliverRequested(s.t)
 }
 
@@ -189,7 +189,7 @@ func TestStory_GetNotifiedOfNewConcerts(t *testing.T) {
 		s := newNewConcertsStory(t, db)
 		s.follow(fan, artistID, entity.HypeAway)
 		s.d.push.goneEndpoints = map[string]bool{"https://push.example/gone": true}
-		pushSubs := rdb.NewPushSubscriptionRepository(db, testOutbox)
+		pushSubs := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 		before, err := pushSubs.ListByUserIDs(s.ctx, []string{fan})
 		require.NoError(t, err)
 		require.Len(t, before, 1)

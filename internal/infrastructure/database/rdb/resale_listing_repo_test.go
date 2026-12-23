@@ -42,7 +42,7 @@ func seedSoldOutType(t *testing.T, db *rdb.Database, quantity int) *soldOutType 
 
 	seller := entity.UserID(saleFan(t, db))
 	seedIssuedTicketsOf(t, db, f, string(seller), quantity)
-	tickets, err := rdb.NewTicketRepository(db, testOutbox).ListByUserAndEvent(ctx, seller, f.EventID)
+	tickets, err := rdb.NewTicketRepository(db, testAnnouncer).ListByUserAndEvent(ctx, seller, f.EventID)
 	require.NoError(t, err)
 	require.Len(t, tickets, quantity)
 	return &soldOutType{db: db, f: f, seller: seller, tickets: tickets}
@@ -56,7 +56,7 @@ func (s *soldOutType) newListing(i int, at time.Time) *entity.ResaleListing {
 // list lists the i-th ticket of the seller at at.
 func (s *soldOutType) list(t *testing.T, i int, at time.Time) *entity.ResaleListing {
 	t.Helper()
-	l, err := rdb.NewResaleListingRepository(s.db, testOutbox).Create(context.Background(), s.newListing(i, at))
+	l, err := rdb.NewResaleListingRepository(s.db, testAnnouncer).Create(context.Background(), s.newListing(i, at))
 	require.NoError(t, err)
 	return l
 }
@@ -64,7 +64,7 @@ func (s *soldOutType) list(t *testing.T, i int, at time.Time) *entity.ResaleList
 // listingStatus returns the stored status of the listing.
 func listingStatus(t *testing.T, db *rdb.Database, id entity.ResaleListingID) entity.ResaleListingStatus {
 	t.Helper()
-	l, err := rdb.NewResaleListingRepository(db, testOutbox).Get(context.Background(), id)
+	l, err := rdb.NewResaleListingRepository(db, testAnnouncer).Get(context.Background(), id)
 	require.NoError(t, err)
 	return l.Status
 }
@@ -73,7 +73,7 @@ func TestResaleListingRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewResaleListingRepository(db, testOutbox)
+	repo := rdb.NewResaleListingRepository(db, testAnnouncer)
 	ctx := context.Background()
 	at := saleWindowStart.Add(24 * time.Hour)
 
@@ -170,7 +170,7 @@ func TestResaleListingRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewResaleListingRepository(db, testOutbox)
+	repo := rdb.NewResaleListingRepository(db, testAnnouncer)
 	ctx := context.Background()
 	at := saleWindowStart.Add(24 * time.Hour)
 
@@ -199,7 +199,7 @@ func TestResaleListingRepository_Withdraw(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewResaleListingRepository(db, testOutbox)
+	repo := rdb.NewResaleListingRepository(db, testAnnouncer)
 	ctx := context.Background()
 	at := saleWindowStart.Add(24 * time.Hour)
 
@@ -261,7 +261,7 @@ func TestResaleListingRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewResaleListingRepository(db, testOutbox)
+	repo := rdb.NewResaleListingRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("two listings", func(t *testing.T) {
@@ -293,7 +293,7 @@ func TestResaleListingRepository_RecordRefund(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewResaleListingRepository(db, testOutbox)
+	repo := rdb.NewResaleListingRepository(db, testAnnouncer)
 	ctx := context.Background()
 	at := saleWindowStart.Add(24 * time.Hour)
 
@@ -310,7 +310,7 @@ func TestResaleListingRepository_RecordRefund(t *testing.T) {
 	require.NoError(t, repo.RecordRefund(ctx, refunded.ID, "re_1", at.Add(time.Hour)))
 	listed := s.list(t, 3, at)
 
-	refundedOf := func(t *testing.T, mark int64, id entity.ResaleListingID) []*entityv1.ResaleListing {
+	refundedOf := func(t *testing.T, mark string, id entity.ResaleListingID) []*entityv1.ResaleListing {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectResaleListingRefunded, func() *entityv1.ResaleListing { return &entityv1.ResaleListing{} },
 			func(l *entityv1.ResaleListing) bool { return l.GetId().GetValue() == string(id) })
@@ -319,7 +319,7 @@ func TestResaleListingRepository_RecordRefund(t *testing.T) {
 	t.Run("refund recorded", func(t *testing.T) {
 		// @spec components/entity/resale-listing/record-refund "Refund recorded"
 		// @spec components/entity/resale-listing/record-refund "Refund announced"
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		require.NoError(t, repo.RecordRefund(ctx, justSold.ID, "re_3", at.Add(3*time.Hour)))
 
 		announced := refundedOf(t, mark, justSold.ID)
@@ -335,7 +335,7 @@ func TestResaleListingRepository_RecordRefund(t *testing.T) {
 
 	t.Run("recorded twice", func(t *testing.T) {
 		// @spec components/entity/resale-listing/record-refund "Recorded twice"
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		require.NoError(t, repo.RecordRefund(ctx, justSold.ID, "re_other", at.Add(4*time.Hour)))
 		assert.Empty(t, refundedOf(t, mark, justSold.ID))
 
@@ -350,7 +350,7 @@ func TestResaleListingRepository_RecordRefund(t *testing.T) {
 		pending := s.list(t, 4, at)
 		sell(pending, at.Add(time.Hour))
 
-		err := rdb.NewResaleListingRepository(db, failingOutbox{}).RecordRefund(ctx, pending.ID, "re_5", at.Add(2*time.Hour))
+		err := rdb.NewResaleListingRepository(db, failingAnnouncer{}).RecordRefund(ctx, pending.ID, "re_5", at.Add(2*time.Hour))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		l, err := repo.Get(ctx, pending.ID)

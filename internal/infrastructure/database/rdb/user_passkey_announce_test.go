@@ -33,7 +33,7 @@ func newUniqueUser() *entity.NewUser {
 	return &entity.NewUser{ProviderUserID: "ext-" + tag, Email: tag + "@example.com", Name: "Display Name", PreferredLanguage: "ja"}
 }
 
-func usersAnnounced(t *testing.T, db *rdb.Database, mark int64, subject, userID string) []*entityv1.User {
+func usersAnnounced(t *testing.T, db *rdb.Database, mark string, subject, userID string) []*entityv1.User {
 	t.Helper()
 	return announcedSince(t, db, mark, subject, func() *entityv1.User { return &entityv1.User{} },
 		func(u *entityv1.User) bool { return u.GetId().GetValue() == userID })
@@ -43,13 +43,13 @@ func TestUserRepository_CreateAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 
 	t.Run("new user", func(t *testing.T) {
 		// @spec components/entity/user/create "New user"
 		// @spec components/infrastructure/backend/process/event-delivery "New user announced"
 		params := newUniqueUser()
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		user, err := repo.Create(ctx, params)
 
@@ -68,7 +68,7 @@ func TestUserRepository_CreateAnnounces(t *testing.T) {
 		params := newUniqueUser()
 		first, err := repo.Create(ctx, params)
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err = repo.Create(ctx, params)
 
@@ -82,7 +82,7 @@ func TestUserRepository_CreateAnnounces(t *testing.T) {
 		// @spec components/entity/user/create "Announcement cannot be recorded"
 		params := newUniqueUser()
 
-		_, err := rdb.NewUserRepository(db, failingOutbox{}).Create(ctx, params)
+		_, err := rdb.NewUserRepository(db, failingAnnouncer{}).Create(ctx, params)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		_, err = repo.GetByProviderUserID(ctx, params.ProviderUserID)
@@ -94,7 +94,7 @@ func TestUserRepository_RecordLogin(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	jst := time.FixedZone("JST", 9*60*60)
 	at10, at12 := time.Date(2026, 10, 28, 10, 0, 0, 0, jst), time.Date(2026, 10, 28, 12, 0, 0, 0, jst)
 	newUser := func(t *testing.T) *entity.User {
@@ -125,7 +125,7 @@ func TestUserRepository_RecordLogin(t *testing.T) {
 		// @spec components/entity/user/record-login "Sign-in announced"
 		u := newUser(t)
 		require.NoError(t, repo.RecordLogin(ctx, u.ID, at10))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RecordLogin(ctx, u.ID, at12))
 
@@ -140,7 +140,7 @@ func TestUserRepository_RecordLogin(t *testing.T) {
 		// @spec components/entity/user/record-login "Same or older sign-in"
 		u := newUser(t)
 		require.NoError(t, repo.RecordLogin(ctx, u.ID, at12))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RecordLogin(ctx, u.ID, at12))
 		require.NoError(t, repo.RecordLogin(ctx, u.ID, at10))
@@ -159,7 +159,7 @@ func TestUserRepository_RecordLogin(t *testing.T) {
 		u := newUser(t)
 		require.NoError(t, repo.RecordLogin(ctx, u.ID, at10))
 
-		err := rdb.NewUserRepository(db, failingOutbox{}).RecordLogin(ctx, u.ID, at12)
+		err := rdb.NewUserRepository(db, failingAnnouncer{}).RecordLogin(ctx, u.ID, at12)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.True(t, lastLogin(t, u.ID).Equal(at10), "the last login time is unchanged")
@@ -170,8 +170,8 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	users := rdb.NewUserRepository(db, testOutbox)
-	repo := rdb.NewPasskeyRepository(db, testOutbox)
+	users := rdb.NewUserRepository(db, testAnnouncer)
+	repo := rdb.NewPasskeyRepository(db, testAnnouncer)
 	created := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 	newFan := func(t *testing.T) *entity.User {
 		t.Helper()
@@ -179,7 +179,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 		require.NoError(t, err)
 		return u
 	}
-	passkeysAnnounced := func(t *testing.T, mark int64, subject, id string) []*entityv1.Passkey {
+	passkeysAnnounced := func(t *testing.T, mark string, subject, id string) []*entityv1.Passkey {
 		t.Helper()
 		return announcedSince(t, db, mark, subject, func() *entityv1.Passkey { return &entityv1.Passkey{} },
 			func(p *entityv1.Passkey) bool { return p.GetId().GetValue() == id })
@@ -194,7 +194,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 	t.Run("passkey added", func(t *testing.T) {
 		// @spec components/entity/passkey/create "Passkey added"
 		fan, id, name := newFan(t), "token-"+uuid.NewV7().String(), "iPhone"
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Create(ctx, &entity.Passkey{ProviderPasskeyID: id, UserID: fan.ID, AAGUID: googlePasswordManagerAAGUID, CreateTime: created, Name: &name}))
 
@@ -210,7 +210,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 		// @spec components/entity/passkey/create "Same passkey again"
 		fan, id := newFan(t), "token-"+uuid.NewV7().String()
 		require.NoError(t, repo.Create(ctx, &entity.Passkey{ProviderPasskeyID: id, UserID: fan.ID, AAGUID: googlePasswordManagerAAGUID, CreateTime: created}))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Create(ctx, &entity.Passkey{ProviderPasskeyID: id, UserID: fan.ID, AAGUID: entity.ZeroAAGUID, CreateTime: created}))
 
@@ -221,7 +221,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 		// @spec components/entity/passkey/create "Announcement cannot be recorded"
 		fan := newFan(t)
 
-		err := rdb.NewPasskeyRepository(db, failingOutbox{}).Create(ctx, &entity.Passkey{ProviderPasskeyID: "token-" + uuid.NewV7().String(), UserID: fan.ID, AAGUID: googlePasswordManagerAAGUID, CreateTime: created})
+		err := rdb.NewPasskeyRepository(db, failingAnnouncer{}).Create(ctx, &entity.Passkey{ProviderPasskeyID: "token-" + uuid.NewV7().String(), UserID: fan.ID, AAGUID: googlePasswordManagerAAGUID, CreateTime: created})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Zero(t, stored(t, fan.ID))
@@ -231,7 +231,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 		// @spec components/entity/passkey/delete "Passkey removed"
 		fan, id := newFan(t), "token-"+uuid.NewV7().String()
 		require.NoError(t, repo.Create(ctx, &entity.Passkey{ProviderPasskeyID: id, UserID: fan.ID, AAGUID: googlePasswordManagerAAGUID, CreateTime: created}))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Delete(ctx, id))
 
@@ -245,7 +245,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 	t.Run("never recorded", func(t *testing.T) {
 		// @spec components/entity/passkey/delete "Never recorded"
 		id := "token-" + uuid.NewV7().String()
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Delete(ctx, id))
 		assert.Empty(t, passkeysAnnounced(t, mark, entity.SubjectPasskeyRemoved, id))
@@ -256,7 +256,7 @@ func TestPasskeyRepository_Announces(t *testing.T) {
 		fan, id := newFan(t), "token-"+uuid.NewV7().String()
 		require.NoError(t, repo.Create(ctx, &entity.Passkey{ProviderPasskeyID: id, UserID: fan.ID, AAGUID: googlePasswordManagerAAGUID, CreateTime: created}))
 
-		err := rdb.NewPasskeyRepository(db, failingOutbox{}).Delete(ctx, id)
+		err := rdb.NewPasskeyRepository(db, failingAnnouncer{}).Delete(ctx, id)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, 1, stored(t, fan.ID), "the Passkey is still stored")
@@ -274,7 +274,7 @@ func TestLoginEvents_OlderNoticeArrivesLate(t *testing.T) {
 	ctx := context.Background()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	u, err := repo.Create(ctx, newUniqueUser())
 	require.NoError(t, err)
 	users := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, nil, time.Now, logger)

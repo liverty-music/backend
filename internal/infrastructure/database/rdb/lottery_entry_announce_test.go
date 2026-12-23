@@ -18,8 +18,8 @@ func TestLotteryEntryRepository_CreateAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
-	enteredOf := func(t *testing.T, mark int64, userID entity.UserID) []*entityv1.Order {
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
+	enteredOf := func(t *testing.T, mark string, userID entity.UserID) []*entityv1.Order {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectLotteryEntryEntered, func() *entityv1.Order { return &entityv1.Order{} },
 			func(o *entityv1.Order) bool { return o.GetUserId().GetValue() == string(userID) })
@@ -29,7 +29,7 @@ func TestLotteryEntryRepository_CreateAnnounces(t *testing.T) {
 		// @spec components/entity/lottery-entry/create "Entry stored"
 		f := openLotteryStock(t, db)
 		userID := newUserID(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := repo.Create(ctx, newEntry(db, f, f.SaleID, userID, 2, nil), time.Now())
 
@@ -49,7 +49,7 @@ func TestLotteryEntryRepository_CreateAnnounces(t *testing.T) {
 		entry := newEntry(db, f, f.SaleID, userID, 2, nil)
 		_, err := repo.Create(ctx, entry, time.Now())
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		again := newEntry(db, f, f.SaleID, userID, 2, nil)
 		again.Order.CardAuthorizationID = entry.Order.CardAuthorizationID
@@ -64,7 +64,7 @@ func TestLotteryEntryRepository_CreateAnnounces(t *testing.T) {
 		f := openLotteryStock(t, db)
 		userID := newUserID(t, db)
 
-		_, err := rdb.NewLotteryEntryRepository(db, failingOutbox{}).Create(ctx, newEntry(db, f, f.SaleID, userID, 2, nil), time.Now())
+		_, err := rdb.NewLotteryEntryRepository(db, failingAnnouncer{}).Create(ctx, newEntry(db, f, f.SaleID, userID, 2, nil), time.Now())
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Zero(t, countOrdersOfUser(t, db, userID), "no entry or Order is stored")

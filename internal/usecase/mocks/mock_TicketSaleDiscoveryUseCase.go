@@ -176,3 +176,66 @@ func (_c *MockTicketSaleDiscoveryUseCase_DiscoverOnTracking_Call) RunAndReturn(r
 	_c.Call.Return(run)
 	return _c
 }
+
+// RunDiscoverOnTracking provides a mock function for the type MockTicketSaleDiscoveryUseCase
+func (_mock *MockTicketSaleDiscoveryUseCase) RunDiscoverOnTracking(ctx context.Context, f usecase.Flow, journey *entity.TicketJourney) error {
+	ret := _mock.Called(ctx, f, journey)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunDiscoverOnTracking")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, *entity.TicketJourney) error); ok {
+		r0 = returnFunc(ctx, f, journey)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunDiscoverOnTracking'
+type MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call struct {
+	*mock.Call
+}
+
+// RunDiscoverOnTracking is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - journey *entity.TicketJourney
+func (_e *MockTicketSaleDiscoveryUseCase_Expecter) RunDiscoverOnTracking(ctx any, f any, journey any) *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call {
+	return &MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call{Call: _e.mock.On("RunDiscoverOnTracking", ctx, f, journey)}
+}
+
+func (_c *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call) Run(run func(ctx context.Context, f usecase.Flow, journey *entity.TicketJourney)) *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 *entity.TicketJourney
+		if args[2] != nil {
+			arg2 = args[2].(*entity.TicketJourney)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call) Return(err error) *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, journey *entity.TicketJourney) error) *MockTicketSaleDiscoveryUseCase_RunDiscoverOnTracking_Call {
+	_c.Call.Return(run)
+	return _c
+}

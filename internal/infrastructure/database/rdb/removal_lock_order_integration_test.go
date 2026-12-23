@@ -18,8 +18,8 @@ func TestConcertRepository_Delete_DuringDiscovery(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concerts := rdb.NewConcertRepository(db, testOutbox)
-	sales := rdb.NewTicketSaleRepository(db, testOutbox)
+	concerts := rdb.NewConcertRepository(db, testAnnouncer)
+	sales := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	venueID := seedVenue(t, db, "Removal Hall")
 	artistID := seedArtist(t, db, "Removal Artist", "a1b2c3d4-0000-4000-8000-00000000de1e")
 

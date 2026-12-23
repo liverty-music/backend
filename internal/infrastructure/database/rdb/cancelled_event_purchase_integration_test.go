@@ -47,8 +47,8 @@ func TestPurchaseOfACancelledEvent(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	entries := rdb.NewLotteryEntryRepository(db, testOutbox)
-	checkouts := rdb.NewCheckoutRepository(db, testOutbox)
+	entries := rdb.NewLotteryEntryRepository(db, testAnnouncer)
+	checkouts := rdb.NewCheckoutRepository(db, testAnnouncer)
 
 	t.Run("lottery entry", func(t *testing.T) {
 		// @spec components/entity/lottery-entry/create "Concert cancelled at the same moment"
@@ -101,8 +101,8 @@ func TestPurchaseOfACancelledEvent(t *testing.T) {
 	// deadlock (Unavailable), and no Entered entry of a CANCELLED event is
 	// left once the cancellation's receiver has run.
 	t.Run("everything at once", func(t *testing.T) {
-		series := rdb.NewSeriesRepository(db, testOutbox)
-		concerts := rdb.NewConcertRepository(db, testOutbox)
+		series := rdb.NewSeriesRepository(db, testAnnouncer)
+		concerts := rdb.NewConcertRepository(db, testAnnouncer)
 		stocks := rdb.NewTicketStockRepository(db)
 		const rounds = 40
 		entered, committed, refused, removed := 0, 0, 0, 0

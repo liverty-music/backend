@@ -49,10 +49,10 @@ func InitializeSalesRemindersJobApp(ctx context.Context) (*SalesRemindersJobApp,
 	}
 
 	// Repositories
-	ticketSaleRepo := rdb.NewTicketSaleRepository(db, newOutbox(logger))
+	ticketSaleRepo := rdb.NewTicketSaleRepository(db, newAnnouncer())
 	reminderRepo := rdb.NewTicketSaleReminderRepository(db)
-	ticketJourneyRepo := rdb.NewTicketJourneyRepository(db, newOutbox(logger))
-	userRepo := rdb.NewUserRepository(db, newOutbox(logger))
+	ticketJourneyRepo := rdb.NewTicketJourneyRepository(db, newAnnouncer())
+	userRepo := rdb.NewUserRepository(db, newAnnouncer())
 
 	// Each due reminder is started as a deliver-reminder workflow, which the
 	// workflow worker runs.

@@ -88,7 +88,7 @@ func orderRefundRows(t *testing.T, db *rdb.Database, id entity.OrderID) int {
 
 // refundedOf returns the ORDER.refunded announcements of the order recorded
 // after mark.
-func refundedOf(t *testing.T, db *rdb.Database, mark int64, id entity.OrderID) []*entityv1.Order {
+func refundedOf(t *testing.T, db *rdb.Database, mark string, id entity.OrderID) []*entityv1.Order {
 	t.Helper()
 	return announcedSince(t, db, mark, entity.SubjectOrderRefunded, func() *entityv1.Order { return &entityv1.Order{} },
 		func(o *entityv1.Order) bool { return o.GetId().GetValue() == string(id) })
@@ -110,7 +110,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 	db := newTestDB(t)
 
 	ctx := context.Background()
-	refunds := rdb.NewRefundRepository(db, testOutbox)
+	refunds := rdb.NewRefundRepository(db, testAnnouncer)
 	orders := rdb.NewOrderRepository(db)
 	settlements := rdb.NewSettlementRepository(db)
 	at := saleWindowStart.Add(24 * time.Hour)
@@ -265,7 +265,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 		p := seedRefundablePurchase(t, db, 1)
 		require.NoError(t, refunds.CommitRefund(ctx, cancellation(p, 3000, "re_8")))
 
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		again := cancellation(p, 1000, "re_other")
 		again.RefundTime = refundAt.Add(time.Hour)
@@ -291,7 +291,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 			_, err := db.Pool.Exec(ctx, `UPDATE orders SET status = $2, provider_payment_id = NULL, pay_time = NULL WHERE id = $1`,
 				string(p.orderID), int16(status))
 			require.NoError(t, err)
-			mark := outboxMark(t, db)
+			mark := announcementMark(t, db)
 
 			err = refunds.CommitRefund(ctx, cancellation(p, 3000, "re_never_paid"))
 
@@ -310,7 +310,7 @@ func TestRefundRepository_CommitRefund(t *testing.T) {
 	t.Run("unknown order", func(t *testing.T) {
 		// @spec components/entity/order/commit-refund "Unknown order"
 		unknown := entity.OrderID(entity.NewID())
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		err := refunds.CommitRefund(ctx, entity.RefundCommit{
 			OrderID: unknown, Reason: entity.RefundReasonCancellation, Amount: 3000,
@@ -370,7 +370,7 @@ func TestRefundRepository_CommitRefund_Announces(t *testing.T) {
 	db := newTestDB(t)
 
 	ctx := context.Background()
-	refunds := rdb.NewRefundRepository(db, testOutbox)
+	refunds := rdb.NewRefundRepository(db, testAnnouncer)
 	orders := rdb.NewOrderRepository(db)
 	refundAt := saleWindowStart.Add(48 * time.Hour)
 	cancellation := func(p *refundablePurchase, amount int64) entity.RefundCommit {
@@ -383,7 +383,7 @@ func TestRefundRepository_CommitRefund_Announces(t *testing.T) {
 	t.Run("refund announced", func(t *testing.T) {
 		// @spec components/entity/order/commit-refund "Refund announced"
 		p := seedRefundablePurchase(t, db, 2)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, refunds.CommitRefund(ctx, cancellation(p, 6000)))
 
@@ -397,7 +397,7 @@ func TestRefundRepository_CommitRefund_Announces(t *testing.T) {
 		// @spec components/entity/order/commit-refund "Recorded twice"
 		p := seedRefundablePurchase(t, db, 1)
 		require.NoError(t, refunds.CommitRefund(ctx, cancellation(p, 3000)))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, refunds.CommitRefund(ctx, cancellation(p, 1000)))
 
@@ -413,7 +413,7 @@ func TestRefundRepository_CommitRefund_Announces(t *testing.T) {
 		// @spec components/entity/order/commit-refund "Announcement cannot be recorded"
 		p := seedRefundablePurchase(t, db, 1)
 
-		err := rdb.NewRefundRepository(db, failingOutbox{}).CommitRefund(ctx, cancellation(p, 3000))
+		err := rdb.NewRefundRepository(db, failingAnnouncer{}).CommitRefund(ctx, cancellation(p, 3000))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		got, err := orders.Get(ctx, p.orderID)

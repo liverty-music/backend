@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -102,7 +103,10 @@ type ticketJourneyUseCase struct {
 	entries  entity.LotteryEntryRepository
 	orders   entity.OrderRepository
 	stocks   entity.TicketStockRepository
-	logger   *logging.Logger
+	// transactor keeps a failed raise of the hype level from ending the
+	// transaction the journey is recorded in.
+	transactor Transactor
+	logger     *logging.Logger
 }
 
 // Compile-time interface compliance check.
@@ -117,17 +121,19 @@ func NewTicketJourneyUseCase(
 	entries entity.LotteryEntryRepository,
 	orders entity.OrderRepository,
 	stocks entity.TicketStockRepository,
+	transactor Transactor,
 	logger *logging.Logger,
 ) TicketJourneyUseCase {
 	return &ticketJourneyUseCase{
-		repo:     repo,
-		users:    users,
-		concerts: concerts,
-		follows:  follows,
-		entries:  entries,
-		orders:   orders,
-		stocks:   stocks,
-		logger:   logger,
+		repo:       repo,
+		users:      users,
+		concerts:   concerts,
+		follows:    follows,
+		entries:    entries,
+		orders:     orders,
+		stocks:     stocks,
+		transactor: transactor,
+		logger:     logger,
 	}
 }
 
@@ -267,49 +273,53 @@ func (uc *ticketJourneyUseCase) hasOtherOpenEntry(ctx context.Context, userID en
 
 // raiseHypeToMatch raises the fan's hype level for the artist of the event's
 // concert when entity.HypeRaiseFor asks for a raise. It reads nothing when the
-// status raises no hype or the fan has no home. The journey write has already succeeded and is what the caller asked for,
-// so every failure here is logged and swallowed.
+// status raises no hype or the fan has no home. The journey write has already
+// succeeded and is what the caller asked for, so a failure is logged and
+// swallowed, and undone apart from that write ([Transactor.Attempt]).
 func (uc *ticketJourneyUseCase) raiseHypeToMatch(ctx context.Context, userID, eventID string, status entity.TicketJourneyStatus) {
 	if !status.RaisesHype() {
 		return
 	}
-	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("event_id", eventID)}
-	warn := func(msg string, err error) {
-		uc.logger.Warn(ctx, msg, append(attrs, slog.Any("error", err))...)
+	err := uc.transactor.Attempt(ctx, func(ctx context.Context) error {
+		return uc.raiseHype(ctx, userID, eventID, status)
+	})
+	if err != nil {
+		uc.logger.Warn(ctx, "hype raise failed",
+			slog.String("user_id", userID), slog.String("event_id", eventID), slog.Any("error", err))
 	}
+}
 
+func (uc *ticketJourneyUseCase) raiseHype(ctx context.Context, userID, eventID string, status entity.TicketJourneyStatus) error {
 	user, err := uc.users.Get(ctx, userID)
 	if err != nil {
-		warn("hype raise skipped: failed to read the user", err)
-		return
+		return fmt.Errorf("read the user: %w", err)
 	}
 	if user.Home == nil {
-		return
+		return nil
 	}
 	concerts, err := uc.concerts.ListByIDs(ctx, []string{eventID})
 	if err != nil {
-		warn("hype raise skipped: failed to read the concert", err)
-		return
+		return fmt.Errorf("read the concert: %w", err)
 	}
 	if len(concerts) == 0 {
-		return
+		return nil
 	}
 	followed, err := uc.follows.ListByUser(ctx, userID)
 	if err != nil {
-		warn("hype raise skipped: failed to read the follows", err)
-		return
+		return fmt.Errorf("read the follows: %w", err)
 	}
 	follow, target, ok := entity.HypeRaiseFor(status, user.Home, concerts[0], followed)
 	if !ok {
-		return
+		return nil
 	}
 	raised, err := uc.follows.RaiseHype(ctx, userID, follow.ArtistID, target)
 	if err != nil {
-		warn("hype raise failed", err)
-		return
+		return err
 	}
 	if raised {
 		uc.logger.Info(ctx, "hype raised to match a concert",
-			append(attrs, slog.String("artist_id", follow.ArtistID), slog.String("hype", string(target)))...)
+			slog.String("user_id", userID), slog.String("event_id", eventID),
+			slog.String("artist_id", follow.ArtistID), slog.String("hype", string(target)))
 	}
+	return nil
 }

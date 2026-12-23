@@ -1,15 +1,14 @@
 package event
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -35,11 +34,21 @@ func NewTicketJourneyTrackingConsumer(
 // returned so the router redelivers the message and, once the retries are
 // exhausted, poison-queues and logs it; the journey was stored and answered
 // before this runs, so a failure here never reaches the fan.
-func (h *TicketJourneyTrackingConsumer) Handle(msg *message.Message) error {
-	ctx := msg.Context()
+func (h *TicketJourneyTrackingConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	return h.handle(ctx, a, h.discoveryUC.DiscoverOnTracking)
+}
 
+// Receive handles a TICKET_JOURNEY.status_changed announcement as the workflow
+// f, with the result of Handle.
+func (h *TicketJourneyTrackingConsumer) Receive(ctx context.Context, f usecase.Flow, a entity.Announcement) error {
+	return h.handle(ctx, a, func(ctx context.Context, journey *entity.TicketJourney) error {
+		return h.discoveryUC.RunDiscoverOnTracking(ctx, f, journey)
+	})
+}
+
+func (h *TicketJourneyTrackingConsumer) handle(ctx context.Context, a entity.Announcement, discover func(context.Context, *entity.TicketJourney) error) error {
 	var journey entityv1.TicketJourney
-	if err := eventmsg.ParseProtobufData(msg, &journey); err != nil {
+	if err := parsePayload(a, &journey); err != nil {
 		h.logger.Error(ctx, "failed to parse TICKET_JOURNEY.status_changed event", err)
 		return fmt.Errorf("parse TICKET_JOURNEY.status_changed event: %w", err)
 	}
@@ -54,7 +63,7 @@ func (h *TicketJourneyTrackingConsumer) Handle(msg *message.Message) error {
 		slog.String("event_id", eventID),
 	)
 
-	err := h.discoveryUC.DiscoverOnTracking(ctx, &entity.TicketJourney{
+	err := discover(ctx, &entity.TicketJourney{
 		UserID:      journey.GetUserId().GetValue(),
 		EventID:     eventID,
 		Status:      pb.TicketJourneyStatusFromProto[journey.GetStatus()],

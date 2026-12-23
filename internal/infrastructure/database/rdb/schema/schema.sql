@@ -1073,6 +1073,8 @@ COMMENT ON INDEX idx_checkouts_ticket_sale_id IS 'Optimizes the ON DELETE RESTRI
 -- migrations only, latest 20261119090000_delete_ticket_stock_void_orders_only.sql:
 -- Atlas Community cannot read functions from this file, so a function here
 -- would stop `atlas migrate diff` from working without `atlas login`.
+-- So is record_announcements(...), the only door the announcing roles have to
+-- schema dbos: 20261223150000_create_record_announcements.sql.
 
 -- Tickets: account-bound covered tickets (特定興行入場券) issued when their order
 -- becomes Paid. One order issues the N tickets of its companion group. The face

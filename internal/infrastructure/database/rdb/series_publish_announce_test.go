@@ -16,7 +16,7 @@ import (
 // concertsAnnouncedFor returns the CONCERT.created announcements recorded
 // after mark for the Artist (its ce_subject), each as the event ids it
 // carries.
-func concertsAnnouncedFor(t *testing.T, db *rdb.Database, mark int64, artistID string) [][]string {
+func concertsAnnouncedFor(t *testing.T, db *rdb.Database, mark string, artistID string) [][]string {
 	t.Helper()
 	lists := announcedAbout(t, db, mark, entity.SubjectConcertCreated, artistID, func() *entityv1.ConcertList { return &entityv1.ConcertList{} })
 	out := make([][]string, 0, len(lists))
@@ -40,7 +40,7 @@ func TestSeriesRepository_PublishEventsAnnounces(t *testing.T) {
 		seriesID, ids := f.series(entity.PublishStateDraft)
 		second := seedArtist(t, db, "Second Band", uuid.NewV4().String())
 		f.exec(`INSERT INTO concert_artists (event_id, artist_id) VALUES ($1, $2)`, ids[0], second)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
 
@@ -53,7 +53,7 @@ func TestSeriesRepository_PublishEventsAnnounces(t *testing.T) {
 		// @spec components/entity/series/publish-events "Additional date announced alone"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStatePublished, entity.PublishStatePublished, entity.PublishStateDraft)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids[3:], nil)
 
@@ -66,7 +66,7 @@ func TestSeriesRepository_PublishEventsAnnounces(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft)
 		f.discovered(authoredFirstDate, nil)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
 
@@ -79,7 +79,7 @@ func TestSeriesRepository_PublishEventsAnnounces(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft)
 		f.exec(`UPDATE series SET visibility = 'UNLISTED' WHERE id = $1`, seriesID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
 
@@ -92,7 +92,7 @@ func TestSeriesRepository_PublishEventsAnnounces(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft)
 
-		_, err := rdb.NewSeriesRepository(db, failingOutbox{}).PublishEvents(f.ctx, seriesID, ids, nil)
+		_, err := rdb.NewSeriesRepository(db, failingAnnouncer{}).PublishEvents(f.ctx, seriesID, ids, nil)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		state, _ := f.state(ids[0])

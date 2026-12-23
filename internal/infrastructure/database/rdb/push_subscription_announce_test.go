@@ -18,7 +18,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewPushSubscriptionRepository(db, testOutbox)
+	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 
 	newFan := func(t *testing.T) string {
 		t.Helper()
@@ -26,7 +26,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		return seedUser(t, db, "push "+tag, tag+"@example.test", "ext-"+tag)
 	}
 	newEndpoint := func() string { return "https://web.push.apple.com/sub/" + uuid.NewV7().String() }
-	subscribed := func(t *testing.T, subject string, mark int64, id string) []*entityv1.PushSubscription {
+	subscribed := func(t *testing.T, subject string, mark string, id string) []*entityv1.PushSubscription {
 		t.Helper()
 		return announcedSince(t, db, mark, subject, func() *entityv1.PushSubscription { return &entityv1.PushSubscription{} },
 			func(p *entityv1.PushSubscription) bool { return p.GetId().GetValue() == id })
@@ -43,7 +43,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		// @spec components/entity/push-subscription/create "New browser announced"
 		// @spec components/infrastructure/backend/process/event-delivery "New push subscription announced"
 		fan, endpoint := newFan(t), newEndpoint()
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		sub := &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}
 
 		require.NoError(t, repo.Create(ctx, sub))
@@ -77,7 +77,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		fan, endpoint := newFan(t), newEndpoint()
 		first := &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}
 		require.NoError(t, repo.Create(ctx, first))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		again := &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}
 		require.NoError(t, repo.Create(ctx, again))
@@ -90,7 +90,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		// @spec components/entity/push-subscription/create "Browser moves to another fan"
 		fanA, fanB, endpoint := newFan(t), newFan(t), newEndpoint()
 		require.NoError(t, repo.Create(ctx, &entity.PushSubscription{UserID: fanA, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		moved := &entity.PushSubscription{UserID: fanB, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}
 		require.NoError(t, repo.Create(ctx, moved))
@@ -107,7 +107,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		// @spec components/entity/push-subscription/create "Announcement cannot be recorded"
 		fan, endpoint := newFan(t), newEndpoint()
 
-		err := rdb.NewPushSubscriptionRepository(db, failingOutbox{}).Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"})
+		err := rdb.NewPushSubscriptionRepository(db, failingAnnouncer{}).Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		_, n := stored(t, endpoint)
@@ -119,7 +119,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		fan, endpoint := newFan(t), newEndpoint()
 		sub := &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}
 		require.NoError(t, repo.Create(ctx, sub))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Delete(ctx, fan, endpoint))
 
@@ -134,7 +134,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 	t.Run("not registered", func(t *testing.T) {
 		// @spec components/entity/push-subscription/delete "Not registered"
 		fan := newFan(t)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Delete(ctx, fan, newEndpoint()))
 		assert.Empty(t, announcedSince(t, db, mark, entity.SubjectPushSubscriptionUnsubscribed, func() *entityv1.PushSubscription { return &entityv1.PushSubscription{} },
@@ -146,7 +146,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		fan, endpoint := newFan(t), newEndpoint()
 		require.NoError(t, repo.Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}))
 
-		err := rdb.NewPushSubscriptionRepository(db, failingOutbox{}).Delete(ctx, fan, endpoint)
+		err := rdb.NewPushSubscriptionRepository(db, failingAnnouncer{}).Delete(ctx, fan, endpoint)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		_, n := stored(t, endpoint)
@@ -158,7 +158,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		fan, endpoint, other := newFan(t), newEndpoint(), newEndpoint()
 		require.NoError(t, repo.Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}))
 		require.NoError(t, repo.Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: other, P256dh: "k2", Auth: "a2"}))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.DeleteGone(ctx, fan, endpoint))
 
@@ -174,7 +174,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		// @spec components/entity/push-subscription/delete-gone "Already removed"
 		fan, kept := newFan(t), newEndpoint()
 		require.NoError(t, repo.Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: kept, P256dh: "k1", Auth: "a1"}))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.DeleteGone(ctx, fan, newEndpoint()))
 

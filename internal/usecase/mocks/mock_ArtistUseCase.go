@@ -881,6 +881,69 @@ func (_c *MockArtistUseCase_RefreshDue_Call) RunAndReturn(run func(ctx context.C
 	return _c
 }
 
+// RunVerifyMBID provides a mock function for the type MockArtistUseCase
+func (_mock *MockArtistUseCase) RunVerifyMBID(ctx context.Context, f usecase.Flow, artistID string) error {
+	ret := _mock.Called(ctx, f, artistID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunVerifyMBID")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, string) error); ok {
+		r0 = returnFunc(ctx, f, artistID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockArtistUseCase_RunVerifyMBID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunVerifyMBID'
+type MockArtistUseCase_RunVerifyMBID_Call struct {
+	*mock.Call
+}
+
+// RunVerifyMBID is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - artistID string
+func (_e *MockArtistUseCase_Expecter) RunVerifyMBID(ctx any, f any, artistID any) *MockArtistUseCase_RunVerifyMBID_Call {
+	return &MockArtistUseCase_RunVerifyMBID_Call{Call: _e.mock.On("RunVerifyMBID", ctx, f, artistID)}
+}
+
+func (_c *MockArtistUseCase_RunVerifyMBID_Call) Run(run func(ctx context.Context, f usecase.Flow, artistID string)) *MockArtistUseCase_RunVerifyMBID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistUseCase_RunVerifyMBID_Call) Return(err error) *MockArtistUseCase_RunVerifyMBID_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockArtistUseCase_RunVerifyMBID_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, artistID string) error) *MockArtistUseCase_RunVerifyMBID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Search provides a mock function for the type MockArtistUseCase
 func (_mock *MockArtistUseCase) Search(ctx context.Context, query string) ([]*entity.Artist, error) {
 	ret := _mock.Called(ctx, query)

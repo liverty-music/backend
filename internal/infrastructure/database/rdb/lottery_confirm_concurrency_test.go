@@ -74,7 +74,7 @@ func TestLotteryEntryConfirm_FanAndNoticeAtTheSameTime(t *testing.T) {
 	deps.Workflows = client
 	uc := usecase.NewLotteryEntryUseCase(deps)
 
-	entries := rdb.NewLotteryEntryRepository(db, testOutbox)
+	entries := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	slots := make(chan struct{}, atOnce)
 	var all sync.WaitGroup
 	for n, a := range attempts {

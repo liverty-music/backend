@@ -1,11 +1,12 @@
 package event_test
 
 import (
+	"context"
+	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 	"testing"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill/message"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 )
@@ -13,24 +14,20 @@ import (
 // makeAnnouncementMsg builds an announcement as the outbox records it: the
 // binary protobuf payload, the announcement id as its message UUID and
 // ce_id, and about as ce_subject when it is not empty.
-func makeAnnouncementMsg(t *testing.T, id, about string, payload proto.Message) *message.Message {
+func makeAnnouncementMsg(t *testing.T, id, about string, payload proto.Message) entity.Announcement {
 	t.Helper()
 	raw, err := proto.Marshal(payload)
 	require.NoError(t, err)
-	msg := message.NewMessage(id, raw)
-	msg.Metadata.Set("ce_id", id)
-	msg.Metadata.Set("ce_time", time.Date(2026, 10, 31, 3, 0, 0, 0, time.UTC).Format(time.RFC3339Nano))
-	msg.Metadata.Set("ce_datacontenttype", eventmsg.ContentTypeProtobuf)
-	if about != "" {
-		msg.Metadata.Set("ce_subject", about)
-	}
-	return msg
+	return entity.Announcement{ID: id, Time: time.Date(2026, 10, 31, 3, 0, 0, 0, time.UTC), About: about, Payload: raw}
 }
 
 // malformedMsg builds an announcement whose payload is not protobuf.
-func malformedMsg() *message.Message {
-	msg := message.NewMessage("malformed-1", []byte("not protobuf"))
-	msg.Metadata.Set("ce_id", "malformed-1")
-	msg.Metadata.Set("ce_datacontenttype", eventmsg.ContentTypeProtobuf)
-	return msg
+func malformedMsg() entity.Announcement {
+	return entity.Announcement{ID: "malformed-1", Payload: []byte("not protobuf")}
 }
+
+// attempts is a Transactor whose Attempt runs fn at once; the database tests
+// cover what it undoes.
+type attempts struct{ usecase.Transactor }
+
+func (attempts) Attempt(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }

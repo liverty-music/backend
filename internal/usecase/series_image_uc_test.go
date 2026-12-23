@@ -77,6 +77,12 @@ func (d *seriesImageDeps) deletesOriginal(orgID, seriesImageID string) *mock.Cal
 	return d.storer.EXPECT().DeleteOriginal(mock.Anything, testOriginalsBucket, orgID, seriesImageID).Return(nil).Once()
 }
 
+// deletesVariants makes the storer expect the variants of seriesImageID to be
+// deleted once.
+func (d *seriesImageDeps) deletesVariants(orgID, seriesImageID string) {
+	d.storer.EXPECT().DeleteVariants(mock.Anything, testVariantsBucket, orgID, seriesImageID).Return(nil).Once()
+}
+
 // --- CreateUploadURL / SetCoverImage tests ---
 
 // TestSeriesImageUseCase_CreateUploadURL_IssuesSignedURL verifies that a valid
@@ -474,8 +480,8 @@ func TestSeriesImageUseCase_Process_MissingSeriesImageRow(t *testing.T) {
 
 // @spec components/usecase/series-image/process "Series deleted meanwhile"
 // TestSeriesImageUseCase_Process_MissingSeries verifies that a series deleted
-// before the cut-over ends processing without error and cleans up the
-// original.
+// before the cut-over ends processing without error and leaves nothing of the
+// image.
 func TestSeriesImageUseCase_Process_MissingSeries(t *testing.T) {
 	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
 	t.Setenv("STORAGE_BUCKET", "served")
@@ -496,7 +502,8 @@ func TestSeriesImageUseCase_Process_MissingSeries(t *testing.T) {
 	d.writesVariants(orgID, seriesImageID, []byte("thumb"), []byte("large"))
 	d.seriesImageRepo.EXPECT().ReplaceCover(mock.Anything, seriesID, seriesImageID).
 		Return("", apperr.New(codes.NotFound, "series not found"))
-	// The original must be cleaned up.
+	d.seriesImageRepo.EXPECT().Delete(mock.Anything, seriesImageID).Return(nil)
+	d.deletesVariants(orgID, seriesImageID)
 	d.deletesOriginal(orgID, seriesImageID)
 
 	err := d.uc.Process(context.Background(), seriesImageID, seriesID)

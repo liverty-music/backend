@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -114,7 +113,7 @@ type cancelledConcertStory struct {
 	refunds  usecase.OrderUseCase
 	consumer *event.CancellationNoticeConsumer
 	client   *workflow.Client
-	mark     int64
+	mark     string
 }
 
 func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertStory {
@@ -151,31 +150,31 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 
 	orderRepo := orderRepository(t, rdb.NewOrderRepository(db))
 	s.refunder = &storyRefunder{OrderRepository: orderRepo, refunds: map[entity.OrderID]int64{}}
-	ticketRepo := rdb.NewTicketRepository(db, testOutbox)
+	ticketRepo := rdb.NewTicketRepository(db, testAnnouncer)
 	s.mailer = &storyMailer{}
 	notifications := func(workflows usecase.Workflows) usecase.NotificationUseCase {
 		return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db),
-			rdb.NewPushSubscriptionRepository(db, testOutbox), nil, workflows, noStoryMetrics{}, logger,
+			rdb.NewPushSubscriptionRepository(db, testAnnouncer), nil, workflows, noStoryMetrics{}, logger,
 			usecase.OrderConfirmationDeps{
 				Now:            time.Now,
 				Orders:         orderRepo,
-				Users:          rdb.NewUserRepository(db, testOutbox),
-				Concerts:       rdb.NewConcertRepository(db, testOutbox),
+				Users:          rdb.NewUserRepository(db, testAnnouncer),
+				Concerts:       rdb.NewConcertRepository(db, testAnnouncer),
 				Tickets:        ticketRepo,
 				Mailer:         s.mailer,
 				Email:          usecase.NewEmailUseCase(rdb.NewEmailRepository(db), s.mailer),
 				TimeZone:       time.UTC,
-				ResaleListings: rdb.NewResaleListingRepository(db, testOutbox),
+				ResaleListings: rdb.NewResaleListingRepository(db, testAnnouncer),
 			}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{
 				Now:           time.Now,
-				Users:         rdb.NewUserRepository(db, testOutbox),
-				Follows:       rdb.NewFollowRepository(db, testOutbox),
-				Artists:       rdb.NewArtistRepository(db, testOutbox),
-				Concerts:      rdb.NewConcertRepository(db, testOutbox),
+				Users:         rdb.NewUserRepository(db, testAnnouncer),
+				Follows:       rdb.NewFollowRepository(db, testAnnouncer),
+				Artists:       rdb.NewArtistRepository(db, testAnnouncer),
+				Concerts:      rdb.NewConcertRepository(db, testAnnouncer),
 				Orders:        orderRepo,
-				TicketSales:   rdb.NewTicketSaleRepository(db, testOutbox),
-				Entries:       rdb.NewLotteryEntryRepository(db, testOutbox),
-				ResaleEntries: rdb.NewResaleEntryRepository(db, testOutbox),
+				TicketSales:   rdb.NewTicketSaleRepository(db, testAnnouncer),
+				Entries:       rdb.NewLotteryEntryRepository(db, testAnnouncer),
+				ResaleEntries: rdb.NewResaleEntryRepository(db, testAnnouncer),
 			})
 	}
 
@@ -186,12 +185,12 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 			OrderRepo:  s.refunder,
 			TicketRepo: ticketRepo,
 			EventRepo:  rdb.NewEventRepository(db),
-			RefundRepo: rdb.NewRefundRepository(db, testOutbox),
+			RefundRepo: rdb.NewRefundRepository(db, testAnnouncer),
 			// No Order of the story is disputed; no call reaches the provider.
 			DisputeRepo: rdb.NewDisputeRepository(db, nil),
 			// Held Settlements are reversed without a payout to claw back.
 			SettlementRepo:    repository.NewSettlementRepository(rdb.NewSettlementRepository(db), s.payouts),
-			ResaleListingRepo: rdb.NewResaleListingRepository(db, testOutbox),
+			ResaleListingRepo: rdb.NewResaleListingRepository(db, testAnnouncer),
 			Workflows:         workflows,
 			Clock:             time.Now,
 			Logger:            logger,
@@ -225,10 +224,10 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 	s.refunds = refunds(s.client)
 	// The organizer console's SeriesUseCase: Cancel reads the authored series
 	// and cancels through the series repository.
-	s.series = usecase.NewSeriesUseCase(rdb.NewSeriesRepository(db, testOutbox), rdb.NewSeriesImageRepository(db, testOutbox),
-		rdb.NewVenueRepository(db), nil, rdb.NewOrganizerRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
+	s.series = usecase.NewSeriesUseCase(rdb.NewSeriesRepository(db, testAnnouncer), rdb.NewSeriesImageRepository(db, testAnnouncer),
+		rdb.NewVenueRepository(db), nil, rdb.NewOrganizerRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer),
 		nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
-	s.mark = outboxMark(t, db)
+	s.mark = announcementMark(t, db)
 	return s
 }
 
@@ -246,12 +245,12 @@ func (s *cancelledConcertStory) newPool() *pgxpool.Pool {
 // deliver hands the announcements of subject recorded since the last
 // hand-over to the consumer, then awaits the workflow named after each Order
 // with prefix and its push.
-func (s *cancelledConcertStory) deliver(subject string, handle func(*message.Message) error, prefix string, push entity.NotificationType) {
+func (s *cancelledConcertStory) deliver(subject string, handle func(context.Context, entity.Announcement) error, prefix string, push entity.NotificationType) {
 	s.t.Helper()
-	msgs := announcedMessages(s.t, s.db, s.mark, subject)
+	msgs := announcementsSince(s.t, s.db, s.mark, subject)
 	require.NotEmpty(s.t, msgs, "%s announced", subject)
 	for _, msg := range msgs {
-		require.NoError(s.t, handle(msg))
+		require.NoError(s.t, handle(context.Background(), msg))
 	}
 	for _, o := range s.orders {
 		require.NoError(s.t, s.client.Await(s.ctx, prefix+string(o), storyWait, nil), "%s%s", prefix, o)
@@ -375,12 +374,12 @@ func TestCancelledConcertStory_CancelledAndRefunded(t *testing.T) {
 	}
 
 	// A repeated delivery of every announcement sends nothing new.
-	s.mark = 0
-	for _, msg := range announcedMessages(t, db, s.mark, entity.SubjectEventCancelled) {
-		require.NoError(t, s.consumer.HandleEventCancelled(msg))
+	s.mark = ""
+	for _, msg := range announcementsSince(t, db, s.mark, entity.SubjectEventCancelled) {
+		require.NoError(t, s.consumer.HandleEventCancelled(context.Background(), msg))
 	}
-	for _, msg := range announcedMessages(t, db, s.mark, entity.SubjectOrderRefunded) {
-		require.NoError(t, s.consumer.HandleOrderRefunded(msg))
+	for _, msg := range announcementsSince(t, db, s.mark, entity.SubjectOrderRefunded) {
+		require.NoError(t, s.consumer.HandleOrderRefunded(context.Background(), msg))
 	}
 	for _, o := range s.orders {
 		require.NoError(t, s.client.Await(s.ctx, usecase.WorkflowNotifyOrderRefunded+":"+string(o), storyWait, nil))
@@ -398,7 +397,7 @@ func TestCancelledConcertStory_DeletedRightAfterTheRefunds(t *testing.T) {
 	s.cancel()
 	s.refundAll()
 
-	require.NoError(t, rdb.NewConcertRepository(db, testOutbox).Delete(s.ctx, s.eventID))
+	require.NoError(t, rdb.NewConcertRepository(db, testAnnouncer).Delete(s.ctx, s.eventID))
 
 	assert.False(t, rowExists(t, db, `SELECT 1 FROM events WHERE id = $1`, s.eventID), "the Event no longer exists")
 	for i := range s.fans {
@@ -425,7 +424,7 @@ func TestCancelledConcertStory_DeletedDuringTheWindow(t *testing.T) {
 	s.cancel(s.eventID)
 	require.Equal(t, entity.LotteryEntryStateLost, s.ownEntry(sale, fan, entry.ID).State, "the entry has ended")
 
-	require.NoError(t, rdb.NewConcertRepository(db, testOutbox).Delete(s.ctx, s.eventID))
+	require.NoError(t, rdb.NewConcertRepository(db, testAnnouncer).Delete(s.ctx, s.eventID))
 
 	assert.False(t, rowExists(t, db, `SELECT 1 FROM events WHERE id = $1`, s.eventID), "the Event no longer exists")
 	assert.False(t, rowExists(t, db, `SELECT 1 FROM series WHERE id = $1`, s.seriesID), "the Series no longer exists")

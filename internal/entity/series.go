@@ -329,7 +329,9 @@ type SeriesImageRepository interface {
 	//
 	// # Possible errors
 	//
-	//  - NotFound: if the series does not exist.
+	//  - NotFound: if the series or the new series image does not exist.
+	//  - FailedPrecondition: if the current cover is newer than
+	//    newSeriesImageID (its id is greater); nothing changes.
 	//  - Internal: if the transaction fails.
 	ReplaceCover(ctx context.Context, seriesID, newSeriesImageID string) (oldSeriesImageID string, err error)
 

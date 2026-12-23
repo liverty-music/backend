@@ -1240,6 +1240,17 @@ func TestConsumerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
+// setReceiverSettings sets what the receivers of the workflow worker need: the
+// keys of fanart.tv and PostHog, the buckets of the series images and the
+// server that decodes them.
+func setReceiverSettings(cfg *WorkerConfig) {
+	cfg.FanartTVAPIKey = "fanart-key"
+	cfg.PostHog.ProjectAPIKey = "phc_x"
+	cfg.SeriesImageServiceURL = "http://series-image-processor:9101"
+	cfg.StorageInternalBucket = "internal"
+	cfg.StorageBucket = "public"
+}
+
 // The workflow worker runs the concert searcher, so it needs the Gemini key.
 func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	t.Parallel()
@@ -1271,10 +1282,12 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 		"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID")
 	cfg.StripeFollowPlan = validFollowPlanConfig()
 	// @spec components/infrastructure/backend/process/durable-workflows "Verification key missing in production"
-	assert.EqualError(t, cfg.Validate(), "required outside local but not set: POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
+		"SERIES_IMAGE_SERVICE_URL, STORAGE_BUCKET, STORAGE_INTERNAL_BUCKET, POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
 
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
 	cfg.Postmark.ServerToken = "server-token"
+	setReceiverSettings(cfg)
 	assert.NoError(t, cfg.Validate())
 }
 
@@ -1543,6 +1556,7 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 
 				StripeFollowPlan: validFollowPlanConfig(),
 			}
+			setReceiverSettings(cfg)
 			return cfg.Validate()
 		},
 	}

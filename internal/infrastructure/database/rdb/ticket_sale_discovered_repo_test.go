@@ -21,7 +21,7 @@ func TestTicketSaleRepository_UpsertDiscovered(t *testing.T) {
 	// Subtests are NOT parallel: each empties the tables of db with
 	// cleanTables, and emptying them concurrently deadlocks.
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	jst := time.FixedZone("JST", 9*60*60)
@@ -593,7 +593,7 @@ func TestTicketSaleRepository_UpsertDiscovered_FindTime(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 	t0 := time.Date(2026, 7, 1, 10, 0, 0, 0, time.UTC)
 
@@ -631,7 +631,7 @@ func TestTicketSaleRepository_ListBySeries(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 	jst := time.FixedZone("JST", 9*60*60)
 
@@ -695,7 +695,7 @@ func TestTicketSaleRepository_ListWithPendingMilestones(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Minute)
 	lookahead := 7 * 24 * time.Hour

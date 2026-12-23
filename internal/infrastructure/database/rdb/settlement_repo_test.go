@@ -77,7 +77,7 @@ func TestSettlementRepository_Integration(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 
-	issuanceRepo := rdb.NewIssuanceRepository(db, testOutbox)
+	issuanceRepo := rdb.NewIssuanceRepository(db, testAnnouncer)
 	settlementRepo := rdb.NewSettlementRepository(db)
 
 	eventID := seedPublishedEvent(t, db)

@@ -33,12 +33,12 @@ func TestOrganizerLock_Deactivate(t *testing.T) {
 	ctx := context.Background()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	repo := rdb.NewOrganizerRepository(db, testOutbox)
+	repo := rdb.NewOrganizerRepository(db, testAnnouncer)
 	identities := entitymocks.NewMockOrganizationRepository(t)
 	identities.EXPECT().GetByName(mock.Anything, mock.Anything).Return("", apperr.ErrNotFound).Maybe()
 	identities.EXPECT().DeactivateIdentities(mock.Anything, mock.Anything).Return(nil).Maybe()
 	newUseCase := func(repo entity.OrganizerRepository) usecase.OrganizerUseCase {
-		return usecase.NewOrganizerUseCase(repo, nil, nil, nil, rdb.NewArtistRepository(db, testOutbox), identities,
+		return usecase.NewOrganizerUseCase(repo, nil, nil, nil, rdb.NewArtistRepository(db, testAnnouncer), identities,
 			nil, nil, usecase.StorageBuckets{}, nil, rdb.NewTransactor(db), time.Now, logger)
 	}
 

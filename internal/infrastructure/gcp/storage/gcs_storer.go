@@ -120,13 +120,13 @@ func (s *GCSStorer) ReadObject(ctx context.Context, bucket, key string) ([]byte,
 		return nil, apperr.New(codes.NotFound, fmt.Sprintf("gcs object %s/%s does not exist", bucket, key))
 	}
 	if err != nil {
-		return nil, apperr.New(codes.Internal, fmt.Sprintf("open gcs reader %s/%s: %v", bucket, key, err))
+		return nil, unavailableOrInternal(err, fmt.Sprintf("open gcs reader %s/%s", bucket, key))
 	}
 	defer func() { _ = rc.Close() }()
 
 	data, err := io.ReadAll(rc)
 	if err != nil {
-		return nil, apperr.New(codes.Internal, fmt.Sprintf("read gcs object %s/%s: %v", bucket, key, err))
+		return nil, unavailableOrInternal(err, fmt.Sprintf("read gcs object %s/%s", bucket, key))
 	}
 	return data, nil
 }
@@ -144,7 +144,7 @@ var _ interface {
 func (s *GCSStorer) Delete(ctx context.Context, bucket, key string) error {
 	err := s.client.Bucket(bucket).Object(key).Delete(ctx)
 	if err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
-		return apperr.New(codes.Internal, fmt.Sprintf("delete gcs object %q: %v", key, err))
+		return unavailableOrInternal(err, fmt.Sprintf("delete gcs object %q", key))
 	}
 	return nil
 }

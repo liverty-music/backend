@@ -6,7 +6,6 @@ import (
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
@@ -22,14 +21,14 @@ import (
 // makeResaleEntryMsg builds a RESALE_ENTRY announcement id of entry-1, whose
 // Order is order-1, under subject with the lost reason. The payload carries
 // no state: the subject tells it.
-func makeResaleEntryMsg(t *testing.T, id, subject string, reason entityv1.ResaleEntryLostReason) *message.Message {
+func makeResaleEntryMsg(t *testing.T, id, subject string, reason entityv1.ResaleEntryLostReason) entity.Announcement {
 	t.Helper()
 	msg := makeAnnouncementMsg(t, id, "", &entityv1.ResaleEntry{
 		Id:         &entityv1.ResaleEntryId{Value: "entry-1"},
 		OrderId:    &entityv1.OrderId{Value: "order-1"},
 		LostReason: reason,
 	})
-	msg.Metadata.Set("ce_type", subject)
+	msg.Subject = subject
 	return msg
 }
 
@@ -70,7 +69,7 @@ func TestResaleEntryConsumer_HandleStartWorkflow(t *testing.T) {
 			t.Parallel()
 			consumer, started := startedResaleWorkflows(t)
 
-			require.NoError(t, consumer.HandleStartWorkflow(makeResaleEntryMsg(t, "announcement-1", tt.subject, tt.reason)))
+			require.NoError(t, consumer.HandleStartWorkflow(context.Background(), makeResaleEntryMsg(t, "announcement-1", tt.subject, tt.reason)))
 
 			assert.Equal(t, tt.want, started)
 		})
@@ -80,7 +79,7 @@ func TestResaleEntryConsumer_HandleStartWorkflow(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewResaleEntryConsumer(ucmocks.NewMockOrderUseCase(t), ucmocks.NewMockNotificationUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.HandleStartWorkflow(makeResaleEntryMsg(t, "announcement-2", entity.SubjectResaleListingSold, 0)))
+		assert.Error(t, consumer.HandleStartWorkflow(context.Background(), makeResaleEntryMsg(t, "announcement-2", entity.SubjectResaleListingSold, 0)))
 	})
 
 	t.Run("a failed start is returned for redelivery", func(t *testing.T) {
@@ -89,7 +88,7 @@ func TestResaleEntryConsumer_HandleStartWorkflow(t *testing.T) {
 		orders.EXPECT().StartResaleEntryWorkflow(anyCtx, mock.Anything).Return(apperr.New(codes.Unavailable, "db down"))
 		consumer := event.NewResaleEntryConsumer(orders, ucmocks.NewMockNotificationUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.HandleStartWorkflow(makeResaleEntryMsg(t, "announcement-3", entity.SubjectResaleEntryWon, 0)))
+		assert.Error(t, consumer.HandleStartWorkflow(context.Background(), makeResaleEntryMsg(t, "announcement-3", entity.SubjectResaleEntryWon, 0)))
 	})
 }
 
@@ -103,7 +102,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded(t *testing.T) {
 			notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(nil).Once()
 			consumer := event.NewResaleEntryConsumer(ucmocks.NewMockOrderUseCase(t), notifications, newTestLogger(t))
 
-			require.NoError(t, consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", subject, 0)))
+			require.NoError(t, consumer.HandleSendResaleEntryEnded(context.Background(), makeResaleEntryMsg(t, "announcement-1", subject, 0)))
 		})
 	}
 
@@ -113,7 +112,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded(t *testing.T) {
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
 		consumer := event.NewResaleEntryConsumer(ucmocks.NewMockOrderUseCase(t), notifications, newTestLogger(t))
 
-		err := consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
+		err := consumer.HandleSendResaleEntryEnded(context.Background(), makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
 
 		require.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
 	})
@@ -128,7 +127,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.DeadlineExceeded, "postmark timed out")).Once()
 		consumer := event.NewResaleEntryConsumer(ucmocks.NewMockOrderUseCase(t), notifications, newTestLogger(t))
 
-		err := consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLapsed, 0))
+		err := consumer.HandleSendResaleEntryEnded(context.Background(), makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLapsed, 0))
 
 		require.ErrorIs(t, err, apperr.ErrDeadlineExceeded, "the router delivers it again")
 	})
@@ -139,7 +138,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.NotFound, "no such entry")).Once()
 		consumer := event.NewResaleEntryConsumer(ucmocks.NewMockOrderUseCase(t), notifications, newTestLogger(t))
 
-		err := consumer.HandleSendResaleEntryEnded(makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
+		err := consumer.HandleSendResaleEntryEnded(context.Background(), makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
 
 		require.ErrorIs(t, err, apperr.ErrNotFound)
 	})
@@ -150,29 +149,29 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 func TestResaleEntryConsumer_RefusedPayloads(t *testing.T) {
 	t.Parallel()
 
-	withSubject := func(msg *message.Message) *message.Message {
-		msg.Metadata.Set("ce_type", entity.SubjectResaleEntryLost)
+	withSubject := func(msg entity.Announcement) entity.Announcement {
+		msg.Subject = entity.SubjectResaleEntryLost
 		return msg
 	}
 	tests := []struct {
 		name string
-		msg  func(t *testing.T) *message.Message
+		msg  func(t *testing.T) entity.Announcement
 	}{
 		{
 			name: "an entry without an id",
-			msg: func(t *testing.T) *message.Message {
+			msg: func(t *testing.T) entity.Announcement {
 				return withSubject(makeAnnouncementMsg(t, "announcement-1", "", &entityv1.ResaleEntry{OrderId: &entityv1.OrderId{Value: "order-1"}}))
 			},
 		},
 		{
 			name: "an entry without an Order",
-			msg: func(t *testing.T) *message.Message {
+			msg: func(t *testing.T) entity.Announcement {
 				return withSubject(makeAnnouncementMsg(t, "announcement-1", "", &entityv1.ResaleEntry{Id: &entityv1.ResaleEntryId{Value: "entry-1"}}))
 			},
 		},
 		{
 			name: "a payload that is not protobuf",
-			msg:  func(*testing.T) *message.Message { return withSubject(malformedMsg()) },
+			msg:  func(*testing.T) entity.Announcement { return withSubject(malformedMsg()) },
 		},
 	}
 	for _, tt := range tests {
@@ -180,8 +179,8 @@ func TestResaleEntryConsumer_RefusedPayloads(t *testing.T) {
 			t.Parallel()
 			consumer := event.NewResaleEntryConsumer(ucmocks.NewMockOrderUseCase(t), ucmocks.NewMockNotificationUseCase(t), newTestLogger(t))
 
-			assert.Error(t, consumer.HandleStartWorkflow(tt.msg(t)))
-			assert.Error(t, consumer.HandleSendResaleEntryEnded(tt.msg(t)))
+			assert.Error(t, consumer.HandleStartWorkflow(context.Background(), tt.msg(t)))
+			assert.Error(t, consumer.HandleSendResaleEntryEnded(context.Background(), tt.msg(t)))
 		})
 	}
 }
@@ -189,9 +188,9 @@ func TestResaleEntryConsumer_RefusedPayloads(t *testing.T) {
 func TestResaleListingSoldConsumer_HandleStartRefund(t *testing.T) {
 	t.Parallel()
 
-	soldMsg := func(t *testing.T, listing *entityv1.ResaleListing) *message.Message {
+	soldMsg := func(t *testing.T, listing *entityv1.ResaleListing) entity.Announcement {
 		msg := makeAnnouncementMsg(t, "announcement-1", "", listing)
-		msg.Metadata.Set("ce_type", entity.SubjectResaleListingSold)
+		msg.Subject = entity.SubjectResaleListingSold
 		return msg
 	}
 
@@ -201,7 +200,7 @@ func TestResaleListingSoldConsumer_HandleStartRefund(t *testing.T) {
 		listings.EXPECT().StartRefundSold(anyCtx, entity.ResaleListingID("listing-1")).Return(nil).Once()
 		consumer := event.NewResaleListingSoldConsumer(listings, newTestLogger(t))
 
-		require.NoError(t, consumer.HandleStartRefund(soldMsg(t, &entityv1.ResaleListing{Id: &entityv1.ResaleListingId{Value: "listing-1"}})))
+		require.NoError(t, consumer.HandleStartRefund(context.Background(), soldMsg(t, &entityv1.ResaleListing{Id: &entityv1.ResaleListingId{Value: "listing-1"}})))
 	})
 
 	t.Run("a failed start is returned for redelivery", func(t *testing.T) {
@@ -210,7 +209,7 @@ func TestResaleListingSoldConsumer_HandleStartRefund(t *testing.T) {
 		listings.EXPECT().StartRefundSold(anyCtx, entity.ResaleListingID("listing-1")).Return(apperr.New(codes.Unavailable, "db down")).Once()
 		consumer := event.NewResaleListingSoldConsumer(listings, newTestLogger(t))
 
-		err := consumer.HandleStartRefund(soldMsg(t, &entityv1.ResaleListing{Id: &entityv1.ResaleListingId{Value: "listing-1"}}))
+		err := consumer.HandleStartRefund(context.Background(), soldMsg(t, &entityv1.ResaleListing{Id: &entityv1.ResaleListingId{Value: "listing-1"}}))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -219,13 +218,13 @@ func TestResaleListingSoldConsumer_HandleStartRefund(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewResaleListingSoldConsumer(ucmocks.NewMockResaleListingUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.HandleStartRefund(soldMsg(t, &entityv1.ResaleListing{})))
+		assert.Error(t, consumer.HandleStartRefund(context.Background(), soldMsg(t, &entityv1.ResaleListing{})))
 	})
 
 	t.Run("a payload that is not protobuf is refused", func(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewResaleListingSoldConsumer(ucmocks.NewMockResaleListingUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.HandleStartRefund(malformedMsg()))
+		assert.Error(t, consumer.HandleStartRefund(context.Background(), malformedMsg()))
 	})
 }

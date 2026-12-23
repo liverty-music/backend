@@ -19,7 +19,7 @@ import (
 func TestSeriesRepository_GetAuthored_EventVenue(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewSeriesRepository(db, testOutbox)
+	repo := rdb.NewSeriesRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	organizerID := seedOrganizer(t, db)

@@ -66,9 +66,9 @@ func InitializeOfficialPageCheckApp(ctx context.Context) (*OfficialPageCheckApp,
 	shutdown.AddDatastorePhase(db)
 
 	return &OfficialPageCheckApp{
-		FollowRepo:      rdb.NewFollowRepository(db, newOutbox(logger)),
-		ArtistRepo:      rdb.NewArtistRepository(db, newOutbox(logger)),
-		OrganizerRepo:   rdb.NewOrganizerRepository(db, newOutbox(logger)),
+		FollowRepo:      rdb.NewFollowRepository(db, newAnnouncer()),
+		ArtistRepo:      rdb.NewArtistRepository(db, newAnnouncer()),
+		OrganizerRepo:   rdb.NewOrganizerRepository(db, newAnnouncer()),
 		PageClient:      gemini.NewOfficialPageClient(),
 		Logger:          logger,
 		ShutdownTimeout: cfg.ShutdownTimeout,

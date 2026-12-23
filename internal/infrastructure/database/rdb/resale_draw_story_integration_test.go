@@ -18,7 +18,6 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 )
 
 // The story tests of stories/resell-a-ticket that buy a listing run the whole
@@ -40,19 +39,19 @@ type resaleStory struct {
 	refunded *event.ResaleListingRefundedConsumer
 	// mark is the outbox offset up to which the story handed resale
 	// announcements to their consumers.
-	mark int64
+	mark string
 }
 
 func newResaleStory(t *testing.T, db *rdb.Database) *resaleStory {
 	t.Helper()
 	fc := newFirstComeStory(t, db)
-	s := &resaleStory{firstComeStory: fc, mark: outboxMark(t, db)}
+	s := &resaleStory{firstComeStory: fc, mark: announcementMark(t, db)}
 	clock := usecase.Clock(func() time.Time { return s.now })
 	cards := rdb.NewCardAuthorizationRepository(db, payment.NewStripeCardAuthorizationProvider(fc.key, payment.LotteryCardAuthorizationPolicy, fc.logger))
 	s.entries = usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
-		EntryRepo:                rdb.NewResaleEntryRepository(db, testOutbox),
+		EntryRepo:                rdb.NewResaleEntryRepository(db, testAnnouncer),
 		StockRepo:                fc.stockRepo,
-		SaleRepo:                 rdb.NewTicketSaleRepository(db, testOutbox),
+		SaleRepo:                 rdb.NewTicketSaleRepository(db, testAnnouncer),
 		OrderRepo:                fc.orderRepo,
 		EventRepo:                rdb.NewEventRepository(db),
 		EventState:               rdb.NewEventPublishStateRepository(db),
@@ -138,17 +137,17 @@ func (s *resaleStory) draw(at time.Time, stocks ...entity.TicketStockID) {
 func (s *resaleStory) followUp() {
 	s.t.Helper()
 	for {
-		next := outboxMark(s.t, s.db)
+		next := announcementMark(s.t, s.db)
 		if next == s.mark {
 			return
 		}
 		mark := s.mark
 		s.mark = next
-		for _, msg := range announcedMessages(s.t, s.db, mark, entity.SubjectResaleEntryWon, entity.SubjectResaleEntryLapsed,
+		for _, msg := range announcementsSince(s.t, s.db, mark, entity.SubjectResaleEntryWon, entity.SubjectResaleEntryLapsed,
 			entity.SubjectResaleEntryLost, entity.SubjectResaleEntryWithdrawn) {
-			require.NoError(s.t, s.changed.HandleStartWorkflow(msg))
-			if subject := eventmsg.CloudEventType(msg); subject == entity.SubjectResaleEntryLapsed || subject == entity.SubjectResaleEntryLost {
-				require.NoError(s.t, s.changed.HandleSendResaleEntryEnded(msg))
+			require.NoError(s.t, s.changed.HandleStartWorkflow(context.Background(), msg))
+			if subject := msg.Subject; subject == entity.SubjectResaleEntryLapsed || subject == entity.SubjectResaleEntryLost {
+				require.NoError(s.t, s.changed.HandleSendResaleEntryEnded(context.Background(), msg))
 			}
 			var e entityv1.ResaleEntry
 			require.NoError(s.t, proto.Unmarshal(msg.Payload, &e))
@@ -162,14 +161,14 @@ func (s *resaleStory) followUp() {
 				s.await(usecase.ReleaseWorkflowID(orderID))
 			}
 		}
-		for _, msg := range announcedMessages(s.t, s.db, mark, entity.SubjectResaleListingSold) {
-			require.NoError(s.t, s.sold.HandleStartRefund(msg))
+		for _, msg := range announcementsSince(s.t, s.db, mark, entity.SubjectResaleListingSold) {
+			require.NoError(s.t, s.sold.HandleStartRefund(context.Background(), msg))
 			var l entityv1.ResaleListing
 			require.NoError(s.t, proto.Unmarshal(msg.Payload, &l))
 			s.await(usecase.RefundSoldWorkflowID(entity.ResaleListingID(l.GetId().GetValue())))
 		}
-		for _, msg := range announcedMessages(s.t, s.db, mark, entity.SubjectResaleListingRefunded) {
-			require.NoError(s.t, s.refunded.Handle(msg))
+		for _, msg := range announcementsSince(s.t, s.db, mark, entity.SubjectResaleListingRefunded) {
+			require.NoError(s.t, s.refunded.Handle(context.Background(), msg))
 		}
 		for _, paid := range s.takePaid() {
 			require.NoError(s.t, s.notifications.SendOrderConfirmation(s.ctx, paid))
@@ -180,7 +179,7 @@ func (s *resaleStory) followUp() {
 // entry reads the entry.
 func (s *resaleStory) entry(id entity.ResaleEntryID) *entity.ResaleEntry {
 	s.t.Helper()
-	e, err := rdb.NewResaleEntryRepository(s.db, testOutbox).Get(s.ctx, id)
+	e, err := rdb.NewResaleEntryRepository(s.db, testAnnouncer).Get(s.ctx, id)
 	require.NoError(s.t, err)
 	return e
 }
@@ -438,7 +437,7 @@ func TestResaleDrawStory_ListingCancelledAfterTheCharge(t *testing.T) {
 	refunded := make(chan error, 1)
 	s.checkoutCards.onCapture(func(ctx context.Context) {
 		s.checkoutCards.onCapture(nil)
-		refunded <- rdb.NewRefundRepository(db, testOutbox).CommitRefund(ctx, entity.RefundCommit{
+		refunded <- rdb.NewRefundRepository(db, testAnnouncer).CommitRefund(ctx, entity.RefundCommit{
 			OrderID: sellerOrder, Reason: entity.RefundReasonDispute, Amount: 10000, RefundTime: s.now,
 		})
 	})

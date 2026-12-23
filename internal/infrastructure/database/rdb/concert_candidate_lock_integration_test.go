@@ -20,8 +20,8 @@ func (s *reviewStory) reviewOver(candidates entity.ConcertCandidateRepository) u
 	s.t.Helper()
 	logger, err := logging.New()
 	require.NoError(s.t, err)
-	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(s.db, testOutbox), rdb.NewConcertRepository(s.db, testOutbox),
-		rdb.NewVenueRepository(s.db), rdb.NewSeriesRepository(s.db, testOutbox), nil, nil, candidates,
+	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(s.db, testAnnouncer), rdb.NewConcertRepository(s.db, testAnnouncer),
+		rdb.NewVenueRepository(s.db), rdb.NewSeriesRepository(s.db, testAnnouncer), nil, nil, candidates,
 		rdb.NewRejectedConcertRepository(s.db), nil, rdb.NewAreaRepository(s.db), nil, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
 	return usecase.NewConcertCandidateUseCase(concerts, nil, rdb.NewTransactor(s.db))
 }

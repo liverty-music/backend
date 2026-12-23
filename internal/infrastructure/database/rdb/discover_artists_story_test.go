@@ -12,7 +12,6 @@ import (
 	"uuid"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
@@ -146,7 +145,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 		db:         db,
 		t:          t,
 		ctx:        context.Background(),
-		artistRepo: rdb.NewArtistRepository(db, testOutbox),
+		artistRepo: rdb.NewArtistRepository(db, testAnnouncer),
 		logger:     logger,
 		found:      &storyArtistCatalog{},
 		catalog:    &storyImageCatalog{lookups: map[string]int{}},
@@ -154,7 +153,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 	}
 	s.newArtistUseCase()
 	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
-	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), s.artistRepo, storyNoOfficialSite{}, rdb.NewTransactor(db),
+	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testAnnouncer), s.artistRepo, storyNoOfficialSite{}, rdb.NewTransactor(db),
 		storyFollowMetrics{}, logger)
 	s.imageSync = usecase.NewArtistImageSyncUseCase(s.artistRepo, s.catalog, time.Now, logger)
 	return s
@@ -182,7 +181,7 @@ func (s *discoverStory) upcomingInJapan(artistIDs ...string) {
 
 // createdSince returns the ARTIST.created announcements of the MBID recorded
 // after mark.
-func (s *discoverStory) createdSince(mark int64, mbid string) []*entityv1.Artist {
+func (s *discoverStory) createdSince(mark string, mbid string) []*entityv1.Artist {
 	s.t.Helper()
 	return announcedSince(s.t, s.db, mark, entity.SubjectArtistCreated, func() *entityv1.Artist { return &entityv1.Artist{} },
 		func(a *entityv1.Artist) bool { return a.GetMbid().GetValue() == mbid })
@@ -194,8 +193,8 @@ func (s *discoverStory) handleCreated(announced *entityv1.Artist) {
 	s.t.Helper()
 	payload, err := proto.Marshal(announced)
 	require.NoError(s.t, err)
-	require.NoError(s.t, event.NewArtistRefreshConsumer(s.artists, s.logger).Handle(message.NewMessage(uuid.NewV7().String(), payload)))
-	require.NoError(s.t, event.NewArtistImageConsumer(s.imageSync, s.logger).Handle(message.NewMessage(uuid.NewV7().String(), payload)))
+	require.NoError(s.t, event.NewArtistRefreshConsumer(s.artists, s.logger).Handle(s.ctx, entity.Announcement{ID: uuid.NewV7().String(), Payload: payload}))
+	require.NoError(s.t, event.NewArtistImageConsumer(s.imageSync, s.logger).Handle(s.ctx, entity.Announcement{ID: uuid.NewV7().String(), Payload: payload}))
 }
 
 // register registers an artist through ArtistUseCase.Create, as an admin
@@ -303,7 +302,7 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		mbid := uuid.NewV4().String()
 		s.mb.names[mbid] = "ヨルシカ"
 		s.found.results = found("yorushika", mbid)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := s.artists.Search(s.ctx, "yorushika")
 
@@ -337,7 +336,7 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		seed := s.register("Seed Band")
 		artist := s.register("Known Band")
 		s.found.results = found("Known Band", artist.MBID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := s.artists.ListSimilar(s.ctx, seed.ID, 10)
 
@@ -353,7 +352,7 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		mbid := uuid.NewV4().String()
 		s.mb.names[mbid] = "Similar Band"
 		s.found.results = found("Similar Band", mbid)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		first, err := s.artists.ListSimilar(s.ctx, seed.ID, 10)
 
@@ -377,7 +376,7 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		s := newDiscoverStory(t, db)
 		artist := s.register("Touring Band")
 		s.upcomingInJapan(artist.ID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := s.artists.ListTop(s.ctx, "Japan", "", 10)
 
@@ -532,7 +531,7 @@ func TestStory_DiscoverArtists_EndedArtistsNotSuggested(t *testing.T) {
 		s.mb.names[mbid] = "The Beatles"
 		s.mb.ended[mbid] = true
 		s.found.results = found("The Beatles", mbid)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := s.artists.Search(s.ctx, "The Beatles")
 
@@ -568,7 +567,7 @@ func TestStory_DiscoverArtists_AmbiguousMBID(t *testing.T) {
 		s.kb.known[listening] = true
 		s.kb.known[other] = true
 		s.found.results = found("Penthouse", listening)
-		mark := outboxMark(s.t, db)
+		mark := announcementMark(s.t, db)
 
 		got, err := s.artists.Search(s.ctx, "Penthouse")
 

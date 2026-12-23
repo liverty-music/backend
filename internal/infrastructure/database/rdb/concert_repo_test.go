@@ -49,10 +49,10 @@ func TestConcertRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	artistID := "018b2f19-e591-7d12-bf9e-f0e74f1b49a1"
 	venueID := "018b2f19-e591-7d12-bf9e-f0e74f1b49b1"
@@ -511,10 +511,10 @@ func TestConcertRepository_CoHeadliners(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	headliner := "018b2f19-e591-7d12-bf9e-f0e74f1bc0a1"
 	support := "018b2f19-e591-7d12-bf9e-f0e74f1bc0a2"
@@ -576,10 +576,10 @@ func TestConcertRepository_PhysicalNaturalKey(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	artistID := "018b2f19-e591-7d12-bf9e-f0e74f1bd1a1"
 	venueID := "018b2f19-e591-7d12-bf9e-f0e74f1bd1b1"
@@ -644,10 +644,10 @@ func TestConcertRepository_ListedVenueName(t *testing.T) {
 		t.Skip("skipping integration test")
 	}
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	concertDate, _ := time.Parse("2006-01-02", "2026-12-31")
 	listedName := "Zepp Nagoya"
@@ -745,10 +745,10 @@ func TestConcertRepository_ListByArtist(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	// Setup: Create test data
 	testArtist1 := &entity.Artist{
@@ -1019,10 +1019,10 @@ func TestConcertRepository_ListByArtists(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	t.Run("returns concerts for multiple artists with coordinates", func(t *testing.T) {
 		cleanTables(t, db)
@@ -1126,10 +1126,10 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	// epoch is an explicit far-past lower bound so these follower/coordinate
 	// assertions stay independent of the current date (the default when from is nil).
@@ -1413,7 +1413,7 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 			LegalName: "株式会社リバティ", RepresentativeName: "山田 太郎", BusinessAddress: "東京都渋谷区1-2-3",
 			BusinessPhoneNumber: "+81312345678", ContactEmail: "info@example.com",
 		}
-		_, err = rdb.NewOrganizerRepository(db, testOutbox).SetBusinessDetails(ctx, organizerID, details)
+		_, err = rdb.NewOrganizerRepository(db, testAnnouncer).SetBusinessDetails(ctx, organizerID, details)
 		require.NoError(t, err)
 		byID, err := concertRepo.ListByIDs(ctx, []string{got[0].ID})
 		require.NoError(t, err)
@@ -1431,10 +1431,10 @@ func TestConcertRepository_List(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	concertDate, _ := time.Parse("2006-01-02", "2026-09-01")
 
@@ -1488,10 +1488,10 @@ func TestConcertRepository_UpdateEventListedVenueName(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	t.Run("overwrites listed_venue_name on an existing event", func(t *testing.T) {
 		cleanTables(t, db)
@@ -1538,10 +1538,10 @@ func TestConcertRepository_ListEventsBySeries(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 
 	// @spec components/entity/concert/list-events-by-series "Two events, one after the other"
 	t.Run("events are ordered by date then start time, NULLs last", func(t *testing.T) {

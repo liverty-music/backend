@@ -1,13 +1,13 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -26,23 +26,22 @@ func NewUserConsumer(users usecase.UserUseCase, logger *logging.Logger) *UserCon
 }
 
 // Handle starts the verification email of a USER.created announcement.
-func (h *UserConsumer) Handle(msg *message.Message) error {
-	ctx := msg.Context()
-	userID, err := parseUserCreated(msg)
+func (h *UserConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	userID, err := parseUserCreated(a)
 	if err != nil {
 		h.logger.Error(ctx, "failed to parse user.created event", err)
 		return fmt.Errorf("parse user.created event: %w", err)
 	}
-	if err := h.users.StartSendVerification(ctx, announcementID(msg), userID); err != nil {
+	if err := h.users.StartSendVerification(ctx, a.ID, userID); err != nil {
 		return fmt.Errorf("start the verification email of user %s: %w", userID, err)
 	}
 	return nil
 }
 
 // parseUserCreated returns the new User of a USER.created announcement.
-func parseUserCreated(msg *message.Message) (string, error) {
+func parseUserCreated(a entity.Announcement) (string, error) {
 	var user entityv1.User
-	if err := eventmsg.ParseProtobufData(msg, &user); err != nil {
+	if err := parsePayload(a, &user); err != nil {
 		return "", err
 	}
 	if user.GetId().GetValue() == "" {

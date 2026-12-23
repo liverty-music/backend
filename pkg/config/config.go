@@ -102,9 +102,23 @@ type WorkerConfig struct {
 	GCP GCPConfig `envconfig:""`
 
 	// PostHog receives the pipeline signals of the concert searches and of
-	// each create-from-discovered batch, and the usage of each Gemini call.
-	// Optional: without a project API key nothing is sent.
+	// each create-from-discovered batch, the usage of each Gemini call, and the
+	// announced events of product analytics. Required outside local.
 	PostHog PostHogConfig `envconfig:""`
+
+	// FanartTVAPIKey authenticates the lookups of a new artist's images.
+	// Required outside local.
+	FanartTVAPIKey string `envconfig:"FANARTTV_API_KEY"`
+
+	// SeriesImageServiceURL is the address of the series image process, which
+	// decodes the images organizers upload. Required outside local.
+	SeriesImageServiceURL string `envconfig:"SERIES_IMAGE_SERVICE_URL"`
+
+	// StorageInternalBucket holds the originals organizers upload, and
+	// StorageBucket the variants fans are served. Required outside local; a local
+	// worker processes no series image.
+	StorageInternalBucket string `envconfig:"STORAGE_INTERNAL_BUCKET"`
+	StorageBucket         string `envconfig:"STORAGE_BUCKET"`
 
 	// StripeSecretKey authenticates the captures and releases of the issue
 	// and release-card-authorization workflows. Required outside local; a
@@ -132,7 +146,8 @@ type WorkerConfig struct {
 }
 
 // Validate checks the worker configuration: the base and GCP settings, and
-// outside local the NATS URL, the VAPID keys, the identity service, the
+// outside local the NATS URL, the VAPID keys, the settings of the receivers
+// (fanart.tv, PostHog, the series image process and its two buckets), the identity service, the
 // issuer, the GCP project, the Gemini key, the Stripe secret key, and the
 // emails' Reply-To address and mail service token, without which no
 // verification email is sent. With a Stripe secret key it needs the follow plan
@@ -158,8 +173,13 @@ func (c *WorkerConfig) Validate() error {
 		return fmt.Errorf("NATS URL is required for non-local environments")
 	}
 	return requireSet(
+		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
 		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},
 		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
+		envVar{"POSTHOG_PROJECT_API_KEY", c.PostHog.ProjectAPIKey},
+		envVar{"SERIES_IMAGE_SERVICE_URL", c.SeriesImageServiceURL},
+		envVar{"STORAGE_BUCKET", c.StorageBucket},
+		envVar{"STORAGE_INTERNAL_BUCKET", c.StorageInternalBucket},
 		envVar{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
 		envVar{"OIDC_ISSUER_URL", c.ZitadelDomain},
 		envVar{"POSTMARK_REPLY_TO_ADDRESS", c.Postmark.ReplyToAddress},

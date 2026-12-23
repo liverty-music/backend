@@ -149,6 +149,7 @@ packages:
       ResaleListingUseCase: {}
       ScannerUseCase: {}
       SeatTypeUseCase: {}
+      SeriesImageProcessingUseCase: {}
       SeriesImageUseCase: {}
       SeriesImageVariantUseCase: {}
       SeriesUseCase: {}

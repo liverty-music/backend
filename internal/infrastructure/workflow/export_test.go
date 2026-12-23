@@ -44,14 +44,17 @@ func TriggerSchedule(c *Client, name string) (string, error) {
 }
 
 // ReportUndelivered runs the undelivered-announcement report of an admin
-// reading the outbox through pool at the time now, and returns the gauge's
-// value.
-func ReportUndelivered(ctx context.Context, logger *logging.Logger, pool *pgxpool.Pool, now time.Time) (float64, error) {
+// reading through pool at the time now, of a worker that runs the workflows
+// names, and returns the gauge's value.
+func ReportUndelivered(ctx context.Context, logger *logging.Logger, pool *pgxpool.Pool, now time.Time, names ...string) (float64, error) {
 	a, err := newAdmin(logger, pool)
 	if err != nil {
 		return 0, err
 	}
 	a.now = func() time.Time { return now }
+	for _, name := range names {
+		a.track(name)
+	}
 	if err := a.reportUndelivered(ctx); err != nil {
 		return 0, err
 	}

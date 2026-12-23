@@ -36,7 +36,7 @@ func newTestUserWithHome(providerUserID, email, name string) *entity.NewUser {
 func TestUserRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	type args struct {
@@ -126,7 +126,7 @@ func TestUserRepository_Create(t *testing.T) {
 func TestUserRepository_Create_TakenIdentityOrEmail(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	countUsers := func(t *testing.T) int {
@@ -192,7 +192,7 @@ func TestUserRepository_Create_TakenIdentityOrEmail(t *testing.T) {
 func TestUserRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -270,7 +270,7 @@ func TestUserRepository_Get(t *testing.T) {
 func TestUserRepository_GetByProviderUserID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -353,7 +353,7 @@ func TestUserRepository_GetByProviderUserID(t *testing.T) {
 func TestUserRepository_GetByEmail(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/user/get-by-email "Registered address"
@@ -404,7 +404,7 @@ func TestUserRepository_GetByEmail(t *testing.T) {
 func TestUserRepository_Delete(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("existing user", func(t *testing.T) {
@@ -502,7 +502,7 @@ func areaPoint(t *testing.T, db *rdb.Database, code string) *entity.Coordinates 
 func TestUserRepository_CreateHome(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("Japanese prefecture", func(t *testing.T) {
@@ -554,7 +554,7 @@ func TestUserRepository_CreateHome(t *testing.T) {
 func TestUserRepository_UpdateHome(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("First home", func(t *testing.T) {
@@ -619,7 +619,7 @@ func TestUserRepository_UpdateHome(t *testing.T) {
 func TestUserRepository_PreferredLanguage(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("Create persists preferred_language", func(t *testing.T) {
@@ -742,7 +742,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 func TestUserRepository_ScanNULLColumns(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// The repo's nullStringFromEmpty write boundary maps an empty TimeZone to
@@ -816,7 +816,7 @@ func TestUserRepository_ScanNULLColumns(t *testing.T) {
 func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("first details", func(t *testing.T) {
@@ -858,7 +858,7 @@ func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 		assert.Equal(t, new("+818098765432"), got.PhoneNumber)
 		// The ticket face reads the User's current values: the tickets are the
 		// User's, and no copy of the old phone number is kept on them.
-		tickets, err := rdb.NewTicketRepository(db, testOutbox).ListByUserAndEvent(ctx, entity.UserID(id), eventID)
+		tickets, err := rdb.NewTicketRepository(db, testAnnouncer).ListByUserAndEvent(ctx, entity.UserID(id), eventID)
 		require.NoError(t, err)
 		require.Len(t, tickets, 2)
 		for _, tk := range tickets {

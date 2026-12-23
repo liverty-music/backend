@@ -7,6 +7,7 @@ import (
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
 	apperrcodes "github.com/pannpers/go-apperr/apperr/codes"
@@ -231,7 +232,11 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	if err != nil {
 		return *new(Out), err
 	}
-	spanCtx, span := startRunSpan(ctx, status)
+	var announced map[string]string
+	if a, ok := any(in).(entity.Announcement); ok {
+		announced = a.Trace
+	}
+	spanCtx, span := startRunSpan(ctx, status, announced)
 	defer span.End()
 	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database, attempts: status.Attempts}, in)
 	if err != nil {

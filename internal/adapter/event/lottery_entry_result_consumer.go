@@ -1,16 +1,15 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -48,8 +47,8 @@ func NewLotteryEntryResultConsumer(
 // parse reads a LOTTERY_ENTRY.won or LOTTERY_ENTRY.lost announcement: the
 // entry as it is after the draw or the change, in the state its subject
 // names.
-func (h *LotteryEntryResultConsumer) parse(msg *message.Message) (*entity.LotteryEntry, error) {
-	subject := eventmsg.CloudEventType(msg)
+func (h *LotteryEntryResultConsumer) parse(ctx context.Context, a entity.Announcement) (*entity.LotteryEntry, error) {
+	subject := a.Subject
 	var state entity.LotteryEntryState
 	switch subject {
 	case entity.SubjectLotteryEntryWon:
@@ -58,18 +57,18 @@ func (h *LotteryEntryResultConsumer) parse(msg *message.Message) (*entity.Lotter
 		state = entity.LotteryEntryStateLost
 	default:
 		err := fmt.Errorf("not a lottery entry result: %q", subject)
-		h.logger.Error(msg.Context(), "failed to parse lottery entry result event", err)
+		h.logger.Error(ctx, "failed to parse lottery entry result event", err)
 		return nil, err
 	}
 	var e entityv1.LotteryEntry
-	if err := eventmsg.ParseProtobufData(msg, &e); err != nil {
-		h.logger.Error(msg.Context(), "failed to parse "+subject+" event", err)
+	if err := parsePayload(a, &e); err != nil {
+		h.logger.Error(ctx, "failed to parse "+subject+" event", err)
 		return nil, fmt.Errorf("parse %s event: %w", subject, err)
 	}
 	entry := pb.LotteryEntryFromAnnouncement(&e)
 	if entry.ID == "" || entry.OrderID == "" {
 		err := errors.New("the LotteryEntry has no id or no Order")
-		h.logger.Error(msg.Context(), "failed to parse "+subject+" event", err)
+		h.logger.Error(ctx, "failed to parse "+subject+" event", err)
 		return nil, err
 	}
 	entry.State = state
@@ -78,15 +77,15 @@ func (h *LotteryEntryResultConsumer) parse(msg *message.Message) (*entity.Lotter
 
 // HandleStartWorkflow starts the issue workflow of a Won entry's Order and
 // the release workflow of a Lost entry's Order.
-func (h *LotteryEntryResultConsumer) HandleStartWorkflow(msg *message.Message) error {
-	entry, err := h.parse(msg)
+func (h *LotteryEntryResultConsumer) HandleStartWorkflow(ctx context.Context, a entity.Announcement) error {
+	entry, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	h.logger.Info(msg.Context(), "processing lottery entry result for its workflow",
+	h.logger.Info(ctx, "processing lottery entry result for its workflow",
 		slog.String("lottery_entry_id", string(entry.ID)),
 		slog.String("state", entry.State.String()))
-	if err := h.orderUC.StartDrawnEntryWorkflow(msg.Context(), entry); err != nil {
+	if err := h.orderUC.StartDrawnEntryWorkflow(ctx, entry); err != nil {
 		return fmt.Errorf("start the workflow of lottery entry %s: %w", entry.ID, err)
 	}
 	return nil
@@ -97,12 +96,12 @@ func (h *LotteryEntryResultConsumer) HandleStartWorkflow(msg *message.Message) e
 // unavailable the router delivers the message again after a minute, as often
 // as it takes: the entry is announced Lost once, so this delivery is the only
 // way the fan is told.
-func (h *LotteryEntryResultConsumer) HandleSendLotteryLoss(msg *message.Message) error {
-	entry, err := h.parse(msg)
+func (h *LotteryEntryResultConsumer) HandleSendLotteryLoss(ctx context.Context, a entity.Announcement) error {
+	entry, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	if err := h.notificationUC.SendLotteryLoss(msg.Context(), entry.ID); err != nil {
+	if err := h.notificationUC.SendLotteryLoss(ctx, entry.ID); err != nil {
 		return fmt.Errorf("send the loss notice of lottery entry %s: %w", entry.ID, err)
 	}
 	return nil
@@ -110,12 +109,12 @@ func (h *LotteryEntryResultConsumer) HandleSendLotteryLoss(msg *message.Message)
 
 // HandleMarkLost records Lost on the fan's ticket journey for the event of a
 // Lost entry; its durable receives LOTTERY_ENTRY.lost only.
-func (h *LotteryEntryResultConsumer) HandleMarkLost(msg *message.Message) error {
-	entry, err := h.parse(msg)
+func (h *LotteryEntryResultConsumer) HandleMarkLost(ctx context.Context, a entity.Announcement) error {
+	entry, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	if err := h.ticketJourneyUC.MarkLost(msg.Context(), entry); err != nil {
+	if err := h.ticketJourneyUC.MarkLost(ctx, entry); err != nil {
 		return fmt.Errorf("mark ticket journey lost for lottery entry %s: %w", entry.ID, err)
 	}
 	return nil

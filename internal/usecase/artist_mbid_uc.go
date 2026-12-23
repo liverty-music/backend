@@ -14,33 +14,33 @@ import (
 
 // mbidDecision is what decideMBID concluded about an artist's MBID.
 type mbidDecision struct {
-	// status is Verified or Ambiguous.
-	status entity.MBIDStatus
-	// mbid is the verified MBID: the canonical MBID the catalog returned for
+	// Status is Verified or Ambiguous.
+	Status entity.MBIDStatus
+	// MBID is the verified MBID: the canonical MBID the catalog returned for
 	// the chosen one. Empty when Ambiguous.
-	mbid string
+	MBID string
 	// name, activityEnded and knownNames are the catalog's name (the
 	// registered name when the catalog gives none), activity status and known
-	// names for mbid.
-	name          string
-	activityEnded bool
-	knownNames    []string
-	// chosen is the well-known namesake behind mbid, as an Ambiguous artist
-	// records it when another artist already holds mbid.
-	chosen *entity.CatalogArtist
-	// wellKnown are the well-known namesakes an Ambiguous artist records, in
+	// names for MBID.
+	Name          string
+	ActivityEnded bool
+	KnownNames    []string
+	// Chosen is the well-known namesake behind MBID, as an Ambiguous artist
+	// records it when another artist already holds MBID.
+	Chosen *entity.CatalogArtist
+	// WellKnown are the well-known namesakes an Ambiguous artist records, in
 	// the order a fan is shown them. Empty when no fan can choose.
-	wellKnown []*entity.CatalogArtist
-	// candidates are the MBIDs that were compared: the artist's own and its
+	WellKnown []*entity.CatalogArtist
+	// Candidates are the MBIDs that were compared: the artist's own and its
 	// namesakes'. Logged with an Ambiguous decision.
-	candidates []string
-	// reason says why the MBID is Ambiguous.
-	reason string
+	Candidates []string
+	// Reason says why the MBID is Ambiguous.
+	Reason string
 }
 
 // ambiguous returns the Ambiguous decision recording wellKnown.
 func ambiguous(candidates []string, wellKnown []*entity.CatalogArtist, reason string) mbidDecision {
-	return mbidDecision{status: entity.MBIDStatusAmbiguous, candidates: candidates, wellKnown: wellKnown, reason: reason}
+	return mbidDecision{Status: entity.MBIDStatusAmbiguous, Candidates: candidates, WellKnown: wellKnown, Reason: reason}
 }
 
 // decideMBID decides the MBID of an artist with the given name and MBID from
@@ -100,7 +100,7 @@ func (uc *artistUseCase) decideMBID(ctx context.Context, name, mbid string) (mbi
 		return ambiguous(candidates, wellKnown, "the catalog does not know MBID "+chosen), nil
 	}
 	decided := verified(catalog, chosen, name, candidates)
-	decided.chosen = chosenEntry
+	decided.Chosen = chosenEntry
 	return decided, nil
 }
 
@@ -201,18 +201,18 @@ func (uc *artistUseCase) catalogArtist(ctx context.Context, mbid string) (*entit
 // record has none.
 func verified(catalog *entity.Artist, chosen, name string, candidates []string) mbidDecision {
 	decided := mbidDecision{
-		status:        entity.MBIDStatusVerified,
-		mbid:          catalog.MBID,
-		name:          catalog.Name,
-		activityEnded: catalog.ActivityEnded,
-		knownNames:    catalog.KnownNames,
-		candidates:    candidates,
+		Status:        entity.MBIDStatusVerified,
+		MBID:          catalog.MBID,
+		Name:          catalog.Name,
+		ActivityEnded: catalog.ActivityEnded,
+		KnownNames:    catalog.KnownNames,
+		Candidates:    candidates,
 	}
-	if decided.mbid == "" {
-		decided.mbid = chosen
+	if decided.MBID == "" {
+		decided.MBID = chosen
 	}
-	if decided.name == "" {
-		decided.name = name
+	if decided.Name == "" {
+		decided.Name = name
 	}
 	return decided
 }
@@ -227,11 +227,11 @@ func (uc *artistUseCase) logAmbiguous(ctx context.Context, artistID, name, mbid 
 		slog.String("artist_id", artistID),
 		slog.String("artist_name", name),
 		slog.String("mbid", mbid),
-		slog.Any("candidate_mbids", d.candidates),
-		slog.Int("recorded_namesakes", len(d.wellKnown)),
-		slog.String("reason", d.reason),
+		slog.Any("candidate_mbids", d.Candidates),
+		slog.Int("recorded_namesakes", len(d.WellKnown)),
+		slog.String("reason", d.Reason),
 	}
-	if len(d.wellKnown) == 0 {
+	if len(d.WellKnown) == 0 {
 		uc.logger.Error(ctx, "artist MBID is ambiguous with no namesake to choose", nil, attrs...)
 		return
 	}
@@ -247,50 +247,97 @@ func (uc *artistUseCase) VerifyMBID(ctx context.Context, artistID string) error 
 // verifyMBID verifies an Unverified artist's MBID and returns the status it
 // left the artist in (the artist's own status when it was not Unverified).
 func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entity.MBIDStatus, error) {
+	lookup, err := uc.lookUpMBID(ctx, artistID)
+	if err != nil {
+		return "", err
+	}
+	if lookup.Decision == nil {
+		return lookup.Status, nil
+	}
+	return uc.storeMBID(ctx, artistID, lookup)
+}
+
+// RunVerifyMBID implements [ArtistUseCase].
+func (uc *artistUseCase) RunVerifyMBID(ctx context.Context, f Flow, artistID string) error {
+	lookup, err := Step(ctx, f, "look up the MBID", func(ctx context.Context) (mbidLookup, error) {
+		return uc.lookUpMBID(ctx, artistID)
+	})
+	if err != nil || lookup.Decision == nil {
+		return err
+	}
+	_, err = Transaction(ctx, f, "store the decision", func(ctx context.Context) (entity.MBIDStatus, error) {
+		return uc.storeMBID(ctx, artistID, lookup)
+	})
+	return err
+}
+
+// mbidLookup is what the catalog and the knowledge base said about an
+// artist's MBID, recorded between the two steps of [ArtistUseCase.RunVerifyMBID].
+type mbidLookup struct {
+	// Status is the artist's status before the lookup.
+	Status entity.MBIDStatus
+	// Name and MBID are the artist's when it was looked up.
+	Name string
+	MBID string
+	// Decision is nil when the artist is not Unverified, so nothing was asked.
+	Decision *mbidDecision
+}
+
+// lookUpMBID asks the catalog and the knowledge base about an Unverified
+// artist, and stores nothing.
+func (uc *artistUseCase) lookUpMBID(ctx context.Context, artistID string) (mbidLookup, error) {
 	artist, err := uc.artistRepo.Get(ctx, artistID)
 	if err != nil {
-		return "", err
+		return mbidLookup{}, err
 	}
+	lookup := mbidLookup{Status: artist.MBIDStatus, Name: artist.Name, MBID: artist.MBID}
 	if artist.MBIDStatus != entity.MBIDStatusUnverified {
-		return artist.MBIDStatus, nil
+		return lookup, nil
 	}
-
 	decision, err := uc.decideMBID(ctx, artist.Name, artist.MBID)
 	if err != nil {
-		return "", err
+		return mbidLookup{}, err
 	}
-	if decision.status == entity.MBIDStatusVerified {
-		stored, err := uc.artistRepo.VerifyMBID(ctx, artistID, artist.MBID, decision.mbid, decision.name, decision.activityEnded, decision.knownNames)
+	lookup.Decision = &decision
+	return lookup, nil
+}
+
+// storeMBID stores the decision of lookup, unless the artist's MBID was
+// decided meanwhile, and returns the status it left the artist in.
+func (uc *artistUseCase) storeMBID(ctx context.Context, artistID string, lookup mbidLookup) (entity.MBIDStatus, error) {
+	decision := *lookup.Decision
+	if decision.Status == entity.MBIDStatusVerified {
+		stored, err := uc.artistRepo.VerifyMBID(ctx, artistID, lookup.MBID, decision.MBID, decision.Name, decision.ActivityEnded, decision.KnownNames)
 		switch {
 		case errors.Is(err, apperr.ErrAlreadyExists):
 			// The registered artist holding the MBID is the one recorded,
 			// under the MBID it holds, so a fan who follows this artist is
 			// led to it.
-			held := *decision.chosen
-			held.MBID = decision.mbid
-			decision = ambiguous(decision.candidates, []*entity.CatalogArtist{&held}, "another artist holds MBID "+decision.mbid)
+			held := *decision.Chosen
+			held.MBID = decision.MBID
+			decision = ambiguous(decision.Candidates, []*entity.CatalogArtist{&held}, "another artist holds MBID "+decision.MBID)
 		case err != nil:
 			return "", err
 		case !stored:
-			return uc.decidedMeanwhile(ctx, artistID, artist.MBID)
+			return uc.decidedMeanwhile(ctx, artistID, lookup.MBID)
 		default:
 			uc.logger.Info(ctx, "artist MBID verified",
 				slog.String("artist_id", artistID),
-				slog.String("mbid", decision.mbid),
-				slog.Bool("corrected", decision.mbid != artist.MBID),
+				slog.String("mbid", decision.MBID),
+				slog.Bool("corrected", decision.MBID != lookup.MBID),
 			)
 			return entity.MBIDStatusVerified, nil
 		}
 	}
 
-	stored, err := uc.artistRepo.MarkMBIDAmbiguous(ctx, artistID, artist.MBID, decision.wellKnown)
+	stored, err := uc.artistRepo.MarkMBIDAmbiguous(ctx, artistID, lookup.MBID, decision.WellKnown)
 	if err != nil {
 		return "", err
 	}
 	if !stored {
-		return uc.decidedMeanwhile(ctx, artistID, artist.MBID)
+		return uc.decidedMeanwhile(ctx, artistID, lookup.MBID)
 	}
-	uc.logAmbiguous(ctx, artistID, artist.Name, artist.MBID, decision)
+	uc.logAmbiguous(ctx, artistID, lookup.Name, lookup.MBID, decision)
 	return entity.MBIDStatusAmbiguous, nil
 }
 

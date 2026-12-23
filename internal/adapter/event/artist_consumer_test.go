@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestArtistRefreshConsumer_Handle(t *testing.T) {
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", newArtistAnnouncement("artist-2", "Some Artist", "mbid-fail"))
 
-		err := handler.Handle(msg)
+		err := handler.Handle(context.Background(), msg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "handle ARTIST.created event")
 	})
@@ -48,7 +49,7 @@ func TestArtistRefreshConsumer_Handle(t *testing.T) {
 		handler := event.NewArtistRefreshConsumer(artistUC, newTestLogger(t))
 		artistUC.EXPECT().VerifyMBID(anyCtx, "artist-3").Return(nil).Once()
 
-		err := handler.Handle(makeAnnouncementMsg(t, "announcement-2", "", newArtistAnnouncement("artist-3", "sumika", "bc731e96-0c06-4adf-b94b-ca636f48998a")))
+		err := handler.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-2", "", newArtistAnnouncement("artist-3", "sumika", "bc731e96-0c06-4adf-b94b-ca636f48998a")))
 
 		assert.NoError(t, err)
 	})
@@ -59,7 +60,7 @@ func TestArtistRefreshConsumer_Handle(t *testing.T) {
 		artistUC := ucmocks.NewMockArtistUseCase(t)
 		handler := event.NewArtistRefreshConsumer(artistUC, newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "parse artist.created event")
 	})

@@ -22,8 +22,8 @@ func TestTicketAdmissibleParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	tickets := rdb.NewTicketRepository(db, testOutbox)
-	listings := rdb.NewResaleListingRepository(db, testOutbox)
+	tickets := rdb.NewTicketRepository(db, testAnnouncer)
+	listings := rdb.NewResaleListingRepository(db, testAnnouncer)
 	admitAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 	combos := []struct {

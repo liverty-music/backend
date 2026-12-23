@@ -11,7 +11,8 @@ import (
 )
 
 // runsAnyLock returns a Transactor that runs fn at once, whatever it locks.
-// That the lock holds is tested against the database.
+// That the lock holds, and that a failed attempt is undone, is tested against
+// the database.
 func runsAnyLock(t *testing.T) *ucmocks.MockTransactor {
 	t.Helper()
 	m := ucmocks.NewMockTransactor(t)
@@ -19,5 +20,7 @@ func runsAnyLock(t *testing.T) *ucmocks.MockTransactor {
 		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
 			return fn(ctx)
 		}).Maybe()
+	m.EXPECT().Attempt(mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }).Maybe()
 	return m
 }

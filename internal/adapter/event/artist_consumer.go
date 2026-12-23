@@ -1,10 +1,11 @@
 package event
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
-	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -32,10 +33,18 @@ func NewArtistRefreshConsumer(
 // verifying the announced artist's MBID. An Ambiguous result is a success
 // (a fan chooses among its recorded namesakes); a failure is returned so the
 // delivery is retried.
-func (h *ArtistRefreshConsumer) Handle(msg *message.Message) error {
-	ctx := msg.Context()
+func (h *ArtistRefreshConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	return h.handle(ctx, a, h.artistUC.VerifyMBID)
+}
 
-	data, err := parseArtistCreated(msg)
+// Receive handles an ARTIST.created announcement as the workflow f, with the
+// result of Handle.
+func (h *ArtistRefreshConsumer) Receive(ctx context.Context, f usecase.Flow, a entity.Announcement) error {
+	return h.handle(ctx, a, func(ctx context.Context, artistID string) error { return h.artistUC.RunVerifyMBID(ctx, f, artistID) })
+}
+
+func (h *ArtistRefreshConsumer) handle(ctx context.Context, a entity.Announcement, verify func(ctx context.Context, artistID string) error) error {
+	data, err := parseArtistCreated(a)
 	if err != nil {
 		return fmt.Errorf("parse artist.created event: %w", err)
 	}
@@ -46,7 +55,7 @@ func (h *ArtistRefreshConsumer) Handle(msg *message.Message) error {
 		slog.String("mbid", data.MBID),
 	)
 
-	if err := h.artistUC.VerifyMBID(ctx, data.ArtistID); err != nil {
+	if err := verify(ctx, data.ArtistID); err != nil {
 		return fmt.Errorf("handle ARTIST.created event: %w", err)
 	}
 

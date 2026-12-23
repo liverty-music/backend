@@ -22,7 +22,7 @@ func TestTicketRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketRepository(db, testOutbox)
+	repo := rdb.NewTicketRepository(db, testAnnouncer)
 
 	t.Run("user with tickets", func(t *testing.T) {
 		// @spec components/entity/ticket/list-by-user "User with tickets"
@@ -79,7 +79,7 @@ func TestTicketRepository_ListByUserAndEvent(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketRepository(db, testOutbox)
+	repo := rdb.NewTicketRepository(db, testAnnouncer)
 
 	t.Run("group of tickets", func(t *testing.T) {
 		// @spec components/entity/ticket/list-by-user-and-event "Group of tickets"

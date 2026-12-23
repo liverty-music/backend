@@ -36,7 +36,7 @@ func newTicketJourneyTestDeps(t *testing.T) *ticketJourneyTestDeps {
 		orders:   mocks.NewMockOrderRepository(t),
 		stocks:   mocks.NewMockTicketStockRepository(t),
 	}
-	d.uc = usecase.NewTicketJourneyUseCase(d.repo, d.users, d.concerts, d.follows, d.entries, d.orders, d.stocks, newTestLogger(t))
+	d.uc = usecase.NewTicketJourneyUseCase(d.repo, d.users, d.concerts, d.follows, d.entries, d.orders, d.stocks, runsAnyLock(t), newTestLogger(t))
 	return d
 }
 

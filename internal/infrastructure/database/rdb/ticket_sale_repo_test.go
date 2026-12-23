@@ -51,7 +51,7 @@ func newSaleFor(t *testing.T, db *rdb.Database, method entity.TicketSaleMethod, 
 // createSale stores the sale with the repository.
 func createSale(t *testing.T, db *rdb.Database, sale *entity.TicketSale) *entity.TicketSale {
 	t.Helper()
-	created, err := rdb.NewTicketSaleRepository(db, testOutbox).Create(context.Background(), sale)
+	created, err := rdb.NewTicketSaleRepository(db, testAnnouncer).Create(context.Background(), sale)
 	require.NoError(t, err)
 	return created
 }
@@ -69,7 +69,7 @@ func TestTicketSaleRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 	end := saleWindowStart.Add(7 * 24 * time.Hour)
 
@@ -159,7 +159,7 @@ func TestTicketSaleRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("sale covering several events", func(t *testing.T) {
@@ -190,7 +190,7 @@ func TestTicketSaleRepository_ListByEvent(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	stocks := rdb.NewTicketStockRepository(db)
 	ctx := context.Background()
 	at := saleWindowStart.Add(17 * time.Hour)
@@ -280,7 +280,7 @@ func TestTicketSaleRepository_ListDueForDraw(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 	// closedAt is on a whole minute, as a sale's window is; now is 30 seconds
 	// after it.
@@ -383,7 +383,7 @@ func TestTicketSaleRepository_SetWindow(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 	nov := func(day int) time.Time { return time.Date(2026, 11, day, 1, 0, 0, 0, time.UTC) }
 
@@ -477,7 +477,7 @@ func TestTicketSaleRepository_SetVerificationRequirement(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("requirement changed", func(t *testing.T) {

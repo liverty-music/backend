@@ -74,7 +74,7 @@ func TestResaleEntryRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 
 	t.Run("entry stored", func(t *testing.T) {
 		// @spec components/entity/resale-entry/create "Entry stored"
@@ -265,7 +265,7 @@ func TestResaleEntryRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 
 	t.Run("existing entry", func(t *testing.T) {
 		// @spec components/entity/resale-entry/get "Existing entry"
@@ -294,7 +294,7 @@ func TestResaleEntryRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 
 	t.Run("entered and lapsed", func(t *testing.T) {
 		// @spec components/entity/resale-entry/list-by-user "Entered and Lapsed"
@@ -327,7 +327,7 @@ func TestResaleEntryRepository_ListEnteredByTicketStock(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 
 	t.Run("mixed states", func(t *testing.T) {
 		// @spec components/entity/resale-entry/list-entered-by-ticket-stock "Mixed states"

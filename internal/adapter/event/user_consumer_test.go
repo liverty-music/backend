@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestUserConsumer_Handle(t *testing.T) {
 		users := ucmocks.NewMockUserUseCase(t)
 		users.EXPECT().StartSendVerification(anyCtx, "announcement-1", userID).Return(nil).Once()
 
-		assert.NoError(t, event.NewUserConsumer(users, newTestLogger(t)).Handle(makeAnnouncementMsg(t, "announcement-1", "", newUser)))
+		assert.NoError(t, event.NewUserConsumer(users, newTestLogger(t)).Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newUser)))
 	})
 
 	t.Run("an announcement delivered twice starts the same email", func(t *testing.T) {
@@ -34,8 +35,8 @@ func TestUserConsumer_Handle(t *testing.T) {
 		users.EXPECT().StartSendVerification(anyCtx, "announcement-1", userID).Return(nil).Twice()
 		consumer := event.NewUserConsumer(users, newTestLogger(t))
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", newUser)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", newUser)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newUser)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newUser)))
 	})
 
 	t.Run("returns a failed start for a retry", func(t *testing.T) {
@@ -43,13 +44,13 @@ func TestUserConsumer_Handle(t *testing.T) {
 		users := ucmocks.NewMockUserUseCase(t)
 		users.EXPECT().StartSendVerification(anyCtx, "announcement-1", userID).Return(errors.New("database down")).Once()
 
-		assert.Error(t, event.NewUserConsumer(users, newTestLogger(t)).Handle(makeAnnouncementMsg(t, "announcement-1", "", newUser)))
+		assert.Error(t, event.NewUserConsumer(users, newTestLogger(t)).Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newUser)))
 	})
 
 	t.Run("rejects a malformed payload", func(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewUserConsumer(ucmocks.NewMockUserUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.Handle(malformedMsg()))
+		assert.Error(t, consumer.Handle(context.Background(), malformedMsg()))
 	})
 }

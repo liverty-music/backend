@@ -20,8 +20,8 @@ func TestArtistRepository_CreateAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewArtistRepository(db, testOutbox)
-	createdOf := func(t *testing.T, mark int64, mbid string) []*entityv1.Artist {
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
+	createdOf := func(t *testing.T, mark string, mbid string) []*entityv1.Artist {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectArtistCreated, func() *entityv1.Artist { return &entityv1.Artist{} },
 			func(a *entityv1.Artist) bool { return a.GetMbid().GetValue() == mbid })
@@ -36,7 +36,7 @@ func TestArtistRepository_CreateAnnounces(t *testing.T) {
 	t.Run("new MBID", func(t *testing.T) {
 		// @spec components/entity/artist/create "New MBID"
 		mbid := uuid.NewV7().String()
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := repo.Create(ctx, &entity.Artist{Name: "New Band", MBID: mbid, ListeningMBID: new(mbid)})
 
@@ -51,7 +51,7 @@ func TestArtistRepository_CreateAnnounces(t *testing.T) {
 		mbid := uuid.NewV7().String()
 		first, err := repo.Create(ctx, &entity.Artist{Name: "Known Band", MBID: mbid, ListeningMBID: new(mbid)})
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := repo.Create(ctx, &entity.Artist{Name: "Known Band", MBID: mbid, ListeningMBID: new(mbid)})
 
@@ -63,7 +63,7 @@ func TestArtistRepository_CreateAnnounces(t *testing.T) {
 	t.Run("registered by a concurrent call", func(t *testing.T) {
 		// @spec components/entity/artist/create "Registered by a concurrent call"
 		mbid := uuid.NewV7().String()
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		var wg sync.WaitGroup
 		for range 2 {
@@ -82,7 +82,7 @@ func TestArtistRepository_CreateAnnounces(t *testing.T) {
 		// @spec components/entity/artist/create "Announcement cannot be recorded"
 		mbid := uuid.NewV7().String()
 
-		_, err := rdb.NewArtistRepository(db, failingOutbox{}).Create(ctx, &entity.Artist{Name: "Lost Band", MBID: mbid, ListeningMBID: new(mbid)})
+		_, err := rdb.NewArtistRepository(db, failingAnnouncer{}).Create(ctx, &entity.Artist{Name: "Lost Band", MBID: mbid, ListeningMBID: new(mbid)})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Zero(t, registered(t, mbid))
@@ -93,7 +93,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	jst := time.FixedZone("JST", 9*60*60)
 	oct5At16 := time.Date(2026, 10, 5, 16, 0, 0, 0, jst)
 	oct5At18 := time.Date(2026, 10, 5, 18, 0, 0, 0, jst)
@@ -110,7 +110,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 		require.NoError(t, err)
 		return sales
 	}
-	discoveredOf := func(t *testing.T, mark int64, seriesID string) []*entityv1.TicketSale {
+	discoveredOf := func(t *testing.T, mark string, seriesID string) []*entityv1.TicketSale {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectTicketSaleDiscovered, func() *entityv1.TicketSale { return &entityv1.TicketSale{} },
 			func(s *entityv1.TicketSale) bool { return s.GetSeriesId().GetValue() == seriesID })
@@ -119,7 +119,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 	t.Run("new sale", func(t *testing.T) {
 		// @spec components/entity/ticket-sale/upsert-discovered "New sale"
 		seriesID := seedSeriesOnly(t, db, "Tour")
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		id, outcome, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 
@@ -135,7 +135,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 		seriesID := seedSeriesOnly(t, db, "Tour")
 		_, _, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, outcome, err := repo.UpsertDiscovered(ctx, lottery(seriesID, oct5At16), time.Now())
 
@@ -148,7 +148,7 @@ func TestTicketSaleRepository_UpsertDiscoveredAnnounces(t *testing.T) {
 		// @spec components/entity/ticket-sale/upsert-discovered "Announcement cannot be recorded"
 		seriesID := seedSeriesOnly(t, db, "Tour")
 
-		_, _, err := rdb.NewTicketSaleRepository(db, failingOutbox{}).UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
+		_, _, err := rdb.NewTicketSaleRepository(db, failingAnnouncer{}).UpsertDiscovered(ctx, lottery(seriesID, oct5At18), time.Now())
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, listOf(t, seriesID), "no sale is stored")

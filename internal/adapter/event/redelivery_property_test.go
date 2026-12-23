@@ -187,7 +187,7 @@ func runUserCreated(t *testing.T, rt *rapid.T, sc userScenario, deliveries int) 
 
 	for i := range deliveries {
 		msg := makeAnnouncementMsg(t, sc.announcementID, "", &entityv1.User{Id: &entityv1.UserId{Value: sc.userID}})
-		require.NoError(rt, consumer.Handle(msg), "delivery %d", i+1)
+		require.NoError(rt, consumer.Handle(context.Background(), msg), "delivery %d", i+1)
 		if i == sc.verifyAfter && state.Exists {
 			mu.Lock()
 			state.Verified = true
@@ -311,7 +311,7 @@ func newOrderPaidWorld(t *testing.T, sc orderScenario) (*event.OrderPaidConsumer
 		entitymocks.NewMockPushNotificationSender(t), workflows, anyPushMetrics(t), logger, usecase.OrderConfirmationDeps{Now: time.Now, TimeZone: time.UTC}, usecase.NewConcertsDeps{}, usecase.SubjectDeps{Now: time.Now})
 	journeyUC := usecase.NewTicketJourneyUseCase(journeys, users, entitymocks.NewMockConcertRepository(t),
 		entitymocks.NewMockFollowRepository(t), entitymocks.NewMockLotteryEntryRepository(t),
-		entitymocks.NewMockOrderRepository(t), entitymocks.NewMockTicketStockRepository(t), logger)
+		entitymocks.NewMockOrderRepository(t), entitymocks.NewMockTicketStockRepository(t), attempts{}, logger)
 	consumer := event.NewOrderPaidConsumer(notifications, journeyUC, stubStocks{}, logger)
 
 	return consumer, func() orderState {
@@ -334,9 +334,9 @@ func runOrderPaid(t *testing.T, rt *rapid.T, sc orderScenario, handlers []orderP
 		var err error
 		switch h {
 		case sendOrderConfirmation:
-			err = consumer.HandleSendOrderConfirmation(msg)
+			err = consumer.HandleSendOrderConfirmation(context.Background(), msg)
 		case markPaid:
-			err = consumer.HandleMarkPaid(msg)
+			err = consumer.HandleMarkPaid(context.Background(), msg)
 		}
 		require.NoError(rt, err, "delivery %d to durable %d", i+1, h)
 	}

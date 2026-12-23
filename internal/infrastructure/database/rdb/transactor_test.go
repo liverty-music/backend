@@ -21,7 +21,7 @@ func TestTransactor_Run(t *testing.T) {
 	ctx := context.Background()
 	transactor := rdb.NewTransactor(db)
 	plans := rdb.NewFollowPlanRepository(db)
-	follows := rdb.NewFollowRepository(db, testOutbox)
+	follows := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("a failure rolls back every write", func(t *testing.T) {
 		// @spec components/infrastructure/backend/process/database-decisions "Process stops between two writes of one decision"
@@ -95,5 +95,32 @@ func TestTransactor_Run(t *testing.T) {
 
 			assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		}
+	})
+}
+
+func TestTransactor_Attempt(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	transactor := rdb.NewTransactor(db)
+	follows := rdb.NewFollowRepository(db, testAnnouncer)
+
+	t.Run("stores what fn wrote", func(t *testing.T) {
+		userID, artistID := seedFan(t, db)
+		require.NoError(t, transactor.Attempt(ctx, func(ctx context.Context) error { return follows.Follow(ctx, userID, artistID) }))
+		assert.Equal(t, 1, followCount(t, db, userID))
+	})
+
+	t.Run("a failure undoes what fn wrote and is returned", func(t *testing.T) {
+		userID, artistID := seedFan(t, db)
+		boom := errors.New("boom")
+		err := transactor.Attempt(ctx, func(ctx context.Context) error {
+			if err := follows.Follow(ctx, userID, artistID); err != nil {
+				return err
+			}
+			return boom
+		})
+		assert.ErrorIs(t, err, boom)
+		assert.Zero(t, followCount(t, db, userID))
 	})
 }

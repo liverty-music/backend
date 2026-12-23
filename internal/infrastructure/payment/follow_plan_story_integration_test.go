@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
@@ -288,8 +287,8 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 
-	outbox := messaging.NewOutbox(watermill.NopLogger{}, pb.NewAnnouncementEncoder())
-	follows := rdb.NewFollowRepository(db, outbox)
+	announcer := messaging.NewAnnouncer(pb.NewAnnouncementEncoder())
+	follows := rdb.NewFollowRepository(db, announcer)
 	planRepo := rdb.NewFollowPlanRepository(db)
 	f := &storyFan{
 		t:        t,
@@ -299,7 +298,7 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 		userID:   entity.NewID(),
 	}
 	f.startWorkflows(clone, usecase.FollowPlanDeps{
-		Plans: planRepo, Subscriptions: subscriptions, Follows: follows, Users: rdb.NewUserRepository(db, outbox),
+		Plans: planRepo, Subscriptions: subscriptions, Follows: follows, Users: rdb.NewUserRepository(db, announcer),
 		Transactor: rdb.NewTransactor(db), ReturnURL: "https://example.com/plan", SellsPaid: true, Now: f.now, Logger: logger,
 	})
 	_, err = db.Pool.Exec(ctx,
@@ -394,7 +393,7 @@ func (f *storyFan) followCreatedAnnouncements() int {
 	f.t.Helper()
 	var n int
 	require.NoError(f.t, f.db.Pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM watermill_events_outbox WHERE payload->>'destination_topic' = $1`,
+		`SELECT count(*) FROM dbos.workflow_input WHERE workflow_uuid LIKE 'deliver-announcement:%' AND inputs::jsonb->'positionalArgs'->0->>'subject' = $1`,
 		entity.SubjectFollowCreated).Scan(&n))
 	return n
 }

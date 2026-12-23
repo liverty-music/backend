@@ -15,8 +15,8 @@ import (
 func TestFollowRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -201,7 +201,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 func TestFollowRepository_Follow(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -289,7 +289,7 @@ func TestFollowRepository_Follow(t *testing.T) {
 func TestFollowRepository_Unfollow(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -338,7 +338,7 @@ func TestFollowRepository_Unfollow(t *testing.T) {
 func TestFollowRepository_SetHype(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -398,8 +398,8 @@ func TestFollowRepository_SetHype(t *testing.T) {
 func TestFollowRepository_ListAll(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/follow/list-all "Artist followed by two fans"
@@ -469,7 +469,7 @@ func TestFollowRepository_ListAll(t *testing.T) {
 func TestFollowRepository_ListFollowers(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {

@@ -47,8 +47,8 @@ func InitializeOfficialSiteRefreshJobApp(ctx context.Context) (*OfficialSiteRefr
 	}
 
 	// Repositories
-	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
-	followRepo := rdb.NewFollowRepository(db, newOutbox(logger))
+	artistRepo := rdb.NewArtistRepository(db, newAnnouncer())
+	followRepo := rdb.NewFollowRepository(db, newAnnouncer())
 
 	// Infrastructure - the music catalog, read from its copy in the database
 	catalog := rdb.NewCatalogArtistRepository(db)

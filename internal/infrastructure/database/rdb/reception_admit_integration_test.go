@@ -40,9 +40,9 @@ const (
 	// zone an Event's times are read in.
 	wallClockMigration = "../../../../k8s/atlas/base/migrations/20261126060405_wall_clock_times.sql"
 
-	// outboxGrantMigration grants the reception-api role INSERT on the
-	// outbox, where Ticket.Admit records its announcement.
-	outboxGrantMigration = "../../../../k8s/atlas/base/migrations/20261030130100_grant_events_outbox_inserts.sql"
+	// announcementsMigration ends with the grant of the function through which
+	// Ticket.Admit records its announcement.
+	announcementsMigration = "../../../../k8s/atlas/base/migrations/20261223150000_create_record_announcements.sql"
 )
 
 // connectAsReceptionRole returns a connection to the test database as a role
@@ -83,17 +83,16 @@ func connectAsReceptionRole(t *testing.T, db *rdb.Database) *rdb.Database {
 	_, err = db.Pool.Exec(ctx, grants)
 	require.NoError(t, err)
 	// The grant block that ends the wall-clock migration gives the role the
-	// read of venues; the rest of that migration changes the schema.
-	wallClock, err := os.ReadFile(wallClockMigration)
-	require.NoError(t, err)
-	last := strings.LastIndex(string(wallClock), "\nDO $$")
-	require.GreaterOrEqual(t, last, 0, "the wall-clock migration ends with its grant block")
-	_, err = db.Pool.Exec(ctx, string(wallClock)[last:])
-	require.NoError(t, err)
-	outboxGrant, err := os.ReadFile(outboxGrantMigration)
-	require.NoError(t, err)
-	_, err = db.Pool.Exec(ctx, string(outboxGrant))
-	require.NoError(t, err)
+	// read of venues, and the one that ends the announcements migration the
+	// function; the rest of both changes the schema.
+	for _, path := range []string{wallClockMigration, announcementsMigration} {
+		migration, err := os.ReadFile(path)
+		require.NoError(t, err)
+		last := strings.LastIndex(string(migration), "\nDO $$")
+		require.GreaterOrEqual(t, last, 0, "%s ends with its grant block", path)
+		_, err = db.Pool.Exec(ctx, string(migration)[last:])
+		require.NoError(t, err)
+	}
 
 	logger, err := logging.New()
 	require.NoError(t, err)
@@ -136,7 +135,7 @@ func TestTicketUseCase_Admit_Integration(t *testing.T) {
 
 	receptionDB := connectAsReceptionRole(t, db)
 	uc := usecase.NewTicketUseCase(
-		orderRepository(t, rdb.NewOrderRepository(receptionDB)), rdb.NewTicketRepository(receptionDB, testOutbox), rdb.NewScannerRepository(receptionDB),
+		orderRepository(t, rdb.NewOrderRepository(receptionDB)), rdb.NewTicketRepository(receptionDB, testAnnouncer), rdb.NewScannerRepository(receptionDB),
 		rdb.NewEventRepository(receptionDB), rdb.NewWalletPublicKeyRepository(receptionDB), rdb.NewAdmissionRepository(receptionDB),
 		rdb.NewRejectedScanRepository(receptionDB), logger,
 	)

@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestArtistImageConsumer_Handle(t *testing.T) {
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", newArtistAnnouncement("artist-2", "Failing Artist", "mbid-fail"))
 
-		err := handler.Handle(msg)
+		err := handler.Handle(context.Background(), msg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "handle ARTIST.created event for image sync")
 	})
@@ -33,7 +34,7 @@ func TestArtistImageConsumer_Handle(t *testing.T) {
 		imageSyncUC := ucmocks.NewMockArtistImageSyncUseCase(t)
 		handler := event.NewArtistImageConsumer(imageSyncUC, newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "parse artist.created event")
 	})

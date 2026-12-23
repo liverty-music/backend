@@ -1,14 +1,14 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
+	"github.com/liverty-music/backend/internal/entity"
 	"testing"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/event"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -17,19 +17,14 @@ import (
 // makeSeriesImageRequestMsg builds a SERIES_IMAGE.uploaded request as
 // SeriesImage.Create records it: the SeriesImage in protobuf and the Series in
 // ce_subject.
-func makeSeriesImageRequestMsg(t *testing.T, seriesImageID, seriesID string) *message.Message {
+func makeSeriesImageRequestMsg(t *testing.T, seriesImageID, seriesID string) entity.Announcement {
 	t.Helper()
 	payload, err := proto.Marshal(&entityv1.SeriesImage{
 		Id:          &entityv1.SeriesImageId{Value: seriesImageID},
 		OrganizerId: &entityv1.OrganizerId{Value: "org-1"},
 	})
 	require.NoError(t, err)
-	msg := message.NewMessage("test-uuid", payload)
-	msg.Metadata.Set("ce_datacontenttype", eventmsg.ContentTypeProtobuf)
-	if seriesID != "" {
-		msg.Metadata.Set("ce_subject", seriesID)
-	}
-	return msg
+	return entity.Announcement{ID: "test-uuid", About: seriesID, Payload: payload}
 }
 
 // TestSeriesImageConsumer_Handle verifies that SeriesImageConsumer only decodes the
@@ -49,7 +44,7 @@ func TestSeriesImageConsumer_Handle(t *testing.T) {
 
 		seriesImageUC.EXPECT().Process(anyCtx, "image-1", "series-1").Return(nil).Once()
 
-		assert.NoError(t, handler.Handle(makeSeriesImageRequestMsg(t, "image-1", "series-1")))
+		assert.NoError(t, handler.Handle(context.Background(), makeSeriesImageRequestMsg(t, "image-1", "series-1")))
 	})
 
 	t.Run("rejects a request that names no Series", func(t *testing.T) {
@@ -57,7 +52,7 @@ func TestSeriesImageConsumer_Handle(t *testing.T) {
 
 		handler := event.NewSeriesImageConsumer(ucmocks.NewMockSeriesImageUseCase(t), newTestLogger(t))
 
-		assert.Error(t, handler.Handle(makeSeriesImageRequestMsg(t, "image-1", "")))
+		assert.Error(t, handler.Handle(context.Background(), makeSeriesImageRequestMsg(t, "image-1", "")))
 	})
 
 	t.Run("returns error when use case fails", func(t *testing.T) {
@@ -68,7 +63,7 @@ func TestSeriesImageConsumer_Handle(t *testing.T) {
 
 		seriesImageUC.EXPECT().Process(anyCtx, "image-2", "series-2").Return(fmt.Errorf("gcs unavailable")).Once()
 
-		err := handler.Handle(makeSeriesImageRequestMsg(t, "image-2", "series-2"))
+		err := handler.Handle(context.Background(), makeSeriesImageRequestMsg(t, "image-2", "series-2"))
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "process series image image-2")
 	})
@@ -79,7 +74,7 @@ func TestSeriesImageConsumer_Handle(t *testing.T) {
 		seriesImageUC := ucmocks.NewMockSeriesImageUseCase(t)
 		handler := event.NewSeriesImageConsumer(seriesImageUC, newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "parse SERIES_IMAGE.uploaded")
 	})

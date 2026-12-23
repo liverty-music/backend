@@ -14,7 +14,7 @@ import (
 func TestUserRepository_RemovedIdentity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 	user, err := repo.Create(ctx, newTestUser("ext-removed", "removed@example.com", "Removed"))
 	require.NoError(t, err)
@@ -23,13 +23,13 @@ func TestUserRepository_RemovedIdentity(t *testing.T) {
 	// @spec components/entity/user/delete "Identity recorded as removed"
 	// @spec components/entity/user/create "Identity of a removed User"
 	t.Run("the identity of a removed user gets no new user", func(t *testing.T) {
-		announced := countRows(t, db, `SELECT count(*) FROM watermill_events_outbox`)
+		announced := countAnnouncements(t, db)
 
 		_, err := repo.Create(ctx, newTestUser("ext-removed", "other@example.com", "Again"))
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM users WHERE provider_user_id = $1`, "ext-removed"))
-		assert.Equal(t, announced, countRows(t, db, `SELECT count(*) FROM watermill_events_outbox`), "nothing is announced")
+		assert.Equal(t, announced, countAnnouncements(t, db), "nothing is announced")
 	})
 
 	t.Run("a user stored for a recorded identity by older code can still be removed", func(t *testing.T) {
@@ -58,7 +58,7 @@ func TestUserRepository_RemovedIdentity(t *testing.T) {
 func TestUserRepository_CreateWhileTheUserIsRemoved(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 	user, err := repo.Create(ctx, newTestUser("ext-racing", "racing@example.com", "Racing"))
 	require.NoError(t, err)
@@ -94,7 +94,7 @@ func countRows(t *testing.T, db *rdb.Database, query string, args ...any) int {
 func TestUserRepository_ForgetRemovedIdentity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/user/forget-removed-identity "Recorded identity"

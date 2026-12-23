@@ -93,6 +93,9 @@ type StartOptions struct {
 	Delay time.Duration
 	// Queue is the queue the workflow runs on. Empty means the default queue.
 	Queue string
+	// Priority orders the workflows that wait on one queue: the lowest starts
+	// first, and of equal ones the oldest. Zero, the default, is the lowest.
+	Priority uint
 	// PartitionKey is the key [InOrderQueue] runs the workflow in order of.
 	// That queue needs one, or its workflow would never run, and no other
 	// queue takes one; Start refuses both.
@@ -140,6 +143,12 @@ func WithDelay(d time.Duration) StartOption {
 // WithQueue runs the workflow on the named queue.
 func WithQueue(name string) StartOption {
 	return func(o *StartOptions) { o.Queue = name }
+}
+
+// WithPriority starts the workflow after those of a lower priority that wait on
+// the same queue.
+func WithPriority(p uint) StartOption {
+	return func(o *StartOptions) { o.Priority = p }
 }
 
 // InOrderQueue is the queue of the workflows that must not overlap for one

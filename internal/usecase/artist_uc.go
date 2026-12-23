@@ -162,6 +162,12 @@ type ArtistUseCase interface {
 	//   - Internal: unexpected failure.
 	VerifyMBID(ctx context.Context, artistID string) error
 
+	// RunVerifyMBID is VerifyMBID as a workflow: one step asks the music catalog
+	// and the knowledge base, the next stores the decision, so a run that is
+	// taken up again after a stop does not ask twice. It fails as VerifyMBID
+	// does.
+	RunVerifyMBID(ctx context.Context, f Flow, artistID string) error
+
 	// ChooseNamesake returns the artist a fan means among the recorded
 	// namesakes of the Ambiguous artist with the given id
 	// (components/usecase/artist/choose-namesake): the registered artist whose

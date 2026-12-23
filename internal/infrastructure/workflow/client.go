@@ -86,6 +86,9 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	if o.PartitionKey != "" {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueQueuePartitionKey(o.PartitionKey))
 	}
+	if o.Priority > 0 {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueuePriority(o.Priority))
+	}
 	if o.Delay > 0 {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueDelay(o.Delay))
 	}

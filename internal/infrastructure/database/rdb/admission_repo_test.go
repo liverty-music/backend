@@ -43,7 +43,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketRepository(db, testOutbox)
+	repo := rdb.NewTicketRepository(db, testAnnouncer)
 	admissions := rdb.NewAdmissionRepository(db)
 	scanners := rdb.NewScannerRepository(db)
 
@@ -617,7 +617,7 @@ func TestAdmissionRepository_GetByTicket(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	tickets := rdb.NewTicketRepository(db, testOutbox)
+	tickets := rdb.NewTicketRepository(db, testAnnouncer)
 	repo := rdb.NewAdmissionRepository(db)
 
 	t.Run("admitted ticket", func(t *testing.T) {

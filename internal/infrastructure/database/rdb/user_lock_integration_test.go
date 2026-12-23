@@ -35,7 +35,7 @@ func TestUserLock_NameAndPhoneNumberUpdatedAtOnce(t *testing.T) {
 	ctx := context.Background()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	repo := rdb.NewUserRepository(db, testOutbox)
+	repo := rdb.NewUserRepository(db, testAnnouncer)
 	uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil,
 		usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(db), time.Now, logger)
 
@@ -87,7 +87,7 @@ func TestUserLock_IdentityVerification(t *testing.T) {
 	require.NoError(t, err)
 	repo := rdb.NewIdentityVerificationRepository(db)
 	newUseCase := func(repo entity.IdentityVerificationRepository, verifier usecase.IdentityVerifier) usecase.IdentityVerificationUseCase {
-		return usecase.NewIdentityVerificationUseCase(repo, rdb.NewUserRepository(db, testOutbox), verifier,
+		return usecase.NewIdentityVerificationUseCase(repo, rdb.NewUserRepository(db, testAnnouncer), verifier,
 			rdb.NewTransactor(db), time.Now, logger)
 	}
 	// verified seeds a fan with an Active verification and returns the fan, the

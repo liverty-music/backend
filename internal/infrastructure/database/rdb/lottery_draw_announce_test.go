@@ -22,10 +22,10 @@ func TestLotteryEntryRepository_PersistDrawOutcomeAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	// drawnOf returns the entries of the sale announced under subject since
 	// mark, by id.
-	drawnOf := func(t *testing.T, mark int64, subject string, saleID entity.TicketSaleID) map[string]*entityv1.LotteryEntry {
+	drawnOf := func(t *testing.T, mark string, subject string, saleID entity.TicketSaleID) map[string]*entityv1.LotteryEntry {
 		t.Helper()
 		out := map[string]*entityv1.LotteryEntry{}
 		for _, e := range announcedSince(t, db, mark, subject, func() *entityv1.LotteryEntry { return &entityv1.LotteryEntry{} },
@@ -40,7 +40,7 @@ func TestLotteryEntryRepository_PersistDrawOutcomeAnnounces(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 2, 4)
 		won := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		lost := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, won, lost)}))
 
@@ -64,7 +64,7 @@ func TestLotteryEntryRepository_PersistDrawOutcomeAnnounces(t *testing.T) {
 		lost := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		order := []entity.StockDrawOrder{drawOrder(f, won, lost)}
 		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.PersistDrawOutcome(ctx, f.SaleID, order))
 
@@ -78,7 +78,7 @@ func TestLotteryEntryRepository_PersistDrawOutcomeAnnounces(t *testing.T) {
 		won := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		lost := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 
-		err := rdb.NewLotteryEntryRepository(db, failingOutbox{}).PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, won, lost)})
+		err := rdb.NewLotteryEntryRepository(db, failingAnnouncer{}).PersistDrawOutcome(ctx, f.SaleID, []entity.StockDrawOrder{drawOrder(f, won, lost)})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		for _, e := range []*entity.LotteryEntry{won, lost} {
@@ -104,7 +104,7 @@ func TestLotteryEntryRepository_PersistDrawOutcomeLargeDraw(t *testing.T) {
 	}
 	const entries = 100_000
 	ctx := context.Background()
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	f := seedStock(t, db, entity.TicketSaleMethodLottery, entries*2, 4)
 	userID := newUserID(t, db)
 
@@ -140,7 +140,7 @@ func TestLotteryEntryRepository_PersistDrawOutcomeLargeDraw(t *testing.T) {
 	for i, s := range all {
 		order.Entries[i] = entity.DrawEntry{ID: entity.LotteryEntryID(s.ID), TicketCount: 1}
 	}
-	mark := outboxMark(t, db)
+	mark := announcementMark(t, db)
 	runtime.GC()
 
 	var peak atomic.Uint64
@@ -167,9 +167,5 @@ func TestLotteryEntryRepository_PersistDrawOutcomeLargeDraw(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Less(t, peak.Load(), uint64(200<<20), "heap peaked at %d MB", peak.Load()>>20)
-	var announced int
-	require.NoError(t, db.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM watermill_events_outbox WHERE "offset" > $1 AND payload->>'destination_topic' = ANY($2)`,
-		mark, []string{entity.SubjectLotteryEntryWon, entity.SubjectLotteryEntryLost}).Scan(&announced))
-	assert.Equal(t, entries, announced)
+	assert.Len(t, announcementsSince(t, db, mark, entity.SubjectLotteryEntryWon, entity.SubjectLotteryEntryLost), entries)
 }

@@ -1,14 +1,14 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -32,10 +32,8 @@ func NewNotificationConsumer(
 }
 
 // Handle processes a concert.created.v1 event by notifying all followers of the artist.
-func (h *NotificationConsumer) Handle(msg *message.Message) error {
-	ctx := msg.Context()
-
-	data, err := parseConcertCreated(msg)
+func (h *NotificationConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	data, err := parseConcertCreated(a)
 	if err != nil {
 		h.logger.Error(ctx, "failed to parse concert.created event", err)
 		return fmt.Errorf("parse concert.created event: %w", err)
@@ -56,12 +54,12 @@ func (h *NotificationConsumer) Handle(msg *message.Message) error {
 // parseConcertCreated reads a CONCERT.created announcement: the Concerts of
 // its ConcertList for the Artist named by ce_subject, notified under the
 // announcement id.
-func parseConcertCreated(msg *message.Message) (usecase.ConcertCreatedData, error) {
+func parseConcertCreated(a entity.Announcement) (usecase.ConcertCreatedData, error) {
 	var list entityv1.ConcertList
-	if err := eventmsg.ParseProtobufData(msg, &list); err != nil {
+	if err := parsePayload(a, &list); err != nil {
 		return usecase.ConcertCreatedData{}, err
 	}
-	data := usecase.ConcertCreatedData{ArtistID: eventmsg.CloudEventSubject(msg), RequestID: announcementID(msg)}
+	data := usecase.ConcertCreatedData{ArtistID: a.About, RequestID: a.ID}
 	for _, c := range list.GetConcerts() {
 		data.ConcertIDs = append(data.ConcertIDs, c.GetEvent().GetId().GetValue())
 	}

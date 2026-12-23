@@ -49,7 +49,7 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 	ctx := context.Background()
 	logger, _ := logging.New()
 
-	entryRepo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	entryRepo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	orderRepo := orderRepository(t, rdb.NewOrderRepository(db))
 	stripePort := rdb.NewCardAuthorizationRepository(db, payment.NewStripeCardAuthorizationProvider(key, payment.LotteryCardAuthorizationPolicy, logger))
 
@@ -94,13 +94,13 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 	_, err = uc.Draw(ctx, inlineFlow{}, f.SaleID)
 	require.NoError(t, err)
 	orders := usecase.NewOrderUseCase(usecase.OrderDeps{
-		IssuanceRepo:             rdb.NewIssuanceRepository(db, testOutbox),
+		IssuanceRepo:             rdb.NewIssuanceRepository(db, testAnnouncer),
 		OrderRepo:                orderRepo,
 		EntryRepo:                entryRepo,
 		EventOrganizerRepo:       rdb.NewEventOrganizerRepository(db),
-		OrganizerRepo:            rdb.NewOrganizerRepository(db, testOutbox),
+		OrganizerRepo:            rdb.NewOrganizerRepository(db, testAnnouncer),
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
-		TicketSaleRepo:           rdb.NewTicketSaleRepository(db, testOutbox),
+		TicketSaleRepo:           rdb.NewTicketSaleRepository(db, testAnnouncer),
 		StockRepo:                rdb.NewTicketStockRepository(db),
 		EventState:               rdb.NewEventPublishStateRepository(db),
 		CardAuthorizations:       stripePort,
@@ -188,14 +188,14 @@ func (inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
 func lotteryEntryDeps(t *testing.T, db *rdb.Database, cardAuthorizations entity.CardAuthorizationRepository, clock usecase.Clock, logger *logging.Logger) usecase.LotteryEntryDeps {
 	t.Helper()
 	return usecase.LotteryEntryDeps{
-		SaleRepo:                 rdb.NewTicketSaleRepository(db, testOutbox),
+		SaleRepo:                 rdb.NewTicketSaleRepository(db, testAnnouncer),
 		StockRepo:                rdb.NewTicketStockRepository(db),
-		EntryRepo:                rdb.NewLotteryEntryRepository(db, testOutbox),
+		EntryRepo:                rdb.NewLotteryEntryRepository(db, testAnnouncer),
 		OrderRepo:                orderRepository(t, rdb.NewOrderRepository(db)),
 		EventRepo:                rdb.NewEventRepository(db),
 		EventState:               rdb.NewEventPublishStateRepository(db),
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
-		UserRepo:                 rdb.NewUserRepository(db, testOutbox),
+		UserRepo:                 rdb.NewUserRepository(db, testAnnouncer),
 		CardAuthorizations:       cardAuthorizations,
 		Clock:                    clock,
 		Logger:                   logger,

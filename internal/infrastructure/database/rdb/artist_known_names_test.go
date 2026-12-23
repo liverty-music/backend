@@ -44,7 +44,7 @@ func idsByKnownNames(t *testing.T, repo *rdb.ArtistRepository, names ...string) 
 func TestArtistRepository_ListByKnownNames(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/list-by-known-names "Found by an alias"
@@ -103,7 +103,7 @@ func TestArtistRepository_ListByKnownNames(t *testing.T) {
 func TestArtistRepository_UpdateKnownNames(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/update-known-names "Names replaced"
@@ -151,7 +151,7 @@ func TestArtistRepository_UpdateKnownNames(t *testing.T) {
 func TestArtistRepository_Create_KnownNames(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 
 	// @spec components/entity/artist/create "New artist with aliases"
 	t.Run("New artist with aliases", func(t *testing.T) {
@@ -189,7 +189,7 @@ func TestArtistRepository_Create_KnownNames(t *testing.T) {
 func TestArtistRepository_UpdateMBID_KnownNames(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/update-mbid "Corrected artist"

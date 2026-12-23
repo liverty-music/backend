@@ -88,8 +88,8 @@ func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 	s.issuance = usecase.NewOrderUseCase(usecase.OrderDeps{
 		OrderRepo:                s.orderRepo,
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
-		CheckoutRepo:             rdb.NewCheckoutRepository(db, testOutbox),
-		TicketSaleRepo:           rdb.NewTicketSaleRepository(db, testOutbox),
+		CheckoutRepo:             rdb.NewCheckoutRepository(db, testAnnouncer),
+		TicketSaleRepo:           rdb.NewTicketSaleRepository(db, testAnnouncer),
 		StockRepo:                s.stockRepo,
 		EventState:               eventState,
 		CardAuthorizations:       checkoutCards,
@@ -99,10 +99,10 @@ func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 	})
 	s.refundWorker = s.cancellationRefunds(nil)
 	s.checkouts = usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
-		CheckoutRepo:             rdb.NewCheckoutRepository(db, testOutbox),
-		SaleRepo:                 rdb.NewTicketSaleRepository(db, testOutbox),
+		CheckoutRepo:             rdb.NewCheckoutRepository(db, testAnnouncer),
+		SaleRepo:                 rdb.NewTicketSaleRepository(db, testAnnouncer),
 		StockRepo:                s.stockRepo,
-		EntryRepo:                rdb.NewLotteryEntryRepository(db, testOutbox),
+		EntryRepo:                rdb.NewLotteryEntryRepository(db, testAnnouncer),
 		OrderRepo:                s.orderRepo,
 		UserRepo:                 s.userRepo,
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
@@ -113,8 +113,8 @@ func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 		Logger:                   logger,
 	})
 	s.resale = usecase.NewResaleListingUseCase(usecase.ResaleListingDeps{
-		Listings:   rdb.NewResaleListingRepository(db, testOutbox),
-		Tickets:    rdb.NewTicketRepository(db, testOutbox),
+		Listings:   rdb.NewResaleListingRepository(db, testAnnouncer),
+		Tickets:    rdb.NewTicketRepository(db, testAnnouncer),
 		Orders:     s.orderRepo,
 		Stocks:     s.stockRepo,
 		EventState: eventState,
@@ -130,12 +130,12 @@ func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 func (s *firstComeStory) cancellationRefunds(workflows usecase.Workflows) usecase.OrderUseCase {
 	return usecase.NewOrderUseCase(usecase.OrderDeps{
 		OrderRepo:         repository.NewOrderRepository(rdb.NewOrderRepository(s.db), payment.NewStripeOrderPayments(s.key, s.logger)),
-		TicketRepo:        rdb.NewTicketRepository(s.db, testOutbox),
+		TicketRepo:        rdb.NewTicketRepository(s.db, testAnnouncer),
 		EventRepo:         rdb.NewEventRepository(s.db),
-		RefundRepo:        rdb.NewRefundRepository(s.db, testOutbox),
+		RefundRepo:        rdb.NewRefundRepository(s.db, testAnnouncer),
 		DisputeRepo:       rdb.NewDisputeRepository(s.db, nil),
 		SettlementRepo:    repository.NewSettlementRepository(rdb.NewSettlementRepository(s.db), payment.NewNoopSettlementPayouts(s.logger)),
-		ResaleListingRepo: rdb.NewResaleListingRepository(s.db, testOutbox),
+		ResaleListingRepo: rdb.NewResaleListingRepository(s.db, testAnnouncer),
 		Workflows:         workflows,
 		Clock:             func() time.Time { return s.now },
 		Logger:            s.logger,

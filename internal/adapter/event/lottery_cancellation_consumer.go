@@ -1,15 +1,14 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -30,20 +29,20 @@ func NewLotteryCancellationConsumer(lotteryUC usecase.LotteryEntryUseCase, logge
 
 // HandleEventCancelled ends the Entered lottery entries of the cancelled
 // Event. A failure is returned so the announcement is delivered again.
-func (h *LotteryCancellationConsumer) HandleEventCancelled(msg *message.Message) error {
+func (h *LotteryCancellationConsumer) HandleEventCancelled(ctx context.Context, a entity.Announcement) error {
 	var e entityv1.Event
-	if err := eventmsg.ParseProtobufData(msg, &e); err != nil {
-		h.logger.Error(msg.Context(), "failed to parse EVENT.cancelled event", err)
+	if err := parsePayload(a, &e); err != nil {
+		h.logger.Error(ctx, "failed to parse EVENT.cancelled event", err)
 		return fmt.Errorf("parse %s event: %w", entity.SubjectEventCancelled, err)
 	}
 	eventID := e.GetId().GetValue()
 	if eventID == "" {
 		err := errors.New("the Event has no id")
-		h.logger.Error(msg.Context(), "failed to parse EVENT.cancelled event", err)
+		h.logger.Error(ctx, "failed to parse EVENT.cancelled event", err)
 		return err
 	}
-	h.logger.Info(msg.Context(), "ending the lottery entries of a cancelled event", slog.String("event_id", eventID))
-	if err := h.lotteryUC.EndForCancelledEvent(msg.Context(), eventID); err != nil {
+	h.logger.Info(ctx, "ending the lottery entries of a cancelled event", slog.String("event_id", eventID))
+	if err := h.lotteryUC.EndForCancelledEvent(ctx, eventID); err != nil {
 		return fmt.Errorf("end the lottery entries of event %s: %w", eventID, err)
 	}
 	return nil

@@ -70,3 +70,16 @@ func (t *Transactor) Run(ctx context.Context, lock usecase.Lock, fn func(ctx con
 	}
 	return nil
 }
+
+// Attempt implements [usecase.Transactor].
+func (t *Transactor) Attempt(ctx context.Context, fn func(ctx context.Context) error) error {
+	tx, err := t.db.Pool.Begin(ctx)
+	if err != nil {
+		return toAppErr(err, "failed to begin the attempt")
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := fn(WithStepTx(ctx, tx)); err != nil {
+		return err
+	}
+	return toAppErr(tx.Commit(ctx), "failed to commit the attempt")
+}

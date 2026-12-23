@@ -34,8 +34,8 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 	require.NoError(t, err)
 
 	plans := rdb.NewFollowPlanRepository(db)
-	follows := rdb.NewFollowRepository(db, testOutbox)
-	users := rdb.NewUserRepository(db, testOutbox)
+	follows := rdb.NewFollowRepository(db, testAnnouncer)
+	users := rdb.NewUserRepository(db, testAnnouncer)
 
 	newUseCase := func(plans entity.FollowPlanRepository, subscriptions entity.FollowPlanSubscriptions, logger *logging.Logger) usecase.FollowPlanUseCase {
 		return usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
