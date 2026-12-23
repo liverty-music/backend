@@ -131,7 +131,9 @@ func (uc *officialSiteRefreshUseCase) RefreshOfficialSite(ctx context.Context, a
 		return fmt.Errorf("resolve official site url for artist %s: %w", artistID, err)
 	}
 
-	return uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
+	// report logs a changed site, once it is committed.
+	report := func() {}
+	err = uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
 		artist, err := uc.artistRepo.Get(ctx, artistID)
 		if err != nil {
 			return fmt.Errorf("get artist %s: %w", artistID, err)
@@ -145,7 +147,7 @@ func (uc *officialSiteRefreshUseCase) RefreshOfficialSite(ctx context.Context, a
 			return nil
 		}
 		if url != "" {
-			if err := uc.applyResolvedURL(ctx, artistID, url); err != nil {
+			if report, err = uc.applyResolvedURL(ctx, artistID, url); err != nil {
 				return err
 			}
 		}
@@ -154,38 +156,45 @@ func (uc *officialSiteRefreshUseCase) RefreshOfficialSite(ctx context.Context, a
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	report()
+	return nil
 }
 
 // applyResolvedURL creates the artist's official site when none is stored, and
 // replaces its URL when it differs from url and the catalog may replace it.
-func (uc *officialSiteRefreshUseCase) applyResolvedURL(ctx context.Context, artistID, url string) error {
+// The returned func logs the change; the caller calls it once the transaction
+// is committed.
+func (uc *officialSiteRefreshUseCase) applyResolvedURL(ctx context.Context, artistID, url string) (func(), error) {
 	site, err := uc.artistRepo.GetOfficialSite(ctx, artistID)
 	switch {
 	case errors.Is(err, apperr.ErrNotFound):
 		if err := uc.artistRepo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, url, entity.OfficialSiteDecidedByCatalog)); err != nil {
-			return fmt.Errorf("create official site for artist %s: %w", artistID, err)
+			return nil, fmt.Errorf("create official site for artist %s: %w", artistID, err)
 		}
-		uc.logger.Info(ctx, "official site created from catalog", analyticslog.Attrs(analyticslog.TopicCatalogSync,
-			slog.String("artist_id", artistID),
-			slog.String("old_url", ""),
-			slog.String("new_url", url),
-		)...)
-		return nil
+		return func() { uc.logSiteChange(ctx, "official site created from catalog", artistID, "", url) }, nil
 	case err != nil:
-		return fmt.Errorf("get official site for artist %s: %w", artistID, err)
+		return nil, fmt.Errorf("get official site for artist %s: %w", artistID, err)
 	case site.URL == url, !site.ReplaceableBy(entity.OfficialSiteDecidedByCatalog):
-		return nil
+		return func() {}, nil
 	}
 
 	if err := uc.artistRepo.UpdateOfficialSiteURL(ctx, artistID, url, entity.OfficialSiteDecidedByCatalog); err != nil {
-		return fmt.Errorf("update official site url for artist %s: %w", artistID, err)
+		return nil, fmt.Errorf("update official site url for artist %s: %w", artistID, err)
 	}
-	uc.logger.Info(ctx, "official site replaced from catalog", analyticslog.Attrs(analyticslog.TopicCatalogSync,
+	return func() { uc.logSiteChange(ctx, "official site replaced from catalog", artistID, site.URL, url) }, nil
+}
+
+// logSiteChange logs a change of the artist's official site for the review of
+// the catalog sync.
+func (uc *officialSiteRefreshUseCase) logSiteChange(ctx context.Context, msg, artistID, oldURL, newURL string) {
+	uc.logger.Info(ctx, msg, analyticslog.Attrs(analyticslog.TopicCatalogSync,
 		slog.String("artist_id", artistID),
-		slog.String("old_url", site.URL),
-		slog.String("new_url", url),
+		slog.String("old_url", oldURL),
+		slog.String("new_url", newURL),
 	)...)
-	return nil
 }
 
 // RefreshDueOfficialSites refreshes one daily batch of due followed artists.

@@ -1,8 +1,10 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,16 +30,19 @@ type officialSiteRefreshTestDeps struct {
 	siteCatalog *mocks.MockOfficialSiteCatalog
 	// mbidNow is the MBID the artist has when the store re-reads it.
 	mbidNow string
+	logs    *bytes.Buffer
 	uc      usecase.OfficialSiteRefreshUseCase
 }
 
 func newOfficialSiteRefreshTestDeps(t *testing.T) *officialSiteRefreshTestDeps {
 	t.Helper()
+	logger, logs := newCaptureLogger(t)
 	d := &officialSiteRefreshTestDeps{
 		artistRepo:  mocks.NewMockArtistRepository(t),
 		followRepo:  mocks.NewMockFollowRepository(t),
 		siteCatalog: mocks.NewMockOfficialSiteCatalog(t),
 		mbidNow:     refreshMBID,
+		logs:        logs,
 	}
 	// The store re-reads the artist under its lock; it still has the MBID that
 	// was looked up.
@@ -50,7 +55,7 @@ func newOfficialSiteRefreshTestDeps(t *testing.T) *officialSiteRefreshTestDeps {
 			}
 			return &entity.Artist{ID: id, MBID: d.mbidNow}, nil
 		}).Maybe()
-	d.uc = usecase.NewOfficialSiteRefreshUseCase(d.artistRepo, d.followRepo, d.siteCatalog, runsAnyLock(t), func() time.Time { return refreshNow }, newTestLogger(t))
+	d.uc = usecase.NewOfficialSiteRefreshUseCase(d.artistRepo, d.followRepo, d.siteCatalog, runsAnyLock(t), func() time.Time { return refreshNow }, logger)
 	return d
 }
 
@@ -246,6 +251,23 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrAlreadyExists)
 		d.artistRepo.AssertNotCalled(t, "MarkOfficialSiteChecked", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("a change that is not committed is not logged as made", func(t *testing.T) {
+		t.Parallel()
+		for _, markErr := range []error{apperr.New(codes.Unavailable, "db down"), nil} {
+			d := newOfficialSiteRefreshTestDeps(t)
+			d.siteCatalog.EXPECT().ListOfficialSiteRelations(ctx, refreshMBID).Return(siteRelations("https://new.example.com/"), nil).Once()
+			d.artistRepo.EXPECT().GetOfficialSite(ctx, refreshArtistID).
+				Return(nil, apperr.New(codes.NotFound, "official site not found")).Once()
+			d.artistRepo.EXPECT().CreateOfficialSite(ctx, mock.Anything).Return(nil).Once()
+			d.artistRepo.EXPECT().MarkOfficialSiteChecked(ctx, refreshArtistID, refreshNow).Return(markErr).Once()
+
+			err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)
+
+			assert.ErrorIs(t, err, markErr)
+			assert.Equal(t, markErr == nil, strings.Contains(d.logs.String(), "official site created from catalog"))
+		}
 	})
 
 	t.Run("a MarkOfficialSiteChecked failure is returned", func(t *testing.T) {
