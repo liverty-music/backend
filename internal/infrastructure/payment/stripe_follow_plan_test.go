@@ -627,6 +627,30 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		assert.Equal(t, "follow-plan-change:change-1", charge.idempotencyKey, "a repeat of the change charges once")
 	})
 
+	// @spec components/entity/follow-plan/change-subscription "Same change sent again"
+	t.Run("a repeated change is one charge to Stripe", func(t *testing.T) {
+		t.Parallel()
+		// The subscription still reads Hall, as when the first answer was lost.
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(subscriptionBody("active", hallPrice, nil)),
+			updateSub: updated,
+		})
+		plans := newFollowPlans(t, stub)
+
+		for _, changeID := range []string{"change-1", "change-1", "change-2"} {
+			require.NoError(t, plans.ChangeSubscription(context.Background(), changeID, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil))
+		}
+
+		var keys []string
+		for _, call := range stub.calls {
+			if call.method == http.MethodPost {
+				keys = append(keys, call.idempotencyKey)
+			}
+		}
+		assert.Equal(t, []string{"follow-plan-change:change-1", "follow-plan-change:change-1", "follow-plan-change:change-2"}, keys,
+			"Stripe charges once per idempotency key")
+	})
+
 	// @spec components/entity/follow-plan/change-subscription "Hall to Arena"
 	t.Run("Hall to Arena", func(t *testing.T) {
 		t.Parallel()
