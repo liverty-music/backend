@@ -256,7 +256,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 			_, err := f.plans.SetTier(ctx, f.userID, arena, nil)
 
 			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-			require.NoError(t, f.plans.Sync(ctx, paid.subscriptionID))
+			require.NoError(t, f.sync(ctx, paid.subscriptionID))
 			requirePlan(t, f.plan(), from.tier, from.next)
 			assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID))
 		})

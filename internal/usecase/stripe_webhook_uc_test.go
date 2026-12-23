@@ -25,7 +25,7 @@ type webhookFixture struct {
 	cards     *entitymocks.MockCardAuthorizationRepository
 	lottery   *ucmocks.MockLotteryEntryUseCase
 	resale    *ucmocks.MockResaleEntryUseCase
-	plans     *ucmocks.MockFollowPlanSyncer
+	plans     *ucmocks.MockFollowPlanSyncStarter
 	svc       usecase.StripeWebhookService
 }
 
@@ -38,7 +38,7 @@ func newWebhookFixture(t *testing.T) *webhookFixture {
 		cards:     entitymocks.NewMockCardAuthorizationRepository(t),
 		lottery:   ucmocks.NewMockLotteryEntryUseCase(t),
 		resale:    ucmocks.NewMockResaleEntryUseCase(t),
-		plans:     ucmocks.NewMockFollowPlanSyncer(t),
+		plans:     ucmocks.NewMockFollowPlanSyncStarter(t),
 	}
 	f.svc = usecase.NewStripeWebhookService(f.processed, f.orders, f.disputes, f.cards, f.lottery, f.resale, f.plans, newTestLogger(t))
 	return f
@@ -473,11 +473,11 @@ func TestStripeWebhook_FollowPlanSubscription(t *testing.T) {
 	t.Run("first month paid", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/adapter/fan/api/webhook/payment-events "First month paid"
-		// That the FollowPlan is then at Hall is FollowPlanUseCase.Sync's
+		// That the FollowPlan is then at Hall is FollowPlanUseCase.RunSync's
 		// ("First payment completed").
 		f := newWebhookFixture(t)
 		f.firstDelivery("evt_sub_paid")
-		f.plans.EXPECT().Sync(mock.Anything, "sub_hall").Return(nil).Once()
+		f.plans.EXPECT().StartSync(mock.Anything, mock.Anything, "sub_hall").Return(nil).Once()
 
 		err := f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
 			ProviderEventID: "evt_sub_paid", Type: usecase.StripeEventCustomerSubscriptionUpdated,
@@ -494,7 +494,7 @@ func TestStripeWebhook_FollowPlanSubscription(t *testing.T) {
 		} {
 			f := newWebhookFixture(t)
 			f.firstDelivery("evt_" + string(eventType))
-			f.plans.EXPECT().Sync(mock.Anything, "sub_hall").Return(nil).Once()
+			f.plans.EXPECT().StartSync(mock.Anything, mock.Anything, "sub_hall").Return(nil).Once()
 
 			require.NoError(t, f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
 				ProviderEventID: "evt_" + string(eventType), Type: eventType, ProviderSubscriptionID: "sub_hall",
@@ -502,12 +502,11 @@ func TestStripeWebhook_FollowPlanSubscription(t *testing.T) {
 		}
 	})
 
-	t.Run("sync fails", func(t *testing.T) {
+	t.Run("sync cannot be started", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/adapter/fan/api/webhook/payment-events "Sync fails"
 		f := newWebhookFixture(t)
 		f.processed.EXPECT().IsProcessed(mock.Anything, "evt_sub_fail").Return(false, nil).Once()
-		f.plans.EXPECT().Sync(mock.Anything, "sub_hall").Return(apperr.New(codes.Unavailable, "stripe down")).Once()
+		f.plans.EXPECT().StartSync(mock.Anything, "evt_sub_fail", "sub_hall").Return(apperr.New(codes.Unavailable, "database down")).Once()
 
 		err := f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
 			ProviderEventID: "evt_sub_fail", Type: usecase.StripeEventCustomerSubscriptionUpdated,
@@ -516,19 +515,5 @@ func TestStripeWebhook_FollowPlanSubscription(t *testing.T) {
 
 		// Not marked processed: the strict mock fails on a MarkProcessed call.
 		assert.ErrorIs(t, err, apperr.ErrInternal)
-	})
-
-	t.Run("not a plan subscription", func(t *testing.T) {
-		t.Parallel()
-		f := newWebhookFixture(t)
-		f.firstDelivery("evt_sub_other")
-		f.plans.EXPECT().Sync(mock.Anything, "sub_other").Return(apperr.New(codes.NotFound, "not a follow plan subscription")).Once()
-
-		err := f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
-			ProviderEventID: "evt_sub_other", Type: usecase.StripeEventCustomerSubscriptionUpdated,
-			ProviderSubscriptionID: "sub_other",
-		})
-
-		require.NoError(t, err)
 	})
 }

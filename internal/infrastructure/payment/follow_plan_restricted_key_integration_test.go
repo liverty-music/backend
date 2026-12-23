@@ -96,7 +96,7 @@ func TestFollowPlanRestrictedKey_Integration(t *testing.T) {
 		{"withdraw the scheduled end", entity.FollowPlanTierArena, entity.FollowPlanTierArena},
 	}
 	for _, c := range changes {
-		require.NoError(t, plans.ChangeSubscription(ctx, id, c.from, c.to, nil), c.name)
+		require.NoError(t, plans.ChangeSubscription(ctx, entity.NewID(), id, c.from, c.to, nil), c.name)
 		_, err := plans.GetSubscription(ctx, id)
 		require.NoError(t, err, "read after: %s", c.name)
 	}
@@ -105,7 +105,7 @@ func TestFollowPlanRestrictedKey_Integration(t *testing.T) {
 	require.NoError(t, err, "open the billing page")
 	assert.True(t, strings.HasPrefix(link, "https://"), link)
 
-	require.NoError(t, payment.NewStripeFollowPlanEnder(key, logger).EndSubscriptions(ctx, customerID), "end every Subscription")
+	require.NoError(t, plans.EndSubscriptions(ctx, customerID), "end every Subscription")
 	assert.True(t, subscriptionEnded(t, sc, id))
 
 	restricted := stripe.NewClient(key)

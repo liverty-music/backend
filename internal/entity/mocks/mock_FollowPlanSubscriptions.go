@@ -49,16 +49,16 @@ func (_m *MockFollowPlanSubscriptions) EXPECT() *MockFollowPlanSubscriptions_Exp
 }
 
 // ChangeSubscription provides a mock function for the type MockFollowPlanSubscriptions
-func (_mock *MockFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time) error {
-	ret := _mock.Called(ctx, providerSubscriptionID, from, to, quoteTime)
+func (_mock *MockFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, changeID string, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time) error {
+	ret := _mock.Called(ctx, changeID, providerSubscriptionID, from, to, quoteTime)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ChangeSubscription")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, entity.FollowPlanTier, *time.Time) error); ok {
-		r0 = returnFunc(ctx, providerSubscriptionID, from, to, quoteTime)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, entity.FollowPlanTier, entity.FollowPlanTier, *time.Time) error); ok {
+		r0 = returnFunc(ctx, changeID, providerSubscriptionID, from, to, quoteTime)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -72,15 +72,16 @@ type MockFollowPlanSubscriptions_ChangeSubscription_Call struct {
 
 // ChangeSubscription is a helper method to define mock.On call
 //   - ctx context.Context
+//   - changeID string
 //   - providerSubscriptionID string
 //   - from entity.FollowPlanTier
 //   - to entity.FollowPlanTier
 //   - quoteTime *time.Time
-func (_e *MockFollowPlanSubscriptions_Expecter) ChangeSubscription(ctx any, providerSubscriptionID any, from any, to any, quoteTime any) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
-	return &MockFollowPlanSubscriptions_ChangeSubscription_Call{Call: _e.mock.On("ChangeSubscription", ctx, providerSubscriptionID, from, to, quoteTime)}
+func (_e *MockFollowPlanSubscriptions_Expecter) ChangeSubscription(ctx any, changeID any, providerSubscriptionID any, from any, to any, quoteTime any) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
+	return &MockFollowPlanSubscriptions_ChangeSubscription_Call{Call: _e.mock.On("ChangeSubscription", ctx, changeID, providerSubscriptionID, from, to, quoteTime)}
 }
 
-func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time)) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
+func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx context.Context, changeID string, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time)) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -90,17 +91,21 @@ func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx 
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 entity.FollowPlanTier
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(entity.FollowPlanTier)
+			arg2 = args[2].(string)
 		}
 		var arg3 entity.FollowPlanTier
 		if args[3] != nil {
 			arg3 = args[3].(entity.FollowPlanTier)
 		}
-		var arg4 *time.Time
+		var arg4 entity.FollowPlanTier
 		if args[4] != nil {
-			arg4 = args[4].(*time.Time)
+			arg4 = args[4].(entity.FollowPlanTier)
+		}
+		var arg5 *time.Time
+		if args[5] != nil {
+			arg5 = args[5].(*time.Time)
 		}
 		run(
 			arg0,
@@ -108,6 +113,7 @@ func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Run(run func(ctx 
 			arg2,
 			arg3,
 			arg4,
+			arg5,
 		)
 	})
 	return _c
@@ -118,7 +124,7 @@ func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) Return(err error)
 	return _c
 }
 
-func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) RunAndReturn(run func(ctx context.Context, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time) error) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
+func (_c *MockFollowPlanSubscriptions_ChangeSubscription_Call) RunAndReturn(run func(ctx context.Context, changeID string, providerSubscriptionID string, from entity.FollowPlanTier, to entity.FollowPlanTier, quoteTime *time.Time) error) *MockFollowPlanSubscriptions_ChangeSubscription_Call {
 	_c.Call.Return(run)
 	return _c
 }

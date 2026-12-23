@@ -123,7 +123,7 @@ packages:
       FeatureFlagEvaluator: {}
       Flow: {}
       FollowMetrics: {}
-      FollowPlanSyncer: {}
+      FollowPlanSyncStarter: {}
       FollowPlanUseCase: {}
       FollowUseCase: {}
       IdentityOrganizationUseCase: {}

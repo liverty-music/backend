@@ -69,6 +69,11 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	if queue == "" {
 		queue = DefaultQueue
 	}
+	// DBOS enqueues a workflow without the partition key its queue needs, and
+	// never runs it.
+	if (queue == usecase.InOrderQueue) != (o.PartitionKey != "") {
+		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" needs a partition key on the queue "+usecase.InOrderQueue+" and on no other")
+	}
 	enqueueOpts := []dbos.EnqueueOption{
 		dbos.WithEnqueueWorkflowID(id),
 		dbos.WithEnqueueApplicationVersion(ApplicationVersion),
@@ -77,6 +82,9 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	}
 	if attrs := traceAttributes(traceCtx); attrs != nil {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueAttributes(attrs))
+	}
+	if o.PartitionKey != "" {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueQueuePartitionKey(o.PartitionKey))
 	}
 	if o.Delay > 0 {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueDelay(o.Delay))
@@ -120,7 +128,7 @@ func (c *Client) Await(ctx context.Context, id string, timeout time.Duration, ou
 	if err != nil {
 		return toAppErr(err, "find workflow "+id)
 	}
-	raw, err := handle.GetResult(dbos.WithHandleTimeout(timeout))
+	raw, err := handle.GetResult(dbos.WithHandleTimeout(timeout), dbos.WithHandlePollingInterval(awaitPollingInterval))
 	if _, ok := errors.AsType[*runFailure](err); ok {
 		return fmt.Errorf("workflow %s: %w: %w", id, usecase.ErrWorkflowFailed, err)
 	}

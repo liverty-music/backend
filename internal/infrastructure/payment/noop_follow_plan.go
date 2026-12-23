@@ -41,7 +41,7 @@ func (n *NoopFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Cont
 }
 
 // ChangeSubscription returns Unavailable because no Stripe key is configured.
-func (n *NoopFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, _, to entity.FollowPlanTier, _ *time.Time) error {
+func (n *NoopFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, _, providerSubscriptionID string, _, to entity.FollowPlanTier, _ *time.Time) error {
 	return n.unavailable(ctx, "change", slog.String("subscription_id", providerSubscriptionID), slog.String("tier", string(to)))
 }
 

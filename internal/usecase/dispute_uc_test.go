@@ -161,6 +161,8 @@ func assertSettles(t *testing.T, flow *inlineFlow) {
 	s := startOf(t, flow, usecase.WorkflowSettleDispute)
 	assert.Equal(t, "dispute-settle:du_1:lost", s.id)
 	assert.Equal(t, usecase.SettleDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1", Outcome: usecase.DisputeOutcomeLost}, s.input)
+	assert.Equal(t, usecase.InOrderQueue, s.options.Queue, "after the other settles")
+	assert.Equal(t, "order-1", s.options.PartitionKey, "of the Order")
 }
 
 func TestDisputeUseCase_Respond_CurrentState(t *testing.T) {
@@ -700,4 +702,23 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, flow.started)
 	})
+}
+
+func TestDisputeUseCase_StartSettle(t *testing.T) {
+	t.Parallel()
+	// @spec components/usecase/dispute/settle "Two partial disputes closed at once"
+	// The queue runs the settles of one Order one after the other
+	// (TestInOrderQueue_OneAtATimePerKey).
+	workflows := ucmocks.NewMockWorkflows(t)
+	uc := usecase.NewDisputeUseCase(usecase.DisputeDeps{Workflows: workflows, Clock: func() time.Time { return disputeNow }, Logger: newTestLogger(t)})
+	req := usecase.SettleDisputeRequest{OrderID: "order-1", ProviderDisputeID: "du_1", Outcome: usecase.DisputeOutcomeLost}
+	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSettleDispute, "dispute-settle:du_1:lost", req, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _, _ string, _ any, opts ...usecase.StartOption) error {
+			o := usecase.NewStartOptions(opts...)
+			assert.Equal(t, usecase.InOrderQueue, o.Queue)
+			assert.Equal(t, "order-1", o.PartitionKey)
+			return nil
+		}).Once()
+
+	require.NoError(t, uc.StartSettle(context.Background(), req))
 }

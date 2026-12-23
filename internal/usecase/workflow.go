@@ -93,6 +93,10 @@ type StartOptions struct {
 	Delay time.Duration
 	// Queue is the queue the workflow runs on. Empty means the default queue.
 	Queue string
+	// PartitionKey is the key [InOrderQueue] runs the workflow in order of.
+	// That queue needs one, or its workflow would never run, and no other
+	// queue takes one; Start refuses both.
+	PartitionKey string
 }
 
 // StartOption sets one of the StartOptions.
@@ -136,6 +140,23 @@ func WithDelay(d time.Duration) StartOption {
 // WithQueue runs the workflow on the named queue.
 func WithQueue(name string) StartOption {
 	return func(o *StartOptions) { o.Queue = name }
+}
+
+// InOrderQueue is the queue of the workflows that must not overlap for one
+// subject. Those started with the same key run one after the other, in the
+// order of their starts, and those of different keys at the same time.
+const InOrderQueue = "in-order"
+
+// InOrderQueueStarts is how many workflows of [InOrderQueue] start in a second
+// over all keys, limited as [PaymentQueueStarts]. A workflow that waits for its
+// next try holds up only those of its own key.
+const InOrderQueueStarts = 10
+
+// InOrderOf runs the workflow on [InOrderQueue], after the workflows started
+// before it with the same key: the id of the subject that must see one change
+// at a time.
+func InOrderOf(key string) StartOption {
+	return func(o *StartOptions) { o.Queue, o.PartitionKey = InOrderQueue, key }
 }
 
 // NewStartOptions applies opts in order.
@@ -225,7 +246,12 @@ const callerWait = 8 * time.Second
 // returns its result. When the wait ends first, it fails with Unavailable and
 // stillRunning as the message, and the workflow goes on.
 func awaitForCaller[R any](ctx context.Context, w Workflows, id, stillRunning string) (R, error) {
-	result, err := Await[R](ctx, w, id, callerWait)
+	return awaitWithin[R](ctx, w, id, callerWait, stillRunning)
+}
+
+// awaitWithin is [awaitForCaller] for a call that has only wait left.
+func awaitWithin[R any](ctx context.Context, w Workflows, id string, wait time.Duration, stillRunning string) (R, error) {
+	result, err := Await[R](ctx, w, id, wait)
 	if errors.Is(err, apperr.ErrDeadlineExceeded) && !errors.Is(err, ErrWorkflowFailed) {
 		return result, apperr.Wrap(err, codes.Unavailable, stillRunning, slog.String("workflow_id", id))
 	}

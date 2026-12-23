@@ -47,7 +47,7 @@ const (
 	// the entry it pays for, with no calling fan.
 	StripeEventPaymentIntentAmountCapturableUpdated StripeEventType = "payment_intent.amount_capturable_updated"
 	// StripeEventCustomerSubscriptionCreated fires when a Subscription is
-	// created. HandleEvent runs FollowPlanUseCase.Sync for it, as for the two
+	// created. HandleEvent starts FollowPlanUseCase.RunSync for it, as for the two
 	// below.
 	StripeEventCustomerSubscriptionCreated StripeEventType = "customer.subscription.created"
 	// StripeEventCustomerSubscriptionUpdated fires when a Subscription changes:
@@ -57,11 +57,11 @@ const (
 	StripeEventCustomerSubscriptionDeleted StripeEventType = "customer.subscription.deleted"
 )
 
-// FollowPlanSyncer brings a fan's FollowPlan in line with a plan
-// subscription. FollowPlanUseCase satisfies it.
-type FollowPlanSyncer interface {
-	// Sync is [FollowPlanUseCase.Sync].
-	Sync(ctx context.Context, providerSubscriptionID string) error
+// FollowPlanSyncStarter starts the workflow that brings a fan's FollowPlan in
+// line with a plan subscription. FollowPlanUseCase satisfies it.
+type FollowPlanSyncStarter interface {
+	// StartSync is [FollowPlanUseCase.StartSync].
+	StartSync(ctx context.Context, providerEventID, providerSubscriptionID string) error
 }
 
 // DisputeStarter starts the workflows that answer and settle a dispute.
@@ -132,9 +132,9 @@ type StripeWebhookService interface {
 	// acknowledged without effect.
 	//
 	// A Subscription that was created, changed or ended
-	// (customer.subscription.*) is synced to the fan's FollowPlan with
-	// FollowPlanUseCase.Sync; one that is not a follow plan subscription
-	// (NotFound) is acknowledged without effect.
+	// (customer.subscription.*) starts FollowPlanUseCase.RunSync, which has no
+	// effect for one that is not a follow plan subscription; the notice is
+	// acknowledged once the workflow is started.
 	//
 	// # Possible errors
 	//
@@ -151,7 +151,7 @@ type stripeWebhookService struct {
 	cardAuthorizations entity.CardAuthorizationRepository
 	lotteryEntries     LotteryEntryUseCase
 	resaleEntries      ResaleEntryUseCase
-	followPlans        FollowPlanSyncer
+	followPlans        FollowPlanSyncStarter
 	logger             *logging.Logger
 }
 
@@ -167,7 +167,7 @@ func NewStripeWebhookService(
 	cardAuthorizations entity.CardAuthorizationRepository,
 	lotteryEntries LotteryEntryUseCase,
 	resaleEntries ResaleEntryUseCase,
-	followPlans FollowPlanSyncer,
+	followPlans FollowPlanSyncStarter,
 	logger *logging.Logger,
 ) StripeWebhookService {
 	return &stripeWebhookService{
@@ -281,10 +281,9 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 	}
 }
 
-// syncFollowPlan runs FollowPlanUseCase.Sync for the Subscription of a
-// customer.subscription.* notice. A Subscription that is not a follow plan
-// subscription (NotFound) is acknowledged; any other failure is Internal, so
-// the notice is not recorded and Stripe delivers it again.
+// syncFollowPlan starts FollowPlanUseCase.RunSync for the Subscription of a
+// customer.subscription.* notice. A start that fails is Internal, so the
+// notice is not recorded and Stripe delivers it again.
 func (s *stripeWebhookService) syncFollowPlan(ctx context.Context, event StripeWebhookEvent) error {
 	attrs := []slog.Attr{
 		slog.String("event_id", event.ProviderEventID),
@@ -294,13 +293,8 @@ func (s *stripeWebhookService) syncFollowPlan(ctx context.Context, event StripeW
 	if event.ProviderSubscriptionID == "" {
 		return apperr.New(codes.Internal, "stripe webhook: subscription notice without a subscription id", attrs...)
 	}
-	err := s.followPlans.Sync(ctx, event.ProviderSubscriptionID)
-	if errors.Is(err, apperr.ErrNotFound) {
-		s.logger.Info(ctx, "stripe webhook: not a follow plan subscription; acknowledged", attrs...)
-		return nil
-	}
-	if err != nil {
-		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to sync the follow plan", attrs...)
+	if err := s.followPlans.StartSync(ctx, event.ProviderEventID, event.ProviderSubscriptionID); err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to start the sync of the follow plan", attrs...)
 	}
 	return nil
 }

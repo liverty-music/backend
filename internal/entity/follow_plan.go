@@ -301,7 +301,8 @@ type FollowPlanSubscriptions interface {
 	// with the period; the current tier by withdrawing any scheduled change.
 	// A quoteTime, used only for a bigger tier, computes the difference as of
 	// that time, so the charge is what [PreviewSubscriptionChange] quoted for
-	// it; nil computes it as of now.
+	// it; nil computes it as of now. changeID names the change: the charge of
+	// one changeID is made once, however often the call is repeated.
 	//
 	// # Possible errors
 	//
@@ -311,7 +312,7 @@ type FollowPlanSubscriptions interface {
 	//     needs the fan to confirm it; nothing changes.
 	//   - NotFound: the subscription does not exist or has ended.
 	//   - Unavailable: the payment provider cannot be reached.
-	ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to FollowPlanTier, quoteTime *time.Time) error
+	ChangeSubscription(ctx context.Context, changeID, providerSubscriptionID string, from, to FollowPlanTier, quoteTime *time.Time) error
 
 	// EndSubscriptions ends at once, with no refund, every subscription of
 	// the customer that has not ended. A customer with none left succeeds.

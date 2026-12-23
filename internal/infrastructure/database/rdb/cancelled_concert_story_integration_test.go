@@ -206,7 +206,7 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 	workflow.Register(rt, usecase.WorkflowDeliverNotification, worker.RunDeliver)
 	workflow.Register(rt, usecase.WorkflowNotifyEventCancelled, worker.RunNotifyEventCancelled)
 	workflow.Register(rt, usecase.WorkflowNotifyOrderRefunded, worker.RunNotifyOrderRefunded)
-	require.NoError(t, rt.RegisterQueue(usecase.CheckoutQueue, usecase.CheckoutQueueConcurrency))
+	require.NoError(t, rt.RegisterWaitedQueue(usecase.CheckoutQueue, usecase.CheckoutQueueStarts))
 	workflow.Register(rt, usecase.WorkflowRefundOrder, refunds(nil).RunRefund)
 	require.NoError(t, rt.Launch())
 	t.Cleanup(func() { _ = rt.Close() })

@@ -53,13 +53,14 @@ type FollowPlanUseCase interface {
 	//     Unavailable).
 	PreviewTier(ctx context.Context, userID string, tier entity.FollowPlanTier) (*entity.FollowPlanQuote, error)
 
-	// SetTier moves a paying fan's subscription to tier under the lock on the
-	// fan's users row, from the tier the payment provider holds, runs Sync for
-	// it, and returns the stored FollowPlan. A failure after the change (ending
-	// the lock's transaction, or Sync) is logged and not returned, because the
-	// change was made and the payment provider's notice runs Sync again.
-	// quoteTime, the time of the quote the fan confirmed, makes an upgrade
-	// charge what was quoted; it is ignored for any other change.
+	// SetTier moves a paying fan's subscription to tier, from the tier the
+	// payment provider holds, runs Sync for it, and returns the stored
+	// FollowPlan: it starts [FollowPlanUseCase.RunChange] and waits for it and
+	// for the Sync it starts. A Sync that fails for good is logged and not
+	// returned, because the change was made and the payment provider's next
+	// notice runs Sync again. quoteTime, the time of the quote the fan
+	// confirmed, makes an upgrade charge what was quoted; it is ignored for any
+	// other change.
 	//
 	// # Possible errors
 	//
@@ -68,9 +69,22 @@ type FollowPlanUseCase interface {
 	//   - FailedPrecondition: the fan has no FollowPlan or is on LiveHouse, the
 	//     subscription's first payment has not completed, or the charge for a
 	//     bigger tier was declined or needs confirming.
-	//   - each step's own code (NotFound for an ended subscription,
-	//     Unavailable).
+	//   - NotFound: the subscription has ended.
+	//   - Unavailable: the change or its Sync has not ended after 8 seconds; it
+	//     goes on.
 	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error)
+
+	// RunChange is the workflow of one SetTier ([WorkflowChangeFollowPlan]).
+	// Its step reads the tier the payment provider holds and changes it; made
+	// again after it succeeded, it finds the new tier and charges nothing. It
+	// then starts Sync, which runs after it. A refusal is its result, not an
+	// error.
+	//
+	// # Possible errors
+	//
+	//   - Errors of the payment provider, unchanged; Unavailable is tried again
+	//     until the workflow's deadline.
+	RunChange(ctx context.Context, f Flow, in ChangeFollowPlanRequest) (ChangeFollowPlanResult, error)
 
 	// SetKeptArtists stores, among artistIDs, the ones the fan follows as the
 	// artists to keep when the limit drops, under the lock on the fan's users
@@ -91,16 +105,93 @@ type FollowPlanUseCase interface {
 	//   - each step's own code.
 	OpenBillingPage(ctx context.Context, userID string) (string, error)
 
-	// Sync brings the FollowPlan of the fan the subscription names in line
-	// with the subscription's current state at the payment provider, and
-	// removes the follows beyond a lower limit, all in one transaction under
-	// the lock on the fan's users row. When the fan no longer exists, it ends
-	// every subscription of the customer instead.
+	// StartSync starts [FollowPlanUseCase.RunSync] for the subscription a
+	// notice of the payment provider names, once per notice.
 	//
 	// # Possible errors
 	//
-	//   - each step's own code, so the notice is delivered again.
-	Sync(ctx context.Context, providerSubscriptionID string) error
+	//   - Unavailable: the workflow could not be started.
+	StartSync(ctx context.Context, providerEventID, providerSubscriptionID string) error
+
+	// RunSync is the Sync workflow ([WorkflowSyncFollowPlan]). It brings the
+	// FollowPlan of the fan the subscription names in line with the
+	// subscription's current state at the payment provider: its steps read the
+	// subscription, then store the FollowPlan and remove the follows beyond a
+	// lower limit, in one transaction under the lock on the fan's users row.
+	// When the fan no longer exists, it ends every subscription of the customer
+	// instead. A subscription that is not a follow plan's changes nothing.
+	//
+	// The changes and Syncs of one subscription run one after the other
+	// ([InOrderOf]), so the state stored last is the latest.
+	//
+	// # Possible errors
+	//
+	//   - each step's own code; Unavailable is tried again until the workflow's
+	//     deadline.
+	RunSync(ctx context.Context, f Flow, in SyncFollowPlanRequest) (struct{}, error)
+}
+
+const (
+	// WorkflowChangeFollowPlan changes the tier of a paid subscription.
+	WorkflowChangeFollowPlan = "change-follow-plan"
+	// WorkflowSyncFollowPlan brings a FollowPlan in line with its
+	// subscription.
+	WorkflowSyncFollowPlan = "sync-follow-plan"
+
+	// followPlanWorkflowTimeout is how long one of them is tried, the payment
+	// provider being down, before an admin is told.
+	followPlanWorkflowTimeout = 24 * time.Hour
+)
+
+// ChangeFollowPlanRequest is the input of [FollowPlanUseCase.RunChange]. The
+// tags pin the recorded names, which a resumed run reads.
+type ChangeFollowPlanRequest struct {
+	// ChangeID names the change, for its charge and its Sync.
+	ChangeID string `json:"change_id"`
+	// UserID is the paying fan.
+	UserID string `json:"user_id"`
+	// ProviderSubscriptionID is the subscription to change.
+	ProviderSubscriptionID string `json:"provider_subscription_id"`
+	// Tier is the tier to move to.
+	Tier entity.FollowPlanTier `json:"tier"`
+	// QuoteTime is the time of the quote the fan confirmed; nil for none.
+	QuoteTime *time.Time `json:"quote_time,omitempty"`
+}
+
+// ChangeFollowPlanResult is the outcome of [FollowPlanUseCase.RunChange].
+type ChangeFollowPlanResult struct {
+	// Refusal is why the tier was not changed; nil when it was.
+	Refusal *Refusal `json:"refusal,omitempty"`
+}
+
+// SyncFollowPlanRequest is the input of [FollowPlanUseCase.RunSync].
+type SyncFollowPlanRequest struct {
+	// ProviderSubscriptionID is the subscription to sync.
+	ProviderSubscriptionID string `json:"provider_subscription_id"`
+}
+
+// syncFollowPlanWorkflowID names the Sync that cause asks for: a notice of the
+// payment provider, or a change of tier.
+func syncFollowPlanWorkflowID(cause string) string { return WorkflowSyncFollowPlan + ":" + cause }
+
+// FollowPlanDeps are the dependencies of [NewFollowPlanUseCase].
+type FollowPlanDeps struct {
+	Plans         entity.FollowPlanRepository
+	Subscriptions entity.FollowPlanSubscriptions
+	Follows       entity.FollowRepository
+	Users         entity.UserRepository
+	Transactor    Transactor
+	// Workflows starts the changes and Syncs; the worker, which only runs
+	// them, leaves it nil.
+	Workflows Workflows
+	// ReturnURL is the Plan screen the billing page leads back to; the worker,
+	// which opens no billing page, leaves it empty.
+	ReturnURL string
+	// SellsPaid is whether Subscribe may start a paid tier.
+	SellsPaid bool
+	// Now is the clock that times a quote.
+	Now    func() time.Time
+	Logger *logging.Logger
 }
 
 type followPlanUseCase struct {
@@ -109,6 +200,7 @@ type followPlanUseCase struct {
 	follows       entity.FollowRepository
 	users         entity.UserRepository
 	transactor    Transactor
+	workflows     Workflows
 	returnURL     string
 	sellsPaid     bool
 	now           func() time.Time
@@ -117,30 +209,19 @@ type followPlanUseCase struct {
 
 var _ FollowPlanUseCase = (*followPlanUseCase)(nil)
 
-// NewFollowPlanUseCase creates the FollowPlan usecase. returnURL is the Plan
-// screen the billing page leads back to; sellsPaid is whether Subscribe may
-// start a paid tier; now is the clock that times a quote.
-func NewFollowPlanUseCase(
-	plans entity.FollowPlanRepository,
-	subscriptions entity.FollowPlanSubscriptions,
-	follows entity.FollowRepository,
-	users entity.UserRepository,
-	transactor Transactor,
-	returnURL string,
-	sellsPaid bool,
-	now func() time.Time,
-	logger *logging.Logger,
-) FollowPlanUseCase {
+// NewFollowPlanUseCase creates the FollowPlan usecase.
+func NewFollowPlanUseCase(d FollowPlanDeps) FollowPlanUseCase {
 	return &followPlanUseCase{
-		plans:         plans,
-		subscriptions: subscriptions,
-		follows:       follows,
-		users:         users,
-		transactor:    transactor,
-		returnURL:     returnURL,
-		sellsPaid:     sellsPaid,
-		now:           now,
-		logger:        logger,
+		plans:         d.Plans,
+		subscriptions: d.Subscriptions,
+		follows:       d.Follows,
+		users:         d.Users,
+		transactor:    d.Transactor,
+		workflows:     d.Workflows,
+		returnURL:     d.ReturnURL,
+		sellsPaid:     d.SellsPaid,
+		now:           d.Now,
+		logger:        d.Logger,
 	}
 }
 
@@ -158,7 +239,8 @@ func (uc *followPlanUseCase) storedOrNew(ctx context.Context, userID string) (*e
 }
 
 // paidPlan returns the fan's stored FollowPlan, failing with
-// FailedPrecondition when there is none or it is on LiveHouse.
+// FailedPrecondition when there is none, or it is on LiveHouse or has no
+// subscription.
 func (uc *followPlanUseCase) paidPlan(ctx context.Context, userID string) (*entity.FollowPlan, error) {
 	plan, stored, err := uc.storedOrNew(ctx, userID)
 	if err != nil {
@@ -166,6 +248,9 @@ func (uc *followPlanUseCase) paidPlan(ctx context.Context, userID string) (*enti
 	}
 	if !stored || !plan.Tier.IsPaid() {
 		return nil, apperr.New(codes.FailedPrecondition, "the fan does not pay for a follow plan", slog.String("user_id", userID))
+	}
+	if plan.ProviderSubscriptionID == nil {
+		return nil, apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", userID))
 	}
 	return plan, nil
 }
@@ -222,14 +307,11 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 // period would make the upgrade almost free.
 const quoteLifetime = time.Hour
 
-// paidSubscription reads the fan's subscription at the payment provider,
+// paidSubscription reads the subscription at the payment provider,
 // failing unless it is one that has been paid and not ended.
-func (uc *followPlanUseCase) paidSubscription(ctx context.Context, plan *entity.FollowPlan) (*entity.FollowPlanSubscription, error) {
-	if plan.ProviderSubscriptionID == nil {
-		return nil, apperr.New(codes.FailedPrecondition, "the follow plan has no subscription", slog.String("user_id", plan.UserID))
-	}
-	attrs := []slog.Attr{slog.String("user_id", plan.UserID), slog.String("provider_subscription_id", *plan.ProviderSubscriptionID)}
-	sub, err := uc.subscriptions.GetSubscription(ctx, *plan.ProviderSubscriptionID)
+func (uc *followPlanUseCase) paidSubscription(ctx context.Context, userID, providerSubscriptionID string) (*entity.FollowPlanSubscription, error) {
+	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("provider_subscription_id", providerSubscriptionID)}
+	sub, err := uc.subscriptions.GetSubscription(ctx, providerSubscriptionID)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +331,7 @@ func (uc *followPlanUseCase) PreviewTier(ctx context.Context, userID string, tie
 	if err != nil {
 		return nil, err
 	}
-	sub, err := uc.paidSubscription(ctx, plan)
+	sub, err := uc.paidSubscription(ctx, userID, *plan.ProviderSubscriptionID)
 	if err != nil {
 		return nil, err
 	}
@@ -263,53 +345,36 @@ func (uc *followPlanUseCase) PreviewTier(ctx context.Context, userID string, tie
 
 // SetTier implements FollowPlanUseCase.
 func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error) {
-	// The change runs under the fan's lock, so two changes of one
-	// subscription never overlap at the payment provider (a change may take
-	// two calls and put the first back when the second fails) and none
-	// overlaps a Sync. The tier it changes from is the payment provider's,
-	// read under the lock: a change that waited for the lock must start from
-	// the previous change's result, which the stored plan may not hold yet.
-	var plan *entity.FollowPlan
-	var subscriptionID string
-	changed := false
-	err := uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
-		var err error
-		plan, err = uc.paidPlan(ctx, userID)
-		if err != nil {
-			return err
-		}
-		sub, err := uc.paidSubscription(ctx, plan)
-		if err != nil {
-			return err
-		}
-		subscriptionID = sub.ProviderSubscriptionID
-		var chargeAsOf *time.Time
-		if quoteTime != nil && sub.Tier.IsSmallerThan(tier) {
-			if age := uc.now().Sub(*quoteTime); age < 0 || age > quoteLifetime {
-				return apperr.New(codes.Aborted, "the quote can no longer be used; ask for a new one",
-					slog.String("user_id", userID), slog.Time("quote_time", *quoteTime))
-			}
-			chargeAsOf = quoteTime
-		}
-		if err := uc.subscriptions.ChangeSubscription(ctx, subscriptionID, sub.Tier, tier, chargeAsOf); err != nil {
-			return err
-		}
-		changed = true
-		return nil
-	})
-	switch {
-	case err != nil && !changed:
+	plan, err := uc.paidPlan(ctx, userID)
+	if err != nil {
 		return nil, err
-	case err != nil:
-		// The change was made at the payment provider; only ending the
-		// transaction, which wrote nothing, failed.
-		uc.logger.Warn(ctx, "follow plan lock release after a tier change failed",
-			slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID), slog.Any("error", err))
 	}
-	if err := uc.Sync(ctx, subscriptionID); err != nil {
-		// The change was made; the payment provider's notice runs Sync again.
-		uc.logger.Warn(ctx, "follow plan sync after a tier change failed",
-			slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID), slog.Any("error", err))
+	subscriptionID, changeID := *plan.ProviderSubscriptionID, entity.NewID()
+	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID)}
+
+	// An id per request: the fan may ask for the same tier again later.
+	id := WorkflowChangeFollowPlan + ":" + changeID
+	if err := uc.workflows.Start(ctx, WorkflowChangeFollowPlan, id, ChangeFollowPlanRequest{
+		ChangeID: changeID, UserID: userID, ProviderSubscriptionID: subscriptionID, Tier: tier, QuoteTime: quoteTime,
+	}, InOrderOf(subscriptionID), WithTimeout(followPlanWorkflowTimeout)); err != nil {
+		return nil, err
+	}
+	const stillRunning = "the change of tier is still being completed"
+	waitStart := uc.now()
+	changed, err := awaitForCaller[ChangeFollowPlanResult](ctx, uc.workflows, id, stillRunning)
+	if err != nil {
+		return nil, err
+	}
+	if err := changed.Refusal.err(attrs...); err != nil {
+		return nil, err
+	}
+
+	left := max(callerWait-uc.now().Sub(waitStart), time.Millisecond)
+	_, err = awaitWithin[struct{}](ctx, uc.workflows, syncFollowPlanWorkflowID(changeID), left, stillRunning)
+	if errors.Is(err, ErrWorkflowFailed) {
+		uc.logger.Warn(ctx, "follow plan sync after a tier change failed", append(attrs, slog.Any("error", err))...)
+	} else if err != nil {
+		return nil, err
 	}
 	current, err := uc.Get(ctx, userID)
 	if err != nil {
@@ -317,6 +382,44 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 		return plan, nil //nolint:nilerr // the change succeeded; the read only shows it
 	}
 	return current, nil
+}
+
+// RunChange implements FollowPlanUseCase.
+func (uc *followPlanUseCase) RunChange(ctx context.Context, f Flow, in ChangeFollowPlanRequest) (ChangeFollowPlanResult, error) {
+	refusal, err := Step(ctx, f, "change", func(ctx context.Context) (*Refusal, error) {
+		err := uc.change(ctx, in)
+		if errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) || errors.Is(err, apperr.ErrAborted) {
+			return newRefusal(err), nil
+		}
+		return nil, err
+	})
+	if err != nil || refusal != nil {
+		return ChangeFollowPlanResult{Refusal: refusal}, err
+	}
+	// A run of its own, so a Sync that fails is not taken for a change that
+	// was not made.
+	return ChangeFollowPlanResult{}, f.Start(context.WithoutCancel(ctx), WorkflowSyncFollowPlan, syncFollowPlanWorkflowID(in.ChangeID),
+		SyncFollowPlanRequest{ProviderSubscriptionID: in.ProviderSubscriptionID},
+		InOrderOf(in.ProviderSubscriptionID), WithTimeout(followPlanWorkflowTimeout))
+}
+
+// change moves the subscription to the requested tier from the one the payment
+// provider holds: the change before this one may not be in the FollowPlan yet,
+// and a repeat of this one must find its own.
+func (uc *followPlanUseCase) change(ctx context.Context, in ChangeFollowPlanRequest) error {
+	sub, err := uc.paidSubscription(ctx, in.UserID, in.ProviderSubscriptionID)
+	if err != nil {
+		return err
+	}
+	var chargeAsOf *time.Time
+	if in.QuoteTime != nil && sub.Tier.IsSmallerThan(in.Tier) {
+		if age := uc.now().Sub(*in.QuoteTime); age < 0 || age > quoteLifetime {
+			return apperr.New(codes.Aborted, "the quote can no longer be used; ask for a new one",
+				slog.String("user_id", in.UserID), slog.Time("quote_time", *in.QuoteTime))
+		}
+		chargeAsOf = in.QuoteTime
+	}
+	return uc.subscriptions.ChangeSubscription(ctx, in.ChangeID, sub.ProviderSubscriptionID, sub.Tier, in.Tier, chargeAsOf)
 }
 
 // SetKeptArtists implements FollowPlanUseCase. It checks the plan and stores
@@ -360,98 +463,122 @@ func (uc *followPlanUseCase) OpenBillingPage(ctx context.Context, userID string)
 	return uc.subscriptions.CreateBillingPageLink(ctx, *plan.ProviderCustomerID, uc.returnURL)
 }
 
-// Sync implements FollowPlanUseCase.
-func (uc *followPlanUseCase) Sync(ctx context.Context, providerSubscriptionID string) error {
-	sub, err := uc.subscriptions.GetSubscription(ctx, providerSubscriptionID)
-	if err != nil {
-		return err
-	}
-	if sub.State == entity.FollowPlanSubscriptionPending {
-		return nil
-	}
-	if _, err := uc.users.Get(ctx, sub.UserID); err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			return uc.endForDeletedFan(ctx, sub)
-		}
-		return err
-	}
-	err = uc.transactor.Run(ctx, LockUser(entity.UserID(sub.UserID)), func(ctx context.Context) error {
-		// Read again under the lock: the Sync that commits last stores the
-		// payment provider's latest state.
-		sub, err := uc.subscriptions.GetSubscription(ctx, providerSubscriptionID)
-		if err != nil {
-			return err
-		}
-		if sub.State == entity.FollowPlanSubscriptionPending {
-			return nil
-		}
-		return uc.applySubscription(ctx, sub)
-	})
-	if errors.Is(err, apperr.ErrNotFound) {
-		// The fan was deleted after the read above.
-		if _, getErr := uc.users.Get(ctx, sub.UserID); errors.Is(getErr, apperr.ErrNotFound) {
-			return uc.endForDeletedFan(ctx, sub)
-		}
-	}
-	return err
+// StartSync implements FollowPlanUseCase.
+func (uc *followPlanUseCase) StartSync(ctx context.Context, providerEventID, providerSubscriptionID string) error {
+	return uc.workflows.Start(ctx, WorkflowSyncFollowPlan, syncFollowPlanWorkflowID(providerEventID),
+		SyncFollowPlanRequest{ProviderSubscriptionID: providerSubscriptionID},
+		InOrderOf(providerSubscriptionID), WithTimeout(followPlanWorkflowTimeout))
 }
 
-// endForDeletedFan ends every subscription of the customer of a fan who no
-// longer exists, so a payment made around the deletion never renews.
-func (uc *followPlanUseCase) endForDeletedFan(ctx context.Context, sub *entity.FollowPlanSubscription) error {
-	uc.logger.Info(ctx, "follow plan subscription of a deleted fan; ending the customer's subscriptions",
-		slog.String("user_id", sub.UserID), slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
-	return uc.subscriptions.EndSubscriptions(ctx, sub.ProviderCustomerID)
+// storedFollowPlan is what the step "store" of RunSync did, as it is recorded.
+type storedFollowPlan struct {
+	// FanGone is true when the fan no longer exists; nothing was stored.
+	FanGone bool `json:"fan_gone,omitempty"`
+	// PaidSubscriptionID is the other subscription the fan already pays for;
+	// nothing was stored.
+	PaidSubscriptionID string `json:"paid_subscription_id,omitempty"`
+	// RemovedFollows is how many follows the lower limit removed.
+	RemovedFollows int `json:"removed_follows,omitempty"`
+}
+
+// RunSync implements FollowPlanUseCase.
+func (uc *followPlanUseCase) RunSync(ctx context.Context, f Flow, in SyncFollowPlanRequest) (struct{}, error) {
+	done := struct{}{}
+	// Read outside the lock: only the Syncs and changes of this subscription
+	// could make the state old, and they run before or after this one.
+	sub, err := Step(ctx, f, "read", func(ctx context.Context) (*entity.FollowPlanSubscription, error) {
+		sub, err := uc.subscriptions.GetSubscription(ctx, in.ProviderSubscriptionID)
+		if errors.Is(err, apperr.ErrNotFound) {
+			return nil, nil // not a follow plan's subscription
+		}
+		return sub, err
+	})
+	if err != nil || sub == nil || sub.State == entity.FollowPlanSubscriptionPending {
+		return done, err
+	}
+	attrs := []slog.Attr{slog.String("user_id", sub.UserID), slog.String("provider_subscription_id", sub.ProviderSubscriptionID)}
+	stored, err := Transaction(ctx, f, "store", func(ctx context.Context) (storedFollowPlan, error) {
+		return uc.storeSubscription(ctx, sub)
+	})
+	switch {
+	case err != nil:
+		return done, err
+	case stored.FanGone:
+		// A payment made around the deletion must never renew.
+		uc.logger.Info(ctx, "follow plan subscription of a deleted fan; ending the customer's subscriptions", attrs...)
+		return Step(ctx, f, "end", func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, uc.subscriptions.EndSubscriptions(ctx, sub.ProviderCustomerID)
+		})
+	case stored.PaidSubscriptionID != "" && sub.State != entity.FollowPlanSubscriptionEnded:
+		uc.logger.Error(ctx, "a second paid follow plan subscription for one fan; cancel and refund it by hand", nil,
+			append(attrs, slog.String("stored_provider_subscription_id", stored.PaidSubscriptionID))...)
+	case stored.RemovedFollows > 0:
+		uc.logger.Info(ctx, "follows removed under a lower follow limit", append(attrs, slog.Int("removed", stored.RemovedFollows))...)
+	}
+	return done, nil
+}
+
+// storeSubscription stores sub on the FollowPlan of its fan under the fan's
+// lock, or reports that the fan is gone.
+func (uc *followPlanUseCase) storeSubscription(ctx context.Context, sub *entity.FollowPlanSubscription) (storedFollowPlan, error) {
+	var stored storedFollowPlan
+	_, err := uc.users.Get(ctx, sub.UserID)
+	if err == nil {
+		err = uc.transactor.Run(ctx, LockUser(entity.UserID(sub.UserID)), func(ctx context.Context) error {
+			var err error
+			stored, err = uc.applySubscription(ctx, sub)
+			return err
+		})
+	}
+	if errors.Is(err, apperr.ErrNotFound) {
+		// Gone before the read, or between it and the lock.
+		if _, getErr := uc.users.Get(ctx, sub.UserID); errors.Is(getErr, apperr.ErrNotFound) {
+			return storedFollowPlan{FanGone: true}, nil
+		}
+	}
+	return stored, err
 }
 
 // applySubscription stores sub on the fan's FollowPlan and, when the limit
 // drops, removes the Follows not kept. It runs under the fan's lock.
-func (uc *followPlanUseCase) applySubscription(ctx context.Context, sub *entity.FollowPlanSubscription) error {
+func (uc *followPlanUseCase) applySubscription(ctx context.Context, sub *entity.FollowPlanSubscription) (storedFollowPlan, error) {
+	var done storedFollowPlan
 	stored, isStored, err := uc.storedOrNew(ctx, sub.UserID)
 	if err != nil {
-		return err
+		return done, err
 	}
 	if stored.ProviderSubscriptionID != nil && *stored.ProviderSubscriptionID != sub.ProviderSubscriptionID && stored.Tier.IsPaid() {
-		if sub.State != entity.FollowPlanSubscriptionEnded {
-			uc.logger.Error(ctx, "a second paid follow plan subscription for one fan; cancel and refund it by hand", nil,
-				slog.String("user_id", sub.UserID),
-				slog.String("stored_provider_subscription_id", *stored.ProviderSubscriptionID),
-				slog.String("provider_subscription_id", sub.ProviderSubscriptionID))
-		}
-		return nil
+		done.PaidSubscriptionID = *stored.ProviderSubscriptionID
+		return done, nil
 	}
 	next := followPlanFrom(sub)
 	if next.Tier.FollowLimit() < stored.Tier.FollowLimit() {
-		if err := uc.removeFollowsNotKept(ctx, stored, next.Tier.FollowLimit()); err != nil {
-			return err
+		if done.RemovedFollows, err = uc.removeFollowsNotKept(ctx, stored, next.Tier.FollowLimit()); err != nil {
+			return done, err
 		}
 		if isStored {
 			if err := uc.plans.SetKeptArtists(ctx, sub.UserID, nil); err != nil {
-				return err
+				return done, err
 			}
 		}
 	}
-	return uc.plans.Upsert(ctx, next)
+	return done, uc.plans.Upsert(ctx, next)
 }
 
 // removeFollowsNotKept unfollows the fan's Follows that the keep rule does not
-// keep under limit.
-func (uc *followPlanUseCase) removeFollowsNotKept(ctx context.Context, stored *entity.FollowPlan, limit int) error {
+// keep under limit, and returns how many.
+func (uc *followPlanUseCase) removeFollowsNotKept(ctx context.Context, stored *entity.FollowPlan, limit int) (int, error) {
 	followed, err := uc.follows.ListByUser(ctx, stored.UserID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	_, removed := entity.KeptFollows(followed, stored.KeptArtistIDs, limit)
 	for _, f := range removed {
 		if err := uc.follows.Unfollow(ctx, stored.UserID, f.Artist.ID); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	if len(removed) > 0 {
-		uc.logger.Info(ctx, "follows removed under a lower follow limit",
-			slog.String("user_id", stored.UserID), slog.Int("removed", len(removed)), slog.Int("limit", limit))
-	}
-	return nil
+	return len(removed), nil
 }
 
 // followPlanFrom maps a subscription that is not Pending to the FollowPlan to

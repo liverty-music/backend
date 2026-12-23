@@ -367,8 +367,18 @@ func (w *apiWiring) buildFollowPlanSubscriptions() error {
 		return err
 	}
 	w.followPlanSubscriptions = plans
-	w.followPlanUC = usecase.NewFollowPlanUseCase(rdb.NewFollowPlanRepository(w.db), plans, w.followRepo, w.userRepo, rdb.NewTransactor(w.db),
-		strings.TrimRight(w.cfg.FanWebBaseURL, "/")+"/settings/plan", w.cfg.SellsPaidFollowPlans(), time.Now, w.logger)
+	w.followPlanUC = usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
+		Plans:         rdb.NewFollowPlanRepository(w.db),
+		Subscriptions: plans,
+		Follows:       w.followRepo,
+		Users:         w.userRepo,
+		Transactor:    rdb.NewTransactor(w.db),
+		Workflows:     w.workflows,
+		ReturnURL:     strings.TrimRight(w.cfg.FanWebBaseURL, "/") + "/settings/plan",
+		SellsPaid:     w.cfg.SellsPaidFollowPlans(),
+		Now:           time.Now,
+		Logger:        w.logger,
+	})
 	return nil
 }
 
