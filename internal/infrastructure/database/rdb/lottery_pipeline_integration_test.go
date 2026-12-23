@@ -102,6 +102,7 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
 		TicketSaleRepo:           rdb.NewTicketSaleRepository(db, testOutbox),
 		StockRepo:                rdb.NewTicketStockRepository(db),
+		EventState:               rdb.NewEventPublishStateRepository(db),
 		CardAuthorizations:       stripePort,
 		Clock:                    func() time.Time { return now },
 		Logger:                   logger,

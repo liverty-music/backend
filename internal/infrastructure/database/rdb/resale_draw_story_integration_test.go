@@ -120,7 +120,7 @@ func (s *resaleStory) draw(at time.Time, stocks ...entity.TicketStockID) {
 	// finished runs, and another story's or test run's run for the same draw
 	// time would answer without drawing this story's stocks.
 	id := usecase.WorkflowDrawResale + ":" + at.UTC().Format(time.RFC3339) + ":" + time.Now().Format(time.RFC3339Nano)
-	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawResale, id, at))
+	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawResale, id, at, usecase.WithTimeout(time.Hour)))
 	_, err := usecase.Await[int](s.ctx, s.client, id, storyWait)
 	require.NoError(s.t, err)
 	for _, stock := range stocks {
