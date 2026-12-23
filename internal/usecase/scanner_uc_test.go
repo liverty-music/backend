@@ -38,6 +38,7 @@ func newScannerFixture(t *testing.T) *scannerFixture {
 		events:   entitymocks.NewMockEventRepository(t),
 		event: &entity.Event{
 			ID:           entity.NewID(),
+			SeriesID:     "series-1",
 			PublishState: new(entity.PublishStatePublished),
 			LocalDate:    time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC),
 			OpenTime:     tod(open),
@@ -48,7 +49,7 @@ func newScannerFixture(t *testing.T) *scannerFixture {
 	f.owner = ucmocks.NewMockEventOrganizerRepository(t)
 	f.owner.EXPECT().GetOrganizerID(mock.Anything, f.event.ID).Return("org-owner", nil).Maybe()
 	f.owner.EXPECT().GetOrganizerID(mock.Anything, mock.Anything).Return("", apperr.New(codes.NotFound, "no event")).Maybe()
-	f.uc = usecase.NewScannerUseCase(f.scanners, f.events, f.owner, newTestLogger(t))
+	f.uc = usecase.NewScannerUseCase(f.scanners, f.events, f.owner, runsAnyLock(t), newTestLogger(t))
 	return f
 }
 

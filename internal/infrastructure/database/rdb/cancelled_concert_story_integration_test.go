@@ -218,7 +218,7 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 	// and cancels through the series repository.
 	s.series = usecase.NewSeriesUseCase(rdb.NewSeriesRepository(db, testOutbox), rdb.NewSeriesImageRepository(db, testOutbox),
 		rdb.NewVenueRepository(db), nil, rdb.NewOrganizerRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
-		nil, usecase.StorageBuckets{}, logger, time.Now)
+		nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	s.mark = outboxMark(t, db)
 	return s
 }

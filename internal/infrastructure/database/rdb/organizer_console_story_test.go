@@ -93,12 +93,12 @@ func newConsoleStory(t *testing.T, db *rdb.Database) *consoleStory {
 	scannerRepo := rdb.NewScannerRepository(db)
 
 	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testOutbox), rdb.NewVenueRepository(db), nil,
-		organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, logger, time.Now)
+		organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	s.seatTypes = usecase.NewSeatTypeUseCase(seatTypeRepo, seriesRepo)
-	s.stocks = usecase.NewTicketStockUseCase(stockRepo, seatTypeRepo, eventRepo, seriesRepo, eventOrganizerRepo, clock)
+	s.stocks = usecase.NewTicketStockUseCase(stockRepo, seatTypeRepo, eventRepo, seriesRepo, eventOrganizerRepo, rdb.NewTransactor(db), clock)
 	s.sales = usecase.NewTicketSaleUseCase(saleRepo, stockRepo, rdb.NewLotteryEntryRepository(db, testOutbox), orderRepo, seriesRepo,
-		organizerRepo, eventRepo, eventState, rdb.NewEventStartTimeRepository(db), clock)
-	s.scanners = usecase.NewScannerUseCase(scannerRepo, eventRepo, eventOrganizerRepo, logger)
+		organizerRepo, eventRepo, eventState, rdb.NewEventStartTimeRepository(db), rdb.NewTransactor(db), clock)
+	s.scanners = usecase.NewScannerUseCase(scannerRepo, eventRepo, eventOrganizerRepo, rdb.NewTransactor(db), logger)
 	s.tickets = usecase.NewTicketUseCase(orderRepo, rdb.NewTicketRepository(db, testOutbox), scannerRepo, eventRepo,
 		rdb.NewWalletPublicKeyRepository(db), rdb.NewAdmissionRepository(db), rdb.NewRejectedScanRepository(db),
 		logger)

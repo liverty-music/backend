@@ -63,7 +63,7 @@ func newTicketSaleFixture(t *testing.T, now time.Time) *ticketSaleFixture {
 			}
 			return eventStartIn(f.zoneOf(id), new(saleTime(11, 20, 19, 0))), nil
 		}).Maybe()
-	f.uc = usecase.NewTicketSaleUseCase(f.sales, f.stocks, f.entries, f.orders, f.series, f.organizers, f.eventRepo, f.events, eventStart, fixedClock(now))
+	f.uc = usecase.NewTicketSaleUseCase(f.sales, f.stocks, f.entries, f.orders, f.series, f.organizers, f.eventRepo, f.events, eventStart, runsAnyLock(t), fixedClock(now))
 	return f
 }
 
@@ -978,11 +978,11 @@ func TestTicketSaleUseCase_SetVerificationRequirement(t *testing.T) {
 			})
 	}
 
-	t.Run("requirement tightened while open", func(t *testing.T) {
+	t.Run("requirement set before the opening", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/ticket-sale/set-verification-requirement "Requirement tightened while open"
+		// @spec components/usecase/ticket-sale/set-verification-requirement "Requirement set before the opening"
 		f := newTicketSaleFixture(t, now)
-		sale := existingSale("ファンクラブ先行", entity.TicketSaleMethodLottery, saleTime(11, 1, 0, 0), saleTime(11, 10, 0, 0), "event-1")
+		sale := existingSale("ファンクラブ先行", entity.TicketSaleMethodLottery, saleTime(11, 6, 12, 0), saleTime(11, 10, 0, 0), "event-1")
 		f.sales.EXPECT().Get(mock.Anything, sale.ID).Return(sale, nil)
 		f.seriesOwnedBy("org-1", "event-1")
 		updatesRequirement(f, sale, entity.VerificationRequirementJPKIOnly)
@@ -991,21 +991,6 @@ func TestTicketSaleUseCase_SetVerificationRequirement(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.VerificationRequirementJPKIOnly, view.VerificationRequirement)
-	})
-
-	t.Run("after the draw", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/ticket-sale/set-verification-requirement "After the draw"
-		f := newTicketSaleFixture(t, now)
-		sale := existingSale("ファンクラブ先行", entity.TicketSaleMethodLottery, saleTime(10, 20, 0, 0), saleTime(10, 30, 0, 0), "event-1")
-		f.sales.EXPECT().Get(mock.Anything, sale.ID).Return(sale, nil)
-		f.seriesOwnedBy("org-1", "event-1")
-		updatesRequirement(f, sale, entity.VerificationRequirementVerifiedAny)
-
-		view, err := f.uc.SetVerificationRequirement(ctx, "org-1", sale.ID, entity.VerificationRequirementVerifiedAny)
-
-		require.NoError(t, err)
-		assert.Equal(t, entity.VerificationRequirementVerifiedAny, view.VerificationRequirement)
 	})
 
 	t.Run("unknown sale", func(t *testing.T) {

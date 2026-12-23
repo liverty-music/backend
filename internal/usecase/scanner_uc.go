@@ -122,6 +122,7 @@ type scannerUseCase struct {
 	scanners       entity.ScannerRepository
 	events         entity.EventRepository
 	eventOrganizer EventOrganizerRepository
+	transactor     Transactor
 	logger         *logging.Logger
 }
 
@@ -134,12 +135,14 @@ func NewScannerUseCase(
 	scanners entity.ScannerRepository,
 	events entity.EventRepository,
 	eventOrganizer EventOrganizerRepository,
+	transactor Transactor,
 	logger *logging.Logger,
 ) ScannerUseCase {
 	return &scannerUseCase{
 		scanners:       scanners,
 		events:         events,
 		eventOrganizer: eventOrganizer,
+		transactor:     transactor,
 		logger:         logger,
 	}
 }
@@ -165,14 +168,27 @@ func (uc *scannerUseCase) Create(ctx context.Context, organizerID, eventID strin
 	if err := uc.assertOwnsEvent(ctx, organizerID, eventID); err != nil {
 		return nil, err
 	}
-	event, err := uc.events.Get(ctx, eventID)
+	found, err := uc.events.Get(ctx, eventID)
 	if err != nil {
 		return nil, err
 	}
-	if err := event.CheckScannerAllowed(); err != nil {
+	var created *entity.Scanner
+	err = lockSeries(ctx, uc.transactor, found.SeriesID, func(ctx context.Context) error {
+		// The event may have been cancelled or removed since it was read.
+		event, err := uc.events.Get(ctx, eventID)
+		if err != nil {
+			return err
+		}
+		if err := event.CheckScannerAllowed(); err != nil {
+			return err
+		}
+		created, err = uc.scanners.Create(ctx, entity.NewScanner(eventID))
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	return uc.scanners.Create(ctx, entity.NewScanner(eventID))
+	return created, nil
 }
 
 // ListByEvent implements [ScannerUseCase].

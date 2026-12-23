@@ -137,14 +137,15 @@ type TicketSaleUseCase interface {
 	SetWindow(ctx context.Context, organizerID string, saleID entity.TicketSaleID, timeZone string, saleStart, saleEnd time.Time) (*entity.TicketSale, error)
 
 	// SetVerificationRequirement changes whether fans taking part in one of
-	// the Organizer's sales must hold an Active IdentityVerification, at any time, and returns
-	// the updated sale. Entries already made are not re-checked.
+	// the Organizer's sales must hold an Active IdentityVerification, until the
+	// sale opens, and returns the updated sale.
 	//
 	// # Possible errors
 	//
 	//  - InvalidArgument: no sale is given.
 	//  - NotFound: the sale does not exist.
 	//  - PermissionDenied: the sale's Series is another Organizer's.
+	//  - FailedPrecondition: the sale's start time has passed.
 	SetVerificationRequirement(ctx context.Context, organizerID string, saleID entity.TicketSaleID, req entity.VerificationRequirement) (*entity.TicketSale, error)
 }
 
@@ -159,6 +160,7 @@ type ticketSaleUseCase struct {
 	eventRepo     entity.EventRepository
 	eventState    EventPublishStatePort
 	eventStart    EventStartTimeRepository
+	transactor    Transactor
 	clock         Clock
 }
 
@@ -176,6 +178,7 @@ func NewTicketSaleUseCase(
 	eventRepo entity.EventRepository,
 	eventState EventPublishStatePort,
 	eventStart EventStartTimeRepository,
+	transactor Transactor,
 	clock Clock,
 ) TicketSaleUseCase {
 	return &ticketSaleUseCase{
@@ -188,6 +191,7 @@ func NewTicketSaleUseCase(
 		eventRepo:     eventRepo,
 		eventState:    eventState,
 		eventStart:    eventStart,
+		transactor:    transactor,
 		clock:         clock,
 	}
 }
@@ -196,6 +200,23 @@ func NewTicketSaleUseCase(
 // when it is not the calling Organizer's.
 func errNotOwnSeries() error {
 	return apperr.New(codes.PermissionDenied, "the series is not the organizer's")
+}
+
+// lockSeries runs fn in one transaction that holds the Series. Every change an
+// Organizer makes to a Series, its events or its sales runs in it, so they take
+// effect one after the other and what fn checked still holds when it writes. It
+// fails with PermissionDenied when no Series has the id, like a Series that is
+// not the Organizer's; fn checks the owner.
+func lockSeries(ctx context.Context, transactor Transactor, seriesID string, fn func(ctx context.Context) error) error {
+	locked := false
+	err := transactor.Run(ctx, LockSeries(seriesID), func(ctx context.Context) error {
+		locked = true
+		return fn(ctx)
+	})
+	if !locked && errors.Is(err, apperr.ErrNotFound) {
+		return errNotOwnSeries()
+	}
+	return err
 }
 
 // authoredEvents reads the Series with Series.GetAuthored and returns its
@@ -306,21 +327,29 @@ func (uc *ticketSaleUseCase) Create(ctx context.Context, organizerID string, in 
 		return nil, err
 	}
 
-	events, err := authoredEvents(ctx, uc.seriesRepo, organizerID, in.SeriesID)
+	var created *entity.TicketSale
+	err := lockSeries(ctx, uc.transactor, in.SeriesID, func(ctx context.Context) error {
+		events, err := authoredEvents(ctx, uc.seriesRepo, organizerID, in.SeriesID)
+		if err != nil {
+			return err
+		}
+		if err := sale.CheckTimeZoneOfEvents(events); err != nil {
+			return err
+		}
+		snapshot, err := uc.createSnapshot(ctx, organizerID, sale, events)
+		if err != nil {
+			return err
+		}
+		if err := sale.CheckCreate(snapshot); err != nil {
+			return err
+		}
+		created, err = uc.saleRepo.Create(ctx, sale)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := sale.CheckTimeZoneOfEvents(events); err != nil {
-		return nil, err
-	}
-	snapshot, err := uc.createSnapshot(ctx, organizerID, sale, events)
-	if err != nil {
-		return nil, err
-	}
-	if err := sale.CheckCreate(snapshot); err != nil {
-		return nil, err
-	}
-	return uc.saleRepo.Create(ctx, sale)
+	return created, nil
 }
 
 // ListOwnByEvent implements [TicketSaleUseCase].
@@ -404,55 +433,75 @@ func (uc *ticketSaleUseCase) ListByEvent(ctx context.Context, eventID string) (*
 	return &EventSales{Sales: sales, Stocks: views, PerAccountLimit: &limit}, nil
 }
 
-// ownSale reads the sale and fails with PermissionDenied unless its Series is
-// the Organizer's.
-func (uc *ticketSaleUseCase) ownSale(ctx context.Context, organizerID string, saleID entity.TicketSaleID) (*entity.TicketSale, error) {
+// ownSale reads the sale and the events of its Series, and fails with
+// PermissionDenied unless the Series is the Organizer's.
+func (uc *ticketSaleUseCase) ownSale(ctx context.Context, organizerID string, saleID entity.TicketSaleID) (*entity.TicketSale, []*entity.Event, error) {
 	sale, err := uc.saleRepo.Get(ctx, saleID)
+	if err != nil {
+		return nil, nil, err
+	}
+	events, err := authoredEvents(ctx, uc.seriesRepo, organizerID, sale.SeriesID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sale, events, nil
+}
+
+// changeOwnSale locks the Series of the sale and runs change with the
+// Organizer's sale and the events of its Series, both read under the lock. The
+// sale is read once before, only to know its Series, which never changes.
+func (uc *ticketSaleUseCase) changeOwnSale(ctx context.Context, organizerID string, saleID entity.TicketSaleID,
+	change func(ctx context.Context, sale *entity.TicketSale, events []*entity.Event) (*entity.TicketSale, error),
+) (*entity.TicketSale, error) {
+	found, err := uc.saleRepo.Get(ctx, saleID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := authoredEvents(ctx, uc.seriesRepo, organizerID, sale.SeriesID); err != nil {
+	var changed *entity.TicketSale
+	err = lockSeries(ctx, uc.transactor, found.SeriesID, func(ctx context.Context) error {
+		sale, events, err := uc.ownSale(ctx, organizerID, saleID)
+		if err != nil {
+			return err
+		}
+		changed, err = change(ctx, sale, events)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	return sale, nil
+	return changed, nil
 }
 
 // SetWindow implements [TicketSaleUseCase].
 func (uc *ticketSaleUseCase) SetWindow(ctx context.Context, organizerID string, saleID entity.TicketSaleID, timeZone string, saleStart, saleEnd time.Time) (*entity.TicketSale, error) {
-	sale, err := uc.ownSale(ctx, organizerID, saleID)
-	if err != nil {
-		return nil, err
-	}
-	if sale.Method == entity.TicketSaleMethodLottery && !uc.clock().Before(sale.SaleStartTime) {
-		return nil, apperr.New(codes.FailedPrecondition, "a lottery sale's window cannot change once it has opened")
-	}
-	moved := *sale
-	moved.TimeZone, moved.SaleStartTime, moved.SaleEndTime = timeZone, saleStart, saleEnd
-	if err := moved.Validate(); err != nil {
-		return nil, err
-	}
-	events, err := authoredEvents(ctx, uc.seriesRepo, organizerID, sale.SeriesID)
-	if err != nil {
-		return nil, err
-	}
-	if err := moved.CheckTimeZoneOfEvents(events); err != nil {
-		return nil, err
-	}
-	starts, err := uc.eventStartTimes(ctx, sale.EventIDs)
-	if err != nil {
-		return nil, err
-	}
-	if err := moved.CheckEndsBeforeStarts(starts); err != nil {
-		return nil, err
-	}
-	others, err := uc.otherSalesOf(ctx, &moved)
-	if err != nil {
-		return nil, err
-	}
-	if err := moved.CheckNoOverlap(others); err != nil {
-		return nil, err
-	}
-	return uc.saleRepo.SetWindow(ctx, saleID, timeZone, saleStart, saleEnd)
+	return uc.changeOwnSale(ctx, organizerID, saleID, func(ctx context.Context, sale *entity.TicketSale, events []*entity.Event) (*entity.TicketSale, error) {
+		if sale.Method == entity.TicketSaleMethodLottery && !uc.clock().Before(sale.SaleStartTime) {
+			return nil, apperr.New(codes.FailedPrecondition, "a lottery sale's window cannot change once it has opened")
+		}
+		moved := *sale
+		moved.TimeZone, moved.SaleStartTime, moved.SaleEndTime = timeZone, saleStart, saleEnd
+		if err := moved.Validate(); err != nil {
+			return nil, err
+		}
+		if err := moved.CheckTimeZoneOfEvents(events); err != nil {
+			return nil, err
+		}
+		starts, err := uc.eventStartTimes(ctx, sale.EventIDs)
+		if err != nil {
+			return nil, err
+		}
+		if err := moved.CheckEndsBeforeStarts(starts); err != nil {
+			return nil, err
+		}
+		others, err := uc.otherSalesOf(ctx, &moved)
+		if err != nil {
+			return nil, err
+		}
+		if err := moved.CheckNoOverlap(others); err != nil {
+			return nil, err
+		}
+		return uc.saleRepo.SetWindow(ctx, saleID, timeZone, saleStart, saleEnd)
+	})
 }
 
 // SetVerificationRequirement implements [TicketSaleUseCase].
@@ -460,8 +509,7 @@ func (uc *ticketSaleUseCase) SetVerificationRequirement(ctx context.Context, org
 	if saleID == "" {
 		return nil, apperr.New(codes.InvalidArgument, "ticket_sale_id is required")
 	}
-	if _, err := uc.ownSale(ctx, organizerID, saleID); err != nil {
-		return nil, err
-	}
-	return uc.saleRepo.SetVerificationRequirement(ctx, saleID, req)
+	return uc.changeOwnSale(ctx, organizerID, saleID, func(ctx context.Context, _ *entity.TicketSale, _ []*entity.Event) (*entity.TicketSale, error) {
+		return uc.saleRepo.SetVerificationRequirement(ctx, saleID, req)
+	})
 }

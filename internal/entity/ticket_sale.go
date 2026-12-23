@@ -661,14 +661,15 @@ type TicketSaleRepository interface {
 	//  - Internal: database failure.
 	SetWindow(ctx context.Context, id TicketSaleID, timeZone string, saleStart, saleEnd time.Time) (*TicketSale, error)
 
-	// SetVerificationRequirement sets the sale's verification requirement,
-	// leaves its other attributes and its events unchanged, and returns the
-	// updated sale.
+	// SetVerificationRequirement sets the sale's verification requirement
+	// while the database clock is before the sale's start time, leaves its
+	// other attributes and its events unchanged, and returns the updated sale.
 	//
 	// # Possible errors
 	//
 	//  - InvalidArgument: id is empty.
 	//  - NotFound: no TicketSale has the id.
+	//  - FailedPrecondition: the sale's start time has passed.
 	//  - Internal: database failure.
 	SetVerificationRequirement(ctx context.Context, id TicketSaleID, req VerificationRequirement) (*TicketSale, error)
 }

@@ -45,7 +45,7 @@ func newAuthoringDeps(t *testing.T) *authoringDeps {
 		}).Maybe()
 	d.uc = usecase.NewSeriesUseCase(
 		d.seriesRepo, entitymocks.NewMockSeriesImageRepository(t), d.venueRepo, d.mapCatalog, d.organizerRepo,
-		d.ticketSales, nil, usecase.StorageBuckets{}, logger, func() time.Time { return authoringNow },
+		d.ticketSales, nil, usecase.StorageBuckets{}, runsAnyLock(t), logger, func() time.Time { return authoringNow },
 	)
 	return d
 }

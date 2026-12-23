@@ -313,7 +313,7 @@ func (w *apiWiring) buildOrganizer() error {
 		startOrganizerReconciler(ctx, w.organizerUC, logger)
 	}
 	w.seriesUC = usecase.NewSeriesUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.venueRepo, w.mapCatalog, w.organizerRepo, w.ticketSaleRepo,
-		w.imageStorer, usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, logger, time.Now)
+		w.imageStorer, usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, rdb.NewTransactor(db), logger, time.Now)
 
 	// Identity verification — select the real Pocket Sign Stamp client when all four
 	// POCKET_SIGN_* fields (base URL, token, tenant id, callback URL) are
@@ -447,8 +447,8 @@ func (w *apiWiring) buildTicketing() error {
 	// sell the stocks of their events, and the fan's 15-minute first-come
 	// checkout.
 	w.seatTypeUC = usecase.NewSeatTypeUseCase(w.seatTypeRepo, w.seriesRepo)
-	w.ticketStockUC = usecase.NewTicketStockUseCase(w.ticketStockRepo, w.seatTypeRepo, w.eventRepo, w.seriesRepo, w.eventOrganizerRepo, time.Now)
-	w.ticketSaleUC = usecase.NewTicketSaleUseCase(w.ticketSaleRepo, w.ticketStockRepo, w.lotteryEntryRepo, w.orderRepo, w.seriesRepo, w.organizerRepo, w.eventRepo, w.eventPublishState, w.eventStartTimeRepo, time.Now)
+	w.ticketStockUC = usecase.NewTicketStockUseCase(w.ticketStockRepo, w.seatTypeRepo, w.eventRepo, w.seriesRepo, w.eventOrganizerRepo, rdb.NewTransactor(w.db), time.Now)
+	w.ticketSaleUC = usecase.NewTicketSaleUseCase(w.ticketSaleRepo, w.ticketStockRepo, w.lotteryEntryRepo, w.orderRepo, w.seriesRepo, w.organizerRepo, w.eventRepo, w.eventPublishState, w.eventStartTimeRepo, rdb.NewTransactor(w.db), time.Now)
 	w.checkoutUC = usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
 		CheckoutRepo:             w.checkoutRepo,
 		SaleRepo:                 w.ticketSaleRepo,
@@ -467,7 +467,7 @@ func (w *apiWiring) buildTicketing() error {
 
 	// ⑥ ticket wallet and venue admission (Scanners).
 	w.walletPublicKeyUC = usecase.NewWalletPublicKeyUseCase(w.walletPublicKeyRepo, logger)
-	w.scannerUC = usecase.NewScannerUseCase(w.scannerRepo, w.eventRepo, w.eventOrganizerRepo, logger)
+	w.scannerUC = usecase.NewScannerUseCase(w.scannerRepo, w.eventRepo, w.eventOrganizerRepo, rdb.NewTransactor(w.db), logger)
 
 	// Orders: the fan's and the admin's reads, the placing of a fan's
 	// Checkout (its issue runs as a workflow in the workflow worker), and the

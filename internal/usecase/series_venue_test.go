@@ -337,7 +337,7 @@ func TestSeriesUseCase_Update_PickedPlace(t *testing.T) {
 		t.Parallel()
 		d := newAuthoringDeps(t)
 		d.organizerRepo.EXPECT().ListArtists(mock.Anything, authoringOrgID).
-			Return([]*entity.Artist{{ID: authoringArtistID}}, nil).Once()
+			Return([]*entity.Artist{{ID: authoringArtistID}}, nil).Twice()
 		d.venueRepo.EXPECT().GetByPlaceID(mock.Anything, zeppHanedaPlaceID).
 			Return(nil, apperr.New(codes.NotFound, "venue not found")).Once()
 		d.mapCatalog.EXPECT().GetPlace(mock.Anything, zeppHanedaPlaceID).Return(
@@ -350,7 +350,7 @@ func TestSeriesUseCase_Update_PickedPlace(t *testing.T) {
 		d.seriesRepo.EXPECT().Update(mock.Anything, mock.Anything, mock.Anything, []string{authoringArtistID}).
 			Run(func(_ context.Context, _ *entity.Series, events []*entity.Event, _ []string) { stored = events }).
 			Return(nil).Once()
-		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, seriesID).Return(existing, nil, nil).Twice()
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, seriesID).Return(existing, nil, nil).Times(3)
 
 		_, _, err := d.uc.Update(context.Background(), authoringOrgID, seriesID, newDraftSeries(),
 			[]*usecase.DraftEventInput{newPlaceInput("Zepp Haneda", zeppHanedaPlaceID, "JP-13", "Asia/Tokyo")}, []string{authoringArtistID})

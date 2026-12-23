@@ -40,7 +40,7 @@ func newTicketStockFixture(t *testing.T, owner string) *ticketStockFixture {
 	}
 	f.eventOrganizer.EXPECT().GetOrganizerID(mock.Anything, "event-1").Return(owner, nil).Maybe()
 	f.eventOrganizer.EXPECT().GetOrganizerID(mock.Anything, mock.Anything).Return("", apperr.ErrNotFound).Maybe()
-	f.uc = usecase.NewTicketStockUseCase(f.stocks, f.seatTypes, f.events, f.series, f.eventOrganizer, fixedClock(stockNow))
+	f.uc = usecase.NewTicketStockUseCase(f.stocks, f.seatTypes, f.events, f.series, f.eventOrganizer, runsAnyLock(t), fixedClock(stockNow))
 	return f
 }
 

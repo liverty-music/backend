@@ -66,7 +66,8 @@ type Transactor interface {
 	// in the documented order (a TicketStock, its Checkouts, entries and
 	// Orders, then the Event). fn runs its queries one at a time and must not
 	// call another service: the lock and the connection are held until it
-	// returns. A value read before Run is stale inside fn; read it again.
+	// returns. Only [FollowPlanUseCase] calls one, the payment provider, so that
+	// two Subscribes of a fan cannot start two subscriptions. A value read before Run is stale inside fn; read it again.
 	//
 	// # Possible errors
 	//

@@ -177,9 +177,9 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	s.mailer = &storyMailer{}
 
 	s.seatTypes = usecase.NewSeatTypeUseCase(seatTypeRepo, seriesRepo)
-	s.stocks = usecase.NewTicketStockUseCase(stockRepo, seatTypeRepo, eventRepo, seriesRepo, eventOrganizerRepo, clock)
+	s.stocks = usecase.NewTicketStockUseCase(stockRepo, seatTypeRepo, eventRepo, seriesRepo, eventOrganizerRepo, rdb.NewTransactor(db), clock)
 	s.sales = usecase.NewTicketSaleUseCase(saleRepo, stockRepo, entryRepo, s.orderRepo, seriesRepo, organizerRepo,
-		eventRepo, eventState, rdb.NewEventStartTimeRepository(db), clock)
+		eventRepo, eventState, rdb.NewEventStartTimeRepository(db), rdb.NewTransactor(db), clock)
 	s.lottery = usecase.NewLotteryEntryUseCase(lotteryEntryDeps(t, db, cardAuthorizations, clock, logger))
 	// The worker refunds through refundOrders: a sold listing's refund, and
 	// the charge of a resale win whose listing was cancelled.
@@ -260,7 +260,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 		Workflows: s.client, Clock: clock, Logger: logger,
 	}), logger)
 	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testOutbox),
-		rdb.NewVenueRepository(db), nil, organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, logger, clock)
+		rdb.NewVenueRepository(db), nil, organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, clock)
 	// The event consumer's LotteryEntryUseCase only ends the entries of a
 	// cancelled Event.
 	s.lotteryCancellation = event.NewLotteryCancellationConsumer(usecase.NewLotteryEntryUseCase(usecase.LotteryEntryDeps{

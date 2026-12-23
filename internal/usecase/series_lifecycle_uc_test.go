@@ -366,7 +366,7 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 		s := lifecycleSeries(entity.SeriesVisibilityPublic)
 		yesterday := authoringNow.AddDate(0, 0, -1).Truncate(24 * time.Hour)
 		pub := lifecycleEvent(pubID, entity.PublishStatePublished, yesterday, at(yesterday, 18))
-		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil).Twice()
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil).Times(3)
 		representsArtists(d, authoringArtistID)
 		d.seriesRepo.EXPECT().Update(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 		inp := inputFor(pub)
@@ -472,7 +472,7 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 	updated := func(t *testing.T, d *authoringDeps, s *entity.Series, stored []*entity.Event, inputs []*usecase.DraftEventInput) []*entity.Event {
 		t.Helper()
 		var given []*entity.Event
-		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf(stored, nil), nil).Twice()
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf(stored, nil), nil).Times(3)
 		d.seriesRepo.EXPECT().Update(mock.Anything, mock.Anything, mock.Anything, []string{authoringArtistID}).
 			Run(func(_ context.Context, _ *entity.Series, events []*entity.Event, _ []string) { given = events }).
 			Return(nil).Once()
@@ -498,7 +498,7 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 
 		var given []*entity.Event
 		var series *entity.Series
-		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil).Twice()
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil).Times(3)
 		d.seriesRepo.EXPECT().Update(mock.Anything, mock.Anything, mock.Anything, []string{authoringArtistID}).
 			Run(func(_ context.Context, sr *entity.Series, events []*entity.Event, _ []string) {
 				series, given = sr, events
@@ -535,7 +535,7 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 		d := newAuthoringDeps(t)
 		representsArtists(d, authoringArtistID)
 		pub := lifecycleEvent(pubID, entity.PublishStatePublished, date, nil)
-		d.ticketSales.EXPECT().ListByEvent(mock.Anything, pubID).Return(nil, nil).Once()
+		d.ticketSales.EXPECT().ListByEvent(mock.Anything, pubID).Return(nil, nil).Twice()
 		inp := inputFor(pub)
 		inp.StartTime = at(date, 18)
 
@@ -555,7 +555,7 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 		pub := lifecycleEvent(pubID, entity.PublishStatePublished, date, nil)
 		found := time.Date(2026, 10, 1, 21, 0, 0, 0, time.UTC)
 		discovered := &entity.TicketSale{FindTime: &found}
-		d.ticketSales.EXPECT().ListByEvent(mock.Anything, pubID).Return([]*entity.TicketSale{discovered}, nil).Once()
+		d.ticketSales.EXPECT().ListByEvent(mock.Anything, pubID).Return([]*entity.TicketSale{discovered}, nil).Twice()
 		inp := inputFor(pub)
 		inp.StartTime = at(date, 18)
 
@@ -590,7 +590,7 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 		inp := inputFor(pub)
 		inp.OpenTime = at(date, 17)
 		var edit *entity.Series
-		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil).Twice()
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil).Times(3)
 		d.seriesRepo.EXPECT().Update(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Run(func(_ context.Context, series *entity.Series, events []*entity.Event, _ []string) {
 				edit = series

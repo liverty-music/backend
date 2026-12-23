@@ -48,7 +48,7 @@ func newSeriesImageDeps(t *testing.T) *seriesImageDeps {
 		d.seriesRepo, d.seriesImageRepo, d.storer, d.processor, logger,
 	)
 	d.series = usecase.NewSeriesUseCase(d.seriesRepo, d.seriesImageRepo, nil, nil, nil, nil,
-		d.storer, usecase.StorageBuckets{Internal: testOriginalsBucket, Served: testVariantsBucket}, logger, time.Now)
+		d.storer, usecase.StorageBuckets{Internal: testOriginalsBucket, Served: testVariantsBucket}, runsAnyLock(t), logger, time.Now)
 	return d
 }
 
