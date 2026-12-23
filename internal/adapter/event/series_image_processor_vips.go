@@ -19,13 +19,78 @@ type vipsProcessor struct {
 	logger *logging.Logger
 }
 
-// Compile-time interface check.
-var _ entity.SeriesImageProcessor = (*vipsProcessor)(nil)
+// Compile-time interface checks.
+var (
+	_ entity.SeriesImageProcessor = (*vipsProcessor)(nil)
+	_ entity.SeriesImageRenderer  = (*vipsProcessor)(nil)
+)
 
 // NewSeriesImageProcessor returns the production vips-backed processor.
 func NewSeriesImageProcessor(logger *logging.Logger) entity.SeriesImageProcessor {
 	startVips(logger)
 	return &vipsProcessor{logger: logger}
+}
+
+// NewSeriesImageRenderer returns the vips-backed renderer of the series image
+// process. It never fails in a build with libvips.
+func NewSeriesImageRenderer(logger *logging.Logger) (entity.SeriesImageRenderer, error) {
+	startVips(logger)
+	return &vipsProcessor{logger: logger}, nil
+}
+
+// RenderVariant implements [entity.SeriesImageRenderer] using libvips.
+func (p *vipsProcessor) RenderVariant(_ context.Context, original []byte, variant entity.SeriesImageVariant) ([]byte, error) {
+	maxWidth := variant.MaxWidth()
+	if maxWidth == 0 {
+		return nil, apperr.New(codes.InvalidArgument, fmt.Sprintf("unknown series image variant %q", variant))
+	}
+	if _, err := checkImageSafety(original); err != nil {
+		return nil, err
+	}
+	img, err := openOnePass(original)
+	if err != nil {
+		return nil, err
+	}
+	defer img.Close()
+
+	file, err := resizeAndEncodeWebP(img, maxWidth, seriesImageWebPQuality)
+	if err != nil {
+		if corrupt := checkPixels(original); corrupt != nil {
+			return nil, corrupt
+		}
+		return nil, apperr.Wrap(err, codes.Internal, "make "+string(variant)+" variant")
+	}
+	return file, nil
+}
+
+// openOnePass opens an image whose pixels can be read once, from top to
+// bottom. libvips then decodes it piece by piece while the variant is made,
+// instead of first holding every pixel: 400 MB for the largest accepted image
+// with 16 bits a channel.
+func openOnePass(data []byte) (*vips.ImageRef, error) {
+	params := vips.NewImportParams()
+	params.Access.Set(vips.AccessSequential)
+	img, err := vips.LoadImageFromBuffer(data, params)
+	if err != nil {
+		return nil, apperr.Wrap(err, codes.InvalidArgument, "unsupported or unsafe image: vips load")
+	}
+	return img, nil
+}
+
+// checkPixels reads every pixel of data and returns InvalidArgument when that
+// fails. libvips reads pixels only while a variant is made, so a file that is
+// corrupt after its header fails there, as a failure to encode does; this tells
+// the two apart.
+func checkPixels(data []byte) error {
+	img, err := openOnePass(data)
+	if err != nil {
+		return err
+	}
+	defer img.Close()
+	if _, err := img.Average(); err != nil {
+		return apperr.Wrap(err, codes.InvalidArgument, "unsupported or unsafe image: corrupt pixels")
+	}
+	return nil
 }
 
 // ProcessImage decodes raw image bytes using libvips, applies safety limits,

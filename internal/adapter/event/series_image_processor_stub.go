@@ -31,6 +31,13 @@ func NewSeriesImageProcessor(logger *logging.Logger) entity.SeriesImageProcessor
 	return &StubSeriesImageProcessor{logger: logger}
 }
 
+// NewSeriesImageRenderer always fails: the series image process does nothing
+// but decode, so a build without libvips must not start. A stub that refused
+// every image would make the caller delete the originals.
+func NewSeriesImageRenderer(_ *logging.Logger) (entity.SeriesImageRenderer, error) {
+	return nil, apperr.New(codes.Internal, "libvips not compiled in; rebuild with CGO_ENABLED=1 go build -tags vips")
+}
+
 // ProcessImage always fails with InvalidArgument when libvips is not
 // compiled in. SeriesImageUseCase.Process treats this as a permanent failure
 // and terminates processing without an error.

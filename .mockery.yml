@@ -64,6 +64,7 @@ packages:
       ScannerRepository: {}
       SeatTypeRepository: {}
       SeriesImageProcessor: {}
+      SeriesImageRenderer: {}
       SeriesImageRepository: {}
       SeriesRepository: {}
       SettlementRepository: {}
@@ -149,6 +150,7 @@ packages:
       ScannerUseCase: {}
       SeatTypeUseCase: {}
       SeriesImageUseCase: {}
+      SeriesImageVariantUseCase: {}
       SeriesUseCase: {}
       SettlementUseCase: {}
       TicketJourneyUseCase: {}

@@ -32,6 +32,9 @@ type BackendServerSettings struct {
 	Port int
 	// HandlerTimeout bounds one request.
 	HandlerTimeout time.Duration
+	// ReadMaxBytes is the greatest size of one request message; a larger one
+	// is refused with ResourceExhausted. Zero keeps connect's default, 4 MiB.
+	ReadMaxBytes int
 }
 
 // backendReadHeaderTimeout bounds reading a request's headers. Callers are
@@ -69,7 +72,11 @@ func NewBackendServer(settings BackendServerSettings, logger *logging.Logger, al
 		handlerFunc(rpcServer)
 	}
 	mux := http.NewServeMux()
-	connecthttp.Mount(mux, rpcServer)
+	var options []connecthttp.Option
+	if settings.ReadMaxBytes > 0 {
+		options = append(options, connecthttp.WithReadMaxBytes(settings.ReadMaxBytes))
+	}
+	connecthttp.Mount(mux, rpcServer, options...)
 	return newH2CServer(settings, http.TimeoutHandler(mux, settings.HandlerTimeout, ""), logger)
 }
 

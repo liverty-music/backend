@@ -1075,6 +1075,61 @@ func (c *IdentityConfig) IsLocal() bool {
 	return c.Environment == "local"
 }
 
+// SeriesImageProcessorConfig is the configuration of the series image process
+// (cmd/series-image-processor), the only process that decodes an image a person
+// uploaded. It has no database, storage or secret setting, and must get none:
+// whoever takes the process over through a crafted image holds everything it
+// can read.
+type SeriesImageProcessorConfig struct {
+	// Environment is one of local, development, staging or production.
+	Environment string `envconfig:"ENVIRONMENT" required:"true"`
+
+	// ShutdownTimeout bounds the graceful shutdown.
+	ShutdownTimeout time.Duration `envconfig:"SHUTDOWN_TIMEOUT" default:"30s"`
+
+	// Logging configuration
+	Logging LoggingConfig `envconfig:""`
+
+	// Telemetry configuration
+	Telemetry TelemetryConfig `envconfig:""`
+
+	// Listeners are the process's ports.
+	Listeners SeriesImageProcessorListeners `envconfig:""`
+}
+
+// SeriesImageProcessorListeners are the listeners of the series image process:
+// one for the workflow worker and one for the kubelet's probes, so that the
+// network policy can admit each caller to its own port.
+type SeriesImageProcessorListeners struct {
+	// Host to bind both listeners to.
+	Host string `envconfig:"SERVER_HOST" default:"localhost"`
+
+	// HealthPort serves the gRPC health check for the kubelet probes.
+	HealthPort int `envconfig:"HEALTH_PORT" default:"8080"`
+
+	// WorkflowWorkerPort serves SeriesImageService to the workflow worker.
+	WorkflowWorkerPort int `envconfig:"SERIES_IMAGE_WORKFLOW_WORKER_PORT" default:"9100"`
+
+	// HandlerTimeout bounds one request, the wait for another image included.
+	HandlerTimeout time.Duration `envconfig:"SERVER_HANDLER_TIMEOUT" default:"60s"`
+}
+
+// Validate validates SeriesImageProcessorConfig: outside local the telemetry
+// endpoint, the only address the process may connect to, is required.
+func (c *SeriesImageProcessorConfig) Validate() error {
+	if err := validateEnvironmentAndLogging(c.Environment, c.Logging); err != nil {
+		return err
+	}
+	health, worker := c.Listeners.HealthPort, c.Listeners.WorkflowWorkerPort
+	if health <= 0 || health > 65535 || worker <= 0 || worker > 65535 || health == worker {
+		return fmt.Errorf("series image processor ports (health %d, workflow worker %d) must be valid and distinct", health, worker)
+	}
+	if c.Environment == "local" {
+		return nil
+	}
+	return requireSet(envVar{"TELEMETRY_OTLP_ENDPOINT", c.Telemetry.OTLPEndpoint})
+}
+
 // validateEnvironmentAndLogging checks the settings every workload shares:
 // the environment and the log level and format.
 func validateEnvironmentAndLogging(environment string, logging LoggingConfig) error {
@@ -1115,7 +1170,7 @@ func requireSet(vars ...envVar) error {
 // LoggingConfig is loadable on its own so a process can build its logger
 // before, and independently of, its workload config.
 type Loadable interface {
-	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | WorkerConfig | LoggingConfig
+	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | SeriesImageProcessorConfig | WorkerConfig | LoggingConfig
 }
 
 // Load loads configuration from environment variables into the specified workload config type.

@@ -25,5 +25,9 @@ func startVips(logger *logging.Logger) {
 			logger.Warn(context.Background(), "libvips: "+message, attrs...)
 		}
 	}, vips.LogLevelWarning)
-	vips.Startup(nil)
+	// No operation cache: libvips would keep finished operations, decoded
+	// pixels included, for a repeat that never comes, so one large image would
+	// still be in memory while the next one is decoded. The zero values of the
+	// other cache settings are what "no cache" means.
+	vips.Startup(&vips.Config{ConcurrencyLevel: 1, MaxCacheSize: 0})
 }

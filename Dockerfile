@@ -31,7 +31,7 @@ COPY . .
 # precedence over this `ENV`; keep the two in sync.
 # See https://protobuf.dev/reference/go/faq#namespace-conflict
 
-# --- Static binaries (every target except series-image-consumer) ---
+# --- Static binaries (every target that does not link libvips) ---
 # One `go build` for all the CGO-free binaries: the packages they share
 # (internal/..., the generated SDKs, every dependency) compile once instead of
 # once per image, and Bake builds this stage once for all their targets. With
@@ -161,6 +161,25 @@ ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-series-image-consumer /out /series-image-consumer
 ENTRYPOINT ["/series-image-consumer"]
 
+# --- Series Image Processor target (libvips / CGO) ---
+# The only process that decodes an image a person uploaded. It links libvips
+# like the series-image-consumer, so it builds from the same vips-builder and
+# runs on the same Alpine release.
+FROM vips-builder AS build-series-image-processor
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
+    -tags vips \
+    -ldflags='-w -s' \
+    -o /out ./cmd/series-image-processor
+
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS series-image-processor
+RUN apk add --no-cache vips ca-certificates \
+    && addgroup -S nonroot && adduser -S -G nonroot nonroot
+USER nonroot:nonroot
+ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
+COPY --from=build-series-image-processor /out /series-image-processor
+ENTRYPOINT ["/series-image-processor"]
+
 # --- Artist Hero Mirror Job target (libvips / CGO) ---
 # The daily job that copies each artist's background image into the served
 # bucket links libvips like the series-image-consumer, so it builds from the
@@ -183,10 +202,12 @@ ENTRYPOINT ["/artist-hero-mirror"]
 
 # --- Series Image Consumer test target (libvips / CGO) ---
 # CI runs `go vet`/`go test` for the vips-tagged series-image processing code
-# (internal/adapter/event/*_vips*.go) through THIS stage rather than on a
+# (internal/adapter/event/*_vips*.go, and the running series image process in
+# cmd/series-image-processor) through THIS stage rather than on a
 # bare GitHub-hosted runner, so the tests exercise the exact same libvips
 # build (same builder base image + same `apk add vips-dev ...` line) that
-# ships in the series-image-consumer and artist-hero-mirror runtime images
+# ships in the series-image-consumer, series-image-processor and
+# artist-hero-mirror runtime images
 # (the stage also tests the hero renderer). Building from
 # vips-builder, the stage build-series-image-consumer also starts from, shares
 # the installed vips-dev/gcc/musl-dev/pkgconfig layer without running the
@@ -195,5 +216,6 @@ ENTRYPOINT ["/artist-hero-mirror"]
 # `docker build --target test-series-image-consumer` fails the build (and so the
 # CI job) if either command exits non-zero.
 FROM vips-builder AS test-series-image-consumer
-RUN CGO_ENABLED=1 go vet -tags vips ./internal/adapter/event/... \
-    && CGO_ENABLED=1 go test -tags vips -v ./internal/adapter/event/...
+ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
+RUN CGO_ENABLED=1 go vet -tags vips ./internal/adapter/event/... ./cmd/series-image-processor/... \
+    && CGO_ENABLED=1 go test -tags vips -v ./internal/adapter/event/... ./cmd/series-image-processor/...
