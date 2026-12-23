@@ -6,13 +6,14 @@ name: Deploy Backend
 #                         One job (`build-dev-images`) decides "build vs
 #                         inherit" over the pushed range (event.before..sha):
 #                           * build:   one Bake run (docker-bake.hcl) builds
-#                                      all 14 images (api, consumer, identity,
+#                                      all 15 images (api, consumer, identity,
 #                                      worker, concert-discovery, artist-image-sync,
 #                                      official-site-refresh, artist-refresh,
 #                                      sales-phase-discovery, sales-reminders,
 #                                      venue-coordinates-refresh,
 #                                      musicbrainz-import,
 #                                      series-image-consumer,
+#                                      series-image-processor,
 #                                      artist-hero-mirror), pushing
 #                                      :latest, :main, :<sha>.
 #                           * inherit: no rebuild — crane-copy each parent
@@ -79,7 +80,7 @@ jobs:
       SERVICE_ACCOUNT: ${{ vars.SERVICE_ACCOUNT }}
       # The images of docker-bake.hcl, and of the release matrix below. The
       # inherit path copies exactly these.
-      IMAGES: api consumer identity worker concert-discovery artist-image-sync official-site-refresh artist-refresh sales-phase-discovery sales-reminders venue-coordinates-refresh musicbrainz-import series-image-consumer artist-hero-mirror
+      IMAGES: api consumer identity worker concert-discovery artist-image-sync official-site-refresh artist-refresh sales-phase-discovery sales-reminders venue-coordinates-refresh musicbrainz-import series-image-consumer series-image-processor artist-hero-mirror
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -332,6 +333,11 @@ jobs:
           # identical — one more image in the shared `backend` AR repo.
           - name: series-image-consumer
             target: series-image-consumer
+          # series-image-processor: the only process that decodes an uploaded
+          # image, called by the workflow worker. Links libvips like
+          # series-image-consumer (Alpine, CGO, `-tags vips`).
+          - name: series-image-processor
+            target: series-image-processor
           # artist-hero-mirror: the daily CronJob that copies artist background
           # images into the served bucket. Links libvips like series-image-consumer
           # (Alpine, CGO, `-tags vips`); same build, push and retag path.

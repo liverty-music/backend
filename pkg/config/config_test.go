@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -1150,7 +1151,7 @@ func TestServerConfig_Validate_SignInCheckPerWorkload(t *testing.T) {
 func TestOtherProcessesReadNoIntrospectionKey(t *testing.T) {
 	t.Parallel()
 
-	for _, cfg := range []any{ConsumerConfig{}, WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageConsumerConfig{}, ArtistHeroMirrorConfig{}} {
+	for _, cfg := range []any{ConsumerConfig{}, WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageProcessorConfig{}, SeriesImageConsumerConfig{}, ArtistHeroMirrorConfig{}} {
 		for _, name := range envconfigNames(reflect.TypeOf(cfg)) {
 			assert.NotContains(t, name, "INTROSPECTION_KEY", "%T reads %s", cfg, name)
 		}
@@ -1594,5 +1595,78 @@ func TestServerConfig_SellsPaidFollowPlans(t *testing.T) {
 
 			assert.Equal(t, tt.want, cfg.SellsPaidFollowPlans())
 		})
+	}
+}
+
+func validSeriesImageProcessorConfig() *SeriesImageProcessorConfig {
+	return &SeriesImageProcessorConfig{
+		Environment: "production",
+		Logging:     LoggingConfig{Level: "info", Format: "json"},
+		Telemetry:   TelemetryConfig{OTLPEndpoint: "otel-collector:4317"},
+		Listeners:   SeriesImageProcessorListeners{HealthPort: 8080, WorkflowWorkerPort: 9100},
+	}
+}
+
+func TestSeriesImageProcessorConfig_Validate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		mutate  func(c *SeriesImageProcessorConfig)
+		wantErr string
+	}{
+		{name: "accept a complete configuration", mutate: func(*SeriesImageProcessorConfig) {}},
+		{
+			name: "accept local without a telemetry endpoint",
+			mutate: func(c *SeriesImageProcessorConfig) {
+				c.Environment = "local"
+				c.Telemetry.OTLPEndpoint = ""
+			},
+		},
+		{
+			name:    "reject a missing telemetry endpoint outside local",
+			mutate:  func(c *SeriesImageProcessorConfig) { c.Telemetry.OTLPEndpoint = "" },
+			wantErr: "TELEMETRY_OTLP_ENDPOINT",
+		},
+		{
+			name:    "reject one port for both listeners",
+			mutate:  func(c *SeriesImageProcessorConfig) { c.Listeners.HealthPort = c.Listeners.WorkflowWorkerPort },
+			wantErr: "valid and distinct",
+		},
+		{
+			name:    "reject an unknown environment",
+			mutate:  func(c *SeriesImageProcessorConfig) { c.Environment = "prod" },
+			wantErr: "invalid environment",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := validSeriesImageProcessorConfig()
+			tt.mutate(cfg)
+
+			err := cfg.Validate()
+
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// The process that decodes uploaded images reads only its own listeners, its
+// log and telemetry settings and its name: a database, storage or secret
+// setting added to it, or to a struct it embeds, fails here.
+func TestSeriesImageProcessorConfig_ReadsNoDatabaseStorageOrSecret(t *testing.T) {
+	t.Parallel()
+
+	own := []string{"ENVIRONMENT", "SHUTDOWN_TIMEOUT", "SERVER_HOST", "HEALTH_PORT", "SERIES_IMAGE_WORKFLOW_WORKER_PORT", "SERVER_HANDLER_TIMEOUT"}
+	for _, name := range envconfigNames(reflect.TypeFor[SeriesImageProcessorConfig]()) {
+		if strings.HasPrefix(name, "LOGGING_") || strings.HasPrefix(name, "TELEMETRY_") {
+			continue
+		}
+		assert.Contains(t, own, name)
 	}
 }

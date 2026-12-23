@@ -32,6 +32,7 @@ variable "images" {
     { name = "venue-coordinates-refresh", target = "venue-coordinates-refresh" },
     { name = "musicbrainz-import", target = "musicbrainz-import" },
     { name = "series-image-consumer", target = "series-image-consumer" },
+    { name = "series-image-processor", target = "series-image-processor" },
     { name = "artist-hero-mirror", target = "artist-hero-mirror" },
   ]
 }
