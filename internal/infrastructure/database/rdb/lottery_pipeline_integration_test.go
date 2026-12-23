@@ -209,6 +209,11 @@ func confirmCardAuthorization(t *testing.T, db *rdb.Database, key, cardAuthoriza
 	sc := stripe.NewClient(key)
 	pi, err := sc.V1PaymentIntents.Confirm(context.Background(), providerCardAuthorizationID(t, db, cardAuthorizationID), &stripe.PaymentIntentConfirmParams{
 		PaymentMethod: stripe.String("pm_card_visa"),
+		// The app asks for 3D Secure on every card, which only a browser can
+		// answer.
+		PaymentMethodOptions: &stripe.PaymentIntentPaymentMethodOptionsParams{
+			Card: &stripe.PaymentIntentPaymentMethodOptionsCardParams{RequestThreeDSecure: stripe.String("automatic")},
+		},
 	})
 	require.NoError(t, err)
 	require.Equal(t, stripe.PaymentIntentStatusRequiresCapture, pi.Status)

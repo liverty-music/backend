@@ -418,7 +418,7 @@ func TestCancelledConcertStory_DeletedDuringTheWindow(t *testing.T) {
 	stock := s.stock("S席", 8000, 100)
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	entry := s.enter(sale, stock.ID, fan, 2)
 

@@ -172,7 +172,7 @@ func (s *firstComeStory) createFirstCome(name string, start, end time.Time) enti
 func (s *firstComeStory) openFirstCome() entity.TicketSaleID {
 	s.t.Helper()
 	sale := s.createFirstCome("一般発売", storyWindowStart, storyWindowStart.Add(7*24*time.Hour))
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	return sale
 }
 
@@ -385,7 +385,7 @@ func TestFirstComeStory_PresaleWinnersLeaveTheRest(t *testing.T) {
 	// -- the first-come general sale opens a day after the presale --
 	generalStart := presaleEnd.Add(24 * time.Hour)
 	s.createFirstCome("一般発売", generalStart, generalStart.Add(7*24*time.Hour))
-	s.now = generalStart.Add(time.Hour)
+	s.setNow(generalStart.Add(time.Hour))
 
 	// 30 tickets are held by 8 fans within the per-account limit of 4 ...
 	type held struct {
@@ -425,7 +425,7 @@ func TestFirstComeStory_HoldRanOut(t *testing.T) {
 	authorization := s.authorizeCheckout(checkout, fan)
 
 	// -- the fan places the order 1 minute after the hold expired --
-	s.now = checkout.HoldExpireTime.Add(time.Minute)
+	s.setNow(checkout.HoldExpireTime.Add(time.Minute))
 	_, err := s.issuance.Place(s.ctx, checkout.ID, fan, s.now)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "the purchase is refused")
 	pi := s.paymentIntent(authorization)
@@ -502,7 +502,7 @@ func TestFirstComeStory_FanClosesTheTab(t *testing.T) {
 	s.openFirstCome()
 
 	// -- 18:00: the fan holds 2 tickets, authorizes their card and leaves --
-	s.now = storyWindowStart.Add(9 * time.Hour) // the story's 18:00
+	s.setNow(storyWindowStart.Add(9 * time.Hour)) // the story's 18:00
 	fan := s.newFan()
 	checkout := s.hold(stock.ID, fan, 2, nil)
 	authorization := s.authorizeCheckout(checkout, fan)
@@ -511,7 +511,7 @@ func TestFirstComeStory_FanClosesTheTab(t *testing.T) {
 
 	// -- at 18:15 the hold's expiry ends it: the 2 tickets are on sale again
 	//    and the card authorization is released --
-	s.now = holdTime.Add(16 * time.Minute)
+	s.setNow(holdTime.Add(16 * time.Minute))
 	s.endLapsedHolds()
 	assert.Equal(t, 150, s.stockAt(stock.ID).Remaining(), "the tickets are on sale again")
 	expired, err := s.checkouts.Get(s.ctx, fan, checkout.ID)
@@ -564,7 +564,7 @@ func TestFirstComeStory_PresaleWinnerTopsUpInTheGeneralSale(t *testing.T) {
 
 	generalStart := presaleEnd.Add(24 * time.Hour)
 	s.createFirstCome("一般発売", generalStart, generalStart.Add(7*24*time.Hour))
-	s.now = generalStart.Add(time.Hour)
+	s.setNow(generalStart.Add(time.Hour))
 
 	// -- 3 more would pass the limit of 4 --
 	_, err := s.checkouts.Start(s.ctx, fan, stock.ID, 3, nil)

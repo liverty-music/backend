@@ -139,6 +139,33 @@ type lotteryStory struct {
 	journeyRepo *rdb.TicketJourneyRepository
 }
 
+// setDatabaseClock makes statement_timestamp() of the story's own database
+// return the story's time: a checkout's hold is judged by it.
+func (s *lotteryStory) setDatabaseClock() {
+	s.t.Helper()
+	for _, statement := range []string{
+		`CREATE TABLE app.story_clock (story_time timestamptz NOT NULL)`,
+		`INSERT INTO app.story_clock VALUES (now())`,
+		// PostgreSQL calls a built-in function by its OID, so replacing its body
+		// changes nothing: the name goes to a new function.
+		`ALTER FUNCTION pg_catalog.statement_timestamp() RENAME TO real_statement_timestamp`,
+		`CREATE FUNCTION pg_catalog.statement_timestamp() RETURNS timestamptz
+			LANGUAGE sql STABLE AS 'SELECT story_time FROM app.story_clock'`,
+	} {
+		_, err := s.db.Pool.Exec(s.ctx, statement)
+		require.NoError(s.t, err)
+	}
+	s.setNow(s.now)
+}
+
+// setNow moves the story's clock, the use cases' and the database's.
+func (s *lotteryStory) setNow(now time.Time) {
+	s.t.Helper()
+	s.now = now
+	_, err := s.db.Pool.Exec(s.ctx, `UPDATE app.story_clock SET story_time = $1`, now)
+	require.NoError(s.t, err)
+}
+
 // newLotteryStory starts the workflow worker on db, the database of the
 // test, and seeds an Organizer with complete business details and one published, timed event
 // of its Series with a per-account limit of 4.
@@ -164,6 +191,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 		userRepo:      rdb.NewUserRepository(db, testOutbox),
 		journeyRepo:   rdb.NewTicketJourneyRepository(db, testOutbox),
 	}
+	s.setDatabaseClock()
 	s.seedOrganizerEvent()
 	s.checkoutCards = &routedCards{fake: s.cards}
 	cardAuthorizations := rdb.NewCardAuthorizationRepository(db, s.checkoutCards)
@@ -487,7 +515,7 @@ func (s *lotteryStory) enter(saleID entity.TicketSaleID, stockID entity.TicketSt
 // worker run draw-due-sales at that time and every draw it starts.
 func (s *lotteryStory) draw(end time.Time) {
 	s.t.Helper()
-	s.now = end.Add(90 * time.Second)
+	s.setNow(end.Add(90 * time.Second))
 	id := usecase.WorkflowDrawDueSales + ":" + s.now.Format(time.RFC3339Nano)
 	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawDueSales, id, s.now, usecase.WithTimeout(time.Hour)))
 	due, err := usecase.Await[int](s.ctx, s.client, id, storyWait)
@@ -615,7 +643,7 @@ func (s *lotteryStory) closeAndDraw(end time.Time) {
 // ticket journey.
 func (s *lotteryStory) issueWins(won ...*entity.LotteryEntry) {
 	s.t.Helper()
-	s.now = s.now.Add(30 * time.Second)
+	s.setNow(s.now.Add(30 * time.Second))
 	for _, e := range won {
 		require.NoError(s.t, s.webhooks.HandleEvent(s.ctx, usecase.StripeWebhookEvent{
 			ProviderEventID:   "evt_" + uuid.NewV7().String(),
@@ -724,7 +752,7 @@ func (s *lotteryStory) winPresale(stock *entity.TicketStock, fan entity.UserID, 
 	s.t.Helper()
 	end := storyWindowStart.Add(2 * 24 * time.Hour)
 	presale := s.createLottery("先行抽選", storyWindowStart, end)
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	entry := s.enter(presale, stock.ID, fan, count)
 	s.closeAndDraw(end)
 	require.Equal(s.t, entity.LotteryEntryStateWon, s.ownEntry(presale, fan, entry.ID).State)
@@ -739,7 +767,7 @@ func (s *lotteryStory) openGeneralSale(presaleEnd time.Time) entity.TicketSaleID
 	s.t.Helper()
 	start := presaleEnd.Add(24 * time.Hour)
 	general := s.createLottery("一般抽選", start, start.Add(3*24*time.Hour))
-	s.now = start.Add(time.Hour)
+	s.setNow(start.Add(time.Hour))
 	return general
 }
 
@@ -752,7 +780,7 @@ func TestLotteryStory_DemandWithinQuantity(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	entry := s.enter(sale, stock.ID, fan, 2)
 
@@ -800,7 +828,7 @@ func TestLotteryStory_EntryMarksJourneyApplied(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	entry := s.enter(sale, stock.ID, fan, 2)
 	entered := entity.LotteryEntryEnteredData{LotteryEntryID: entry.ID, UserID: string(fan), EventID: s.eventID}
@@ -867,7 +895,7 @@ func TestLotteryStory_LostEntryMarksJourneyLost(t *testing.T) {
 		end := storyWindowStart.Add(3 * 24 * time.Hour)
 		sale := s.createLottery("抽選", storyWindowStart, end)
 
-		s.now = storyWindowStart.Add(time.Hour)
+		s.setNow(storyWindowStart.Add(time.Hour))
 		fans := []entity.UserID{s.newFan(), s.newFan()}
 		entries := []*entity.LotteryEntry{s.enter(sale, stock.ID, fans[0], 1), s.enter(sale, stock.ID, fans[1], 1)}
 		s.markEnteredApplied()
@@ -899,13 +927,13 @@ func TestLotteryStory_LostEntryMarksJourneyLost(t *testing.T) {
 		end := storyWindowStart.Add(3 * 24 * time.Hour)
 		sale := s.createLottery("抽選", storyWindowStart, end)
 
-		s.now = storyWindowStart.Add(time.Hour)
+		s.setNow(storyWindowStart.Add(time.Hour))
 		fan := s.newFan()
 		entry := s.enter(sale, stock.ID, fan, 1)
 		s.markEnteredApplied()
 		before := journeyOf(s, fan)
 
-		s.now = storyWindowStart.Add(2 * time.Hour)
+		s.setNow(storyWindowStart.Add(2 * time.Hour))
 		s.cancel(s.eventID)
 		s.closeAndDraw(end)
 
@@ -924,7 +952,7 @@ func TestLotteryStory_OversubscribedSale(t *testing.T) {
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
 	// -- entries for 12 tickets against 4: exactly one entry of 4 is admitted --
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	type fanEntry struct {
 		fan   entity.UserID
 		entry *entity.LotteryEntry
@@ -976,7 +1004,7 @@ func TestLotteryStory_StoppedAfterTheFirstCharge(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fans := []entity.UserID{s.newFan(), s.newFan(), s.newFan()}
 	entries := []*entity.LotteryEntry{
 		s.enter(sale, stock.ID, fans[0], 2),
@@ -1053,7 +1081,7 @@ func TestLotteryStory_CardClosedBeforeTheCharge(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	entry := s.enter(sale, stock.ID, fan, 2)
 	s.cards.closeCard(entry.Order.CardAuthorizationID)
@@ -1083,7 +1111,7 @@ func TestLotteryStory_CountChangedBeforeConfirming(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	two := s.authorizeCard(sale, stock.ID, fan, 2, nil) // the fan goes back before authenticating
 	three := s.authorize(sale, stock.ID, fan, 3, nil)
@@ -1110,7 +1138,7 @@ func TestLotteryStory_BrowserClosedAfterCardAuthentication(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	authorization := s.authorize(sale, stock.ID, fan, 2, nil)
 	// The browser closes: the payment provider's notice starts the decision.
@@ -1140,14 +1168,14 @@ func TestLotteryStory_EntryMadeOnlyAfterTheWindowClosed(t *testing.T) {
 	// confirmation reaches the platform only after it.
 	end := time.Now().Add(-time.Minute).Truncate(time.Minute)
 	start := end.Add(-24 * time.Hour)
-	s.now = start.Add(-24 * time.Hour)
+	s.setNow(start.Add(-24 * time.Hour))
 	sale := s.createLottery("抽選", start, end)
 
-	s.now = end.Add(-10 * time.Second)
+	s.setNow(end.Add(-10 * time.Second))
 	fan := s.newFan()
 	authorization := s.authorize(sale, stock.ID, fan, 2, nil)
 
-	s.now = end.Add(5 * time.Second)
+	s.setNow(end.Add(5 * time.Second))
 	_, err := s.lottery.Confirm(s.ctx, authorization.ID, fan)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 
@@ -1171,7 +1199,7 @@ func TestLotteryStory_CardAuthenticationAbandoned(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	authorization := s.authorizeCard(sale, stock.ID, fan, 2, nil) // the fan leaves before card authentication
 
@@ -1195,7 +1223,7 @@ func TestLotteryStory_EntryFromAReferralLink(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	code := entity.ReferralCode("member-a")
 	authorization := s.authorize(sale, stock.ID, fan, 2, &code)
@@ -1274,7 +1302,7 @@ func TestLotteryStory_SecondEntryIntoTheSameSale(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	first := s.enter(sale, stock.ID, fan, 2)
 
@@ -1296,11 +1324,11 @@ func TestLotteryStory_CancelledDuringTheWindow(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fans := []entity.UserID{s.newFan(), s.newFan()}
 	entries := []*entity.LotteryEntry{s.enter(sale, stock.ID, fans[0], 2), s.enter(sale, stock.ID, fans[1], 1)}
 
-	s.now = storyWindowStart.Add(2 * time.Hour)
+	s.setNow(storyWindowStart.Add(2 * time.Hour))
 	s.cancel(s.eventID)
 
 	for i, e := range entries {
@@ -1341,7 +1369,7 @@ func TestLotteryStory_CancelledBetweenTheDrawAndTheCharge(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	entry := s.enter(sale, stock.ID, fan, 2)
 
@@ -1374,7 +1402,7 @@ func TestLotteryStory_EnteringAfterTheCancellation(t *testing.T) {
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	// The fan authenticates the card with the entry screen open, and the
 	// Event is cancelled before the confirmation arrives.
@@ -1410,7 +1438,7 @@ func TestLotteryStory_AnotherDateOfTheSale(t *testing.T) {
 	sale := created.ID
 	s.saleIDs = append(s.saleIDs, sale)
 
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	cancelledFan, otherFan := s.newFan(), s.newFan()
 	cancelled := s.enter(sale, first.ID, cancelledFan, 2)
 	other := s.enter(sale, second.ID, otherFan, 2)
