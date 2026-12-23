@@ -47,7 +47,7 @@ func TestConcertRepository_Delete_DuringDiscovery(t *testing.T) {
 				}
 				concert := func(day time.Time) *entity.Concert {
 					return &entity.Concert{
-						Event:   entity.Event{ID: entity.NewID(), SeriesID: seriesID, VenueID: venueID, LocalDate: day},
+						ID: entity.NewID(), SeriesID: seriesID, VenueID: venueID, LocalDate: day,
 						Artists: []*entity.Artist{{ID: artistID}},
 					}
 				}
