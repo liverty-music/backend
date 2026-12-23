@@ -67,6 +67,15 @@ func setStatus(t *testing.T, pool *pgxpool.Pool, id, status string) {
 	require.Equal(t, int64(1), tag.RowsAffected())
 }
 
+// setStartedAt makes the workflow id one its queue started at at.
+func setStartedAt(t *testing.T, pool *pgxpool.Pool, id string, at time.Time) {
+	t.Helper()
+	setStatus(t, pool, id, "PENDING")
+	_, err := pool.Exec(context.Background(),
+		`UPDATE dbos.workflow_status SET started_at_epoch_ms = $2, rate_limited = TRUE WHERE workflow_uuid = $1`, id, at.UnixMilli())
+	require.NoError(t, err)
+}
+
 // startReceiver stores the run of a receiver in status.
 func startReceiver(t *testing.T, pool *pgxpool.Pool, receiver, announcementID, status string) {
 	t.Helper()
@@ -105,6 +114,37 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 		assert.Contains(t, logs, "NEW.event")
 		assert.Contains(t, logs, now.Add(-11*time.Minute).Format("2006-01-02T15:04"), "the time it was recorded")
 		assert.NotContains(t, logs, `"receiver"`)
+	})
+
+	// @spec components/infrastructure/backend/process/event-delivery "Large draw that is being delivered"
+	t.Run("a long list whose queue goes on starting is not held up", func(t *testing.T) {
+		pool := outboxPool(t)
+		started := announceAt(t, pool, now, time.Hour, "LOTTERY_ENTRY.lost")
+		announceAt(t, pool, now, time.Hour, "LOTTERY_ENTRY.lost")
+		setStartedAt(t, pool, usecase.WorkflowDeliverAnnouncement+":"+started, now.Add(-time.Minute))
+
+		age, logs := report(t, pool)
+		assert.InDelta(t, 60, age, 1, "since the last start, also for the one just taken")
+		assert.Empty(t, logs)
+
+		setStartedAt(t, pool, usecase.WorkflowDeliverAnnouncement+":"+started, now.Add(-11*time.Minute))
+		age, logs = report(t, pool)
+		assert.InDelta(t, 660, age, 1, "the queue has stopped starting")
+		assert.Contains(t, logs, "LOTTERY_ENTRY.lost")
+	})
+
+	t.Run("another queue that starts does not hide one that does not", func(t *testing.T) {
+		pool := outboxPool(t)
+		id := announceAt(t, pool, now, time.Hour, "FOLLOW.created")
+		setStatus(t, pool, usecase.WorkflowDeliverAnnouncement+":"+id, "SUCCESS")
+		startReceiver(t, pool, "send-push", id, "ENQUEUED")
+		announceAt(t, pool, now, time.Minute, "FOLLOW.created")
+		other := announceAt(t, pool, now, time.Minute, "FOLLOW.created")
+		setStartedAt(t, pool, usecase.WorkflowDeliverAnnouncement+":"+other, now)
+
+		age, logs := report(t, pool)
+		assert.InDelta(t, 3600, age, 1)
+		assert.Contains(t, logs, "send-push")
 	})
 
 	t.Run("a receiver that waits for its turn", func(t *testing.T) {

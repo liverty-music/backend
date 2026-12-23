@@ -8,7 +8,6 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
 )
 
 // WorkflowDiscoverTicketSales is the registered name of
@@ -46,6 +45,14 @@ type TicketSaleDiscovery struct {
 	ArtistIDs []string `json:"artist_ids"`
 }
 
+// TicketSaleDiscoveryResult is how one run of [WorkflowDiscoverTicketSales]
+// ended.
+type TicketSaleDiscoveryResult struct {
+	// SearchError is the text of the error that failed the search, empty when it
+	// was answered or not needed.
+	SearchError string `json:"search_error,omitempty"`
+}
+
 // RunDiscoverOnTracking implements [TicketSaleDiscoveryUseCase].
 func (uc *ticketSaleDiscoveryUseCase) RunDiscoverOnTracking(ctx context.Context, f Flow, requestID string, journey *entity.TicketJourney) error {
 	if journey.Status != entity.TicketJourneyStatusTracking {
@@ -81,24 +88,22 @@ func startDiscovery(ctx context.Context, f Flow, in TicketSaleDiscovery) error {
 
 // RunDiscover implements [TicketSaleDiscoveryUseCase]. The search and the
 // storing of its answer are separate steps, so an answered search is not paid
-// again when the worker stops between them. A search that failed for good is
-// the result of its step, not an error, so the other performers are still
-// searched before the run ends with that failure.
-func (uc *ticketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (struct{}, error) {
+// again when the worker stops between them.
+func (uc *ticketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (TicketSaleDiscoveryResult, error) {
 	if len(in.ArtistIDs) == 0 {
-		return struct{}{}, nil
+		return TicketSaleDiscoveryResult{}, nil
 	}
 	failure, err := uc.discoverOne(ctx, f, in.ArtistIDs[0])
 	if err != nil {
-		return struct{}{}, err
+		return TicketSaleDiscoveryResult{}, err
 	}
 	if err := startDiscovery(ctx, f, TicketSaleDiscovery{RequestID: in.RequestID, ArtistIDs: in.ArtistIDs[1:]}); err != nil {
-		return struct{}{}, err
+		return TicketSaleDiscoveryResult{}, err
 	}
 	if failure != nil {
-		return struct{}{}, apperr.New(codes.Internal, "search the published ticket sales: "+failure.Text)
+		return TicketSaleDiscoveryResult{SearchError: failure.Text}, nil
 	}
-	return struct{}{}, nil
+	return TicketSaleDiscoveryResult{}, nil
 }
 
 // discoverOne makes the steps of RunDiscover for one artist and returns why its

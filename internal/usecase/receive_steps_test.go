@@ -184,4 +184,29 @@ func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
 		_, err = r.uc.RunDiscover(ctx, flow, in)
 		require.NoError(t, err)
 	})
+	// Two artists of one Series store its sales at the same time; the same order
+	// keeps their transactions from waiting for each other.
+	t.Run("the sales are stored in one order", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.asks("first", 1)
+		var found []*entity.DiscoveredTicketSale
+		for _, seriesID := range []string{"s2", "s1"} {
+			for _, day := range []int{9, 7} {
+				found = append(found, &entity.DiscoveredTicketSale{SeriesID: seriesID, Method: entity.TicketSaleMethodLottery, SaleStartTime: r.now.AddDate(0, 0, day)})
+			}
+		}
+		r.searcher.EXPECT().SearchPublishedSales(mock.Anything, mock.Anything).Return(found, nil).Once()
+		var stored []string
+		r.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(_ context.Context, s *entity.DiscoveredTicketSale, _ time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error) {
+				stored = append(stored, s.SeriesID+" "+s.SaleStartTime.Format(time.DateOnly))
+				return "sale", entity.UpsertOutcomeInserted, nil
+			}).Times(4)
+		r.searchRepo.EXPECT().Record(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+
+		_, err := r.uc.RunDiscover(ctx, newReplayFlow(), in)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"s1 2026-11-08", "s1 2026-11-10", "s2 2026-11-08", "s2 2026-11-10"}, stored)
+	})
 }

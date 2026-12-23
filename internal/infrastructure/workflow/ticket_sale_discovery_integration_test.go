@@ -120,9 +120,25 @@ func (w *discoveryWorker) start(t *testing.T, id string, artistIDs ...string) {
 		usecase.InOrderOn(usecase.TicketSaleSearchQueue, artistIDs[0]), usecase.WithTimeout(time.Hour)))
 }
 
-// await waits for the run of the request id for the artist.
-func (w *discoveryWorker) await(id, artistID string) error {
-	return w.client.Await(context.Background(), "discover-ticket-sales:"+id+":"+artistID, waitLimit, nil)
+// await waits for the run of the request id for the artist and returns the
+// error of its search.
+func (w *discoveryWorker) await(id, artistID string) (string, error) {
+	var out usecase.TicketSaleDiscoveryResult
+	err := w.client.Await(context.Background(), "discover-ticket-sales:"+id+":"+artistID, waitLimit, &out)
+	return out.SearchError, err
+}
+
+// ended waits until the run of the request id for the artist has ended without
+// an error, and returns the error of its search.
+func (w *discoveryWorker) ended(t *testing.T, id, artistID string) string {
+	t.Helper()
+	var searchError string
+	require.Eventually(t, func() bool {
+		var err error
+		searchError, err = w.await(id, artistID)
+		return err == nil
+	}, waitLimit, 100*time.Millisecond, "no admin is told")
+	return searchError
 }
 
 func (w *discoveryWorker) searched() [][]string {
@@ -153,7 +169,7 @@ func TestTicketSaleDiscovery_FansTrackingTogetherPayOneSearch(t *testing.T) {
 	}
 
 	for _, id := range ids {
-		require.NoError(t, w.await(id, "a"))
+		assert.Empty(t, w.ended(t, id, "a"))
 	}
 	assert.Equal(t, [][]string{{"series-a", "shared"}}, w.searched(), "the later runs find the search recorded")
 }
@@ -164,7 +180,7 @@ func TestTicketSaleDiscovery_PerformersOfOneSeriesPayItsSearchOnce(t *testing.T)
 	w := startDiscoveryWorker(t, slowly)
 	w.start(t, "fan", "a", "b")
 
-	require.Eventually(t, func() bool { return w.await("fan", "b") == nil }, waitLimit, 100*time.Millisecond)
+	assert.Empty(t, w.ended(t, "fan", "b"))
 	assert.Equal(t, [][]string{{"series-a", "shared"}, {"series-b"}}, w.searched())
 }
 
@@ -179,8 +195,8 @@ func TestTicketSaleDiscovery_FailureOfOnePerformerStopsNoOther(t *testing.T) {
 	})
 	w.start(t, "fan", "a", "b")
 
-	require.ErrorIs(t, w.await("fan", "a"), apperr.ErrInternal)
-	require.Eventually(t, func() bool { return w.await("fan", "b") == nil }, waitLimit, 100*time.Millisecond)
+	assert.Contains(t, w.ended(t, "fan", "a"), "quota spent")
+	assert.Empty(t, w.ended(t, "fan", "b"))
 	assert.Equal(t, [][]string{{"series-a", "shared"}, {"series-b", "shared"}}, w.searched())
 	assert.Equal(t, []string{"failed permission_denied", "completed <nil>"}, w.reported())
 }
@@ -196,7 +212,7 @@ func TestTicketSaleDiscovery_FailureForTheMomentIsSearchedAgain(t *testing.T) {
 			return nil
 		})
 		w.start(t, "fan", "a")
-		require.NoError(t, w.await("fan", "a"))
+		assert.Empty(t, w.ended(t, "fan", "a"))
 		assert.Len(t, w.searched(), 2)
 		assert.Equal(t, []string{"completed <nil>"}, w.reported(), "one signal for the run")
 	}
@@ -208,7 +224,7 @@ func TestTicketSaleDiscovery_SearchIsTriedThreeTimes(t *testing.T) {
 	w := startDiscoveryWorker(t, func(int, string) error { return apperr.New(codes.Unavailable, "busy") })
 	w.start(t, "fan", "a")
 
-	require.ErrorIs(t, w.await("fan", "a"), apperr.ErrInternal)
+	assert.Contains(t, w.ended(t, "fan", "a"), "busy")
 	assert.Len(t, w.searched(), 3)
 	assert.Empty(t, w.recorded, "the daily run searches it again")
 	assert.Equal(t, []string{"failed unavailable"}, w.reported(), "one signal for the run")

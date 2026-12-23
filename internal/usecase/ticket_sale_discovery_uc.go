@@ -1,9 +1,11 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -43,12 +45,9 @@ type TicketSaleDiscoveryUseCase interface {
 	// RunDiscover is the workflow [WorkflowDiscoverTicketSales]: DiscoverForArtist
 	// with the trigger tracking for the first of in's artists, then the start of a
 	// run for the rest, whether or not the search failed.
-	//
-	// # Possible errors
-	//
-	//   - Internal: the search service failed on the third try; the run ends, and
-	//     the daily run searches the artist again.
-	RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (struct{}, error)
+	// A failed search is a result, not an error: the daily run searches the
+	// artist again, and an admin could do nothing about it.
+	RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (TicketSaleDiscoveryResult, error)
 }
 
 // DiscoveryTrigger names what started a DiscoverForArtist run, reported as the
@@ -339,6 +338,11 @@ func (uc *ticketSaleDiscoveryUseCase) storeFound(ctx context.Context, found []*e
 	var totalNew int
 	var passing error
 	now := uc.clock()
+	// One order for every caller: two artists of one Series can store its sales
+	// at the same time, each in one transaction.
+	found = slices.SortedStableFunc(slices.Values(found), func(a, b *entity.DiscoveredTicketSale) int {
+		return cmp.Or(cmp.Compare(a.SeriesID, b.SeriesID), cmp.Compare(a.Method, b.Method), a.SaleStartTime.Compare(b.SaleStartTime))
+	})
 	for _, sale := range found {
 		if ctx.Err() != nil {
 			return totalNew, ctx.Err()

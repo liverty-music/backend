@@ -178,22 +178,22 @@ func (_c *MockTicketSaleDiscoveryUseCase_DiscoverOnTracking_Call) RunAndReturn(r
 }
 
 // RunDiscover provides a mock function for the type MockTicketSaleDiscoveryUseCase
-func (_mock *MockTicketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f usecase.Flow, in usecase.TicketSaleDiscovery) (struct{}, error) {
+func (_mock *MockTicketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f usecase.Flow, in usecase.TicketSaleDiscovery) (usecase.TicketSaleDiscoveryResult, error) {
 	ret := _mock.Called(ctx, f, in)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RunDiscover")
 	}
 
-	var r0 struct{}
+	var r0 usecase.TicketSaleDiscoveryResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.TicketSaleDiscovery) (struct{}, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.TicketSaleDiscovery) (usecase.TicketSaleDiscoveryResult, error)); ok {
 		return returnFunc(ctx, f, in)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.TicketSaleDiscovery) struct{}); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.TicketSaleDiscovery) usecase.TicketSaleDiscoveryResult); ok {
 		r0 = returnFunc(ctx, f, in)
 	} else {
-		r0 = ret.Get(0).(struct{})
+		r0 = ret.Get(0).(usecase.TicketSaleDiscoveryResult)
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.TicketSaleDiscovery) error); ok {
 		r1 = returnFunc(ctx, f, in)
@@ -239,12 +239,12 @@ func (_c *MockTicketSaleDiscoveryUseCase_RunDiscover_Call) Run(run func(ctx cont
 	return _c
 }
 
-func (_c *MockTicketSaleDiscoveryUseCase_RunDiscover_Call) Return(val struct{}, err error) *MockTicketSaleDiscoveryUseCase_RunDiscover_Call {
-	_c.Call.Return(val, err)
+func (_c *MockTicketSaleDiscoveryUseCase_RunDiscover_Call) Return(ticketSaleDiscoveryResult usecase.TicketSaleDiscoveryResult, err error) *MockTicketSaleDiscoveryUseCase_RunDiscover_Call {
+	_c.Call.Return(ticketSaleDiscoveryResult, err)
 	return _c
 }
 
-func (_c *MockTicketSaleDiscoveryUseCase_RunDiscover_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.TicketSaleDiscovery) (struct{}, error)) *MockTicketSaleDiscoveryUseCase_RunDiscover_Call {
+func (_c *MockTicketSaleDiscoveryUseCase_RunDiscover_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.TicketSaleDiscovery) (usecase.TicketSaleDiscoveryResult, error)) *MockTicketSaleDiscoveryUseCase_RunDiscover_Call {
 	_c.Call.Return(run)
 	return _c
 }
