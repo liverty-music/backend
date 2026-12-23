@@ -218,6 +218,14 @@ func (l *ResaleListing) IsWithdrawableAt(t, deadline time.Time) bool {
 	return l.IsOpenAt(t, deadline) && l.IsFreeForDrawAt(t, deadline)
 }
 
+// IsBeingSold reports whether a sale of the listing is being completed: it is
+// Listed and allocated to a Won ResaleEntry, whose Order is Pending. The same
+// step that makes that Order Paid makes the listing Sold, and the one that makes
+// it Void makes the entry Lost.
+func (l *ResaleListing) IsBeingSold() bool {
+	return l.Status == ResaleListingStatusListed && l.ResaleEntryID != "" && l.ResaleEntryState == ResaleEntryStateWon
+}
+
 // ResaleListingSoldEmail is the finished "your ticket sold" message for one
 // listing, already rendered in the language of the listing's user.
 type ResaleListingSoldEmail struct {

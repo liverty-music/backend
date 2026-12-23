@@ -565,6 +565,78 @@ func (_c *MockOrderUseCase_ReleaseCardAuthorization_Call) RunAndReturn(run func(
 	return _c
 }
 
+// RunRefund provides a mock function for the type MockOrderUseCase
+func (_mock *MockOrderUseCase) RunRefund(ctx context.Context, f usecase.Flow, in usecase.RefundRequest) (usecase.RefundResult, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunRefund")
+	}
+
+	var r0 usecase.RefundResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.RefundRequest) (usecase.RefundResult, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.RefundRequest) usecase.RefundResult); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(usecase.RefundResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.RefundRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockOrderUseCase_RunRefund_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunRefund'
+type MockOrderUseCase_RunRefund_Call struct {
+	*mock.Call
+}
+
+// RunRefund is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.RefundRequest
+func (_e *MockOrderUseCase_Expecter) RunRefund(ctx any, f any, in any) *MockOrderUseCase_RunRefund_Call {
+	return &MockOrderUseCase_RunRefund_Call{Call: _e.mock.On("RunRefund", ctx, f, in)}
+}
+
+func (_c *MockOrderUseCase_RunRefund_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.RefundRequest)) *MockOrderUseCase_RunRefund_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.RefundRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.RefundRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockOrderUseCase_RunRefund_Call) Return(refundResult usecase.RefundResult, err error) *MockOrderUseCase_RunRefund_Call {
+	_c.Call.Return(refundResult, err)
+	return _c
+}
+
+func (_c *MockOrderUseCase_RunRefund_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.RefundRequest) (usecase.RefundResult, error)) *MockOrderUseCase_RunRefund_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // StartDrawnEntryWorkflow provides a mock function for the type MockOrderUseCase
 func (_mock *MockOrderUseCase) StartDrawnEntryWorkflow(ctx context.Context, entry *entity.LotteryEntry) error {
 	ret := _mock.Called(ctx, entry)

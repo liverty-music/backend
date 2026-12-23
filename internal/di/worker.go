@@ -406,10 +406,10 @@ func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg
 }
 
 // registerLotteryWorkflows registers the lottery draw, its schedule, the
-// issue workflow of a Won entry or a placed Checkout, the
+// confirmation of an entry, the refund of an Order, the issue workflow of a Won entry or a placed Checkout, the
 // release-card-authorization workflow of a Void Order, and the expiry of a
 // Checkout's hold. The issue of an entry and every release call the payment
-// provider from the payment queue, the issue of a Checkout from the checkout
+// provider from the payment queue, what a person waits for from the checkout
 // queue (OpenSpec changes make-lottery-draw-durable, unify-order-issuance).
 func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) error {
 	provider := rdb.CardAuthorizationProvider(infrapayment.NewNoopCardAuthorizationProvider(logger))
@@ -418,6 +418,7 @@ func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	} else {
 		logger.Warn(ctx, "STRIPE_SECRET_KEY is not set; lottery captures and releases fail with Unavailable")
 	}
+	payments := newPaymentProviders(cfg.StripeSecretKey, logger)
 	w := lotteryWorkerRepos{
 		db:                 db,
 		outbox:             outbox,
@@ -426,7 +427,9 @@ func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		saleRepo:           rdb.NewTicketSaleRepository(db, outbox),
 		stockRepo:          rdb.NewTicketStockRepository(db),
 		entryRepo:          rdb.NewLotteryEntryRepository(db, outbox),
-		orderRepo:          repository.NewOrderRepository(rdb.NewOrderRepository(db), newPaymentProviders(cfg.StripeSecretKey, logger).orders),
+		orderRepo:          repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders),
+		disputeRepo:        rdb.NewDisputeRepository(db, payments.disputes),
+		settlementRepo:     repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
 	}
 	w.registerDraws(rt)
 	if err := w.registerOrderWorkflows(rt); err != nil {
@@ -447,6 +450,8 @@ type lotteryWorkerRepos struct {
 	stockRepo          entity.TicketStockRepository
 	entryRepo          entity.LotteryEntryRepository
 	orderRepo          entity.OrderRepository
+	disputeRepo        entity.DisputeRepository
+	settlementRepo     entity.SettlementRepository
 }
 
 // registerDraws registers the lottery draw and its schedule, and the official
@@ -484,9 +489,9 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 	workflow.Register(rt, usecase.WorkflowConfirmResaleEntry, resale.RunConfirm)
 }
 
-// registerOrderWorkflows registers the issue and release workflows of the
-// worker's OrderUseCase, which commits, charges and releases; it starts no
-// workflow, places no order and runs no refund. A card authorization's policy
+// registerOrderWorkflows registers the issue, release and refund workflows of
+// the worker's OrderUseCase, which commits, charges, releases and refunds; it
+// starts no workflow and places no order. A card authorization's policy
 // only names the keys of its Create, so the lottery's repository also
 // captures and releases a Checkout's.
 func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
@@ -503,7 +508,12 @@ func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(w.db),
 		TicketSaleRepo:           w.saleRepo,
 		StockRepo:                w.stockRepo,
+		TicketRepo:               rdb.NewTicketRepository(w.db, w.outbox),
 		CardAuthorizations:       w.cardAuthorizations,
+		RefundRepo:               rdb.NewRefundRepository(w.db, w.outbox),
+		DisputeRepo:              w.disputeRepo,
+		SettlementRepo:           w.settlementRepo,
+		ResaleListingRepo:        rdb.NewResaleListingRepository(w.db, w.outbox),
 		Clock:                    time.Now,
 		Logger:                   w.logger,
 	})
@@ -515,6 +525,7 @@ func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
 	}
 	workflow.Register(rt, usecase.WorkflowIssue, orders.Issue)
 	workflow.Register(rt, usecase.WorkflowReleaseCardAuthorization, orders.ReleaseCardAuthorization)
+	workflow.Register(rt, usecase.WorkflowRefundOrder, orders.RunRefund)
 	return nil
 }
 

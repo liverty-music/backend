@@ -2,6 +2,8 @@ package usecase_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/usecase"
+	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -30,6 +33,14 @@ type refundFixture struct {
 	events      *entitymocks.MockEventRepository
 	tickets     *entitymocks.MockTicketRepository
 	disputes    *entitymocks.MockDisputeRepository
+	listings    *entitymocks.MockResaleListingRepository
+	workflows   *ucmocks.MockWorkflows
+	// order is the Order as it is stored; commits makes it Refunded.
+	order *entity.Order
+	// listed is what the listings of the Order's Tickets are read as.
+	listed []*entity.ResaleListing
+	// flow, when set, runs every refund instead of a new inlineFlow each.
+	flow usecase.Flow
 	// disputed is what the Order's Disputes are read as.
 	disputed []*entity.Dispute
 	// made is the Order's own refund the provider already holds.
@@ -48,6 +59,8 @@ func newRefundFixture(t *testing.T) *refundFixture {
 		events:      entitymocks.NewMockEventRepository(t),
 		tickets:     entitymocks.NewMockTicketRepository(t),
 		disputes:    entitymocks.NewMockDisputeRepository(t),
+		listings:    entitymocks.NewMockResaleListingRepository(t),
+		workflows:   ucmocks.NewMockWorkflows(t),
 		now:         time.Date(2026, 10, 1, 12, 30, 0, 0, time.UTC),
 	}
 	f.orders.EXPECT().GetProviderRefund(mock.Anything, mock.Anything, entity.RefundPurpose{}).
@@ -64,9 +77,46 @@ func newRefundFixture(t *testing.T) *refundFixture {
 		RefundRepo:     f.refunds,
 		SettlementRepo: f.settlements,
 		DisputeRepo:    f.disputes,
-		Logger:         newTestLogger(t),
+
+		ResaleListingRepo: f.listings,
+		Workflows:         f.workflows,
+		Logger:            newTestLogger(t),
 	})
+	f.listings.EXPECT().ListByOrder(mock.Anything, mock.Anything).
+		RunAndReturn(func(context.Context, entity.OrderID) ([]*entity.ResaleListing, error) { return f.listed, nil }).Maybe()
+	f.workflowRuns(t)
 	return f
+}
+
+// workflowRuns makes each Refund's wait run the workflow it started to its end,
+// as the worker does within the wait, and answer as Await does.
+func (f *refundFixture) workflowRuns(t *testing.T) {
+	t.Helper()
+	runs := map[string]usecase.RefundRequest{}
+	f.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowRefundOrder, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _, id string, in any, opts ...usecase.StartOption) error {
+			req := in.(usecase.RefundRequest)
+			assert.True(t, strings.HasPrefix(id, "refund-order:"+string(req.OrderID)+":"), id)
+			assert.NotContains(t, runs, id, "each request has an id of its own")
+			runs[id] = req
+			o := usecase.NewStartOptions(opts...)
+			assert.Equal(t, usecase.CheckoutQueue, o.Queue)
+			assert.Equal(t, f.now.Add(24*time.Hour), o.Deadline)
+			return nil
+		}).Maybe()
+	f.workflows.EXPECT().Await(mock.Anything, mock.Anything, callerWait, mock.Anything).
+		RunAndReturn(func(ctx context.Context, id string, _ time.Duration, out any) error {
+			flow := f.flow
+			if flow == nil {
+				flow = &inlineFlow{}
+			}
+			result, err := f.uc.RunRefund(ctx, flow, runs[id])
+			if err != nil {
+				return fmt.Errorf("%w: %w", usecase.ErrWorkflowFailed, err)
+			}
+			*out.(*usecase.RefundResult) = result
+			return nil
+		}).Maybe()
 }
 
 func paidOrder(id entity.OrderID, amount int64, providerPaymentID string, paidAt time.Time) *entity.Order {
@@ -84,9 +134,11 @@ func paidOrder(id entity.OrderID, amount int64, providerPaymentID string, paidAt
 	}
 }
 
-// reads makes the first read of order's id return order.
+// reads makes order the stored Order.
 func (f *refundFixture) reads(order *entity.Order) {
-	f.orders.EXPECT().Get(mock.Anything, order.ID).Return(order, nil).Once()
+	f.order = order
+	f.orders.EXPECT().Get(mock.Anything, order.ID).
+		RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) { return f.order, nil })
 }
 
 // eventIn makes the Event "event-<order id>" of orderID be in state.
@@ -132,18 +184,16 @@ func (f *refundFixture) refundsCharge(order *entity.Order, providerChargeID, pro
 	f.orders.EXPECT().CreateRefund(mock.Anything, mock.Anything).Return(providerRefundID, nil).Once()
 }
 
-// commits expects one CommitRefund and returns what it was given. The read
-// of order that follows a successful commit returns order Refunded with the
-// committed refund, as the database does.
+// commits expects one CommitRefund, which stores order Refunded with the
+// committed refund, and returns what it was given.
 func (f *refundFixture) commits(order *entity.Order) *entity.RefundCommit {
 	var commit entity.RefundCommit
 	f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, c entity.RefundCommit) error {
 			commit = c
+			f.order = refundedWith(order, c)
 			return nil
 		}).Once()
-	f.orders.EXPECT().Get(mock.Anything, order.ID).
-		RunAndReturn(func(context.Context, entity.OrderID) (*entity.Order, error) { return refundedWith(order, commit), nil }).Once()
 	return &commit
 }
 
@@ -215,6 +265,7 @@ func TestOrderUseCase_Refund_MadeNotRecorded(t *testing.T) {
 	f.reads(order)
 	f.cancelledEvent(order.ID)
 	f.heldSettlement(order.ID)
+	f.holdsTickets(order, 2, 0)
 	f.made = &entity.ProviderRefund{ProviderRefundID: "re_made", Amount: 10000}
 	commit := f.commits(order)
 	// No CreateRefund is expected: the refund made earlier is recorded.
@@ -549,10 +600,10 @@ func TestOrderUseCase_Refund_ConcurrentRefund_IdempotentViaCommitFailedPrecondit
 	// CommitRefund returns FailedPrecondition to simulate a concurrent refund
 	// that already set the settlement to Reversed between our Stripe calls and
 	// our DB commit.
-	f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).Return(apperr.ErrFailedPrecondition).Once()
-	// The use case must re-read the order on FailedPrecondition to return the
-	// post-refund state.
-	f.reads(refundedOrder)
+	f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).RunAndReturn(func(context.Context, entity.RefundCommit) error {
+		f.order = refundedOrder
+		return apperr.New(codes.FailedPrecondition, "the settlement is already reversed")
+	}).Once()
 
 	result, err := f.uc.Refund(ctx, orderID, usecase.RefundReasonCancellation)
 	require.NoError(t, err)
@@ -582,8 +633,7 @@ func TestOrderUseCase_Refund_CommitRefusedForOrderNotRefunded(t *testing.T) {
 	f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).
 		Return(apperr.New(codes.FailedPrecondition, "the order was never paid; no refund is recorded")).Once()
 	// The Order is still not Refunded when it is read again after the refused
-	// commit.
-	f.reads(order)
+	// commit. The money moved, so the workflow fails and an admin is told.
 
 	result, err := f.uc.Refund(ctx, orderID, usecase.RefundReasonCancellation)
 
@@ -719,8 +769,10 @@ func TestOrderUseCase_Refund_RecordsTheRefund(t *testing.T) {
 		f := newRefundFixture(t)
 		cancellable(f, order, 2, 0)
 		f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).
-			Return(apperr.New(codes.FailedPrecondition, "settlement is already reversed")).Once()
-		f.reads(&stored)
+			RunAndReturn(func(context.Context, entity.RefundCommit) error {
+				f.order = &stored
+				return apperr.New(codes.FailedPrecondition, "settlement is already reversed")
+			}).Once()
 
 		got, err := f.uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
 
@@ -742,8 +794,10 @@ func TestOrderUseCase_Refund_RecordsTheRefund(t *testing.T) {
 		// The concurrent call already made the Order Refunded, so this
 		// CommitRefund changes nothing and reports no error; the Order read
 		// back carries the refund stored first.
-		f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).Return(nil).Once()
-		f.reads(&stored)
+		f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).RunAndReturn(func(context.Context, entity.RefundCommit) error {
+			f.order = &stored
+			return nil
+		}).Once()
 
 		got, err := f.uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
 
@@ -756,7 +810,7 @@ func TestOrderUseCase_Refund_RecordsTheRefund(t *testing.T) {
 		// @spec components/usecase/order/refund "Retry after a failure"
 		order := paidOrder("order-rec-retry", 6000, "pi_rec", now.Add(-time.Hour))
 		f := newRefundFixture(t)
-		f.orders.EXPECT().Get(mock.Anything, order.ID).Return(order, nil).Twice()
+		f.reads(order)
 		f.orders.EXPECT().GetEventID(mock.Anything, order.ID).Return("event-1", nil).Twice()
 		state := entity.PublishStateCancelled
 		f.events.EXPECT().Get(mock.Anything, "event-1").Return(&entity.Event{ID: "event-1", PublishState: &state}, nil).Twice()
@@ -783,5 +837,97 @@ func TestOrderUseCase_Refund_RecordsTheRefund(t *testing.T) {
 		assert.Equal(t, refundRequests[0], refundRequests[1], "the retry repeats the same refund request, which the provider refunds once")
 		assert.Equal(t, "re_retry", commit.ProviderRefundID)
 		assert.Equal(t, int64(6000), commit.Amount)
+	})
+}
+
+func TestOrderUseCase_Refund_Workflow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+
+	t.Run("database unreachable after the refund", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/refund "Database unreachable after the refund"
+		order := paidOrder("order-db-down", 6000, "pi_down", now.Add(-time.Hour))
+		f := newRefundFixture(t)
+		f.reads(order)
+		f.cancelledEvent(order.ID)
+		f.holdsTickets(order, 2, 0)
+		f.heldSettlement(order.ID)
+		f.refundsCharge(order, "ch_down", "re_down") // the card is refunded once
+		f.refunds.EXPECT().CommitRefund(mock.Anything, mock.Anything).Return(apperr.New(codes.Unavailable, "database unreachable")).Once()
+		flow, in := newReplayFlow(), usecase.RefundRequest{OrderID: order.ID}
+
+		_, err := f.uc.RunRefund(ctx, flow, in)
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the step is tried again")
+
+		// The same run goes on; nobody calls Refund again.
+		commit := f.commits(order)
+		got, err := f.uc.RunRefund(ctx, flow, in)
+		require.NoError(t, err)
+		assert.Nil(t, got.Refusal)
+		assert.Equal(t, entity.OrderStatusRefunded, f.order.Status)
+		assert.Equal(t, "re_down", commit.ProviderRefundID)
+	})
+
+	t.Run("refund after a dispute was won", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/refund "Refund after a dispute was won"
+		order := paidOrder("order-won", 6000, "pi_won", now.Add(-time.Hour))
+		f := newRefundFixture(t)
+		f.reads(order)
+		f.disputed = []*entity.Dispute{{Status: entity.DisputeStatusOpen}}
+		_, err := f.uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+
+		settled := now
+		f.disputed = []*entity.Dispute{{Status: entity.DisputeStatusWon, SettleTime: &settled}}
+		f.cancelledEvent(order.ID)
+		f.holdsTickets(order, 2, 0)
+		f.heldSettlement(order.ID)
+		f.refundsCharge(order, "ch_won", "re_won")
+		f.commits(order)
+		got, err := f.uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
+		require.NoError(t, err)
+		assert.Equal(t, entity.OrderStatusRefunded, got.Status)
+	})
+
+	t.Run("concert cancelled while a resale is being completed", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/refund "Concert cancelled while a resale is being completed"
+		order := paidOrder("order-selling", 10000, "pi_selling", now.Add(-time.Hour))
+		f := newRefundFixture(t)
+		f.reads(order)
+		f.cancelledEvent(order.ID)
+		f.listed = []*entity.ResaleListing{{Status: entity.ResaleListingStatusListed, ResaleEntryID: "entry-1", ResaleEntryState: entity.ResaleEntryStateWon}}
+		// No refund is expected at the payment provider.
+		_, err := f.uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+
+		f.listed[0].Status = entity.ResaleListingStatusSold
+		f.cancelledEvent(order.ID)
+		f.holdsTickets(order, 1, 1)
+		f.heldSettlement(order.ID)
+		f.refundsCharge(order, "ch_selling", "re_selling")
+		commit := f.commits(order)
+		_, err = f.uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
+		require.NoError(t, err)
+		assert.Equal(t, int64(5000), commit.Amount, "the price of the other ticket only")
+	})
+
+	t.Run("refund still running", func(t *testing.T) {
+		t.Parallel()
+		order := paidOrder("order-slow", 6000, "pi_slow", now.Add(-time.Hour))
+		f := newRefundFixture(t)
+		f.reads(order)
+		workflows := ucmocks.NewMockWorkflows(t)
+		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowRefundOrder, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+		workflows.EXPECT().Await(mock.Anything, mock.Anything, callerWait, mock.Anything).
+			Return(apperr.New(codes.DeadlineExceeded, "the workflow has not ended")).Once()
+		uc := usecase.NewOrderUseCase(usecase.OrderDeps{OrderRepo: f.orders, Workflows: workflows, Clock: time.Now, Logger: newTestLogger(t)})
+
+		_, err := uc.Refund(ctx, order.ID, usecase.RefundReasonCancellation)
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 }

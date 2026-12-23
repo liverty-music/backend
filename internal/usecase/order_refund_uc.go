@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/analyticslog"
@@ -23,75 +24,179 @@ const (
 	RefundReasonDispute = entity.RefundReasonDispute
 )
 
+// WorkflowRefundOrder is the stable name of the workflow that refunds a Paid
+// Order of a cancelled Event ([OrderUseCase.RunRefund]).
+const WorkflowRefundOrder = "refund-order"
+
+// refundWorkflowID names one request to refund the Order. Each request has an
+// id of its own, since a recorded refusal, for one because of an open Dispute,
+// must not answer a later request.
+func refundWorkflowID(orderID entity.OrderID) string {
+	return WorkflowRefundOrder + ":" + string(orderID) + ":" + entity.NewID()
+}
+
+// RefundRequest is the input of [OrderUseCase.RunRefund]. The tag pins the
+// recorded name, which a resumed run reads.
+type RefundRequest struct {
+	// OrderID is the Order to refund.
+	OrderID entity.OrderID `json:"order_id"`
+}
+
+// RefundResult is the outcome of [OrderUseCase.RunRefund]: the Order is
+// Refunded, or the refund was refused and no money moved.
+type RefundResult struct {
+	// Refusal is why the Order was not refunded; nil when it was.
+	Refusal *Refusal `json:"refusal,omitempty"`
+}
+
+// orderRefundPlan is what RunRefund's check decides, as its step records it.
+type orderRefundPlan struct {
+	// Refusal is why the Order cannot be refunded; nil when it can.
+	Refusal *Refusal `json:"refusal,omitempty"`
+	// Refunded is true when the Order already is Refunded.
+	Refunded bool `json:"refunded,omitempty"`
+	// Amount is what is left to refund to the fan's card, in yen.
+	Amount int64 `json:"amount"`
+	// ProviderPaymentID is the captured payment the refund is made from.
+	ProviderPaymentID string `json:"provider_payment_id,omitempty"`
+	// ProviderChargeID is its charge when the Settlement holds it.
+	ProviderChargeID string `json:"provider_charge_id,omitempty"`
+	// SettlementID is the Held Settlement to reverse; empty for none.
+	SettlementID entity.SettlementID `json:"settlement_id,omitempty"`
+}
+
+// madeRefund is the refund at the payment provider, as its step records it.
+type madeRefund struct {
+	Amount           int64  `json:"amount"`
+	ProviderRefundID string `json:"provider_refund_id,omitempty"`
+	// Refusal is why the payment provider refused the refund.
+	Refusal *Refusal `json:"refusal,omitempty"`
+}
+
 // Refund implements [OrderUseCase].
 func (uc *orderUseCase) Refund(ctx context.Context, orderID entity.OrderID, reason RefundReason) (*entity.Order, error) {
 	if reason != RefundReasonCancellation {
 		return nil, apperr.New(codes.InvalidArgument, "only a cancellation is refunded; a dispute is settled by its outcome",
 			slog.String("reason", reason.String()))
 	}
-
 	order, err := uc.orderRepo.Get(ctx, orderID)
 	if err != nil {
 		return nil, err // propagates NotFound
 	}
-
-	// -- idempotency: already refunded → return as-is (no double-refund). --
 	if order.Status == entity.OrderStatusRefunded {
-		uc.logger.Info(ctx, "refund order: already refunded (idempotent replay)",
-			slog.String("order_id", string(orderID)),
-		)
 		return order, nil
 	}
+
+	id := refundWorkflowID(orderID)
+	if err := uc.workflows.Start(ctx, WorkflowRefundOrder, id, RefundRequest{OrderID: orderID},
+		WithQueue(CheckoutQueue), WithDeadline(uc.clock().Add(paymentWorkflowDeadline))); err != nil {
+		return nil, err
+	}
+	result, err := awaitForCaller[RefundResult](ctx, uc.workflows, id, "the refund is still being completed")
+	if err != nil {
+		return nil, err
+	}
+	if err := result.Refusal.err(slog.String("order_id", string(orderID))); err != nil {
+		return nil, err
+	}
+	// The refund stored is the first one's when two ran at once.
+	return uc.orderRepo.Get(ctx, orderID)
+}
+
+// RunRefund implements [OrderUseCase].
+func (uc *orderUseCase) RunRefund(ctx context.Context, f Flow, in RefundRequest) (RefundResult, error) {
+	plan, err := Step(ctx, f, "check", func(ctx context.Context) (orderRefundPlan, error) {
+		return uc.planRefund(ctx, in.OrderID)
+	})
+	if err != nil || plan.Refusal != nil || plan.Refunded {
+		return RefundResult{Refusal: plan.Refusal}, err
+	}
+	made, err := Step(ctx, f, "refund", func(ctx context.Context) (madeRefund, error) {
+		return uc.refundToCard(ctx, in.OrderID, plan)
+	})
+	if err != nil || made.Refusal != nil {
+		return RefundResult{Refusal: made.Refusal}, err
+	}
+	refusal, err := Transaction(ctx, f, "commit", func(ctx context.Context) (*Refusal, error) {
+		return uc.commitRefund(ctx, in.OrderID, plan, made)
+	})
+	if err != nil || refusal != nil {
+		return RefundResult{Refusal: refusal}, err
+	}
+	uc.logger.Info(ctx, "refund order: completed", analyticslog.Attrs(analyticslog.TopicPayment,
+		slog.String("order_id", string(in.OrderID)),
+		slog.String("reason", RefundReasonCancellation.String()),
+		slog.String("provider_refund_id", made.ProviderRefundID),
+	)...)
+	return RefundResult{}, nil
+}
+
+// planRefund decides, before any money moves, whether the Order is refunded and
+// how much. A FailedPrecondition is a refusal; any other failure is returned.
+func (uc *orderUseCase) planRefund(ctx context.Context, orderID entity.OrderID) (orderRefundPlan, error) {
+	plan, err := uc.checkRefund(ctx, orderID)
+	if errors.Is(err, apperr.ErrFailedPrecondition) {
+		return orderRefundPlan{Refusal: newRefusal(err)}, nil
+	}
+	return plan, err
+}
+
+func (uc *orderUseCase) checkRefund(ctx context.Context, orderID entity.OrderID) (orderRefundPlan, error) {
+	attrs := slog.String("order_id", string(orderID))
+	order, err := uc.orderRepo.Get(ctx, orderID)
+	if err != nil {
+		return orderRefundPlan{}, err
+	}
+	if order.Status == entity.OrderStatusRefunded {
+		return orderRefundPlan{Refunded: true}, nil
+	}
 	if order.Status != entity.OrderStatusPaid {
-		return nil, order.CheckRefundable(nil)
+		return orderRefundPlan{}, order.CheckRefundable(nil)
 	}
 
 	// While the payment is disputed the dispute's answer and outcome decide
 	// the money.
 	disputes, err := uc.disputeRepo.ListByOrder(ctx, orderID)
 	if err != nil {
-		return nil, err
+		return orderRefundPlan{}, err
 	}
 	if entity.IsDisputed(disputes) {
-		return nil, apperr.New(codes.FailedPrecondition, "the order's payment is disputed",
-			slog.String("order_id", string(orderID)))
+		return orderRefundPlan{}, apperr.New(codes.FailedPrecondition, "the order's payment is disputed", attrs)
 	}
 
-	// A cancellation (中止) refund is only for a cancelled Event, checked
-	// before any money moves.
+	// A cancellation (中止) refund is only for a cancelled Event.
 	event, err := uc.eventOfOrder(ctx, orderID)
 	if err != nil {
-		return nil, err
+		return orderRefundPlan{}, err
 	}
 	if err := order.CheckRefundable(event); err != nil {
-		return nil, err
+		return orderRefundPlan{}, err
+	}
+
+	// The sale of a ticket whose buyer is being charged refunds the seller
+	// itself. The Event is cancelled, so once none is left no other can
+	// begin: the win of a cancelled Event is not charged a first time.
+	listings, err := uc.resaleListingRepo.ListByOrder(ctx, orderID)
+	if err != nil {
+		return orderRefundPlan{}, err
+	}
+	if slices.ContainsFunc(listings, (*entity.ResaleListing).IsBeingSold) {
+		return orderRefundPlan{}, apperr.New(codes.FailedPrecondition, "a resale of one of the order's tickets is being completed", attrs)
 	}
 
 	settlement, err := uc.refundSettlement(ctx, orderID)
 	if err != nil {
-		return nil, err
+		return orderRefundPlan{}, err
 	}
-
-	// The refund carries a stable idempotency key ("order-refund:<orderID>"),
-	// and one made but not recorded, found at the provider also after the key
-	// was pruned, is recorded instead of made again.
-	refundAmount, providerRefundID, err := uc.refundToCard(ctx, order, disputes, settlement)
+	tickets, err := uc.ticketRepo.ListByOrder(ctx, orderID)
 	if err != nil {
-		return nil, err
+		return orderRefundPlan{}, err
 	}
-
-	commit := entity.RefundCommit{
-		OrderID:          orderID,
-		Reason:           RefundReasonCancellation,
-		Amount:           refundAmount,
-		ProviderRefundID: providerRefundID,
-		RefundTime:       uc.clock(),
-	}
+	plan := orderRefundPlan{Amount: order.RefundableAmount(tickets, disputes), ProviderPaymentID: order.Payment.ProviderPaymentID}
 	if settlement != nil {
-		// Held: no payout was made, and becoming Reversed it is never paid.
-		commit.SettlementID, commit.SettlementStatus = settlement.ID, entity.SettlementStatusHeld
+		plan.SettlementID, plan.ProviderChargeID = settlement.ID, settlement.ProviderChargeID
 	}
-	return uc.commitRefund(ctx, commit)
+	return plan, nil
 }
 
 // refundSettlement loads the Order's settlement: Order.Issue stored it with
@@ -120,87 +225,79 @@ func (uc *orderUseCase) refundSettlement(ctx context.Context, orderID entity.Ord
 	}
 }
 
-// refundToCard refunds the price of the Order's Tickets still Issued, less what
-// its settled partial Disputes already returned, to the fan's card, and returns
-// the amount and the provider's refund id; 0 and none when nothing is left, as
-// when every ticket was resold. A ticket resold through official resale was
-// already refunded less the resale fee. The processor fee is not subtracted:
-// the platform absorbs it, which is the JP norm.
-func (uc *orderUseCase) refundToCard(ctx context.Context, order *entity.Order, disputes []*entity.Dispute, settlement *entity.Settlement) (int64, string, error) {
-	made, err := uc.orderRepo.GetProviderRefund(ctx, order.ID, entity.RefundPurpose{})
+// refundToCard refunds the plan's amount to the fan's card: the price of the
+// Order's Tickets still Issued, less what its settled partial Disputes already
+// returned; no refund when nothing is left, as when every ticket was resold. A
+// ticket resold through official resale was already refunded less the resale
+// fee. The processor fee is not subtracted: the platform absorbs it, which is
+// the JP norm.
+//
+// The refund is made once however often the step runs: one made earlier but not
+// recorded is found at the provider, and the request carries a stable
+// idempotency key ("order-refund:<order id>").
+func (uc *orderUseCase) refundToCard(ctx context.Context, orderID entity.OrderID, plan orderRefundPlan) (madeRefund, error) {
+	made, err := uc.orderRepo.GetProviderRefund(ctx, orderID, entity.RefundPurpose{})
 	if err != nil {
-		return 0, "", err
+		return madeRefund{}, err
 	}
 	if made != nil {
-		return made.Amount, made.ProviderRefundID, nil
+		return madeRefund{Amount: made.Amount, ProviderRefundID: made.ProviderRefundID}, nil
 	}
-	tickets, err := uc.ticketRepo.ListByOrder(ctx, order.ID)
-	if err != nil {
-		return 0, "", err
+	if plan.Amount == 0 {
+		return madeRefund{}, nil
 	}
-	refundAmount := order.RefundableAmount(tickets, disputes)
-	if refundAmount == 0 {
-		return 0, "", nil
-	}
-	// Resolve the provider charge ID: prefer the value cached on the settlement
-	// row, fall back to a live lookup at the payment provider.
-	providerChargeID, err := uc.resolveProviderChargeID(ctx, order, settlement)
-	if err != nil {
-		return 0, "", err
+	providerChargeID := plan.ProviderChargeID
+	if providerChargeID == "" {
+		if providerChargeID, err = uc.orderRepo.GetProviderChargeID(ctx, plan.ProviderPaymentID); err != nil {
+			return madeRefund{}, err
+		}
 	}
 	providerRefundID, err := uc.orderRepo.CreateRefund(ctx, entity.RefundParams{
-		OrderID:          order.ID,
+		OrderID:          orderID,
 		ProviderChargeID: providerChargeID,
-		Amount:           refundAmount,
+		Amount:           plan.Amount,
 	})
-	if err != nil {
-		return 0, "", err
+	if errors.Is(err, apperr.ErrFailedPrecondition) {
+		return madeRefund{Refusal: newRefusal(err)}, nil
 	}
-	return refundAmount, providerRefundID, nil
+	if err != nil {
+		return madeRefund{}, err
+	}
+	return madeRefund{Amount: plan.Amount, ProviderRefundID: providerRefundID}, nil
 }
 
-// commitRefund commits the refund and returns the Order as stored.
-func (uc *orderUseCase) commitRefund(ctx context.Context, commit entity.RefundCommit) (*entity.Order, error) {
-	orderID := commit.OrderID
-	if err := uc.refundRepo.CommitRefund(ctx, commit); err != nil {
-		// Another refund of the same Order may have got there first (its
-		// Settlement is already Reversed): the Order read again is Refunded,
-		// and that is the result. Any other refusal is returned, so the refund
-		// fails and is seen instead of reported as done.
-		if errors.Is(err, apperr.ErrFailedPrecondition) {
-			current, getErr := uc.orderRepo.Get(ctx, orderID)
-			if getErr != nil {
-				return nil, getErr
-			}
-			if current.Status != entity.OrderStatusRefunded {
-				return nil, err
-			}
-			uc.logger.Info(ctx, "refund order: concurrent refund applied; returning the refunded order",
-				slog.String("order_id", string(orderID)),
-			)
-			return current, nil
-		}
+// commitRefund records the refund. When another refund of the Order got there
+// first, the Order read again is Refunded, and that is the result. Any other
+// FailedPrecondition is a refusal while no money moved, as for a Dispute opened
+// since the check; once money moved it is an error, so an admin is told of a
+// refund that is not recorded.
+func (uc *orderUseCase) commitRefund(ctx context.Context, orderID entity.OrderID, plan orderRefundPlan, made madeRefund) (*Refusal, error) {
+	commit := entity.RefundCommit{
+		OrderID:          orderID,
+		Reason:           RefundReasonCancellation,
+		Amount:           made.Amount,
+		ProviderRefundID: made.ProviderRefundID,
+		RefundTime:       uc.clock(),
+	}
+	if plan.SettlementID != "" {
+		// Held: no payout was made, and becoming Reversed it is never paid.
+		commit.SettlementID, commit.SettlementStatus = plan.SettlementID, entity.SettlementStatusHeld
+	}
+	err := uc.refundRepo.CommitRefund(ctx, commit)
+	if !errors.Is(err, apperr.ErrFailedPrecondition) {
 		return nil, err
 	}
-
-	uc.logger.Info(ctx, "refund order: completed", analyticslog.Attrs(analyticslog.TopicPayment,
-		slog.String("order_id", string(orderID)),
-		slog.String("reason", commit.Reason.String()),
-		slog.String("provider_refund_id", commit.ProviderRefundID),
-	)...)
-	// Return the Order as stored: CommitRefund changes nothing when a
-	// concurrent refund of the Order without a Settlement got there first,
-	// and the refund kept is then that one.
-	return uc.orderRepo.Get(ctx, orderID)
-}
-
-// resolveProviderChargeID returns the charge ref. Prefers the value already stored on
-// the settlement row, then falls back to a live lookup at the payment provider.
-func (uc *orderUseCase) resolveProviderChargeID(ctx context.Context, order *entity.Order, settlement *entity.Settlement) (string, error) {
-	if settlement != nil && settlement.ProviderChargeID != "" {
-		return settlement.ProviderChargeID, nil
+	current, getErr := uc.orderRepo.Get(ctx, orderID)
+	if getErr != nil {
+		return nil, getErr
 	}
-	return uc.orderRepo.GetProviderChargeID(ctx, order.Payment.ProviderPaymentID)
+	if current.Status == entity.OrderStatusRefunded {
+		return nil, nil
+	}
+	if made.ProviderRefundID != "" {
+		return nil, err
+	}
+	return newRefusal(err), nil
 }
 
 // eventOfOrder reads the Event the Order is for.

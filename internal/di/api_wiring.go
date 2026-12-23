@@ -103,8 +103,6 @@ type apiRepos struct {
 	ticketRepo                *rdb.TicketRepository
 	issuanceRepo              *rdb.IssuanceRepository
 	settlementRepo            *repository.SettlementRepository
-	refundRepo                *rdb.RefundRepository
-	disputeRepo               *rdb.DisputeRepository
 	payoutAccountRepo         *repository.PayoutAccountRepository
 	eventStartTimeRepo        *rdb.EventStartTimeRepository
 	eventOrganizerRepo        *rdb.EventOrganizerRepository
@@ -150,8 +148,6 @@ func newAPIRepos(db *rdb.Database, cfg *config.ServerConfig, logger *logging.Log
 		ticketRepo:                rdb.NewTicketRepository(db, newOutbox(logger)),
 		issuanceRepo:              rdb.NewIssuanceRepository(db, newOutbox(logger)),
 		settlementRepo:            repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
-		refundRepo:                rdb.NewRefundRepository(db, newOutbox(logger)),
-		disputeRepo:               rdb.NewDisputeRepository(db, payments.disputes),
 		payoutAccountRepo:         repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(db), payments.payoutAccounts),
 		eventStartTimeRepo:        rdb.NewEventStartTimeRepository(db),
 		eventOrganizerRepo:        rdb.NewEventOrganizerRepository(db),
@@ -473,9 +469,8 @@ func (w *apiWiring) buildTicketing() error {
 	w.scannerUC = usecase.NewScannerUseCase(w.scannerRepo, w.eventRepo, w.eventOrganizerRepo, rdb.NewTransactor(w.db), logger)
 
 	// Orders: the fan's and the admin's reads, the placing of a fan's
-	// Checkout (its issue runs as a workflow in the workflow worker), and the
-	// refund policy (w.refundRepo provides the single
-	// atomic DB commit; the idempotent Stripe calls run first).
+	// Checkout and the refund of an Order (the issue and the refund run as
+	// workflows in the workflow worker).
 	w.orderUC = usecase.NewOrderUseCase(usecase.OrderDeps{
 		IssuanceRepo:             w.issuanceRepo,
 		OrderRepo:                w.orderRepo,
@@ -491,8 +486,6 @@ func (w *apiWiring) buildTicketing() error {
 		EventRepo:                w.eventRepo,
 		CardAuthorizations:       w.checkoutCardAuthorizations,
 		Clock:                    time.Now,
-		RefundRepo:               w.refundRepo,
-		DisputeRepo:              w.disputeRepo,
 		SettlementRepo:           w.settlementRepo,
 		Workflows:                w.workflows,
 		Logger:                   logger,
