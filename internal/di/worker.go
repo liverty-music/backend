@@ -468,17 +468,20 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 	})
 	workflow.RegisterSchedule(rt, usecase.WorkflowDrawDueSales, usecase.DrawDueSalesSchedule, usecase.ScheduleTimeoutHourly, lottery.DrawDueSales)
 	workflow.Register(rt, usecase.WorkflowDraw, lottery.Draw)
+	workflow.Register(rt, usecase.WorkflowConfirmLotteryEntry, lottery.RunConfirm)
 
 	resale := usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
-		EntryRepo:  rdb.NewResaleEntryRepository(w.db, w.outbox),
-		StockRepo:  w.stockRepo,
-		EventRepo:  rdb.NewEventRepository(w.db),
-		EventState: rdb.NewEventPublishStateRepository(w.db),
-		Clock:      time.Now,
-		Logger:     w.logger,
+		EntryRepo:          rdb.NewResaleEntryRepository(w.db, w.outbox),
+		StockRepo:          w.stockRepo,
+		EventRepo:          rdb.NewEventRepository(w.db),
+		EventState:         rdb.NewEventPublishStateRepository(w.db),
+		CardAuthorizations: w.cardAuthorizations,
+		Clock:              time.Now,
+		Logger:             w.logger,
 	})
 	workflow.RegisterSchedule(rt, usecase.WorkflowDrawResale, usecase.DrawResaleSchedule, usecase.ScheduleTimeoutHourly, resale.DrawResale)
 	workflow.Register(rt, usecase.WorkflowDrawResaleStock, resale.DrawStock)
+	workflow.Register(rt, usecase.WorkflowConfirmResaleEntry, resale.RunConfirm)
 }
 
 // registerOrderWorkflows registers the issue and release workflows of the

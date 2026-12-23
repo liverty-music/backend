@@ -89,10 +89,14 @@ type lotteryStory struct {
 	mailer        *storyMailer
 	pushes        *pushStarts
 
-	seatTypes     usecase.SeatTypeUseCase
-	stocks        usecase.TicketStockUseCase
-	sales         usecase.TicketSaleUseCase
+	seatTypes usecase.SeatTypeUseCase
+	stocks    usecase.TicketStockUseCase
+	sales     usecase.TicketSaleUseCase
+	// lottery is the API's LotteryEntryUseCase, which starts the confirm
+	// workflow and waits for it; lotteryWorker the worker's, which runs it
+	// and the draws.
 	lottery       usecase.LotteryEntryUseCase
+	lotteryWorker usecase.LotteryEntryUseCase
 	orders        usecase.OrderUseCase
 	tickets       usecase.TicketUseCase
 	journeys      usecase.TicketJourneyUseCase
@@ -180,7 +184,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	s.stocks = usecase.NewTicketStockUseCase(stockRepo, seatTypeRepo, eventRepo, seriesRepo, eventOrganizerRepo, rdb.NewTransactor(db), clock)
 	s.sales = usecase.NewTicketSaleUseCase(saleRepo, stockRepo, entryRepo, s.orderRepo, seriesRepo, organizerRepo,
 		eventRepo, eventState, rdb.NewEventStartTimeRepository(db), rdb.NewTransactor(db), clock)
-	s.lottery = usecase.NewLotteryEntryUseCase(lotteryEntryDeps(t, db, cardAuthorizations, clock, logger))
+	s.lotteryWorker = usecase.NewLotteryEntryUseCase(lotteryEntryDeps(t, db, cardAuthorizations, clock, logger))
 	// The worker refunds through refundOrders: a sold listing's refund, and
 	// the charge of a resale win whose listing was cancelled.
 	refundOrders := s.orderRepo
@@ -214,8 +218,6 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 		rdb.NewRejectedScanRepository(db), logger)
 	s.journeys = usecase.NewTicketJourneyUseCase(s.journeyRepo, s.userRepo, rdb.NewConcertRepository(db, testOutbox),
 		rdb.NewFollowRepository(db, testOutbox), entryRepo, s.orderRepo, stockRepo, logger)
-	// No refund flows in these stories, so the refund use case stays unset.
-	s.webhooks = usecase.NewStripeWebhookService(rdb.NewProcessedWebhookEventRepository(db), s.orderRepo, nil, cardAuthorizations, s.lottery, nil, nil, logger)
 	japanTime, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	s.notifications = usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db),
@@ -243,7 +245,8 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	s.pushes.notifications = s.notifications
 
 	s.resaleWorker = usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
-		EntryRepo: resaleEntryRepo, StockRepo: stockRepo, EventRepo: eventRepo, EventState: eventState, Clock: clock, Logger: logger,
+		EntryRepo: resaleEntryRepo, StockRepo: stockRepo, EventRepo: eventRepo, EventState: eventState,
+		CardAuthorizations: cardAuthorizations, Clock: clock, Logger: logger,
 	})
 	s.resaleRefunds = usecase.NewResaleListingUseCase(usecase.ResaleListingDeps{
 		Listings: resaleListingRepo, Orders: refundOrders, Clock: clock, Logger: logger,
@@ -252,6 +255,11 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	s.client, err = workflow.NewClient(s.ctx, s.newPool(), logger)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.client.Close() })
+	apiDeps := lotteryEntryDeps(t, db, cardAuthorizations, clock, logger)
+	apiDeps.Workflows = s.client
+	s.lottery = usecase.NewLotteryEntryUseCase(apiDeps)
+	// No refund flows in these stories, so the refund use case stays unset.
+	s.webhooks = usecase.NewStripeWebhookService(rdb.NewProcessedWebhookEventRepository(db), s.orderRepo, nil, cardAuthorizations, s.lottery, nil, nil, logger)
 	// The event consumer's OrderUseCase only starts workflows.
 	s.drawn = event.NewLotteryEntryResultConsumer(usecase.NewOrderUseCase(usecase.OrderDeps{
 		Workflows: s.client, Clock: clock, Logger: logger,
@@ -314,15 +322,21 @@ func (s *lotteryStory) secondEvent(price int64, quantity int) (string, *entity.T
 	return eventID, stock
 }
 
-// newPool returns the database pool of one simulated process: DBOS closes
-// the pool when the runtime or client using it shuts down.
+// newPool returns the database pool of one simulated process.
 func (s *lotteryStory) newPool() *pgxpool.Pool {
 	s.t.Helper()
+	return storyPool(s.t, s.db)
+}
+
+// storyPool returns the database pool of one simulated process: DBOS closes
+// the pool when the runtime or client using it shuts down.
+func storyPool(t *testing.T, db *rdb.Database) *pgxpool.Pool {
+	t.Helper()
 	// At most 4 connections, as newTestDB: the default is one per CPU, and
 	// the stories that run together would pass the server's max_connections.
-	pool, err := pgxpool.New(s.ctx, databaseOf(s.t, s.db).URL("app")+"&pool_max_conns=4")
-	require.NoError(s.t, err)
-	s.t.Cleanup(pool.Close)
+	pool, err := pgxpool.New(context.Background(), databaseOf(t, db).URL("app")+"&pool_max_conns=4")
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
 	return pool
 }
 
@@ -333,8 +347,10 @@ func (s *lotteryStory) startWorker() {
 	s.t.Helper()
 	rt, err := workflow.NewRuntime(s.ctx, s.newPool(), s.logger)
 	require.NoError(s.t, err)
-	workflow.Register(rt, usecase.WorkflowDrawDueSales, s.lottery.DrawDueSales)
-	workflow.Register(rt, usecase.WorkflowDraw, s.lottery.Draw)
+	workflow.Register(rt, usecase.WorkflowDrawDueSales, s.lotteryWorker.DrawDueSales)
+	workflow.Register(rt, usecase.WorkflowDraw, s.lotteryWorker.Draw)
+	workflow.Register(rt, usecase.WorkflowConfirmLotteryEntry, s.lotteryWorker.RunConfirm)
+	workflow.Register(rt, usecase.WorkflowConfirmResaleEntry, s.resaleWorker.RunConfirm)
 	require.NoError(s.t, rt.RegisterQueue(usecase.PaymentQueue, usecase.PaymentQueueConcurrency))
 	workflow.Register(rt, usecase.WorkflowIssue, s.orders.Issue)
 	workflow.Register(rt, usecase.WorkflowReleaseCardAuthorization, s.orders.ReleaseCardAuthorization)
@@ -455,7 +471,7 @@ func (s *lotteryStory) authorize(saleID entity.TicketSaleID, stockID entity.Tick
 func (s *lotteryStory) enter(saleID entity.TicketSaleID, stockID entity.TicketStockID, fan entity.UserID, count int) *entity.LotteryEntry {
 	s.t.Helper()
 	authorization := s.authorize(saleID, stockID, fan, count, nil)
-	entered, err := s.lottery.Confirm(s.ctx, authorization.ID, &fan)
+	entered, err := s.lottery.Confirm(s.ctx, authorization.ID, fan)
 	require.NoError(s.t, err)
 	require.Equal(s.t, entity.LotteryEntryStateEntered, entered.State)
 	return entered
@@ -1065,7 +1081,7 @@ func TestLotteryStory_CountChangedBeforeConfirming(t *testing.T) {
 	fan := s.newFan()
 	two := s.authorizeCard(sale, stock.ID, fan, 2, nil) // the fan goes back before authenticating
 	three := s.authorize(sale, stock.ID, fan, 3, nil)
-	entered, err := s.lottery.Confirm(s.ctx, three.ID, &fan)
+	entered, err := s.lottery.Confirm(s.ctx, three.ID, fan)
 	require.NoError(t, err)
 
 	entries, err := s.lottery.ListByTicketSale(s.ctx, sale, fan)
@@ -1091,10 +1107,13 @@ func TestLotteryStory_BrowserClosedAfterCardAuthentication(t *testing.T) {
 	s.now = storyWindowStart.Add(time.Hour)
 	fan := s.newFan()
 	authorization := s.authorize(sale, stock.ID, fan, 2, nil)
-	// The browser closes: the payment provider's notice runs Confirm without
-	// the fan.
-	entered, err := s.lottery.Confirm(s.ctx, authorization.ID, nil)
+	// The browser closes: the payment provider's notice starts the decision.
+	require.NoError(t, s.lottery.StartConfirm(s.ctx, authorization.ID))
+	s.await(usecase.ConfirmWorkflowID(authorization.ID))
+	entries, err := s.lottery.ListByTicketSale(s.ctx, sale, fan)
 	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	entered := entries[0]
 	assert.Equal(t, entity.LotteryEntryStateEntered, s.ownEntry(sale, fan, entered.ID).State)
 
 	// -- the entry takes part in the draw --
@@ -1123,7 +1142,7 @@ func TestLotteryStory_EntryMadeOnlyAfterTheWindowClosed(t *testing.T) {
 	authorization := s.authorize(sale, stock.ID, fan, 2, nil)
 
 	s.now = end.Add(5 * time.Second)
-	_, err := s.lottery.Confirm(s.ctx, authorization.ID, &fan)
+	_, err := s.lottery.Confirm(s.ctx, authorization.ID, fan)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 
 	s.assertNoEntry(sale, fan)
@@ -1131,7 +1150,8 @@ func TestLotteryStory_EntryMadeOnlyAfterTheWindowClosed(t *testing.T) {
 	assert.Zero(t, s.cards.charged(authorization.ID), "the fan is never charged")
 
 	// The payment provider's notice, arriving later still, changes nothing.
-	_, err = s.lottery.Confirm(s.ctx, authorization.ID, nil)
+	require.NoError(t, s.lottery.StartConfirm(s.ctx, authorization.ID))
+	_, err = s.lottery.Confirm(s.ctx, authorization.ID, fan)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	s.assertNoEntry(sale, fan)
 }
@@ -1173,7 +1193,7 @@ func TestLotteryStory_EntryFromAReferralLink(t *testing.T) {
 	fan := s.newFan()
 	code := entity.ReferralCode("member-a")
 	authorization := s.authorize(sale, stock.ID, fan, 2, &code)
-	entered, err := s.lottery.Confirm(s.ctx, authorization.ID, &fan)
+	entered, err := s.lottery.Confirm(s.ctx, authorization.ID, fan)
 	require.NoError(t, err)
 	require.NotNil(t, entered.Order.ReferralCode)
 	assert.Equal(t, code, *entered.Order.ReferralCode, "the entry's Order carries the code it was authorized with")
@@ -1355,7 +1375,7 @@ func TestLotteryStory_EnteringAfterTheCancellation(t *testing.T) {
 	authorization := s.authorize(sale, stock.ID, fan, 2, nil)
 	s.cancel(s.eventID)
 
-	_, err := s.lottery.Confirm(s.ctx, authorization.ID, &fan)
+	_, err := s.lottery.Confirm(s.ctx, authorization.ID, fan)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "the entry is refused")
 	s.assertNoEntry(sale, fan)
 	assert.Equal(t, entity.CardAuthorizationStatusReleased, s.cards.status(authorization.ID), "nothing stays held on the card")

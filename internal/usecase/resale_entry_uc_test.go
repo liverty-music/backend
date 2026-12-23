@@ -39,6 +39,7 @@ type resaleEntryFixture struct {
 	identityVerification *entitymocks.MockIdentityVerificationRepository
 	users                *entitymocks.MockUserRepository
 	cardAuthorizations   *entitymocks.MockCardAuthorizationRepository
+	workflows            *usecasemocks.MockWorkflows
 	uc                   usecase.ResaleEntryUseCase
 }
 
@@ -54,6 +55,7 @@ func newResaleEntryFixture(t *testing.T) *resaleEntryFixture {
 		identityVerification: entitymocks.NewMockIdentityVerificationRepository(t),
 		users:                entitymocks.NewMockUserRepository(t),
 		cardAuthorizations:   entitymocks.NewMockCardAuthorizationRepository(t),
+		workflows:            usecasemocks.NewMockWorkflows(t),
 	}
 	f.uc = usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
 		EntryRepo:                f.entries,
@@ -65,6 +67,7 @@ func newResaleEntryFixture(t *testing.T) *resaleEntryFixture {
 		IdentityVerificationRepo: f.identityVerification,
 		UserRepo:                 f.users,
 		CardAuthorizations:       f.cardAuthorizations,
+		Workflows:                f.workflows,
 		Clock:                    fixedClock(reNow),
 		Logger:                   newTestLogger(t),
 	})
@@ -215,17 +218,27 @@ func TestResaleEntryUseCase_Confirm(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/resale-entry/confirm "Entry made"
 		f := newResaleEntryFixture(t)
+		var stored *entity.ResaleEntry
 		ca := resaleAuthorization(2, entity.CardAuthorizationStatusAuthorized)
 		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(ca, nil)
-		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "ca-1").Return(nil, apperr.New(codes.NotFound, "none"))
+		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "ca-1").RunAndReturn(func(context.Context, string) (*entity.ResaleEntry, error) {
+			if stored == nil {
+				return nil, apperr.New(codes.NotFound, "none")
+			}
+			return stored, nil
+		})
 		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), reNow).Return(soldOutStock("stock-s", reSeatS, true), nil)
 		f.events.EXPECT().Get(mock.Anything, "event-1").Return(resaleEvent(), nil)
 		f.entries.EXPECT().Create(mock.Anything, mock.MatchedBy(func(e *entity.ResaleEntry) bool {
 			return e.State == entity.ResaleEntryStateEntered && e.Order.TicketCount == 2 && e.Order.CardAuthorizationID == "ca-1" &&
 				e.CardAuthorizationExpireTime != nil && e.CardAuthorizationExpireTime.Equal(*ca.ExpireTime)
-		})).RunAndReturn(func(_ context.Context, e *entity.ResaleEntry) (*entity.ResaleEntry, error) { return e, nil })
+		})).RunAndReturn(func(_ context.Context, e *entity.ResaleEntry) (*entity.ResaleEntry, error) {
+			stored = e
+			return e, nil
+		}).Once()
+		f.decides(t)
 
-		got, err := f.uc.Confirm(ctx, "ca-1", &fan)
+		got, err := f.uc.Confirm(ctx, "ca-1", fan)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.ResaleEntryStateEntered, got.Entry.State)
@@ -243,8 +256,9 @@ func TestResaleEntryUseCase_Confirm(t *testing.T) {
 		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), reNow).Return(soldOutStock("stock-s", reSeatS, false), nil)
 		f.entries.EXPECT().Create(mock.Anything, mock.Anything).Return(nil, apperr.New(codes.FailedPrecondition, "resale is not open"))
 		f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(nil).Once()
+		f.decides(t)
 
-		_, err := f.uc.Confirm(ctx, "ca-1", &fan)
+		_, err := f.uc.Confirm(ctx, "ca-1", fan)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
@@ -252,20 +266,39 @@ func TestResaleEntryUseCase_Confirm(t *testing.T) {
 	t.Run("fan and notice both confirm", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/resale-entry/confirm "Fan and notice both confirm"
+		// The notice's decision made the entry; the fan's Confirm returns it.
 		f := newResaleEntryFixture(t)
 		existing := &entity.ResaleEntry{ID: "entry-1", State: entity.ResaleEntryStateEntered, Order: &entity.Order{CardAuthorizationID: "ca-1", TicketStockID: "stock-s"}}
 		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), reNow).Return(soldOutStock("stock-s", reSeatS, true), nil)
 		f.events.EXPECT().Get(mock.Anything, "event-1").Return(resaleEvent(), nil)
-		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(resaleAuthorization(2, entity.CardAuthorizationStatusAuthorized), nil).Twice()
-		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "ca-1").Return(existing, nil).Twice()
+		expectConfirmStart(t, f.workflows, usecase.WorkflowConfirmResaleEntry, "ca-1", reNow, 1)
+		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(resaleAuthorization(2, entity.CardAuthorizationStatusAuthorized), nil).Once()
+		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "ca-1").Return(existing, nil).Once()
 
-		byFan, err := f.uc.Confirm(ctx, "ca-1", &fan)
-		require.NoError(t, err)
-		byNotice, err := f.uc.Confirm(ctx, "ca-1", nil)
-		require.NoError(t, err)
+		require.NoError(t, f.uc.StartConfirm(ctx, "ca-1"))
+		byFan, err := f.uc.Confirm(ctx, "ca-1", fan)
 
+		require.NoError(t, err)
 		assert.Equal(t, existing.ID, byFan.Entry.ID)
-		assert.Equal(t, existing.ID, byNotice.Entry.ID)
+	})
+
+	t.Run("decision still running", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-entry/confirm "Decision still running"
+		f := newResaleEntryFixture(t)
+		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(resaleAuthorization(2, entity.CardAuthorizationStatusAuthorized), nil).Once()
+		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(resaleAuthorization(2, entity.CardAuthorizationStatusReleased), nil).Once()
+		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "ca-1").Return(nil, apperr.New(codes.NotFound, "none"))
+		expectConfirmStart(t, f.workflows, usecase.WorkflowConfirmResaleEntry, "ca-1", reNow, 1)
+		f.workflows.EXPECT().Await(mock.Anything, "confirm:ca-1", callerWait, mock.Anything).
+			Return(apperr.New(codes.DeadlineExceeded, "the workflow has not ended")).Once()
+
+		_, err := f.uc.Confirm(ctx, "ca-1", fan)
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+
+		// After the release, the checks before the decision answer.
+		_, err = f.uc.Confirm(ctx, "ca-1", fan)
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("card authentication not finished", func(t *testing.T) {
@@ -275,7 +308,7 @@ func TestResaleEntryUseCase_Confirm(t *testing.T) {
 		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(resaleAuthorization(2, entity.CardAuthorizationStatusPending), nil)
 		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "ca-1").Return(nil, apperr.New(codes.NotFound, "none"))
 
-		_, err := f.uc.Confirm(ctx, "ca-1", &fan)
+		_, err := f.uc.Confirm(ctx, "ca-1", fan)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
@@ -288,8 +321,9 @@ func TestResaleEntryUseCase_Confirm(t *testing.T) {
 		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), reNow).Return(soldOutStock("stock-s", reSeatS, true), nil)
 		f.entries.EXPECT().Create(mock.Anything, mock.Anything).Return(nil, apperr.New(codes.AlreadyExists, "entered"))
 		f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(nil).Once()
+		f.decides(t)
 
-		_, err := f.uc.Confirm(ctx, "ca-1", &fan)
+		_, err := f.uc.Confirm(ctx, "ca-1", fan)
 
 		assert.ErrorIs(t, err, apperr.ErrAlreadyExists, "returned unchanged")
 	})
@@ -300,7 +334,7 @@ func TestResaleEntryUseCase_Confirm(t *testing.T) {
 		other := entity.UserID("fan-2")
 		f.cardAuthorizations.EXPECT().Get(mock.Anything, "ca-1").Return(resaleAuthorization(1, entity.CardAuthorizationStatusAuthorized), nil)
 
-		_, err := f.uc.Confirm(ctx, "ca-1", &other)
+		_, err := f.uc.Confirm(ctx, "ca-1", other)
 
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied)
 	})

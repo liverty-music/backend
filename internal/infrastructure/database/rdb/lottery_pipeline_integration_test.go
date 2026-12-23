@@ -73,7 +73,10 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 		authorization, err := uc.AuthorizeCard(ctx, f.SaleID, f.ID, userID, 1, "Test Fan", "+819012345678", nil)
 		require.NoError(t, err)
 		confirmCardAuthorization(t, db, key, authorization.ID) // → requires_capture
-		entered, err := uc.Confirm(ctx, authorization.ID, &userID)
+		result, err := uc.RunConfirm(ctx, inlineFlow{}, usecase.ConfirmRequest{CardAuthorizationID: authorization.ID})
+		require.NoError(t, err)
+		require.Nil(t, result.Refusal)
+		entered, err := uc.Confirm(ctx, authorization.ID, userID)
 		require.NoError(t, err)
 		require.Equal(t, entity.LotteryEntryStateEntered, entered.State)
 		return entered.ID

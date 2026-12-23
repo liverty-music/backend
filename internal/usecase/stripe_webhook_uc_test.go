@@ -383,7 +383,6 @@ func TestStripeWebhook_CardAuthorizationAuthorized(t *testing.T) {
 		return &entity.CardAuthorization{ID: caID, ProviderID: piID, Status: entity.CardAuthorizationStatusAuthorized,
 			Purchase: entity.CardAuthorizationPurchase{Purpose: purpose}}
 	}
-	noUser := (*entity.UserID)(nil)
 
 	t.Run("lottery entry, browser closed", func(t *testing.T) {
 		t.Parallel()
@@ -391,7 +390,7 @@ func TestStripeWebhook_CardAuthorizationAuthorized(t *testing.T) {
 		f := newWebhookFixture(t)
 		f.firstDelivery("evt_1")
 		f.cards.EXPECT().GetByProviderCardAuthorizationID(mock.Anything, piID).Return(card(entity.CardAuthorizationPurposeLotteryEntry), nil)
-		f.lottery.EXPECT().Confirm(mock.Anything, caID, noUser).Return(&entity.LotteryEntry{ID: "entry-1"}, nil).Once()
+		f.lottery.EXPECT().StartConfirm(mock.Anything, caID).Return(nil).Once()
 
 		require.NoError(t, f.svc.HandleEvent(context.Background(), event("evt_1")))
 	})
@@ -402,8 +401,7 @@ func TestStripeWebhook_CardAuthorizationAuthorized(t *testing.T) {
 		f := newWebhookFixture(t)
 		f.firstDelivery("evt_2")
 		f.cards.EXPECT().GetByProviderCardAuthorizationID(mock.Anything, piID).Return(card(entity.CardAuthorizationPurposeResaleEntry), nil)
-		f.resale.EXPECT().Confirm(mock.Anything, caID, noUser).
-			Return(&usecase.ResaleEntryView{Entry: &entity.ResaleEntry{ID: "resale-1"}}, nil).Once()
+		f.resale.EXPECT().StartConfirm(mock.Anything, caID).Return(nil).Once()
 
 		require.NoError(t, f.svc.HandleEvent(context.Background(), event("evt_2")))
 	})
@@ -439,26 +437,28 @@ func TestStripeWebhook_CardAuthorizationAuthorized(t *testing.T) {
 		}))
 	})
 
-	t.Run("rejection acknowledged", func(t *testing.T) {
+	t.Run("decided already", func(t *testing.T) {
 		t.Parallel()
-		for _, code := range []codes.Code{codes.PermissionDenied, codes.FailedPrecondition, codes.InvalidArgument, codes.AlreadyExists} {
+		// The card authorization was charged or released before the notice.
+		for _, status := range []entity.CardAuthorizationStatus{entity.CardAuthorizationStatusCaptured, entity.CardAuthorizationStatusReleased} {
 			f := newWebhookFixture(t)
 			f.firstDelivery("evt_6")
-			f.cards.EXPECT().GetByProviderCardAuthorizationID(mock.Anything, piID).Return(card(entity.CardAuthorizationPurposeLotteryEntry), nil)
-			f.lottery.EXPECT().Confirm(mock.Anything, caID, noUser).Return(nil, apperr.New(code, "rejected")).Once()
+			ca := card(entity.CardAuthorizationPurposeLotteryEntry)
+			ca.Status = status
+			f.cards.EXPECT().GetByProviderCardAuthorizationID(mock.Anything, piID).Return(ca, nil)
 
-			require.NoError(t, f.svc.HandleEvent(context.Background(), event("evt_6")), code.String())
+			require.NoError(t, f.svc.HandleEvent(context.Background(), event("evt_6")))
 		}
 	})
 
-	t.Run("payment provider unreachable", func(t *testing.T) {
+	t.Run("decision cannot be started", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/adapter/fan/api/webhook/payment-events "Payment provider unreachable"
 		f := newWebhookFixture(t)
 		// The notice is not recorded as processed: no MarkProcessed.
 		f.processed.EXPECT().IsProcessed(mock.Anything, "evt_7").Return(false, nil).Once()
 		f.cards.EXPECT().GetByProviderCardAuthorizationID(mock.Anything, piID).Return(card(entity.CardAuthorizationPurposeLotteryEntry), nil)
-		f.lottery.EXPECT().Confirm(mock.Anything, caID, noUser).Return(nil, apperr.New(codes.Unavailable, "stripe unreachable")).Once()
+		f.lottery.EXPECT().StartConfirm(mock.Anything, caID).Return(apperr.New(codes.Unavailable, "database unreachable")).Once()
 
 		err := f.svc.HandleEvent(context.Background(), event("evt_7"))
 

@@ -139,7 +139,7 @@ func TestLotteryEntryHandler(t *testing.T) {
 		f := newLotteryEntryFixture(t, signedInAs(tkFanSub))
 		expectFan(f.users)
 		fan := entity.UserID(tkFanUserID)
-		f.lottery.EXPECT().Confirm(mock.Anything, cardAuthorizationID, &fan).Return(entered, nil)
+		f.lottery.EXPECT().Confirm(mock.Anything, cardAuthorizationID, fan).Return(entered, nil)
 
 		resp, err := f.client.Confirm(ctx, &lotteryentryv1.ConfirmRequest{
 			CardAuthorizationId: &entityv1.CardAuthorizationId{Value: cardAuthorizationID},

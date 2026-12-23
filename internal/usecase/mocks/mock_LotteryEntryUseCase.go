@@ -154,7 +154,7 @@ func (_c *MockLotteryEntryUseCase_AuthorizeCard_Call) RunAndReturn(run func(ctx 
 }
 
 // Confirm provides a mock function for the type MockLotteryEntryUseCase
-func (_mock *MockLotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*entity.LotteryEntry, error) {
+func (_mock *MockLotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*entity.LotteryEntry, error) {
 	ret := _mock.Called(ctx, cardAuthorizationID, caller)
 
 	if len(ret) == 0 {
@@ -163,17 +163,17 @@ func (_mock *MockLotteryEntryUseCase) Confirm(ctx context.Context, cardAuthoriza
 
 	var r0 *entity.LotteryEntry
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.UserID) (*entity.LotteryEntry, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.UserID) (*entity.LotteryEntry, error)); ok {
 		return returnFunc(ctx, cardAuthorizationID, caller)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.UserID) *entity.LotteryEntry); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.UserID) *entity.LotteryEntry); ok {
 		r0 = returnFunc(ctx, cardAuthorizationID, caller)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*entity.LotteryEntry)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, *entity.UserID) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.UserID) error); ok {
 		r1 = returnFunc(ctx, cardAuthorizationID, caller)
 	} else {
 		r1 = ret.Error(1)
@@ -189,12 +189,12 @@ type MockLotteryEntryUseCase_Confirm_Call struct {
 // Confirm is a helper method to define mock.On call
 //   - ctx context.Context
 //   - cardAuthorizationID string
-//   - caller *entity.UserID
+//   - caller entity.UserID
 func (_e *MockLotteryEntryUseCase_Expecter) Confirm(ctx any, cardAuthorizationID any, caller any) *MockLotteryEntryUseCase_Confirm_Call {
 	return &MockLotteryEntryUseCase_Confirm_Call{Call: _e.mock.On("Confirm", ctx, cardAuthorizationID, caller)}
 }
 
-func (_c *MockLotteryEntryUseCase_Confirm_Call) Run(run func(ctx context.Context, cardAuthorizationID string, caller *entity.UserID)) *MockLotteryEntryUseCase_Confirm_Call {
+func (_c *MockLotteryEntryUseCase_Confirm_Call) Run(run func(ctx context.Context, cardAuthorizationID string, caller entity.UserID)) *MockLotteryEntryUseCase_Confirm_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -204,9 +204,9 @@ func (_c *MockLotteryEntryUseCase_Confirm_Call) Run(run func(ctx context.Context
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 *entity.UserID
+		var arg2 entity.UserID
 		if args[2] != nil {
-			arg2 = args[2].(*entity.UserID)
+			arg2 = args[2].(entity.UserID)
 		}
 		run(
 			arg0,
@@ -222,7 +222,7 @@ func (_c *MockLotteryEntryUseCase_Confirm_Call) Return(lotteryEntry *entity.Lott
 	return _c
 }
 
-func (_c *MockLotteryEntryUseCase_Confirm_Call) RunAndReturn(run func(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*entity.LotteryEntry, error)) *MockLotteryEntryUseCase_Confirm_Call {
+func (_c *MockLotteryEntryUseCase_Confirm_Call) RunAndReturn(run func(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*entity.LotteryEntry, error)) *MockLotteryEntryUseCase_Confirm_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -498,6 +498,135 @@ func (_c *MockLotteryEntryUseCase_ListByTicketSale_Call) Return(lotteryEntrys []
 }
 
 func (_c *MockLotteryEntryUseCase_ListByTicketSale_Call) RunAndReturn(run func(ctx context.Context, saleID entity.TicketSaleID, userID entity.UserID) ([]*entity.LotteryEntry, error)) *MockLotteryEntryUseCase_ListByTicketSale_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunConfirm provides a mock function for the type MockLotteryEntryUseCase
+func (_mock *MockLotteryEntryUseCase) RunConfirm(ctx context.Context, f usecase.Flow, in usecase.ConfirmRequest) (usecase.ConfirmResult, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunConfirm")
+	}
+
+	var r0 usecase.ConfirmResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ConfirmRequest) (usecase.ConfirmResult, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ConfirmRequest) usecase.ConfirmResult); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(usecase.ConfirmResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.ConfirmRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockLotteryEntryUseCase_RunConfirm_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunConfirm'
+type MockLotteryEntryUseCase_RunConfirm_Call struct {
+	*mock.Call
+}
+
+// RunConfirm is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.ConfirmRequest
+func (_e *MockLotteryEntryUseCase_Expecter) RunConfirm(ctx any, f any, in any) *MockLotteryEntryUseCase_RunConfirm_Call {
+	return &MockLotteryEntryUseCase_RunConfirm_Call{Call: _e.mock.On("RunConfirm", ctx, f, in)}
+}
+
+func (_c *MockLotteryEntryUseCase_RunConfirm_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.ConfirmRequest)) *MockLotteryEntryUseCase_RunConfirm_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.ConfirmRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.ConfirmRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockLotteryEntryUseCase_RunConfirm_Call) Return(confirmResult usecase.ConfirmResult, err error) *MockLotteryEntryUseCase_RunConfirm_Call {
+	_c.Call.Return(confirmResult, err)
+	return _c
+}
+
+func (_c *MockLotteryEntryUseCase_RunConfirm_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.ConfirmRequest) (usecase.ConfirmResult, error)) *MockLotteryEntryUseCase_RunConfirm_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StartConfirm provides a mock function for the type MockLotteryEntryUseCase
+func (_mock *MockLotteryEntryUseCase) StartConfirm(ctx context.Context, cardAuthorizationID string) error {
+	ret := _mock.Called(ctx, cardAuthorizationID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StartConfirm")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) error); ok {
+		r0 = returnFunc(ctx, cardAuthorizationID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockLotteryEntryUseCase_StartConfirm_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartConfirm'
+type MockLotteryEntryUseCase_StartConfirm_Call struct {
+	*mock.Call
+}
+
+// StartConfirm is a helper method to define mock.On call
+//   - ctx context.Context
+//   - cardAuthorizationID string
+func (_e *MockLotteryEntryUseCase_Expecter) StartConfirm(ctx any, cardAuthorizationID any) *MockLotteryEntryUseCase_StartConfirm_Call {
+	return &MockLotteryEntryUseCase_StartConfirm_Call{Call: _e.mock.On("StartConfirm", ctx, cardAuthorizationID)}
+}
+
+func (_c *MockLotteryEntryUseCase_StartConfirm_Call) Run(run func(ctx context.Context, cardAuthorizationID string)) *MockLotteryEntryUseCase_StartConfirm_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockLotteryEntryUseCase_StartConfirm_Call) Return(err error) *MockLotteryEntryUseCase_StartConfirm_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockLotteryEntryUseCase_StartConfirm_Call) RunAndReturn(run func(ctx context.Context, cardAuthorizationID string) error) *MockLotteryEntryUseCase_StartConfirm_Call {
 	_c.Call.Return(run)
 	return _c
 }

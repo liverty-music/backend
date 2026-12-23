@@ -165,8 +165,8 @@ type OrderUseCase interface {
 	//    Order's.
 	//  - NotFound: the sale requires verification and the user has no
 	//    IdentityVerification.
-	//  - Unavailable: Issue has not ended 30 seconds after it started; it
-	//    goes on.
+	//  - Unavailable: Issue has not ended 8 seconds after it started; it goes
+	//    on.
 	//  - Errors of the reads and of starting or awaiting Issue, unchanged.
 	Place(ctx context.Context, checkoutID entity.CheckoutID, userID entity.UserID, now time.Time) (*entity.Order, error)
 }

@@ -59,6 +59,7 @@ func newResaleStory(t *testing.T, db *rdb.Database) *resaleStory {
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
 		UserRepo:                 fc.userRepo,
 		CardAuthorizations:       cards,
+		Workflows:                fc.client,
 		Clock:                    clock,
 		Logger:                   fc.logger,
 	})
@@ -97,7 +98,7 @@ func (s *resaleStory) apply(stockID entity.TicketStockID, fan entity.UserID, cou
 	})
 	require.NoError(s.t, err)
 	require.Equal(s.t, stripe.PaymentIntentStatusRequiresCapture, pi.Status)
-	view, err := s.entries.Confirm(s.ctx, ca.ID, &fan)
+	view, err := s.entries.Confirm(s.ctx, ca.ID, fan)
 	require.NoError(s.t, err)
 	require.Equal(s.t, entity.ResaleEntryStateEntered, view.Entry.State)
 	return view.Entry

@@ -417,6 +417,7 @@ func (w *apiWiring) buildEntries() error {
 		IdentityVerificationRepo: w.identityVerificationRepo,
 		UserRepo:                 w.userRepo,
 		CardAuthorizations:       w.lotteryCardAuthorizations,
+		Workflows:                w.workflows,
 		Clock:                    time.Now,
 		Logger:                   logger,
 	})
@@ -433,6 +434,7 @@ func (w *apiWiring) buildEntries() error {
 		IdentityVerificationRepo: w.identityVerificationRepo,
 		UserRepo:                 w.userRepo,
 		CardAuthorizations:       w.lotteryCardAuthorizations,
+		Workflows:                w.workflows,
 		Clock:                    time.Now,
 		Logger:                   logger,
 	})

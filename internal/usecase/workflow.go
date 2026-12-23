@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -214,6 +215,21 @@ type transactionSteps struct{ Flow }
 // Step implements [Flow] with a transaction.
 func (t transactionSteps) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...StepOption) ([]byte, error) {
 	return t.Transaction(ctx, name, fn, opts...)
+}
+
+// callerWait is how long a call from an app waits for the workflow it started.
+// It ends before the 10 seconds after which the apps give up on a call.
+const callerWait = 8 * time.Second
+
+// awaitForCaller waits up to [callerWait] for the workflow id to end and
+// returns its result. When the wait ends first, it fails with Unavailable and
+// stillRunning as the message, and the workflow goes on.
+func awaitForCaller[R any](ctx context.Context, w Workflows, id, stillRunning string) (R, error) {
+	result, err := Await[R](ctx, w, id, callerWait)
+	if errors.Is(err, apperr.ErrDeadlineExceeded) && !errors.Is(err, ErrWorkflowFailed) {
+		return result, apperr.Wrap(err, codes.Unavailable, stillRunning, slog.String("workflow_id", id))
+	}
+	return result, err
 }
 
 // Await waits up to timeout for the workflow id to end and returns its result.

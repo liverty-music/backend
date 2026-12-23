@@ -31,9 +31,9 @@ const (
 	// connections, so 2 leave room for DBOS and the draw.
 	PaymentQueueConcurrency = 2
 
-	// CheckoutQueue runs the issue of a placed Checkout, apart from
-	// [PaymentQueue], so a fan waiting on the screen never waits behind a
-	// large lottery's issues.
+	// CheckoutQueue runs the workflows a person waits for on the screen (the
+	// issue of a placed Checkout, the confirmation of an entry), apart from
+	// [PaymentQueue], so nobody waits behind a large lottery's issues.
 	CheckoutQueue = "checkout"
 
 	// CheckoutQueueConcurrency is how many workflows of [CheckoutQueue] run at

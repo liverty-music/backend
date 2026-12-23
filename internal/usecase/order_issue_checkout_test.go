@@ -340,7 +340,7 @@ func (f *checkoutOrderFixture) expectIssueRun(t *testing.T, now time.Time, resul
 			assert.Equal(t, now.Add(24*time.Hour), o.Deadline)
 			return nil
 		}).Once()
-	f.workflows.EXPECT().Await(mock.Anything, "issue:order-1", 30*time.Second, mock.Anything).
+	f.workflows.EXPECT().Await(mock.Anything, "issue:order-1", callerWait, mock.Anything).
 		RunAndReturn(func(_ context.Context, _ string, _ time.Duration, out any) error {
 			if awaitErr != nil {
 				return awaitErr
@@ -498,7 +498,7 @@ func TestOrderUseCase_Place(t *testing.T) {
 			Return(nil).Twice()
 		var waiting sync.WaitGroup
 		waiting.Add(2)
-		f.workflows.EXPECT().Await(mock.Anything, "issue:order-1", 30*time.Second, mock.Anything).
+		f.workflows.EXPECT().Await(mock.Anything, "issue:order-1", callerWait, mock.Anything).
 			RunAndReturn(func(_ context.Context, _ string, _ time.Duration, out any) error {
 				waiting.Done()
 				waiting.Wait()
