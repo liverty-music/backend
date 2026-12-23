@@ -27,22 +27,6 @@ const (
 	ConcertDiscoveryQueueConcurrency = 1
 )
 
-// QueueOfWorkflow returns the queue a run of the workflow name belongs on
-// when an admin runs it again, "" when none must hold it. DBOS forgets the
-// queue of a run it cancels, so an admin's resume cannot read it back, and a
-// run resumed outside its queue would break the queue's concurrency: one
-// discovery batch at a time, and the cap on concurrent searches.
-func QueueOfWorkflow(name string) string {
-	switch name {
-	case WorkflowCreateFromDiscovered, WorkflowRemoveEmptyDiscoveredSeries:
-		return ConcertDiscoveryQueue
-	case WorkflowSearchConcerts:
-		return ConcertSearchQueue
-	default:
-		return ""
-	}
-}
-
 // discoveryQueueDeadline bounds a run on [ConcertDiscoveryQueue]. The
 // workflow runtime turns the deadline into a DBOS timeout, which DBOS counts
 // from when the run leaves the queue, so it bounds how long the run runs,
