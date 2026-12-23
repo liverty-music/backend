@@ -206,7 +206,7 @@ type Follower struct {
 // FollowRepository defines the persistence layer operations for follow relationships.
 type FollowRepository interface {
 	// Follow records a user's interest in an artist for notification purposes.
-	// It locks the fan's users row ([FollowPlanRepository.Serialize]) and, in
+	// It locks the fan's users row, as every change of the FollowPlan does, and, in
 	// that order, refuses a repeat follow, then a follow beyond the follow
 	// limit of the fan's FollowPlan tier read under the lock (no FollowPlan is
 	// LiveHouse), then a follow after [MaxNewFollowsPerDay] new follows since

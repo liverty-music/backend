@@ -108,6 +108,7 @@ type followPlanUseCase struct {
 	subscriptions entity.FollowPlanSubscriptions
 	follows       entity.FollowRepository
 	users         entity.UserRepository
+	transactor    Transactor
 	returnURL     string
 	sellsPaid     bool
 	now           func() time.Time
@@ -124,6 +125,7 @@ func NewFollowPlanUseCase(
 	subscriptions entity.FollowPlanSubscriptions,
 	follows entity.FollowRepository,
 	users entity.UserRepository,
+	transactor Transactor,
 	returnURL string,
 	sellsPaid bool,
 	now func() time.Time,
@@ -134,6 +136,7 @@ func NewFollowPlanUseCase(
 		subscriptions: subscriptions,
 		follows:       follows,
 		users:         users,
+		transactor:    transactor,
 		returnURL:     returnURL,
 		sellsPaid:     sellsPaid,
 		now:           now,
@@ -187,7 +190,7 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	// the payment provider, which sees that customer's subscriptions, refuses
 	// a second payment.
 	var started *entity.StartedFollowPlanSubscription
-	err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
+	err := uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
 		plan, _, err := uc.storedOrNew(ctx, userID)
 		if err != nil {
 			return err
@@ -269,7 +272,7 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 	var plan *entity.FollowPlan
 	var subscriptionID string
 	changed := false
-	err := uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
+	err := uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
 		var err error
 		plan, err = uc.paidPlan(ctx, userID)
 		if err != nil {
@@ -321,7 +324,7 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 // on a plan Sync has just ended and Sync never removes follows by picks it
 // did not read.
 func (uc *followPlanUseCase) SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error {
-	return uc.plans.Serialize(ctx, userID, func(ctx context.Context) error {
+	return uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
 		if _, err := uc.paidPlan(ctx, userID); err != nil {
 			return err
 		}
@@ -372,7 +375,7 @@ func (uc *followPlanUseCase) Sync(ctx context.Context, providerSubscriptionID st
 		}
 		return err
 	}
-	err = uc.plans.Serialize(ctx, sub.UserID, func(ctx context.Context) error {
+	err = uc.transactor.Run(ctx, LockUser(entity.UserID(sub.UserID)), func(ctx context.Context) error {
 		// Read again under the lock: the Sync that commits last stores the
 		// payment provider's latest state.
 		sub, err := uc.subscriptions.GetSubscription(ctx, providerSubscriptionID)
@@ -402,7 +405,7 @@ func (uc *followPlanUseCase) endForDeletedFan(ctx context.Context, sub *entity.F
 }
 
 // applySubscription stores sub on the fan's FollowPlan and, when the limit
-// drops, removes the Follows not kept. It runs inside Serialize.
+// drops, removes the Follows not kept. It runs under the fan's lock.
 func (uc *followPlanUseCase) applySubscription(ctx context.Context, sub *entity.FollowPlanSubscription) error {
 	stored, isStored, err := uc.storedOrNew(ctx, sub.UserID)
 	if err != nil {

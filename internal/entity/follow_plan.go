@@ -173,8 +173,7 @@ type FollowPlanRepository interface {
 	// provider customer id and provider subscription id for plan.UserID,
 	// creating the FollowPlan with no kept artists when the fan has none, and
 	// leaving the kept artist ids of an existing one unchanged. It locks the
-	// fan's users row, and joins the transaction of [FollowPlanRepository.Serialize]
-	// when ctx carries it.
+	// fan's users row, and joins the caller's transaction when ctx carries one.
 	//
 	// # Possible errors
 	//
@@ -187,8 +186,8 @@ type FollowPlanRepository interface {
 	Upsert(ctx context.Context, plan *FollowPlan) error
 
 	// SetKeptArtists replaces the fan's kept artist ids with artistIDs (zero to
-	// [MaxKeptArtists]) and changes nothing else. It joins the transaction of
-	// [FollowPlanRepository.Serialize] when ctx carries it.
+	// [MaxKeptArtists]) and changes nothing else. It joins the caller's
+	// transaction when ctx carries one.
 	//
 	// # Possible errors
 	//
@@ -198,22 +197,6 @@ type FollowPlanRepository interface {
 	//     serialization failure rolled the transaction back; try again.
 	//   - Internal: database failure.
 	SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error
-
-	// Serialize runs fn in one transaction that holds the lock on the fan's
-	// users row, the lock every write of the fan's Follows and FollowPlan takes
-	// ([FollowRepository.Follow] included). fn's FollowPlanRepository and
-	// FollowRepository writes under the ctx it is given join that transaction,
-	// so they take effect together or not at all, and one after the other with
-	// the fan's follows. fn must run its queries one at a time.
-	//
-	// # Possible errors
-	//
-	//   - NotFound: the fan does not exist; fn does not run.
-	//   - Unavailable: the store cannot be reached, or a deadlock or
-	//     serialization failure rolled the transaction back; try again.
-	//   - Internal: database failure.
-	//   - whatever fn returns; the transaction rolls back.
-	Serialize(ctx context.Context, userID string, fn func(ctx context.Context) error) error
 }
 
 // FollowPlanSubscriptionState is a subscription's state at the payment

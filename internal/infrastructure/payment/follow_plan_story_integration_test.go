@@ -294,7 +294,7 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 		planRepo: planRepo,
 		userID:   entity.NewID(),
 	}
-	f.plans = usecase.NewFollowPlanUseCase(planRepo, subscriptions, follows, rdb.NewUserRepository(db, outbox), "https://example.com/plan", true, f.now, logger)
+	f.plans = usecase.NewFollowPlanUseCase(planRepo, subscriptions, follows, rdb.NewUserRepository(db, outbox), rdb.NewTransactor(db), "https://example.com/plan", true, f.now, logger)
 	_, err = db.Pool.Exec(ctx,
 		`INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, 'E2E fan', 'fan@example.com', $2, 'ja')`,
 		f.userID, "e2e-"+f.userID)

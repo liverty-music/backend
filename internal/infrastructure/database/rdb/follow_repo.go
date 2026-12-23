@@ -31,7 +31,7 @@ const (
 		VALUES ($1, $2, $3, 'default', now())
 	`
 	// followUserLockQuery locks the fan's users row, the lock every write of
-	// the fan's Follows and FollowPlan takes (FollowPlanRepository.Serialize),
+	// the fan's Follows and FollowPlan takes ([Transactor.Run]),
 	// so the limit checks below and the insert see no concurrent change.
 	followUserLockQuery = `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`
 	// followTierQuery reads the fan's tier under that lock; no row is
@@ -287,7 +287,7 @@ func (r *FollowRepository) RaiseHype(ctx context.Context, userID, artistID strin
 }
 
 // inTx runs fn in one transaction, committed when fn succeeds. When ctx is
-// bound to a caller's transaction (FollowPlanRepository.Serialize), fn runs
+// bound to a caller's transaction ([Transactor.Run]), fn runs
 // in it and the caller commits.
 func (r *FollowRepository) inTx(ctx context.Context, op string, attrs []slog.Attr, fn func(pgx.Tx) error) error {
 	if tx, ok := boundTx(ctx); ok {

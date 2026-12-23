@@ -370,7 +370,7 @@ func (w *apiWiring) buildFollowPlanSubscriptions() error {
 		return err
 	}
 	w.followPlanSubscriptions = plans
-	w.followPlanUC = usecase.NewFollowPlanUseCase(rdb.NewFollowPlanRepository(w.db), plans, w.followRepo, w.userRepo,
+	w.followPlanUC = usecase.NewFollowPlanUseCase(rdb.NewFollowPlanRepository(w.db), plans, w.followRepo, w.userRepo, rdb.NewTransactor(w.db),
 		strings.TrimRight(w.cfg.FanWebBaseURL, "/")+"/settings/plan", w.cfg.SellsPaidFollowPlans(), time.Now, w.logger)
 	return nil
 }

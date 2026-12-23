@@ -16,6 +16,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/usecase"
+	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
 const planReturnURL = "https://liverty-music.app/settings/plan"
@@ -28,6 +29,7 @@ type followPlanTestDeps struct {
 	subscriptions *mocks.MockFollowPlanSubscriptions
 	follows       *mocks.MockFollowRepository
 	users         *mocks.MockUserRepository
+	transactor    *ucmocks.MockTransactor
 	uc            usecase.FollowPlanUseCase
 }
 
@@ -44,16 +46,17 @@ func newFollowPlanTestDepsSelling(t *testing.T, sellsPaid bool) *followPlanTestD
 		subscriptions: mocks.NewMockFollowPlanSubscriptions(t),
 		follows:       mocks.NewMockFollowRepository(t),
 		users:         mocks.NewMockUserRepository(t),
+		transactor:    ucmocks.NewMockTransactor(t),
 	}
-	d.uc = usecase.NewFollowPlanUseCase(d.plans, d.subscriptions, d.follows, d.users, planReturnURL, sellsPaid, func() time.Time { return planNow }, newTestLogger(t))
+	d.uc = usecase.NewFollowPlanUseCase(d.plans, d.subscriptions, d.follows, d.users, d.transactor, planReturnURL, sellsPaid, func() time.Time { return planNow }, newTestLogger(t))
 	return d
 }
 
-// serializeRuns lets Serialize run its function on the same context, as the
+// lockRuns lets the Transactor run its function on the same context, as the
 // store does inside its transaction.
-func (d *followPlanTestDeps) serializeRuns(userID string) {
-	d.plans.EXPECT().Serialize(mock.Anything, userID, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error { return fn(ctx) })
+func (d *followPlanTestDeps) lockRuns(userID string) {
+	d.transactor.EXPECT().Run(mock.Anything, usecase.LockUser(entity.UserID(userID)), mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error { return fn(ctx) })
 }
 
 func paidPlan(userID string, tier entity.FollowPlanTier, subscriptionID string) *entity.FollowPlan {
@@ -152,7 +155,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		d := newFollowPlanTestDeps(t)
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).Return(started, nil)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().Upsert(mock.Anything, mock.MatchedBy(func(p *entity.FollowPlan) bool {
 			return p.Tier == entity.FollowPlanTierLiveHouse && p.ProviderCustomerID != nil && *p.ProviderCustomerID == "cus_new"
 		})).Return(nil).Once()
@@ -179,7 +182,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Paying again after ending a plan"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
 		plan.ProviderCustomerID = new("cus_1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
@@ -196,7 +199,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Already paying"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 
 		_, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierArena)
@@ -208,7 +211,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Provider unreachable"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).
 			Return(nil, apperr.New(codes.Unavailable, "stripe down"))
@@ -226,8 +229,8 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		// first stored.
 		d := newFollowPlanTestDeps(t)
 		var inLock atomic.Bool
-		d.plans.EXPECT().Serialize(mock.Anything, "user-1", mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error {
+		d.transactor.EXPECT().Run(mock.Anything, usecase.LockUser("user-1"), mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
 				inLock.Store(true)
 				defer inLock.Store(false)
 				return fn(ctx)
@@ -273,7 +276,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "Upgrade"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		arena := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil).Times(2)
@@ -281,7 +284,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, (*time.Time)(nil)).Return(nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil)
 		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().Upsert(mock.Anything, mock.MatchedBy(func(p *entity.FollowPlan) bool {
 			return p.Tier == entity.FollowPlanTierArena
 		})).Return(nil)
@@ -297,7 +300,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "Downgrade"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		arena := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		scheduled := paidPlan("user-1", entity.FollowPlanTierArena, "sub_1")
 		scheduled.NextTier = new(entity.FollowPlanTierLiveHouse)
@@ -308,7 +311,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		sub.NextTier = new(entity.FollowPlanTierLiveHouse)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(sub, nil)
 		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().Upsert(mock.Anything, mock.MatchedBy(func(p *entity.FollowPlan) bool {
 			return p.Tier == entity.FollowPlanTierArena && p.NextTier != nil && *p.NextTier == entity.FollowPlanTierLiveHouse
 		})).Return(nil)
@@ -327,7 +330,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "LiveHouse fan"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 
 		_, err := d.uc.SetTier(ctx, "user-1", entity.FollowPlanTierHall, nil)
@@ -339,7 +342,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-tier "Card declined on upgrade"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
 		d.subscriptions.EXPECT().ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, (*time.Time)(nil)).
@@ -353,7 +356,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 	t.Run("sync failure after the change still succeeds", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil).Once()
@@ -372,7 +375,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 		// before has moved the subscription to Arena: going back to Hall is a
 		// move down from Arena, not a withdrawal on Hall.
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		hall := paidPlan("user-1", entity.FollowPlanTierHall, "sub_1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(hall, nil)
 		arena := activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena)
@@ -388,8 +391,8 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 	t.Run("a failed commit after the change still succeeds", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)
-		d.plans.EXPECT().Serialize(mock.Anything, "user-1", mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error {
+		d.transactor.EXPECT().Run(mock.Anything, usecase.LockUser("user-1"), mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
 				require.NoError(t, fn(ctx))
 				return apperr.New(codes.Unavailable, "connection lost at commit")
 			}).Once()
@@ -407,7 +410,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 	t.Run("subscription ended at the provider", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		ended := activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall)
 		ended.State = entity.FollowPlanSubscriptionEnded
@@ -481,7 +484,7 @@ func TestFollowPlanUseCase_SetTier_QuoteTime(t *testing.T) {
 		t.Run("refused: "+name, func(t *testing.T) {
 			t.Parallel()
 			d := newFollowPlanTestDeps(t)
-			d.serializeRuns("user-1")
+			d.lockRuns("user-1")
 			d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 			d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
 			// No ChangeSubscription expectation: the mock fails on a call.
@@ -499,7 +502,7 @@ func TestFollowPlanUseCase_SetTier_QuoteTime(t *testing.T) {
 		t.Run("an upgrade is charged as of a quote "+name, func(t *testing.T) {
 			t.Parallel()
 			d := newFollowPlanTestDeps(t)
-			d.serializeRuns("user-1")
+			d.lockRuns("user-1")
 			d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 			d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil)
 			declined := apperr.New(codes.FailedPrecondition, "card declined")
@@ -514,7 +517,7 @@ func TestFollowPlanUseCase_SetTier_QuoteTime(t *testing.T) {
 	t.Run("ignored for a downgrade, however old", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierArena, "sub_1"), nil)
 		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil)
 		failed := apperr.New(codes.Unavailable, "stop here")
@@ -535,7 +538,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-kept-artists "Fan picks 30 of 45"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		followed := planFollows("a", 45, entity.HypeHome)
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		d.follows.EXPECT().ListByUser(ctx, "user-1").Return(followed, nil)
@@ -549,7 +552,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-kept-artists "Pick no longer followed"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		followed := planFollows("a", 45, entity.HypeHome)
 		picks := artistIDs(followed[:30])
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
@@ -563,7 +566,7 @@ func TestFollowPlanUseCase_SetKeptArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/set-kept-artists "LiveHouse fan"
 		d := newFollowPlanTestDeps(t)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
 		plan.ProviderCustomerID = new("cus_1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
@@ -612,7 +615,7 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 	expectSync := func(d *followPlanTestDeps, sub *entity.FollowPlanSubscription, stored *entity.FollowPlan) {
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, sub.ProviderSubscriptionID).Return(sub, nil).Times(2)
 		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		if stored == nil {
 			d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(nil, apperr.ErrNotFound)
 		} else {
@@ -721,7 +724,7 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(scheduled, nil).Once()
 		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(withdrawn, nil).Once()
 		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
-		d.serializeRuns("user-1")
+		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 		d.plans.EXPECT().Upsert(mock.Anything, mock.MatchedBy(func(p *entity.FollowPlan) bool {
 			return p.Tier == entity.FollowPlanTierHall && p.NextTier == nil
@@ -795,7 +798,7 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		d.plans.EXPECT().SetKeptArtists(mock.Anything, "user-1", []string(nil)).Return(nil)
 		d.plans.EXPECT().Upsert(mock.Anything, mock.Anything).Return(apperr.New(codes.Internal, "disk full"))
 
-		// Serialize rolls the whole transaction back on this error (the store's
+		// The Transactor rolls the whole transaction back on this error (the store's
 		// own test checks that); the error reaches the webhook so the notice
 		// is delivered again.
 		assert.ErrorIs(t, d.uc.Sync(ctx, "sub_1"), apperr.ErrInternal)
