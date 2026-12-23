@@ -260,7 +260,7 @@ func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entit
 		return "", err
 	}
 	if decision.status == entity.MBIDStatusVerified {
-		err := uc.artistRepo.UpdateMBID(ctx, artistID, decision.mbid, decision.name, decision.activityEnded, decision.knownNames)
+		stored, err := uc.artistRepo.VerifyMBID(ctx, artistID, artist.MBID, decision.mbid, decision.name, decision.activityEnded, decision.knownNames)
 		switch {
 		case errors.Is(err, apperr.ErrAlreadyExists):
 			// The registered artist holding the MBID is the one recorded,
@@ -271,6 +271,8 @@ func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entit
 			decision = ambiguous(decision.candidates, []*entity.CatalogArtist{&held}, "another artist holds MBID "+decision.mbid)
 		case err != nil:
 			return "", err
+		case !stored:
+			return uc.decidedMeanwhile(ctx, artistID, artist.MBID)
 		default:
 			uc.logger.Info(ctx, "artist MBID verified",
 				slog.String("artist_id", artistID),
@@ -281,11 +283,32 @@ func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entit
 		}
 	}
 
-	if err := uc.artistRepo.MarkMBIDAmbiguous(ctx, artistID, decision.wellKnown); err != nil {
+	stored, err := uc.artistRepo.MarkMBIDAmbiguous(ctx, artistID, artist.MBID, decision.wellKnown)
+	if err != nil {
 		return "", err
+	}
+	if !stored {
+		return uc.decidedMeanwhile(ctx, artistID, artist.MBID)
 	}
 	uc.logAmbiguous(ctx, artistID, artist.Name, artist.MBID, decision)
 	return entity.MBIDStatusAmbiguous, nil
+}
+
+// decidedMeanwhile ends a check of the MBID lookedUp whose decision was not
+// stored, because an admin or another check decided the artist's MBID during
+// the lookups, and returns the artist's status.
+func (uc *artistUseCase) decidedMeanwhile(ctx context.Context, artistID, lookedUp string) (entity.MBIDStatus, error) {
+	artist, err := uc.artistRepo.Get(ctx, artistID)
+	if err != nil {
+		return "", err
+	}
+	uc.logger.Info(ctx, "artist MBID decided during the check; keeping it",
+		slog.String("artist_id", artistID),
+		slog.String("looked_up_mbid", lookedUp),
+		slog.String("mbid", artist.MBID),
+		slog.String("mbid_status", string(artist.MBIDStatus)),
+	)
+	return artist.MBIDStatus, nil
 }
 
 // ChooseNamesake implements [ArtistUseCase].

@@ -671,7 +671,7 @@ func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 				created, err := repo.Create(ctx, entity.NewArtist("Site Artist Dup", "dd000000-0000-0000-0000-00000site002"))
 				require.NoError(t, err)
 				artistID := created[0].ID
-				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://first.example.com"))
+				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://first.example.com", entity.OfficialSiteDecidedByCatalog))
 				require.NoError(t, err)
 				return artistID
 			},
@@ -682,7 +682,7 @@ func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			artistID := tt.setup()
-			tt.args = args{site: entity.NewOfficialSite(artistID, "https://example.com")}
+			tt.args = args{site: entity.NewOfficialSite(artistID, "https://example.com", entity.OfficialSiteDecidedByCatalog)}
 
 			err := repo.CreateOfficialSite(ctx, tt.args.site)
 
@@ -720,7 +720,7 @@ func TestArtistRepository_GetOfficialSite(t *testing.T) {
 				created, err := repo.Create(ctx, entity.NewArtist("Get Site Artist", "ee000000-0000-0000-0000-0000getsite1"))
 				require.NoError(t, err)
 				artistID := created[0].ID
-				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://getsite.example.com"))
+				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://getsite.example.com", entity.OfficialSiteDecidedByCatalog))
 				require.NoError(t, err)
 				return artistID
 			},

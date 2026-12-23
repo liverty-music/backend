@@ -169,21 +169,49 @@ func TestNewOfficialSite(t *testing.T) {
 	t.Run("set ID, ArtistID, and URL", func(t *testing.T) {
 		t.Parallel()
 
-		got := entity.NewOfficialSite("artist-1", "https://example.com")
+		got := entity.NewOfficialSite("artist-1", "https://example.com", entity.OfficialSiteDecidedByCatalog)
 
 		assert.NotEmpty(t, got.ID)
 		assert.Equal(t, "artist-1", got.ArtistID)
 		assert.Equal(t, "https://example.com", got.URL)
+		// @spec components/entity/official-site "Site from the catalog"
+		assert.Equal(t, entity.OfficialSiteDecidedByCatalog, got.URLDecidedBy)
 	})
 
 	t.Run("generate different IDs on successive calls", func(t *testing.T) {
 		t.Parallel()
 
-		a := entity.NewOfficialSite("artist-1", "https://example.com")
-		b := entity.NewOfficialSite("artist-1", "https://example.com")
+		a := entity.NewOfficialSite("artist-1", "https://example.com", entity.OfficialSiteDecidedByCatalog)
+		b := entity.NewOfficialSite("artist-1", "https://example.com", entity.OfficialSiteDecidedByCatalog)
 
 		assert.NotEqual(t, a.ID, b.ID)
 	})
+}
+
+func TestOfficialSite_ReplaceableBy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		stored entity.OfficialSiteDecider
+		by     entity.OfficialSiteDecider
+		want   bool
+	}{
+		// @spec components/entity/official-site "Catalog against an admin's URL"
+		{"Catalog against an admin's URL", entity.OfficialSiteDecidedByAdmin, entity.OfficialSiteDecidedByCatalog, false},
+		// @spec components/entity/official-site "Catalog against a catalog's URL"
+		{"Catalog against a catalog's URL", entity.OfficialSiteDecidedByCatalog, entity.OfficialSiteDecidedByCatalog, true},
+		// @spec components/entity/official-site "Admin against a catalog's URL"
+		{"Admin against a catalog's URL", entity.OfficialSiteDecidedByCatalog, entity.OfficialSiteDecidedByAdmin, true},
+		{"Admin against an admin's URL", entity.OfficialSiteDecidedByAdmin, entity.OfficialSiteDecidedByAdmin, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			site := entity.NewOfficialSite("artist-1", "https://example.com", tt.stored)
+			assert.Equal(t, tt.want, site.ReplaceableBy(tt.by))
+		})
+	}
 }
 
 func TestValidateOfficialSiteURL(t *testing.T) {

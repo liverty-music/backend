@@ -280,7 +280,7 @@ func (w *apiWiring) buildCatalogue() error {
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog, rdb.NewTransactor(w.db))
 	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, listenbrainzClient, catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
-	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, w.businessMetrics, logger)
+	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, rdb.NewTransactor(w.db), w.businessMetrics, logger)
 	w.externals = append(w.externals, listenbrainzClient)
 	return nil
 }
@@ -846,7 +846,7 @@ func (w *apiWiring) adminServer() *server.ConnectServer {
 		},
 		// Admin OfficialSiteService: Create, Update.
 		func(s *connect.Server) {
-			adminofficialsiteconnect.RegisterOfficialSiteServiceHandler(s, rpc.NewAdminOfficialSiteHandler(usecase.NewOfficialSiteUseCase(w.artistRepo), logger))
+			adminofficialsiteconnect.RegisterOfficialSiteServiceHandler(s, rpc.NewAdminOfficialSiteHandler(usecase.NewOfficialSiteUseCase(w.artistRepo, rdb.NewTransactor(w.db)), logger))
 		},
 		// Admin NotificationService: NotifyNewConcerts.
 		func(s *connect.Server) {

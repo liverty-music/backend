@@ -22,7 +22,7 @@ func TestOfficialSiteUseCase_Create_Integration(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	uc := usecase.NewOfficialSiteUseCase(rdb.NewArtistRepository(db, testOutbox))
+	uc := usecase.NewOfficialSiteUseCase(rdb.NewArtistRepository(db, testOutbox), rdb.NewTransactor(db))
 	repo := rdb.NewArtistRepository(db, testOutbox)
 
 	t.Run("stores a new official site with a fresh id for an artist without one", func(t *testing.T) {

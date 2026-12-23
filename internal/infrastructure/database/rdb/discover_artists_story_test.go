@@ -154,7 +154,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 	}
 	s.newArtistUseCase()
 	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
-	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), s.artistRepo, storyNoOfficialSite{},
+	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), s.artistRepo, storyNoOfficialSite{}, rdb.NewTransactor(db),
 		storyFollowMetrics{}, logger)
 	s.imageSync = usecase.NewArtistImageSyncUseCase(s.artistRepo, s.catalog, time.Now, logger)
 	return s

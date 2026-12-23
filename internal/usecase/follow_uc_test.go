@@ -35,6 +35,7 @@ func newFollowTestDeps(t *testing.T) *followTestDeps {
 		d.followRepo,
 		d.artistRepo,
 		d.siteCatalog,
+		runsAnyLock(t),
 		anyFollowMetrics(t),
 		newTestLogger(t),
 	)

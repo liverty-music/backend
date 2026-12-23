@@ -118,13 +118,16 @@ CREATE TABLE IF NOT EXISTS artist_official_site (
     id UUID PRIMARY KEY,
     artist_id UUID NOT NULL REFERENCES artists(id) ON DELETE CASCADE UNIQUE,
     url TEXT NOT NULL,
-    CONSTRAINT chk_artist_official_site_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7')
+    url_decided_by TEXT NOT NULL DEFAULT 'catalog',
+    CONSTRAINT chk_artist_official_site_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
+    CONSTRAINT chk_artist_official_site_url_decided_by CHECK (url_decided_by IN ('catalog', 'admin'))
 );
 
 COMMENT ON TABLE artist_official_site IS 'Stores the official website URL for each artist, used for concert search grounding.';
 COMMENT ON COLUMN artist_official_site.id IS 'Unique identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN artist_official_site.artist_id IS 'Reference to the artist (1:1 relationship)';
 COMMENT ON COLUMN artist_official_site.url IS 'Official artist website URL';
+COMMENT ON COLUMN artist_official_site.url_decided_by IS 'Who decided url: catalog (read from the music catalog) or admin. The daily refresh never replaces an admin''s URL. Rows from before the column existed are catalog.';
 
 -- Venues table
 CREATE TABLE IF NOT EXISTS venues (

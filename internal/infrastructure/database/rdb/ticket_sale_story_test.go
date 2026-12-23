@@ -301,7 +301,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	artistID := seedArtist(t, db, "tuki.", "11112222-3333-4444-5555-666677778899")
 	venueID := seedVenue(t, db, "story-venue")
 	require.NoError(t, rdb.NewArtistRepository(db, testOutbox).CreateOfficialSite(ctx,
-		&entity.OfficialSite{ID: entity.NewID(), ArtistID: artistID, URL: "https://tuki-official.net/"}))
+		entity.NewOfficialSite(artistID, "https://tuki-official.net/", entity.OfficialSiteDecidedByCatalog)))
 
 	// 星降る晩餐会 is tracked; the other tour is followed but tracked by nobody.
 	banquet := seedSeriesOnly(t, db, "星降る晩餐会")
@@ -662,7 +662,7 @@ func seedStoryTour(t *testing.T, db *rdb.Database, artistName, mbid, tourTitle s
 	artistID := seedArtist(t, db, artistName, mbid)
 	venueID := seedVenue(t, db, "story-venue-"+artistName)
 	require.NoError(t, rdb.NewArtistRepository(db, testOutbox).CreateOfficialSite(ctx,
-		&entity.OfficialSite{ID: entity.NewID(), ArtistID: artistID, URL: "https://" + artistName + ".example/"}))
+		entity.NewOfficialSite(artistID, "https://"+artistName+".example/", entity.OfficialSiteDecidedByCatalog)))
 	series := seedSeriesOnly(t, db, tourTitle)
 	event := seedEventForSeries(t, db, series, venueID, artistID, storyDay(75))
 	return storyTour{artistID: artistID, seriesID: series, eventID: event}

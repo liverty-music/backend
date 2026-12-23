@@ -26,7 +26,9 @@ type officialSiteRefreshTestDeps struct {
 	artistRepo  *mocks.MockArtistRepository
 	followRepo  *mocks.MockFollowRepository
 	siteCatalog *mocks.MockOfficialSiteCatalog
-	uc          usecase.OfficialSiteRefreshUseCase
+	// mbidNow is the MBID the artist has when the store re-reads it.
+	mbidNow string
+	uc      usecase.OfficialSiteRefreshUseCase
 }
 
 func newOfficialSiteRefreshTestDeps(t *testing.T) *officialSiteRefreshTestDeps {
@@ -35,8 +37,20 @@ func newOfficialSiteRefreshTestDeps(t *testing.T) *officialSiteRefreshTestDeps {
 		artistRepo:  mocks.NewMockArtistRepository(t),
 		followRepo:  mocks.NewMockFollowRepository(t),
 		siteCatalog: mocks.NewMockOfficialSiteCatalog(t),
+		mbidNow:     refreshMBID,
 	}
-	d.uc = usecase.NewOfficialSiteRefreshUseCase(d.artistRepo, d.followRepo, d.siteCatalog, func() time.Time { return refreshNow }, newTestLogger(t))
+	// The store re-reads the artist under its lock; it still has the MBID that
+	// was looked up.
+	d.artistRepo.EXPECT().Get(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, id string) (*entity.Artist, error) {
+			for _, a := range followedArtists(19) {
+				if a.ID == id {
+					return a, nil
+				}
+			}
+			return &entity.Artist{ID: id, MBID: d.mbidNow}, nil
+		}).Maybe()
+	d.uc = usecase.NewOfficialSiteRefreshUseCase(d.artistRepo, d.followRepo, d.siteCatalog, runsAnyLock(t), func() time.Time { return refreshNow }, newTestLogger(t))
 	return d
 }
 
@@ -56,8 +70,8 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 
 		d.siteCatalog.EXPECT().ListOfficialSiteRelations(ctx, refreshMBID).Return(siteRelations("https://www.hitsujibungaku.info/"), nil).Once()
 		d.artistRepo.EXPECT().GetOfficialSite(ctx, refreshArtistID).
-			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "http://hitsujibungaku.jimdo.com/"}, nil).Once()
-		d.artistRepo.EXPECT().UpdateOfficialSiteURL(ctx, refreshArtistID, "https://www.hitsujibungaku.info/").Return(nil).Once()
+			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "http://hitsujibungaku.jimdo.com/", URLDecidedBy: entity.OfficialSiteDecidedByCatalog}, nil).Once()
+		d.artistRepo.EXPECT().UpdateOfficialSiteURL(ctx, refreshArtistID, "https://www.hitsujibungaku.info/", entity.OfficialSiteDecidedByCatalog).Return(nil).Once()
 		d.artistRepo.EXPECT().MarkOfficialSiteChecked(ctx, refreshArtistID, refreshNow).Return(nil).Once()
 
 		err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)
@@ -72,13 +86,13 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 
 		d.siteCatalog.EXPECT().ListOfficialSiteRelations(ctx, refreshMBID).Return(siteRelations("https://yorushika.com/"), nil).Once()
 		d.artistRepo.EXPECT().GetOfficialSite(ctx, refreshArtistID).
-			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "https://yorushika.com/"}, nil).Once()
+			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "https://yorushika.com/", URLDecidedBy: entity.OfficialSiteDecidedByCatalog}, nil).Once()
 		d.artistRepo.EXPECT().MarkOfficialSiteChecked(ctx, refreshArtistID, refreshNow).Return(nil).Once()
 
 		err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)
 
 		assert.NoError(t, err)
-		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything)
+		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		d.artistRepo.AssertNotCalled(t, "CreateOfficialSite", mock.Anything, mock.Anything)
 	})
 
@@ -91,13 +105,39 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 		d.artistRepo.EXPECT().GetOfficialSite(ctx, refreshArtistID).
 			Return(nil, apperr.New(codes.NotFound, "official site not found")).Once()
 		d.artistRepo.EXPECT().CreateOfficialSite(ctx, mock.MatchedBy(func(s *entity.OfficialSite) bool {
-			return s.ID != "" && s.ArtistID == refreshArtistID && s.URL == "https://illit-official.jp/"
+			return s.ID != "" && s.ArtistID == refreshArtistID && s.URL == "https://illit-official.jp/" && s.URLDecidedBy == entity.OfficialSiteDecidedByCatalog
 		})).Return(nil).Once()
 		d.artistRepo.EXPECT().MarkOfficialSiteChecked(ctx, refreshArtistID, refreshNow).Return(nil).Once()
 
 		err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)
 
 		assert.NoError(t, err)
+	})
+
+	// @spec components/usecase/artist/refresh-official-site "Admin corrected the site"
+	t.Run("Admin corrected the site", func(t *testing.T) {
+		t.Parallel()
+		d := newOfficialSiteRefreshTestDeps(t)
+
+		d.siteCatalog.EXPECT().ListOfficialSiteRelations(ctx, refreshMBID).Return(siteRelations("https://wrong.example.com/"), nil).Once()
+		d.artistRepo.EXPECT().GetOfficialSite(ctx, refreshArtistID).
+			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "https://right.example.com/", URLDecidedBy: entity.OfficialSiteDecidedByAdmin}, nil).Once()
+		d.artistRepo.EXPECT().MarkOfficialSiteChecked(ctx, refreshArtistID, refreshNow).Return(nil).Once()
+		// UpdateOfficialSiteURL is not expected.
+
+		assert.NoError(t, d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID))
+	})
+
+	// @spec components/usecase/artist/refresh-official-site "MBID corrected during the catalog's answer"
+	t.Run("MBID corrected during the catalog's answer", func(t *testing.T) {
+		t.Parallel()
+		d := newOfficialSiteRefreshTestDeps(t)
+		d.mbidNow = "9604bb00-65c5-4b67-a174-c46c063ba794"
+
+		d.siteCatalog.EXPECT().ListOfficialSiteRelations(ctx, refreshMBID).Return(siteRelations("https://namesake.example.com/"), nil).Once()
+		// Neither a site nor a check time is expected to be stored.
+
+		assert.NoError(t, d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID))
 	})
 
 	// @spec components/usecase/artist/refresh-official-site "Catalog lists no active homepage"
@@ -111,7 +151,7 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 		err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)
 
 		assert.NoError(t, err)
-		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything)
+		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		d.artistRepo.AssertNotCalled(t, "CreateOfficialSite", mock.Anything, mock.Anything)
 	})
 
@@ -142,7 +182,7 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 
 		assert.NoError(t, err)
 		d.artistRepo.AssertNotCalled(t, "GetOfficialSite", mock.Anything, mock.Anything)
-		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything)
+		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		d.artistRepo.AssertNotCalled(t, "CreateOfficialSite", mock.Anything, mock.Anything)
 	})
 
@@ -157,7 +197,7 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 		err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
-		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything)
+		d.artistRepo.AssertNotCalled(t, "UpdateOfficialSiteURL", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		d.artistRepo.AssertNotCalled(t, "CreateOfficialSite", mock.Anything, mock.Anything)
 		d.artistRepo.AssertNotCalled(t, "MarkOfficialSiteChecked", mock.Anything, mock.Anything, mock.Anything)
 	})
@@ -182,8 +222,8 @@ func TestOfficialSiteRefreshUseCase_RefreshOfficialSite(t *testing.T) {
 
 		d.siteCatalog.EXPECT().ListOfficialSiteRelations(ctx, refreshMBID).Return(siteRelations("https://new.example.com/"), nil).Once()
 		d.artistRepo.EXPECT().GetOfficialSite(ctx, refreshArtistID).
-			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "https://old.example.com/"}, nil).Once()
-		d.artistRepo.EXPECT().UpdateOfficialSiteURL(ctx, refreshArtistID, "https://new.example.com/").
+			Return(&entity.OfficialSite{ID: "site-1", ArtistID: refreshArtistID, URL: "https://old.example.com/", URLDecidedBy: entity.OfficialSiteDecidedByCatalog}, nil).Once()
+		d.artistRepo.EXPECT().UpdateOfficialSiteURL(ctx, refreshArtistID, "https://new.example.com/", entity.OfficialSiteDecidedByCatalog).
 			Return(apperr.New(codes.InvalidArgument, "invalid official site url")).Once()
 
 		err := d.uc.RefreshOfficialSite(ctx, refreshArtistID, refreshMBID)

@@ -55,6 +55,7 @@ type followUseCase struct {
 	followRepo  entity.FollowRepository
 	artistRepo  entity.ArtistRepository
 	siteCatalog entity.OfficialSiteCatalog
+	transactor  Transactor
 	metrics     FollowMetrics
 	logger      *logging.Logger
 }
@@ -67,6 +68,7 @@ func NewFollowUseCase(
 	followRepo entity.FollowRepository,
 	artistRepo entity.ArtistRepository,
 	siteCatalog entity.OfficialSiteCatalog,
+	transactor Transactor,
 	metrics FollowMetrics,
 	logger *logging.Logger,
 ) FollowUseCase {
@@ -74,6 +76,7 @@ func NewFollowUseCase(
 		followRepo:  followRepo,
 		artistRepo:  artistRepo,
 		siteCatalog: siteCatalog,
+		transactor:  transactor,
 		metrics:     metrics,
 		logger:      logger,
 	}
@@ -152,11 +155,27 @@ func (uc *followUseCase) resolveAndPersistOfficialSite(ctx context.Context, arti
 		return
 	}
 
-	site := entity.NewOfficialSite(artistID, url)
-	if err := uc.artistRepo.CreateOfficialSite(ctx, site); err != nil {
+	stored := false
+	err = uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
+		current, err := uc.artistRepo.Get(ctx, artistID)
+		if err != nil {
+			return err
+		}
+		if current.MBID != artist.MBID {
+			// The site belongs to the replaced MBID's person; the daily
+			// refresh reads the artist again under its new MBID.
+			return nil
+		}
+		stored = true
+		return uc.artistRepo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, url, entity.OfficialSiteDecidedByCatalog))
+	})
+	if err != nil {
 		if !errors.Is(err, apperr.ErrAlreadyExists) {
 			uc.logger.Warn(ctx, "failed to persist official site", slog.String("artist_id", artistID), slog.String("url", url), slog.Any("error", err))
 		}
+		return
+	}
+	if !stored {
 		return
 	}
 
