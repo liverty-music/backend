@@ -47,26 +47,35 @@ func (p *vipsProcessor) RenderVariant(_ context.Context, original []byte, varian
 	if _, err := checkImageSafety(original); err != nil {
 		return nil, err
 	}
-	img, err := openOnePass(original)
-	if err != nil {
+	if err := checkPixels(original); err != nil {
 		return nil, err
 	}
-	defer img.Close()
-
-	file, err := resizeAndEncodeWebP(img, maxWidth, seriesImageWebPQuality)
+	file, err := thumbnailWebP(original, maxWidth, seriesImageWebPQuality)
 	if err != nil {
-		if corrupt := checkPixels(original); corrupt != nil {
-			return nil, corrupt
-		}
 		return nil, apperr.Wrap(err, codes.Internal, "make "+string(variant)+" variant")
 	}
 	return file, nil
 }
 
+// thumbnailWebP returns original as a WebP at most maxWidth pixels wide, upright
+// and without metadata. libvips makes a thumbnail in one pass over the original:
+// it reads it piece by piece, makes it smaller, and only then turns the small
+// image as the camera's orientation tag says. The height is not limited.
+func thumbnailWebP(original []byte, maxWidth, quality int) ([]byte, error) {
+	img, err := vips.LoadThumbnailFromBuffer(original, maxWidth, noHeightLimit, vips.InterestingNone, vips.SizeDown, vips.NewImportParams())
+	if err != nil {
+		return nil, fmt.Errorf("thumbnail: %w", err)
+	}
+	defer img.Close()
+	return encodeWebP(img, quality)
+}
+
+// noHeightLimit is the largest height libvips accepts for a thumbnail.
+const noHeightLimit = 10_000_000
+
 // openOnePass opens an image whose pixels can be read once, from top to
-// bottom. libvips then decodes it piece by piece while the variant is made,
-// instead of first holding every pixel: 400 MB for the largest accepted image
-// with 16 bits a channel.
+// bottom. libvips then decodes it piece by piece instead of first holding every
+// pixel: 400 MB for the largest accepted image with 16 bits a channel.
 func openOnePass(data []byte) (*vips.ImageRef, error) {
 	params := vips.NewImportParams()
 	params.Access.Set(vips.AccessSequential)
@@ -78,9 +87,8 @@ func openOnePass(data []byte) (*vips.ImageRef, error) {
 }
 
 // checkPixels reads every pixel of data and returns InvalidArgument when that
-// fails. libvips reads pixels only while a variant is made, so a file that is
-// corrupt after its header fails there, as a failure to encode does; this tells
-// the two apart.
+// fails. The thumbnail of a file that is cut off after its header would
+// otherwise succeed, with the missing part grey.
 func checkPixels(data []byte) error {
 	img, err := openOnePass(data)
 	if err != nil {
@@ -108,6 +116,11 @@ func (p *vipsProcessor) ProcessImage(ctx context.Context, data []byte) (thumb []
 		return nil, nil, apperr.Wrap(err, codes.InvalidArgument, "unsupported or unsafe image: vips load")
 	}
 	defer img.Close()
+
+	// Turn the pixels as the camera's orientation tag says, before the tag goes.
+	if err := img.AutoRotate(); err != nil {
+		return nil, nil, apperr.Wrap(err, codes.Internal, "turn upright")
+	}
 
 	// Strip EXIF / ICC profile metadata.
 	if err := img.RemoveMetadata(); err != nil {
@@ -151,16 +164,21 @@ func resizeAndEncodeWebP(img *vips.ImageRef, maxWidth, quality int) ([]byte, err
 		}
 	}
 
+	return encodeWebP(clone, quality)
+}
+
+// encodeWebP returns img as a lossy WebP without metadata.
+func encodeWebP(img *vips.ImageRef, quality int) ([]byte, error) {
 	ep := vips.NewWebpExportParams()
 	ep.Quality = quality
 	ep.Lossless = false
-	// img.RemoveMetadata() above clears header fields on the in-memory image,
-	// but libvips' webp saver independently re-attaches EXIF/ICC/XMP from the
+	// img.RemoveMetadata() clears header fields on the in-memory image, but
+	// libvips' webp saver independently re-attaches EXIF/ICC/XMP from the
 	// original source at save time unless explicitly told to strip; without
 	// this the "no EXIF in the output" guarantee silently does not hold.
 	ep.StripMetadata = true
 
-	buf, _, err := clone.ExportWebp(ep)
+	buf, _, err := img.ExportWebp(ep)
 	if err != nil {
 		return nil, fmt.Errorf("export webp: %w", err)
 	}
