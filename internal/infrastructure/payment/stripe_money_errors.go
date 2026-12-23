@@ -13,8 +13,9 @@ import (
 )
 
 // toMoneyAppErr maps a failure of a request that moves money or answers a
-// dispute by what it tells about the effect: 429 and 503 were not processed
-// (Unavailable, retried), any other 5xx leaves the outcome unknown (Internal:
+// dispute by what it tells about the effect: 429 and 503 were not processed,
+// and 409 says a request with the same idempotency key is still in flight, whose
+// answer a repeat gets (all Unavailable, retried), any other 5xx leaves the outcome unknown (Internal:
 // "treat the outcome of a request that returns 500 as indeterminate", and
 // Stripe stores that answer under the idempotency key), and every other
 // failure maps as [toPaymentAppErr] does.
@@ -25,7 +26,7 @@ func toMoneyAppErr(ctx context.Context, err error, msg string, logger *logging.L
 	}
 	var code codes.Code
 	switch status := stripeErr.HTTPStatusCode; {
-	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable:
+	case status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || status == http.StatusConflict:
 		code = codes.Unavailable
 	case status >= http.StatusInternalServerError:
 		code = codes.Internal
