@@ -79,6 +79,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 	})
 
 	// @spec components/usecase/artist/verify-mbid "A namesake is the only well-known one"
+	// @spec components/usecase/artist/verify-mbid "Namesake chosen"
 	t.Run("A namesake is the only well-known one", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
@@ -126,6 +127,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Several well-known candidates"
+	// @spec components/usecase/artist/verify-mbid "Ambiguous"
 	t.Run("Several well-known candidates", func(t *testing.T) {
 		t.Parallel()
 		const italian, lisaJP, lisaBP = "fde67432-278f-4a41-9e2f-0d1b35d8a3dc", "85d76093-9865-4605-97fa-8c910929d366", "30aeb57f-bb16-47fa-86ca-79fc57b4d12c"

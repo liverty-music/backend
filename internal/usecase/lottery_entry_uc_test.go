@@ -489,6 +489,22 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 		f.workflows.AssertNotCalled(t, "Start", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
+	t.Run("notice after the fan's Confirm made the entry", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Entry already made"
+		f := newLotteryFixture(t, duringWindow, 1)
+		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").
+			Return(authorization("pi_1", entity.CardAuthorizationStatusAuthorized, 16000, "visa", fan, 2, nil), nil).Once()
+		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").
+			Return(lotteryEntry("entry-1", "stock-1", fan, entity.LotteryEntryStateEntered, 2, "pi_1"), nil).Once()
+
+		// The strict mocks expect neither a second entry nor a release.
+		got, err := f.uc.RunConfirm(ctx, &inlineFlow{}, usecase.ConfirmRequest{CardAuthorizationID: "pi_1"})
+
+		require.NoError(t, err)
+		assert.Nil(t, got.Refusal)
+	})
+
 	t.Run("fan and notice at the same time", func(t *testing.T) {
 		t.Parallel()
 		// Both start the same workflow id, which runs once; the notice does

@@ -114,6 +114,33 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 		assert.Empty(t, plan.KeptArtistIDs)
 	})
 
+	t.Run("follow made while the payment provider changes the tier", func(t *testing.T) {
+		// @spec components/infrastructure/backend/process/database-decisions "Payment provider slow during a tier change"
+		userID, artistID := seedFan(t, db)
+		customerID, subscriptionID := seedHall(t, userID)
+		subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
+		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).Return(&entity.FollowPlanSubscription{
+			ProviderSubscriptionID: subscriptionID, ProviderCustomerID: customerID, UserID: userID,
+			State: entity.FollowPlanSubscriptionActive, Tier: entity.FollowPlanTierHall,
+		}, nil)
+		subscriptions.EXPECT().ChangeSubscription(mock.Anything, mock.Anything, subscriptionID, entity.FollowPlanTierHall, entity.FollowPlanTierArena, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _, _ string, _, _ entity.FollowPlanTier, _ *time.Time) error {
+				// The provider has not answered yet: a follow that waited for
+				// it would never end.
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				assert.NoError(t, follows.Follow(ctx, userID, artistID))
+				return nil
+			}).Once()
+
+		got, err := newUseCase(plans, subscriptions, logger).RunChange(ctx, inlineFlow{}, usecase.ChangeFollowPlanRequest{
+			ChangeID: guuid.NewString(), UserID: userID, ProviderSubscriptionID: subscriptionID, Tier: entity.FollowPlanTierArena,
+		})
+
+		require.NoError(t, err)
+		assert.Nil(t, got.Refusal)
+	})
+
 	t.Run("two subscriptions become paid at once", func(t *testing.T) {
 		// @spec components/usecase/follow-plan/sync "Two subscriptions of one fan become paid at once"
 		for range 10 {

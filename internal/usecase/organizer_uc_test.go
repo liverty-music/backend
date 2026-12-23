@@ -230,6 +230,23 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 			wantErr:   apperr.ErrInternal,
 		},
 		{
+			// @spec components/usecase/organizer/create "Provisioning fails after a deactivation"
+			name: "turn off the identities a failed provisioning created after a deactivation",
+			setup: func(d *organizerTestDeps, calls *[]string) {
+				expectInsert(d)
+				expectOrganization(d, calls)
+				d.organizationRepo.EXPECT().Provision(mock.Anything, "zitadel-org-1", shortName, email).Return(apperr.ErrInternal).Once()
+				d.metrics.EXPECT().RecordOrganizerProvisioning(mock.Anything, "failed").Return().Once()
+				d.orgRepo.EXPECT().Get(mock.Anything, "org-1").
+					Return(&entity.Organizer{ID: "org-1", ProviderOrganizerID: "zitadel-org-1", Status: entity.OrganizerStatusDeactivated}, nil).Once()
+				d.organizationRepo.EXPECT().DeactivateIdentities(mock.Anything, "zitadel-org-1").Run(func(context.Context, string) {
+					*calls = append(*calls, "turn-off-identities")
+				}).Return(nil).Once()
+			},
+			wantCalls: []string{"create-org", "store-org-id", "turn-off-identities"},
+			wantErr:   apperr.ErrInternal,
+		},
+		{
 			name: "reuse the Organization an earlier attempt created when Create reports AlreadyExists, resolving it by name",
 			setup: func(d *organizerTestDeps, calls *[]string) {
 				// AlreadyExists from Organization.Create is not a permanent

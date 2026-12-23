@@ -697,6 +697,13 @@ func TestArtistRepository_VerifyMBID(t *testing.T) {
 		assert.Equal(t, entity.MBIDStatusVerified, after.MBIDStatus)
 	})
 
+	// @spec components/entity/artist/verify-mbid "Unknown artist"
+	t.Run("Unknown artist", func(t *testing.T) {
+		_, err := repo.VerifyMBID(ctx, entity.NewID(), mbidA, mbidA, "Penthouse", false, nil)
+
+		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+
 	// @spec components/entity/artist/verify-mbid "Decided meanwhile"
 	t.Run("Decided meanwhile", func(t *testing.T) {
 		cleanTables(t, db)

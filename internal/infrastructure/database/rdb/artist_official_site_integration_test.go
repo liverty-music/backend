@@ -26,6 +26,7 @@ func TestOfficialSiteUseCase_Create_Integration(t *testing.T) {
 	repo := rdb.NewArtistRepository(db, testOutbox)
 
 	t.Run("stores a new official site with a fresh id for an artist without one", func(t *testing.T) {
+		// @spec components/usecase/official-site/create "Artist without a site"
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "Site Artist", "aa000000-0000-0000-0000-00000ucsite1")
 
@@ -40,6 +41,7 @@ func TestOfficialSiteUseCase_Create_Integration(t *testing.T) {
 	})
 
 	t.Run("a second official site for the same artist fails with AlreadyExists", func(t *testing.T) {
+		// @spec components/usecase/official-site/create "Artist already has a site"
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "Site Artist Dup", "aa000000-0000-0000-0000-00000ucsite2")
 

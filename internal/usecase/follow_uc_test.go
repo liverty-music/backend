@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -146,6 +147,69 @@ func TestFollowUseCase_Follow_BrokerDown(t *testing.T) {
 	assert.NoError(t, d.uc.Follow(ctx, "user-1", "artist-1"))
 	assert.Less(t, time.Since(start), 10*time.Second)
 	<-looked
+}
+
+// TestFollowUseCase_Follow_OfficialSite covers the lookup of the artist's
+// official site that Follow starts in the background after it answered. In a
+// synctest bubble, Wait returns once that work has ended.
+func TestFollowUseCase_Follow_OfficialSite(t *testing.T) {
+	t.Parallel()
+	const mbid = "11111111-1111-4111-8111-111111111111"
+	artist := &entity.Artist{ID: "artist-1", MBID: mbid}
+
+	t.Run("artist without an official site", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow/follow "Artist without an official site"
+		synctest.Test(t, func(t *testing.T) {
+			d := newFollowTestDeps(t)
+			answered := make(chan struct{})
+			d.followRepo.EXPECT().Follow(mock.Anything, "user-1", "artist-1").Return(nil).Once()
+			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, "artist-1").
+				RunAndReturn(func(context.Context, string) (*entity.OfficialSite, error) {
+					<-answered
+					return nil, apperr.ErrNotFound
+				}).Once()
+			d.artistRepo.EXPECT().Get(mock.Anything, "artist-1").Return(artist, nil).Twice()
+			d.siteCatalog.EXPECT().ListOfficialSiteRelations(mock.Anything, mbid).
+				Return(&entity.OfficialSiteRelations{Relations: []entity.OfficialSiteRelation{{URL: "https://artist.example/"}}}, nil).Once()
+			d.artistRepo.EXPECT().CreateOfficialSite(mock.Anything, mock.MatchedBy(func(s *entity.OfficialSite) bool {
+				return s.ArtistID == "artist-1" && s.URL == "https://artist.example/" && s.URLDecidedBy == entity.OfficialSiteDecidedByCatalog
+			})).Return(nil).Once()
+
+			assert.NoError(t, d.uc.Follow(t.Context(), "user-1", "artist-1"))
+			close(answered)
+			synctest.Wait()
+		})
+	})
+
+	t.Run("artist already has a site", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow/follow "Artist already has a site"
+		synctest.Test(t, func(t *testing.T) {
+			d := newFollowTestDeps(t)
+			d.followRepo.EXPECT().Follow(mock.Anything, "user-1", "artist-1").Return(nil).Once()
+			// The strict catalog mock expects no lookup.
+			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, "artist-1").Return(&entity.OfficialSite{}, nil).Once()
+
+			assert.NoError(t, d.uc.Follow(t.Context(), "user-1", "artist-1"))
+			synctest.Wait()
+		})
+	})
+
+	t.Run("catalog lookup fails", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow/follow "Catalog lookup fails"
+		synctest.Test(t, func(t *testing.T) {
+			d := newFollowTestDeps(t)
+			d.followRepo.EXPECT().Follow(mock.Anything, "user-1", "artist-1").Return(nil).Once()
+			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, "artist-1").Return(nil, apperr.ErrNotFound).Once()
+			d.artistRepo.EXPECT().Get(mock.Anything, "artist-1").Return(artist, nil).Once()
+			d.siteCatalog.EXPECT().ListOfficialSiteRelations(mock.Anything, mbid).Return(nil, apperr.ErrUnavailable).Once()
+
+			assert.NoError(t, d.uc.Follow(t.Context(), "user-1", "artist-1"))
+			synctest.Wait()
+		})
+	})
 }
 
 func TestFollowUseCase_Unfollow(t *testing.T) {

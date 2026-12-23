@@ -24,6 +24,7 @@ func TestTransactor_Run(t *testing.T) {
 	follows := rdb.NewFollowRepository(db, testOutbox)
 
 	t.Run("a failure rolls back every write", func(t *testing.T) {
+		// @spec components/infrastructure/backend/process/database-decisions "Process stops between two writes of one decision"
 		userID, artistID := seedFan(t, db)
 		seedPaidPlan(t, plans, userID, entity.FollowPlanTierHall)
 		require.NoError(t, follows.Follow(ctx, userID, artistID))

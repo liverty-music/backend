@@ -140,6 +140,7 @@ func TestArtistChangedDuringALookup(t *testing.T) {
 
 	t.Run("admin's official site is kept", func(t *testing.T) {
 		// @spec components/usecase/official-site/update "Refresh after a correction"
+		// @spec components/infrastructure/backend/process/database-decisions "Data changed while another service answered"
 		cleanTables(t, db)
 		id := seedArtist(t, db, "Penthouse", mbidA)
 		require.NoError(t, refresh(id, mbidA, func() {}))
