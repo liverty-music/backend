@@ -919,6 +919,11 @@ func (r *ConcertRepository) Create(ctx context.Context, concerts ...*entity.Conc
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	// The upsert locks the events it finds, then the Series of those it
+	// inserts; a removal locks the Series first.
+	if err := keepSeries(ctx, tx, batch.seriesIDs...); err != nil {
+		return nil, err
+	}
 	insertedIDs, err := batch.insertEventsAndConcerts(ctx, tx)
 	if err != nil {
 		return nil, err

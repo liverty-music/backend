@@ -24,6 +24,11 @@ const (
 		SELECT organizer_id FROM series WHERE id = $1 FOR UPDATE
 	`
 
+	// keepSeriesQuery keeps the Series from being removed until the
+	// transaction ends. Inserting a row of a Series takes the same lock for
+	// its foreign key, but only after the locks taken before the insert.
+	keepSeriesQuery = `SELECT 1 FROM series WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE`
+
 	// seriesShareStateQuery reads what decides whether a series may be given
 	// a share token. Run after lockFirstPartySeriesQuery, so neither value
 	// can change before the transaction ends.
@@ -142,6 +147,17 @@ const (
 		WHERE s.id = $1 AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id)
 	`
 )
+
+// keepSeries keeps the Series from being removed until tx ends. A transaction
+// that locks an event and inserts a row of a Series calls it first: a removal
+// locks the Series before its events. A Series that does not exist is left to
+// the insert to refuse.
+func keepSeries(ctx context.Context, tx pgx.Tx, seriesIDs ...string) error {
+	if _, err := tx.Exec(ctx, keepSeriesQuery, seriesIDs); err != nil {
+		return toAppErr(err, "failed to lock the series against removal", slog.Any("series_ids", seriesIDs))
+	}
+	return nil
+}
 
 // lockSeriesForWrite locks a series and returns its organizer, or NotFound
 // when no series has the id. A discovered series returns a nil organizer.

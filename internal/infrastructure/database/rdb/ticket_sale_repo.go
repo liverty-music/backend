@@ -287,11 +287,14 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// The events are locked before the sale's row, the order of an event's
-	// removal (events first, then the sales it empties), so a re-discovery and
-	// a removal cannot wait on each other. A named event of another series
+	// The Series is locked first, then the events, then the sale's row: the
+	// order of an event's removal, so a re-discovery and a removal cannot wait
+	// on each other. A named event of another series
 	// fails the call whether the sale is new or known; an event that is gone
 	// is left out.
+	if err := keepSeries(ctx, tx, found.SeriesID); err != nil {
+		return "", entity.UpsertOutcomeSkipped, err
+	}
 	ownEvents, err := lockDiscoveredEvents(ctx, tx, found, attrs)
 	if err != nil {
 		return "", entity.UpsertOutcomeSkipped, err
