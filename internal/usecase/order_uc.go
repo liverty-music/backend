@@ -54,9 +54,9 @@ type OrderUseCase interface {
 	//  - Internal: database query failure.
 	ListByEvent(ctx context.Context, eventID string) ([]*entity.Order, error)
 
-	// Refund refunds one Paid Order for the cancellation (中止) of its Event:
-	// it moves the money, then records the refund. An Order already Refunded is
-	// returned unchanged.
+	// Refund refunds one Paid Order for the cancellation (中止) of its Event and
+	// returns it Refunded: it starts [OrderUseCase.RunRefund] and waits for it.
+	// An Order already Refunded is returned unchanged.
 	//
 	// The fan is refunded the price of the Order's Tickets that are still
 	// Issued (the Order's amount divided by its number of Tickets, times the
@@ -66,21 +66,33 @@ type OrderUseCase interface {
 	// never paid out. A dispute is not refunded here: its outcome settles it
 	// ([DisputeUseCase.Settle]).
 	//
-	// # Atomicity
-	//
-	// The refund is made before the database commit with a stable idempotency
-	// key, so a crash between them is recovered by calling again.
-	//
 	// # Possible errors
 	//
 	//   - NotFound: the Order does not exist.
 	//   - InvalidArgument: the reason is not Cancellation.
 	//   - FailedPrecondition: the Order is not refundable (not Paid), its
-	//     payment is disputed, its Event is not CANCELLED, or its payment
-	//     provider cannot issue refunds or it has no provider payment ID.
+	//     payment is disputed, its Event is not CANCELLED, a resale of one of
+	//     its Tickets is being completed, or its payment provider cannot issue
+	//     refunds or it has no provider payment ID.
+	//   - Unavailable: the refund has not ended after 8 seconds; it goes on.
 	//   - Internal: database or payment provider failure, the Paid Order has
 	//     no Settlement, or its Settlement was released.
 	Refund(ctx context.Context, orderID entity.OrderID, reason RefundReason) (*entity.Order, error)
+
+	// RunRefund is the workflow of one Refund ([WorkflowRefundOrder]). Its steps
+	// check that the Order may be refunded, refund the fan's card at the payment
+	// provider, and record the refund. A refusal is its result, not an error. The
+	// money moves once and is then recorded, however often a step or the whole
+	// workflow runs.
+	//
+	// # Possible errors
+	//
+	//   - FailedPrecondition: the fan was refunded and the refund cannot be
+	//     recorded.
+	//   - Internal: the Paid Order has no Settlement, or it was released.
+	//   - Errors of the reads, the payment provider and the commit, unchanged;
+	//     Unavailable is tried again until the workflow's deadline.
+	RunRefund(ctx context.Context, f Flow, in RefundRequest) (RefundResult, error)
 
 	// Issue is the issue workflow of one Order's source ([WorkflowIssue],
 	// named [IssueWorkflowID] after the Order): a Won lottery entry, or a
@@ -165,8 +177,8 @@ type OrderUseCase interface {
 	//    Order's.
 	//  - NotFound: the sale requires verification and the user has no
 	//    IdentityVerification.
-	//  - Unavailable: Issue has not ended 30 seconds after it started; it
-	//    goes on.
+	//  - Unavailable: Issue has not ended 8 seconds after it started; it goes
+	//    on.
 	//  - Errors of the reads and of starting or awaiting Issue, unchanged.
 	Place(ctx context.Context, checkoutID entity.CheckoutID, userID entity.UserID, now time.Time) (*entity.Order, error)
 }
@@ -177,6 +189,7 @@ type orderUseCase struct {
 	orderRepo                entity.OrderRepository
 	entryRepo                entity.LotteryEntryRepository
 	resaleEntryRepo          entity.ResaleEntryRepository
+	resaleListingRepo        entity.ResaleListingRepository
 	eventOrganizerRepo       EventOrganizerRepository
 	organizerRepo            entity.OrganizerRepository
 	identityVerificationRepo entity.IdentityVerificationRepository
@@ -226,8 +239,11 @@ type OrderDeps struct {
 	// refunded.
 	DisputeRepo    entity.DisputeRepository
 	SettlementRepo entity.SettlementRepository
-	// Workflows starts the workflows that follow a drawn entry and the issue
-	// of a placed Checkout; a process that never starts them may leave it nil.
+	// ResaleListingRepo reads the listings of an Order's Tickets: an Order
+	// whose ticket is being sold is not refunded.
+	ResaleListingRepo entity.ResaleListingRepository
+	// Workflows starts the workflows that follow a drawn entry, the issue
+	// of a placed Checkout and a refund; a process that never starts them may leave it nil.
 	Workflows Workflows
 	Logger    *logging.Logger
 }
@@ -239,6 +255,7 @@ func NewOrderUseCase(d OrderDeps) OrderUseCase {
 		orderRepo:                d.OrderRepo,
 		entryRepo:                d.EntryRepo,
 		resaleEntryRepo:          d.ResaleEntryRepo,
+		resaleListingRepo:        d.ResaleListingRepo,
 		eventOrganizerRepo:       d.EventOrganizerRepo,
 		organizerRepo:            d.OrganizerRepo,
 		identityVerificationRepo: d.IdentityVerificationRepo,

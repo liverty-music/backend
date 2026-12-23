@@ -42,7 +42,7 @@ const (
 // database pool, and verifies their version (the Atlas migrations create
 // them). A database that is not reachable yet is tried again with a fresh
 // DBOS context, because a failed one cannot be reused, until startupTimeout.
-// It registers the default queue and the two admin schedules
+// It registers the default queue, the in-order queue and the two admin schedules
 // (report-workflows-needing-admin and delete-old-workflows).
 //
 // Ending ctx only aborts these attempts. The runtime it returns runs until
@@ -75,6 +75,9 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 	}
 	if _, err := dbos.RegisterQueue(dctx, DefaultQueue); err != nil {
 		return nil, toAppErr(err, "register the default workflow queue")
+	}
+	if err := r.registerWaitedQueue(usecase.InOrderQueue, usecase.InOrderQueueStarts, dbos.WithPartitionConcurrency(1)); err != nil {
+		return nil, err
 	}
 	if r.admin, err = newAdmin(logger, pool); err != nil {
 		return nil, err
@@ -177,6 +180,24 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 // running. Its settings live only here, as for [Runtime.RegisterQueue].
 func (r *Runtime) RegisterRateLimitedQueue(name string, limit int, period time.Duration) error {
 	_, err := dbos.RegisterQueue(r.ctx, name, dbos.WithRateLimiter(&dbos.RateLimiter{Limit: limit, Period: period}))
+	return toAppErr(err, "register the workflow queue "+name)
+}
+
+// waitedQueuePollingInterval is how often a queue whose workflows a person
+// waits for is read; DBOS's default is 1 s.
+const waitedQueuePollingInterval = 200 * time.Millisecond
+
+// RegisterWaitedQueue registers the named queue of workflows a person waits
+// for, starting at most starts of them in a second across workers, however many
+// are still running. Its settings live only here, as for [Runtime.RegisterQueue].
+func (r *Runtime) RegisterWaitedQueue(name string, starts int) error {
+	return r.registerWaitedQueue(name, starts)
+}
+
+func (r *Runtime) registerWaitedQueue(name string, starts int, opts ...dbos.QueueOption) error {
+	_, err := dbos.RegisterQueue(r.ctx, name, append(opts,
+		dbos.WithRateLimiter(&dbos.RateLimiter{Limit: starts, Period: time.Second}),
+		dbos.WithQueueBasePollingInterval(waitedQueuePollingInterval))...)
 	return toAppErr(err, "register the workflow queue "+name)
 }
 

@@ -1,9 +1,10 @@
 package rdb_test
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,10 +21,11 @@ import (
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
-// TestFollowPlanSync_Concurrency runs FollowPlanUseCase.Sync against Postgres
-// with the payment provider mocked, for the two races design.md "One Sync
-// path" names: a follow made while Sync lowers the limit, and two Syncs of
-// one subscription handling notices that arrived together.
+// TestFollowPlanSync_Concurrency runs FollowPlanUseCase.RunSync against
+// Postgres with the payment provider mocked, for what the fan's lock orders: a
+// follow or picks made while Sync lowers the limit, and Syncs of two
+// subscriptions of one fan. The Syncs of one subscription are ordered by the
+// workflow engine (internal/infrastructure/workflow).
 func TestFollowPlanSync_Concurrency(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -34,6 +36,16 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 	plans := rdb.NewFollowPlanRepository(db)
 	follows := rdb.NewFollowRepository(db, testOutbox)
 	users := rdb.NewUserRepository(db, testOutbox)
+
+	newUseCase := func(plans entity.FollowPlanRepository, subscriptions entity.FollowPlanSubscriptions, logger *logging.Logger) usecase.FollowPlanUseCase {
+		return usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
+			Plans: plans, Subscriptions: subscriptions, Follows: follows, Users: users, Transactor: rdb.NewTransactor(db), Now: time.Now, Logger: logger,
+		})
+	}
+	runSync := func(uc usecase.FollowPlanUseCase, subscriptionID string) error {
+		_, err := uc.RunSync(ctx, inlineFlow{}, usecase.SyncFollowPlanRequest{ProviderSubscriptionID: subscriptionID})
+		return err
+	}
 
 	// seedHall stores a Hall FollowPlan of the fan with a known subscription.
 	seedHall := func(t *testing.T, userID string) (customerID, subscriptionID string) {
@@ -58,23 +70,13 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 		}
 
 		subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
-		inLock := make(chan struct{})
-		var calls atomic.Int32
-		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).
-			RunAndReturn(func(context.Context, string) (*entity.FollowPlanSubscription, error) {
-				if calls.Add(1) == 2 {
-					// The second read runs under the fan's lock: let the
-					// follow reach that lock before Sync goes on.
-					close(inLock)
-					time.Sleep(200 * time.Millisecond)
-				}
-				return ended, nil
-			}).Times(2)
-		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", true, time.Now, logger)
+		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).Return(ended, nil).Once()
+		held := &signallingPlans{FollowPlanRepository: plans, inLock: make(chan struct{})}
+		uc := newUseCase(held, subscriptions, logger)
 
 		syncDone := make(chan error, 1)
-		go func() { syncDone <- uc.Sync(ctx, subscriptionID) }()
-		<-inLock
+		go func() { syncDone <- runSync(uc, subscriptionID) }()
+		<-held.inLock
 		followErr := follows.Follow(ctx, userID, artistID)
 
 		require.NoError(t, <-syncDone)
@@ -94,21 +96,13 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 			State: entity.FollowPlanSubscriptionEnded,
 		}
 		subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
-		inLock := make(chan struct{})
-		var calls atomic.Int32
-		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).
-			RunAndReturn(func(context.Context, string) (*entity.FollowPlanSubscription, error) {
-				if calls.Add(1) == 2 {
-					close(inLock)
-					time.Sleep(200 * time.Millisecond)
-				}
-				return ended, nil
-			}).Times(2)
-		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", true, time.Now, logger)
+		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).Return(ended, nil).Once()
+		held := &signallingPlans{FollowPlanRepository: plans, inLock: make(chan struct{})}
+		uc := newUseCase(held, subscriptions, logger)
 
 		syncDone := make(chan error, 1)
-		go func() { syncDone <- uc.Sync(ctx, subscriptionID) }()
-		<-inLock
+		go func() { syncDone <- runSync(uc, subscriptionID) }()
+		<-held.inLock
 		pickErr := uc.SetKeptArtists(ctx, userID, ids[:30])
 
 		require.NoError(t, <-syncDone)
@@ -120,55 +114,81 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 		assert.Empty(t, plan.KeptArtistIDs)
 	})
 
-	t.Run("two Syncs store the later provider state", func(t *testing.T) {
-		// @spec components/usecase/follow-plan/sync "Scheduled end and its withdrawal handled at once"
-		userID, _ := seedFan(t, db)
+	t.Run("follow made while the payment provider changes the tier", func(t *testing.T) {
+		// @spec components/infrastructure/backend/process/database-decisions "Payment provider slow during a tier change"
+		userID, artistID := seedFan(t, db)
 		customerID, subscriptionID := seedHall(t, userID)
-		period := time.Now().Add(20 * 24 * time.Hour)
-		state := func(next *entity.FollowPlanTier) *entity.FollowPlanSubscription {
-			return &entity.FollowPlanSubscription{
-				ProviderSubscriptionID: subscriptionID, ProviderCustomerID: customerID, UserID: userID,
-				State: entity.FollowPlanSubscriptionActive, Tier: entity.FollowPlanTierHall,
-				NextTier: next, PeriodEndTime: &period,
-			}
-		}
-		liveHouse := entity.FollowPlanTierLiveHouse
-		scheduled, withdrawn := state(&liveHouse), state(nil)
-
-		// The provider first reports the scheduled end, then its withdrawal.
-		// The first Sync reads the scheduled end and is held until the second
-		// Sync, which reads only the withdrawal, has finished.
-		var mu sync.Mutex
-		current := scheduled
-		firstRead, secondDone := make(chan struct{}), make(chan struct{})
-		var calls atomic.Int32
 		subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
-		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).
-			RunAndReturn(func(context.Context, string) (*entity.FollowPlanSubscription, error) {
-				mu.Lock()
-				got := current
-				mu.Unlock()
-				if calls.Add(1) == 1 {
-					close(firstRead)
-					<-secondDone
-				}
-				return got, nil
-			}).Times(4)
-		uc := usecase.NewFollowPlanUseCase(plans, subscriptions, follows, users, "https://example.test/plan", true, time.Now, logger)
+		subscriptions.EXPECT().GetSubscription(mock.Anything, subscriptionID).Return(&entity.FollowPlanSubscription{
+			ProviderSubscriptionID: subscriptionID, ProviderCustomerID: customerID, UserID: userID,
+			State: entity.FollowPlanSubscriptionActive, Tier: entity.FollowPlanTierHall,
+		}, nil)
+		subscriptions.EXPECT().ChangeSubscription(mock.Anything, mock.Anything, subscriptionID, entity.FollowPlanTierHall, entity.FollowPlanTierArena, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _, _ string, _, _ entity.FollowPlanTier, _ *time.Time) error {
+				// The provider has not answered yet: a follow that waited for
+				// it would never end.
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				assert.NoError(t, follows.Follow(ctx, userID, artistID))
+				return nil
+			}).Once()
 
-		firstErr := make(chan error, 1)
-		go func() { firstErr <- uc.Sync(ctx, subscriptionID) }()
-		<-firstRead
-		mu.Lock()
-		current = withdrawn
-		mu.Unlock()
-		require.NoError(t, uc.Sync(ctx, subscriptionID))
-		close(secondDone)
-		require.NoError(t, <-firstErr)
+		got, err := newUseCase(plans, subscriptions, logger).RunChange(ctx, inlineFlow{}, usecase.ChangeFollowPlanRequest{
+			ChangeID: guuid.NewString(), UserID: userID, ProviderSubscriptionID: subscriptionID, Tier: entity.FollowPlanTierArena,
+		})
 
-		plan, err := plans.GetByUserID(ctx, userID)
 		require.NoError(t, err)
-		assert.Equal(t, entity.FollowPlanTierHall, plan.Tier)
-		assert.Nil(t, plan.NextTier, "the stale scheduled end must not overwrite its withdrawal")
+		assert.Nil(t, got.Refusal)
 	})
+
+	t.Run("two subscriptions become paid at once", func(t *testing.T) {
+		// @spec components/usecase/follow-plan/sync "Two subscriptions of one fan become paid at once"
+		for range 10 {
+			userID, _ := seedFan(t, db)
+			customerID := "cus_" + guuid.NewString()
+			ids := []string{"sub_" + guuid.NewString(), "sub_" + guuid.NewString()}
+			end := time.Now().Add(20 * 24 * time.Hour)
+			subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
+			for _, id := range ids {
+				subscriptions.EXPECT().GetSubscription(mock.Anything, id).Return(&entity.FollowPlanSubscription{
+					ProviderSubscriptionID: id, ProviderCustomerID: customerID, UserID: userID,
+					State: entity.FollowPlanSubscriptionActive, Tier: entity.FollowPlanTierHall, PeriodEndTime: &end,
+				}, nil).Once()
+			}
+			var logs bytes.Buffer
+			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+			require.NoError(t, err)
+			uc := newUseCase(plans, subscriptions, logger)
+
+			errs := make(chan error, len(ids))
+			for _, id := range ids {
+				go func() { errs <- runSync(uc, id) }()
+			}
+			for range ids {
+				require.NoError(t, <-errs)
+			}
+
+			plan, err := plans.GetByUserID(ctx, userID)
+			require.NoError(t, err)
+			require.NotNil(t, plan.ProviderSubscriptionID)
+			assert.Contains(t, ids, *plan.ProviderSubscriptionID)
+			assert.Equal(t, 1, strings.Count(logs.String(), "a second paid follow plan subscription"), "the other one is reported")
+		}
+	})
+}
+
+// signallingPlans tells when a transaction that holds the fan's lock reads the
+// FollowPlan, and gives the other side time to reach the lock.
+type signallingPlans struct {
+	entity.FollowPlanRepository
+	once   sync.Once
+	inLock chan struct{}
+}
+
+func (p *signallingPlans) GetByUserID(ctx context.Context, userID string) (*entity.FollowPlan, error) {
+	p.once.Do(func() {
+		close(p.inLock)
+		time.Sleep(200 * time.Millisecond)
+	})
+	return p.FollowPlanRepository.GetByUserID(ctx, userID)
 }

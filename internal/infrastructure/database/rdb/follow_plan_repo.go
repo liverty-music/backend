@@ -141,35 +141,8 @@ func (r *FollowPlanRepository) SetKeptArtists(ctx context.Context, userID string
 	})
 }
 
-// Serialize implements entity.FollowPlanRepository: it locks the fan's users
-// row and runs fn on a context bound to the transaction, committed when fn
-// succeeds.
-func (r *FollowPlanRepository) Serialize(ctx context.Context, userID string, fn func(ctx context.Context) error) error {
-	attrs := slog.String("user_id", userID)
-	tx, err := r.db.Pool.Begin(ctx)
-	if err != nil {
-		return toAppErr(err, "failed to begin the follow plan transaction", attrs)
-	}
-	// Rollback releases the lock when fn fails; after a commit it is a no-op.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-
-	if err := tx.QueryRow(ctx, followPlanUserLockQuery, userID).Scan(new(int)); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apperr.New(codes.NotFound, "the user does not exist", attrs)
-		}
-		return toAppErr(err, "failed to lock the user", attrs)
-	}
-	if err := fn(withBoundTx(ctx, tx)); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit the follow plan transaction", attrs)
-	}
-	return nil
-}
-
 // inTx runs fn in one transaction, or in the caller's when ctx is bound to
-// one (Serialize).
+// one ([Transactor.Run], a workflow step).
 func (r *FollowPlanRepository) inTx(ctx context.Context, op string, attrs []slog.Attr, fn func(pgx.Tx) error) error {
 	if tx, ok := boundTx(ctx); ok {
 		return fn(tx)

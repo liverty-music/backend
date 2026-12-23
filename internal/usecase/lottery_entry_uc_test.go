@@ -33,6 +33,9 @@ type lotteryFixture struct {
 	users                *entitymocks.MockUserRepository
 	cardAuthorizations   *entitymocks.MockCardAuthorizationRepository
 	eventState           *ucmocks.MockEventPublishStatePort
+	workflows            *ucmocks.MockWorkflows
+	// stored is the entry Create stored, for the tests that read it back.
+	stored *entity.LotteryEntry
 	// cancelled holds the events IsEventPublished reports as not published;
 	// every other event is published.
 	cancelled map[string]bool
@@ -53,6 +56,7 @@ func newLotteryFixture(t *testing.T, now time.Time, seed uint64) *lotteryFixture
 		users:                entitymocks.NewMockUserRepository(t),
 		cardAuthorizations:   entitymocks.NewMockCardAuthorizationRepository(t),
 		eventState:           ucmocks.NewMockEventPublishStatePort(t),
+		workflows:            ucmocks.NewMockWorkflows(t),
 		cancelled:            map[string]bool{},
 	}
 	f.eventState.EXPECT().IsEventPublished(mock.Anything, mock.Anything).
@@ -67,6 +71,7 @@ func newLotteryFixture(t *testing.T, now time.Time, seed uint64) *lotteryFixture
 		IdentityVerificationRepo: f.identityVerification,
 		UserRepo:                 f.users,
 		CardAuthorizations:       f.cardAuthorizations,
+		Workflows:                f.workflows,
 		Clock:                    fixedClock(now),
 		Logger:                   newTestLogger(t),
 	}, func() *mrand.Rand { return mrand.New(mrand.NewPCG(seed, seed+1)) })
@@ -426,7 +431,12 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 	authorized := func(f *lotteryFixture, amount int64, brand entity.CardBrand) {
 		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").
 			Return(authorization("pi_1", entity.CardAuthorizationStatusAuthorized, amount, brand, fan, 2, nil), nil)
-		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").Return(nil, apperr.ErrNotFound)
+		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").RunAndReturn(func(context.Context, string) (*entity.LotteryEntry, error) {
+			if f.stored == nil {
+				return nil, apperr.ErrNotFound
+			}
+			return f.stored, nil
+		})
 	}
 	// creates expects the entry of sale-l and its Pending Order for fan-1,
 	// 2 tickets of stock-1, made from pi_1.
@@ -438,8 +448,12 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 				o.CardAuthorizationID == "pi_1" && o.Status == entity.OrderStatusPending && o.LotteryEntryID == e.ID
 		}), mock.Anything)
 	}
-	echo := func(_ context.Context, e *entity.LotteryEntry, _ time.Time) (*entity.LotteryEntry, error) {
-		return e, nil
+	// stores keeps the created entry, so the reads after it find it.
+	stores := func(f *lotteryFixture) func(context.Context, *entity.LotteryEntry, time.Time) (*entity.LotteryEntry, error) {
+		return func(_ context.Context, e *entity.LotteryEntry, _ time.Time) (*entity.LotteryEntry, error) {
+			f.stored = e
+			return e, nil
+		}
 	}
 
 	t.Run("fan confirms", func(t *testing.T) {
@@ -448,10 +462,10 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 		f := newLotteryFixture(t, duringWindow, 1)
 		f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 		authorized(f, 16000, "visa")
-		f.holds(entity.HeldTickets{})
-		creates(f).RunAndReturn(echo)
+		creates(f).RunAndReturn(stores(f)).Once()
+		f.decides(t, duringWindow)
 
-		got, err := f.uc.Confirm(ctx, "pi_1", &fan)
+		got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.LotteryEntryStateEntered, got.State)
@@ -468,34 +482,46 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			Return(authorization("pi_1", entity.CardAuthorizationStatusAuthorized, 16000, "visa", fan, 2, nil), nil)
 		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").Return(existing, nil)
 
-		got, err := f.uc.Confirm(ctx, "pi_1", &fan)
+		got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 		require.NoError(t, err)
 		assert.Same(t, existing, got)
-		f.entries.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+		f.workflows.AssertNotCalled(t, "Start", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("notice after the fan's Confirm made the entry", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/webhook/payment-events "Entry already made"
+		f := newLotteryFixture(t, duringWindow, 1)
+		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").
+			Return(authorization("pi_1", entity.CardAuthorizationStatusAuthorized, 16000, "visa", fan, 2, nil), nil).Once()
+		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").
+			Return(lotteryEntry("entry-1", "stock-1", fan, entity.LotteryEntryStateEntered, 2, "pi_1"), nil).Once()
+
+		// The strict mocks expect neither a second entry nor a release.
+		got, err := f.uc.RunConfirm(ctx, &inlineFlow{}, usecase.ConfirmRequest{CardAuthorizationID: "pi_1"})
+
+		require.NoError(t, err)
+		assert.Nil(t, got.Refusal)
 	})
 
 	t.Run("fan and notice at the same time", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/lottery-entry/confirm "Fan and notice at the same time"
-		// Both calls pass the lookup before either stores; LotteryEntry.Create
-		// stores one entry and returns it to both.
+		// Both start the same workflow id, which runs once; the notice does
+		// not wait. TestLotteryEntryConfirm_FanAndNoticeAtTheSameTime runs
+		// both against the workflow engine.
 		f := newLotteryFixture(t, duringWindow, 1)
 		f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
-		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").
-			Return(authorization("pi_1", entity.CardAuthorizationStatusAuthorized, 16000, "visa", fan, 2, nil), nil).Twice()
-		f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").Return(nil, apperr.ErrNotFound).Twice()
-		f.holds(entity.HeldTickets{})
-		stored := lotteryEntry("entry-1", "stock-1", fan, entity.LotteryEntryStateEntered, 2, "pi_1")
-		creates(f).Return(stored, nil).Twice()
+		authorized(f, 16000, "visa")
+		creates(f).RunAndReturn(stores(f)).Once()
+		expectConfirmStart(t, f.workflows, usecase.WorkflowConfirmLotteryEntry, "pi_1", duringWindow, 1)
+		require.NoError(t, f.uc.StartConfirm(ctx, "pi_1"))
+		f.decides(t, duringWindow)
 
-		fromFan, err := f.uc.Confirm(ctx, "pi_1", &fan)
-		require.NoError(t, err)
-		fromNotice, err := f.uc.Confirm(ctx, "pi_1", nil)
-		require.NoError(t, err)
+		got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
-		assert.Equal(t, fromFan.ID, fromNotice.ID)
-		f.cardAuthorizations.AssertNotCalled(t, "Release", mock.Anything, mock.Anything)
+		require.NoError(t, err)
+		assert.Equal(t, f.stored.ID, got.ID)
 	})
 
 	t.Run("card authentication not completed", func(t *testing.T) {
@@ -508,7 +534,7 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").Return(authorization("pi_1", status, 16000, "visa", fan, 2, nil), nil)
 			f.entries.EXPECT().GetByCardAuthorizationID(mock.Anything, "pi_1").Return(nil, apperr.ErrNotFound)
 
-			got, err := f.uc.Confirm(ctx, "pi_1", &fan)
+			got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 			assert.Nil(t, got)
@@ -545,7 +571,7 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			setup: func(f *lotteryFixture) {
 				f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 				authorized(f, 16000, "visa")
-				f.holds(entity.HeldTickets{Count: 4, SeatTypeID: &leSeatS.ID})
+				creates(f).Return(nil, apperr.New(codes.FailedPrecondition, "the fan holds tickets of another seat type"))
 			},
 			wantErr: apperr.ErrFailedPrecondition,
 		},
@@ -555,7 +581,6 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			setup: func(f *lotteryFixture) {
 				f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 				authorized(f, 16000, "visa")
-				f.holds(entity.HeldTickets{})
 				creates(f).Return(nil, apperr.New(codes.AlreadyExists, "already entered"))
 			},
 			wantErr: apperr.ErrFailedPrecondition,
@@ -566,7 +591,6 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			setup: func(f *lotteryFixture) {
 				f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 				authorized(f, 16000, "visa")
-				f.holds(entity.HeldTickets{})
 				creates(f).Return(nil, apperr.New(codes.FailedPrecondition, "the sale has ended"))
 			},
 			wantErr: apperr.ErrFailedPrecondition,
@@ -577,7 +601,7 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			setup: func(f *lotteryFixture) {
 				f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 				authorized(f, 16000, "visa")
-				f.cancelled["event-1"] = true
+				creates(f).Return(nil, apperr.New(codes.FailedPrecondition, "the event is not published"))
 			},
 			wantErr: apperr.ErrFailedPrecondition,
 		},
@@ -597,8 +621,9 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			f := newLotteryFixture(t, duringWindow, 1)
 			tt.setup(f)
 			f.cardAuthorizations.EXPECT().Release(mock.Anything, "pi_1").Return(nil).Once()
+			f.decides(t, duringWindow)
 
-			got, err := f.uc.Confirm(ctx, "pi_1", &fan)
+			got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 			assert.ErrorIs(t, err, tt.wantErr)
 			assert.Nil(t, got, "no entry is made")
@@ -611,9 +636,17 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 		f := newLotteryFixture(t, duringWindow, 1)
 		f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 		authorized(f, 16000, entity.CardBrandAmex)
-		f.cardAuthorizations.EXPECT().Release(mock.Anything, "pi_1").Return(apperr.New(codes.Unavailable, "stripe down"))
+		f.cardAuthorizations.EXPECT().Release(mock.Anything, "pi_1").Return(apperr.New(codes.Unavailable, "stripe down")).Once()
+		// The workflow goes on trying the release while the fan's wait ends.
+		expectConfirmStart(t, f.workflows, usecase.WorkflowConfirmLotteryEntry, "pi_1", duringWindow, 1)
+		f.workflows.EXPECT().Await(mock.Anything, "confirm:pi_1", callerWait, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ string, _ time.Duration, _ any) error {
+				_, err := f.uc.RunConfirm(ctx, &inlineFlow{}, usecase.ConfirmRequest{CardAuthorizationID: "pi_1"})
+				assert.ErrorIs(t, err, apperr.ErrUnavailable, "the step is tried again")
+				return apperr.New(codes.DeadlineExceeded, "the workflow has not ended")
+			}).Once()
 
-		got, err := f.uc.Confirm(ctx, "pi_1", &fan)
+		got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Nil(t, got)
@@ -626,10 +659,9 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 		f := newLotteryFixture(t, duringWindow, 1)
 		f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
 		authorized(f, 16000, "visa")
-		f.holds(entity.HeldTickets{})
 		creates(f).Return(nil, apperr.New(codes.Unavailable, "lock timeout"))
 
-		_, err := f.uc.Confirm(ctx, "pi_1", &fan)
+		_, err := f.uc.RunConfirm(ctx, &inlineFlow{}, usecase.ConfirmRequest{CardAuthorizationID: "pi_1"})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		f.cardAuthorizations.AssertNotCalled(t, "Release", mock.Anything, mock.Anything)
@@ -642,7 +674,7 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").
 			Return(authorization("pi_1", entity.CardAuthorizationStatusAuthorized, 16000, "visa", "fan-2", 2, nil), nil)
 
-		got, err := f.uc.Confirm(ctx, "pi_1", &fan)
+		got, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied)
 		assert.Nil(t, got)
@@ -658,42 +690,10 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 			Purchase: entity.CardAuthorizationPurchase{Purpose: entity.CardAuthorizationPurposeCheckout, CheckoutID: "checkout-1", UserID: fan},
 		}, nil)
 
-		_, err := f.uc.Confirm(ctx, "pi_missing", &fan)
+		_, err := f.uc.Confirm(ctx, "pi_missing", fan)
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied)
-		_, err = f.uc.Confirm(ctx, "pi_checkout", &fan)
+		_, err = f.uc.Confirm(ctx, "pi_checkout", fan)
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied)
-	})
-
-	t.Run("browser closed after card authentication", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/lottery-entry/confirm "Browser closed after card authentication"
-		f := newLotteryFixture(t, duringWindow, 1)
-		f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
-		authorized(f, 16000, "visa")
-		f.holds(entity.HeldTickets{})
-		creates(f).RunAndReturn(echo)
-
-		got, err := f.uc.Confirm(ctx, "pi_1", nil)
-
-		require.NoError(t, err)
-		assert.Equal(t, "pi_1", got.Order.CardAuthorizationID)
-		assert.Equal(t, fan, got.Order.UserID)
-	})
-
-	t.Run("checkout's card authorization reported", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/lottery-entry/confirm "Checkout's card authorization reported"
-		f := newLotteryFixture(t, duringWindow, 1)
-		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_checkout").Return(&entity.CardAuthorization{
-			ID: "pi_checkout", Status: entity.CardAuthorizationStatusAuthorized,
-			Purchase: entity.CardAuthorizationPurchase{Purpose: entity.CardAuthorizationPurposeCheckout, CheckoutID: "checkout-1", UserID: fan},
-		}, nil)
-
-		got, err := f.uc.Confirm(ctx, "pi_checkout", nil)
-
-		require.NoError(t, err)
-		assert.Nil(t, got)
-		f.cardAuthorizations.AssertNotCalled(t, "Release", mock.Anything, mock.Anything)
 	})
 
 	t.Run("payment provider unavailable", func(t *testing.T) {
@@ -701,7 +701,7 @@ func TestLotteryEntryUseCase_Confirm(t *testing.T) {
 		f := newLotteryFixture(t, duringWindow, 1)
 		f.cardAuthorizations.EXPECT().Get(mock.Anything, "pi_1").Return(nil, apperr.New(codes.Unavailable, "stripe down"))
 
-		_, err := f.uc.Confirm(ctx, "pi_1", nil)
+		_, err := f.uc.Confirm(ctx, "pi_1", fan)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})

@@ -307,7 +307,9 @@ func (r *CheckoutRepository) SetCardAuthorization(ctx context.Context, id entity
 
 // Commit makes a holding checkout Committed under its stock's row lock,
 // judging the hold and recording the commit time at the database's time read
-// after the lock is granted.
+// after the lock is granted. A checkout of an event that is not PUBLISHED is
+// not committed; a cancellation of the event waits for the commit or is seen
+// by it.
 func (r *CheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID) (entity.CommitOutcome, error) {
 	attrs := slog.String("checkout_id", string(id))
 	current, err := r.Get(ctx, id)
@@ -328,13 +330,21 @@ func (r *CheckoutRepository) Commit(ctx context.Context, id entity.CheckoutID) (
 	if _, err := tx.Exec(ctx, ticketStockLockQuery, string(current.Order.TicketStockID)); err != nil {
 		return 0, toAppErr(err, "failed to lock ticket stock", attrs)
 	}
-	tag, err := tx.Exec(ctx, checkoutCommitQuery, string(id))
+	published, err := keepEventPublished(ctx, tx, current.Order.TicketStockID)
 	if err != nil {
-		return 0, toAppErr(err, "failed to commit checkout", attrs)
+		return 0, toAppErr(err, "failed to read the publish state of the checkout's event", attrs)
 	}
-	if tag.RowsAffected() == 0 {
-		// Not holding any more: lapsed, released, or committed by a
-		// concurrent caller.
+	committed := false
+	if published {
+		tag, err := tx.Exec(ctx, checkoutCommitQuery, string(id))
+		if err != nil {
+			return 0, toAppErr(err, "failed to commit checkout", attrs)
+		}
+		committed = tag.RowsAffected() > 0
+	}
+	if !committed {
+		// Not holding any more (lapsed, released, or committed by a concurrent
+		// caller), or its concert was cancelled.
 		_ = tx.Rollback(ctx)
 		after, err := r.Get(ctx, id)
 		if err != nil {

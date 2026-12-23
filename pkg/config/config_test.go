@@ -1266,6 +1266,9 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
 	cfg.StripeSecretKey = "sk_test_x"
 	cfg.StripeMode = "test"
+	assert.EqualError(t, cfg.Validate(), "required when STRIPE_SECRET_KEY is set but not set: "+
+		"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID")
+	cfg.StripeFollowPlan = validFollowPlanConfig()
 	// @spec components/infrastructure/backend/process/durable-workflows "Verification key missing in production"
 	assert.EqualError(t, cfg.Validate(), "required outside local but not set: POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
 
@@ -1536,6 +1539,8 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 				VAPID:           VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
 				StripeSecretKey: key,
 				StripeMode:      mode,
+
+				StripeFollowPlan: validFollowPlanConfig(),
 			}
 			return cfg.Validate()
 		},

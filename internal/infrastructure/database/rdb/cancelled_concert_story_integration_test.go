@@ -179,14 +179,35 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 			})
 	}
 
-	// The worker runs the notices and their pushes, as cmd/worker registers
-	// them.
+	// refunds refunds through the in-memory refunder.
+	s.payouts = &storyPayouts{}
+	refunds := func(workflows usecase.Workflows) usecase.OrderUseCase {
+		return usecase.NewOrderUseCase(usecase.OrderDeps{
+			OrderRepo:  s.refunder,
+			TicketRepo: ticketRepo,
+			EventRepo:  rdb.NewEventRepository(db),
+			RefundRepo: rdb.NewRefundRepository(db, testOutbox),
+			// No Order of the story is disputed; no call reaches the provider.
+			DisputeRepo: rdb.NewDisputeRepository(db, nil),
+			// Held Settlements are reversed without a payout to claw back.
+			SettlementRepo:    repository.NewSettlementRepository(rdb.NewSettlementRepository(db), s.payouts),
+			ResaleListingRepo: rdb.NewResaleListingRepository(db, testOutbox),
+			Workflows:         workflows,
+			Clock:             time.Now,
+			Logger:            logger,
+		})
+	}
+
+	// The worker runs the refunds, the notices and their pushes, as cmd/worker
+	// registers them.
 	rt, err := workflow.NewRuntime(s.ctx, s.newPool(), logger)
 	require.NoError(t, err)
 	worker := notifications(nil)
 	workflow.Register(rt, usecase.WorkflowDeliverNotification, worker.RunDeliver)
 	workflow.Register(rt, usecase.WorkflowNotifyEventCancelled, worker.RunNotifyEventCancelled)
 	workflow.Register(rt, usecase.WorkflowNotifyOrderRefunded, worker.RunNotifyOrderRefunded)
+	require.NoError(t, rt.RegisterWaitedQueue(usecase.CheckoutQueue, usecase.CheckoutQueueStarts))
+	workflow.Register(rt, usecase.WorkflowRefundOrder, refunds(nil).RunRefund)
 	require.NoError(t, rt.Launch())
 	t.Cleanup(func() { _ = rt.Close() })
 	s.client, err = workflow.NewClient(s.ctx, s.newPool(), logger)
@@ -195,30 +216,18 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 
 	// The event consumer only starts the notices.
 	s.consumer = event.NewCancellationNoticeConsumer(notifications(s.client), logger)
-	s.payouts = &storyPayouts{}
 	require.NoError(t, rdb.NewPayoutAccountRepository(db).Upsert(s.ctx, &entity.PayoutAccount{
 		OrganizerID:       s.organizerID,
 		ProviderAccountID: "acct_story",
 		Status:            entity.PayoutOnboardingStatusActive,
 	}))
-	// The admin API refunds through the in-memory refunder.
-	s.refunds = usecase.NewOrderUseCase(usecase.OrderDeps{
-		OrderRepo:  s.refunder,
-		TicketRepo: ticketRepo,
-		EventRepo:  rdb.NewEventRepository(db),
-		RefundRepo: rdb.NewRefundRepository(db, testOutbox),
-		// No Order of the story is disputed; no call reaches the provider.
-		DisputeRepo: rdb.NewDisputeRepository(db, nil),
-		// Held Settlements are reversed without a payout to claw back.
-		SettlementRepo: repository.NewSettlementRepository(rdb.NewSettlementRepository(db), s.payouts),
-		Clock:          time.Now,
-		Logger:         logger,
-	})
+	// The admin API only starts the refund.
+	s.refunds = refunds(s.client)
 	// The organizer console's SeriesUseCase: Cancel reads the authored series
 	// and cancels through the series repository.
 	s.series = usecase.NewSeriesUseCase(rdb.NewSeriesRepository(db, testOutbox), rdb.NewSeriesImageRepository(db, testOutbox),
 		rdb.NewVenueRepository(db), nil, rdb.NewOrganizerRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
-		nil, usecase.StorageBuckets{}, logger, time.Now)
+		nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	s.mark = outboxMark(t, db)
 	return s
 }
@@ -409,7 +418,7 @@ func TestCancelledConcertStory_DeletedDuringTheWindow(t *testing.T) {
 	stock := s.stock("S席", 8000, 100)
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
 	sale := s.createLottery("抽選", storyWindowStart, end)
-	s.now = storyWindowStart.Add(time.Hour)
+	s.setNow(storyWindowStart.Add(time.Hour))
 	fan := s.newFan()
 	entry := s.enter(sale, stock.ID, fan, 2)
 

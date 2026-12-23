@@ -115,69 +115,6 @@ func (_c *MockFollowPlanRepository_GetByUserID_Call) RunAndReturn(run func(ctx c
 	return _c
 }
 
-// Serialize provides a mock function for the type MockFollowPlanRepository
-func (_mock *MockFollowPlanRepository) Serialize(ctx context.Context, userID string, fn func(ctx context.Context) error) error {
-	ret := _mock.Called(ctx, userID, fn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Serialize")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(ctx context.Context) error) error); ok {
-		r0 = returnFunc(ctx, userID, fn)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockFollowPlanRepository_Serialize_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Serialize'
-type MockFollowPlanRepository_Serialize_Call struct {
-	*mock.Call
-}
-
-// Serialize is a helper method to define mock.On call
-//   - ctx context.Context
-//   - userID string
-//   - fn func(ctx context.Context) error
-func (_e *MockFollowPlanRepository_Expecter) Serialize(ctx any, userID any, fn any) *MockFollowPlanRepository_Serialize_Call {
-	return &MockFollowPlanRepository_Serialize_Call{Call: _e.mock.On("Serialize", ctx, userID, fn)}
-}
-
-func (_c *MockFollowPlanRepository_Serialize_Call) Run(run func(ctx context.Context, userID string, fn func(ctx context.Context) error)) *MockFollowPlanRepository_Serialize_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 func(ctx context.Context) error
-		if args[2] != nil {
-			arg2 = args[2].(func(ctx context.Context) error)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockFollowPlanRepository_Serialize_Call) Return(err error) *MockFollowPlanRepository_Serialize_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockFollowPlanRepository_Serialize_Call) RunAndReturn(run func(ctx context.Context, userID string, fn func(ctx context.Context) error) error) *MockFollowPlanRepository_Serialize_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // SetKeptArtists provides a mock function for the type MockFollowPlanRepository
 func (_mock *MockFollowPlanRepository) SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error {
 	ret := _mock.Called(ctx, userID, artistIDs)

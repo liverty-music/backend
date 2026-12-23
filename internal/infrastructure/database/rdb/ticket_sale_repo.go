@@ -159,8 +159,11 @@ const (
 	ticketSaleSetWindowQuery = `
 		UPDATE ticket_sales SET time_zone = $2, local_start_time = $3, local_end_time = $4 WHERE id = $1
 	`
+	// ticketSaleSetVerificationRequirementQuery changes the sale only before
+	// its start time by the database clock, read when the statement runs.
 	ticketSaleSetVerificationRequirementQuery = `
-		UPDATE ticket_sales SET verification_requirement = $2 WHERE id = $1
+		UPDATE ticket_sales ts SET verification_requirement = $2
+		WHERE ts.id = $1 AND clock_timestamp() < ` + saleStartInstant + `
 	`
 )
 
@@ -284,11 +287,14 @@ func (r *TicketSaleRepository) UpsertDiscovered(ctx context.Context, found *enti
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// The events are locked before the sale's row, the order of an event's
-	// removal (events first, then the sales it empties), so a re-discovery and
-	// a removal cannot wait on each other. A named event of another series
+	// The Series is locked first, then the events, then the sale's row: the
+	// order of an event's removal, so a re-discovery and a removal cannot wait
+	// on each other. A named event of another series
 	// fails the call whether the sale is new or known; an event that is gone
 	// is left out.
+	if err := keepSeries(ctx, tx, found.SeriesID); err != nil {
+		return "", entity.UpsertOutcomeSkipped, err
+	}
 	ownEvents, err := lockDiscoveredEvents(ctx, tx, found, attrs)
 	if err != nil {
 		return "", entity.UpsertOutcomeSkipped, err
@@ -497,7 +503,8 @@ func (r *TicketSaleRepository) SetWindow(ctx context.Context, id entity.TicketSa
 	return r.Get(ctx, id)
 }
 
-// SetVerificationRequirement sets the sale's verification requirement.
+// SetVerificationRequirement sets the sale's verification requirement while
+// the sale has not opened by the database clock.
 func (r *TicketSaleRepository) SetVerificationRequirement(ctx context.Context, id entity.TicketSaleID, req entity.VerificationRequirement) (*entity.TicketSale, error) {
 	if id == "" {
 		return nil, apperr.New(codes.InvalidArgument, "ticket sale ID must not be empty")
@@ -508,7 +515,10 @@ func (r *TicketSaleRepository) SetVerificationRequirement(ctx context.Context, i
 		return nil, toAppErr(err, "failed to update ticket sale verification requirement", attrs...)
 	}
 	if tag.RowsAffected() == 0 {
-		return nil, apperr.New(codes.NotFound, "ticket sale not found", attrs...)
+		if _, err := r.Get(ctx, id); err != nil {
+			return nil, err
+		}
+		return nil, apperr.New(codes.FailedPrecondition, "the verification requirement cannot change once the sale has opened", attrs...)
 	}
 	r.db.logger.Info(ctx, "ticket sale verification requirement updated",
 		slog.String("ticket_sale_id", string(id)),

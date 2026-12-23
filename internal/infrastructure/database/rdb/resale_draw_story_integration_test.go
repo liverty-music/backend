@@ -7,6 +7,7 @@ import (
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	stripe "github.com/stripe/stripe-go/v87"
@@ -16,7 +17,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
-	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/eventmsg"
 )
@@ -59,6 +59,7 @@ func newResaleStory(t *testing.T, db *rdb.Database) *resaleStory {
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
 		UserRepo:                 fc.userRepo,
 		CardAuthorizations:       cards,
+		Workflows:                fc.client,
 		Clock:                    clock,
 		Logger:                   fc.logger,
 	})
@@ -92,12 +93,8 @@ func (s *resaleStory) apply(stockID entity.TicketStockID, fan entity.UserID, cou
 	s.t.Helper()
 	ca, err := s.entries.AuthorizeCard(s.ctx, stockID, fan, count, storyFanName, storyFanPhone, nil)
 	require.NoError(s.t, err)
-	pi, err := stripe.NewClient(s.key).V1PaymentIntents.Confirm(s.ctx, ca.ProviderID, &stripe.PaymentIntentConfirmParams{
-		PaymentMethod: stripe.String(paymentMethod),
-	})
-	require.NoError(s.t, err)
-	require.Equal(s.t, stripe.PaymentIntentStatusRequiresCapture, pi.Status)
-	view, err := s.entries.Confirm(s.ctx, ca.ID, &fan)
+	confirmCardAuthorization(s.t, s.db, s.key, ca.ID, paymentMethod)
+	view, err := s.entries.Confirm(s.ctx, ca.ID, fan)
 	require.NoError(s.t, err)
 	require.Equal(s.t, entity.ResaleEntryStateEntered, view.Entry.State)
 	return view.Entry
@@ -118,12 +115,12 @@ func noonAfter(t time.Time) time.Time {
 // follows to its consumer until the work is done.
 func (s *resaleStory) draw(at time.Time, stocks ...entity.TicketStockID) {
 	s.t.Helper()
-	s.now = at
+	s.setNow(at)
 	// The id carries the real time too: the workflow system database keeps
 	// finished runs, and another story's or test run's run for the same draw
 	// time would answer without drawing this story's stocks.
 	id := usecase.WorkflowDrawResale + ":" + at.UTC().Format(time.RFC3339) + ":" + time.Now().Format(time.RFC3339Nano)
-	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawResale, id, at))
+	require.NoError(s.t, s.client.Start(s.ctx, usecase.WorkflowDrawResale, id, at, usecase.WithTimeout(time.Hour)))
 	_, err := usecase.Await[int](s.ctx, s.client, id, storyWait)
 	require.NoError(s.t, err)
 	for _, stock := range stocks {
@@ -395,19 +392,22 @@ func TestResaleDrawStory_CancelledBeforeTheDraw(t *testing.T) {
 	assert.True(t, s.pushed(entity.NotificationTypeResaleEntryLost, entry.ID))
 }
 
-// adminOrders is the OrderUseCase an admin refunds an Order with, refunding at
-// the Stripe test API.
-func (s *resaleStory) adminOrders() usecase.OrderUseCase {
+// refund runs an admin's refund of the Order to its end, refunding at the
+// Stripe test API.
+func (s *resaleStory) refund(ctx context.Context, orderID entity.OrderID) (usecase.RefundResult, error) {
+	return s.cancellationRefunds(nil).RunRefund(ctx, inlineFlow{}, usecase.RefundRequest{OrderID: orderID})
+}
+
+// orderOf returns the Order that issued the listed Ticket to the seller.
+func (s *resaleStory) orderOf(seller entity.UserID, ticketID entity.TicketID) entity.OrderID {
 	s.t.Helper()
-	return usecase.NewOrderUseCase(usecase.OrderDeps{
-		OrderRepo:      repository.NewOrderRepository(rdb.NewOrderRepository(s.db), payment.NewStripeOrderPayments(s.key, s.logger)),
-		TicketRepo:     rdb.NewTicketRepository(s.db, testOutbox),
-		EventRepo:      rdb.NewEventRepository(s.db),
-		RefundRepo:     rdb.NewRefundRepository(s.db, testOutbox),
-		SettlementRepo: repository.NewSettlementRepository(rdb.NewSettlementRepository(s.db), payment.NewNoopSettlementPayouts(s.logger)),
-		Clock:          func() time.Time { return s.now },
-		Logger:         s.logger,
-	})
+	for _, tk := range s.eventTickets(seller) {
+		if tk.ID == ticketID {
+			return tk.OrderID
+		}
+	}
+	s.t.Fatal("the seller has no such ticket")
+	return ""
 }
 
 // latestCharge reads the charge of the PaymentIntent of the entry's card
@@ -431,32 +431,23 @@ func TestResaleDrawStory_ListingCancelledAfterTheCharge(t *testing.T) {
 	listed := s.listOne(seller)
 	buyer := s.newFan()
 	entry := s.apply(stock.ID, buyer, 1, "pm_card_visa")
-	var sellerOrder entity.OrderID
-	for _, tk := range s.eventTickets(seller) {
-		if tk.ID == listed.Listing.TicketID {
-			sellerOrder = tk.OrderID
-		}
-	}
-	require.NotEmpty(t, sellerOrder)
+	sellerOrder := s.orderOf(seller, listed.Listing.TicketID)
 
-	// -- right after the buyer's card is charged, the concert is cancelled
-	//    and an admin refunds the listing fan's Order --
-	admin := s.adminOrders()
+	// -- right after the buyer's card is charged, a lost dispute refunds the
+	//    listing fan's Order --
 	refunded := make(chan error, 1)
 	s.checkoutCards.onCapture(func(ctx context.Context) {
 		s.checkoutCards.onCapture(nil)
-		_, err := db.Pool.Exec(ctx, `UPDATE events SET publish_state = 'CANCELLED' WHERE id = $1`, s.eventID)
-		if err == nil {
-			_, err = admin.Refund(ctx, sellerOrder, usecase.RefundReasonCancellation)
-		}
-		refunded <- err
+		refunded <- rdb.NewRefundRepository(db, testOutbox).CommitRefund(ctx, entity.RefundCommit{
+			OrderID: sellerOrder, Reason: entity.RefundReasonDispute, Amount: 10000, RefundTime: s.now,
+		})
 	})
 
 	s.draw(noonAfter(s.now), stock.ID)
 
 	select {
 	case err := <-refunded:
-		require.NoError(t, err, "the admin's refund of the listing fan's Order")
+		require.NoError(t, err, "the refund of the listing fan's Order")
 	default:
 		t.Fatal("the buyer's card was never charged")
 	}
@@ -481,4 +472,54 @@ func TestResaleDrawStory_ListingCancelledAfterTheCharge(t *testing.T) {
 	assert.Contains(t, emails[0].body, "販売できなくなった")
 	assert.Contains(t, emails[0].body, "返金します")
 	assert.True(t, s.pushed(entity.NotificationTypeResaleEntryLost, entry.ID))
+}
+
+func TestResaleDrawStory_ConcertCancelledWhileTheSaleIsCompleted(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	// @spec components/usecase/order/refund "Concert cancelled while a resale is being completed"
+	s := newResaleStory(t, db)
+	stock, seller := s.soldOutTo(2)
+	listed := s.listOne(seller)
+	buyer := s.newFan()
+	entry := s.apply(stock.ID, buyer, 1, "pm_card_visa")
+	sellerOrder := s.orderOf(seller, listed.Listing.TicketID)
+
+	// -- right after the buyer's card is charged, the concert is cancelled and
+	//    an admin refunds the listing fan's Order --
+	type outcome struct {
+		result usecase.RefundResult
+		err    error
+	}
+	during := make(chan outcome, 1)
+	s.checkoutCards.onCapture(func(ctx context.Context) {
+		s.checkoutCards.onCapture(nil)
+		_, err := db.Pool.Exec(ctx, `UPDATE events SET publish_state = 'CANCELLED' WHERE id = $1`, s.eventID)
+		if err != nil {
+			during <- outcome{err: err}
+			return
+		}
+		result, err := s.refund(ctx, sellerOrder)
+		during <- outcome{result, err}
+	})
+	s.draw(noonAfter(s.now), stock.ID)
+	select {
+	case got := <-during:
+		require.NoError(t, got.err)
+		require.NotNil(t, got.result.Refusal, "refused while the sale is being completed")
+		assert.Equal(t, codes.FailedPrecondition, got.result.Refusal.Code)
+	default:
+		t.Fatal("the buyer's card was never charged")
+	}
+	assert.Equal(t, entity.ResaleEntryStateWon, s.entry(entry.ID).State, "the sale is completed")
+
+	// -- after the sale, the refund returns the price of the other ticket --
+	got, err := s.refund(s.ctx, sellerOrder)
+	require.NoError(t, err)
+	assert.Nil(t, got.Refusal)
+	order, err := s.orderRepo.Get(s.ctx, sellerOrder)
+	require.NoError(t, err)
+	assert.Equal(t, entity.OrderStatusRefunded, order.Status)
+	require.NotNil(t, order.Refund)
+	assert.Equal(t, int64(5000), order.Refund.Amount)
 }

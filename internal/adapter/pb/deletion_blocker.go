@@ -10,6 +10,7 @@ var deletionBlockerKindToProto = map[entity.DeletionBlockerKind]proto.DeletionBl
 	entity.DeletionBlockerKindUpcomingTicket:      proto.DeletionBlocker_KIND_UPCOMING_TICKET,
 	entity.DeletionBlockerKindListedResale:        proto.DeletionBlocker_KIND_LISTED_RESALE,
 	entity.DeletionBlockerKindPendingLotteryEntry: proto.DeletionBlocker_KIND_PENDING_LOTTERY_ENTRY,
+	entity.DeletionBlockerKindPendingResaleEntry:  proto.DeletionBlocker_KIND_PENDING_RESALE_ENTRY,
 	entity.DeletionBlockerKindPaymentInProgress:   proto.DeletionBlocker_KIND_PAYMENT_IN_PROGRESS,
 }
 

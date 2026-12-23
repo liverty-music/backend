@@ -113,7 +113,12 @@ func registerWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.Wo
 	if err := registerNotificationWorkflows(ctx, rt, cfg, db, outbox, japanTime, logger); err != nil {
 		return err
 	}
-	if err := registerAccountWorkflows(ctx, rt, cfg, db, outbox, japanTime, logger); err != nil {
+	followPlans, err := newFollowPlanSubscriptions(ctx, cfg.StripeSecretKey, cfg.StripeFollowPlan, logger)
+	if err != nil {
+		return err
+	}
+	registerFollowPlanWorkflows(rt, followPlans, db, outbox, logger)
+	if err := registerAccountWorkflows(ctx, rt, cfg, db, outbox, japanTime, followPlans, logger); err != nil {
 		return err
 	}
 	if err := registerLotteryWorkflows(ctx, rt, cfg, db, outbox, logger); err != nil {
@@ -121,6 +126,23 @@ func registerWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.Wo
 	}
 	registerSettlementWorkflows(rt, cfg, db, outbox, logger)
 	return registerConcertWorkflows(ctx, rt, cfg, db, outbox, logger)
+}
+
+// registerFollowPlanWorkflows registers the change of a fan's tier and the Sync
+// of a FollowPlan with its subscription. The worker's use case only runs them:
+// it starts none, sells no tier and opens no billing page.
+func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.FollowPlanSubscriptions, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) {
+	plans := usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
+		Plans:         rdb.NewFollowPlanRepository(db),
+		Subscriptions: subscriptions,
+		Follows:       rdb.NewFollowRepository(db, outbox),
+		Users:         rdb.NewUserRepository(db, outbox),
+		Transactor:    rdb.NewTransactor(db),
+		Now:           time.Now,
+		Logger:        logger,
+	})
+	workflow.Register(rt, usecase.WorkflowChangeFollowPlan, plans.RunChange)
+	workflow.Register(rt, usecase.WorkflowSyncFollowPlan, plans.RunSync)
 }
 
 // registerConcertWorkflows registers the concert search and the processing of
@@ -317,7 +339,8 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 // change email of each announced Passkey, and removes the accounts whose
 // deletion the APIs accepted; it starts nothing. The passkey use case records each passkey notice, whose
 // removal waits for the run of the same passkey's addition.
-func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location, logger *logging.Logger) error {
+func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location,
+	followPlans entity.FollowPlanSubscriptions, logger *logging.Logger) error {
 	emailVerifier, err := newEmailVerifier(&cfg.AccountEmailConfig, logger)
 	if err != nil {
 		return err
@@ -331,15 +354,10 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		Events:         rdb.NewEventRepository(db),
 		ResaleListings: rdb.NewResaleListingRepository(db, outbox),
 		LotteryEntries: rdb.NewLotteryEntryRepository(db, outbox),
+		ResaleEntries:  rdb.NewResaleEntryRepository(db, outbox),
 		Checkouts:      rdb.NewCheckoutRepository(db, outbox),
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,
-	}
-	// The removal ends a fan's plan subscriptions, which needs the Stripe key
-	// only; without one (local) the no-op answers Unavailable.
-	var followPlanEnder usecase.FollowPlanSubscriptionEnder = infrapayment.NewNoopFollowPlanSubscriptions(logger)
-	if cfg.StripeSecretKey != "" {
-		followPlanEnder = infrapayment.NewStripeFollowPlanEnder(cfg.StripeSecretKey, logger)
 	}
 	users := usecase.NewUserUseCase(rdb.NewUserRepository(db, outbox), rdb.NewAreaRepository(db), deletionReads, nil, emailVerifier, nil,
 		newIdentityRemover(&cfg.AccountEmailConfig),
@@ -347,7 +365,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
 			ChangeEmails:      changeEmails,
 			Email:             newEmailUseCase(db, cfg.Postmark, logger),
-		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlanEnder}, time.Now, logger)
+		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlans}, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowReissueEmailVerification, users.RunReissueEmailVerification)
 	workflow.Register(rt, usecase.WorkflowSendPasskeyRecoveryLink, users.RunSendPasskeyRecoveryLink)
 	workflow.Register(rt, usecase.WorkflowNotifyPasskeyChange, users.RunNotifyPasskeyChange)
@@ -369,7 +387,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		return err
 	}
 	organizers := usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, outbox), signInLinks, nil, newEmailUseCase(db, cfg.Postmark, logger),
-		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, time.Now, logger)
+		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowSendSignInLinks, organizers.RunSendSignInLinks)
 	return nil
 }
@@ -405,10 +423,10 @@ func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg
 }
 
 // registerLotteryWorkflows registers the lottery draw, its schedule, the
-// issue workflow of a Won entry or a placed Checkout, the
+// confirmation of an entry, the refund of an Order, the issue workflow of a Won entry or a placed Checkout, the
 // release-card-authorization workflow of a Void Order, and the expiry of a
 // Checkout's hold. The issue of an entry and every release call the payment
-// provider from the payment queue, the issue of a Checkout from the checkout
+// provider from the payment queue, what a person waits for from the checkout
 // queue (OpenSpec changes make-lottery-draw-durable, unify-order-issuance).
 func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) error {
 	provider := rdb.CardAuthorizationProvider(infrapayment.NewNoopCardAuthorizationProvider(logger))
@@ -417,6 +435,7 @@ func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	} else {
 		logger.Warn(ctx, "STRIPE_SECRET_KEY is not set; lottery captures and releases fail with Unavailable")
 	}
+	payments := newPaymentProviders(cfg.StripeSecretKey, logger)
 	w := lotteryWorkerRepos{
 		db:                 db,
 		outbox:             outbox,
@@ -425,7 +444,9 @@ func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		saleRepo:           rdb.NewTicketSaleRepository(db, outbox),
 		stockRepo:          rdb.NewTicketStockRepository(db),
 		entryRepo:          rdb.NewLotteryEntryRepository(db, outbox),
-		orderRepo:          repository.NewOrderRepository(rdb.NewOrderRepository(db), newPaymentProviders(cfg.StripeSecretKey, logger).orders),
+		orderRepo:          repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders),
+		disputeRepo:        rdb.NewDisputeRepository(db, payments.disputes),
+		settlementRepo:     repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
 	}
 	w.registerDraws(rt)
 	if err := w.registerOrderWorkflows(rt); err != nil {
@@ -446,6 +467,8 @@ type lotteryWorkerRepos struct {
 	stockRepo          entity.TicketStockRepository
 	entryRepo          entity.LotteryEntryRepository
 	orderRepo          entity.OrderRepository
+	disputeRepo        entity.DisputeRepository
+	settlementRepo     entity.SettlementRepository
 }
 
 // registerDraws registers the lottery draw and its schedule, and the official
@@ -467,22 +490,25 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 	})
 	workflow.RegisterSchedule(rt, usecase.WorkflowDrawDueSales, usecase.DrawDueSalesSchedule, usecase.ScheduleTimeoutHourly, lottery.DrawDueSales)
 	workflow.Register(rt, usecase.WorkflowDraw, lottery.Draw)
+	workflow.Register(rt, usecase.WorkflowConfirmLotteryEntry, lottery.RunConfirm)
 
 	resale := usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
-		EntryRepo:  rdb.NewResaleEntryRepository(w.db, w.outbox),
-		StockRepo:  w.stockRepo,
-		EventRepo:  rdb.NewEventRepository(w.db),
-		EventState: rdb.NewEventPublishStateRepository(w.db),
-		Clock:      time.Now,
-		Logger:     w.logger,
+		EntryRepo:          rdb.NewResaleEntryRepository(w.db, w.outbox),
+		StockRepo:          w.stockRepo,
+		EventRepo:          rdb.NewEventRepository(w.db),
+		EventState:         rdb.NewEventPublishStateRepository(w.db),
+		CardAuthorizations: w.cardAuthorizations,
+		Clock:              time.Now,
+		Logger:             w.logger,
 	})
 	workflow.RegisterSchedule(rt, usecase.WorkflowDrawResale, usecase.DrawResaleSchedule, usecase.ScheduleTimeoutHourly, resale.DrawResale)
 	workflow.Register(rt, usecase.WorkflowDrawResaleStock, resale.DrawStock)
+	workflow.Register(rt, usecase.WorkflowConfirmResaleEntry, resale.RunConfirm)
 }
 
-// registerOrderWorkflows registers the issue and release workflows of the
-// worker's OrderUseCase, which commits, charges and releases; it starts no
-// workflow, places no order and runs no refund. A card authorization's policy
+// registerOrderWorkflows registers the issue, release and refund workflows of
+// the worker's OrderUseCase, which commits, charges, releases and refunds; it
+// starts no workflow and places no order. A card authorization's policy
 // only names the keys of its Create, so the lottery's repository also
 // captures and releases a Checkout's.
 func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
@@ -499,18 +525,24 @@ func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(w.db),
 		TicketSaleRepo:           w.saleRepo,
 		StockRepo:                w.stockRepo,
+		TicketRepo:               rdb.NewTicketRepository(w.db, w.outbox),
 		CardAuthorizations:       w.cardAuthorizations,
+		RefundRepo:               rdb.NewRefundRepository(w.db, w.outbox),
+		DisputeRepo:              w.disputeRepo,
+		SettlementRepo:           w.settlementRepo,
+		ResaleListingRepo:        rdb.NewResaleListingRepository(w.db, w.outbox),
 		Clock:                    time.Now,
 		Logger:                   w.logger,
 	})
-	if err := rt.RegisterQueue(usecase.PaymentQueue, usecase.PaymentQueueConcurrency); err != nil {
+	if err := rt.RegisterRateLimitedQueue(usecase.PaymentQueue, usecase.PaymentQueueStarts, time.Second); err != nil {
 		return err
 	}
-	if err := rt.RegisterQueue(usecase.CheckoutQueue, usecase.CheckoutQueueConcurrency); err != nil {
+	if err := rt.RegisterWaitedQueue(usecase.CheckoutQueue, usecase.CheckoutQueueStarts); err != nil {
 		return err
 	}
 	workflow.Register(rt, usecase.WorkflowIssue, orders.Issue)
 	workflow.Register(rt, usecase.WorkflowReleaseCardAuthorization, orders.ReleaseCardAuthorization)
+	workflow.Register(rt, usecase.WorkflowRefundOrder, orders.RunRefund)
 	return nil
 }
 

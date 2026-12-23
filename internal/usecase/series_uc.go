@@ -132,8 +132,8 @@ type SeriesUseCase interface {
 	//
 	// # Possible errors
 	//
-	//  - NotFound: The series does not exist.
-	//  - PermissionDenied: The series is not owned by the caller. Non-revealing.
+	//  - PermissionDenied: The series does not exist or is not owned by the
+	//    caller. Non-revealing.
 	//  - FailedPrecondition: The series is not UNLISTED.
 	RegenerateShareURL(ctx context.Context, callerOrgID, seriesID string) (string, error)
 
@@ -176,6 +176,7 @@ type seriesUseCase struct {
 	ticketSaleRepo  entity.TicketSaleRepository
 	imageStorer     ImageStorer
 	storageBuckets  StorageBuckets
+	transactor      Transactor
 	logger          *logging.Logger
 	now             func() time.Time
 }
@@ -195,6 +196,7 @@ func NewSeriesUseCase(
 	ticketSaleRepo entity.TicketSaleRepository,
 	imageStorer ImageStorer,
 	storageBuckets StorageBuckets,
+	transactor Transactor,
 	logger *logging.Logger,
 	now func() time.Time,
 ) SeriesUseCase {
@@ -207,6 +209,7 @@ func NewSeriesUseCase(
 		ticketSaleRepo:  ticketSaleRepo,
 		imageStorer:     imageStorer,
 		storageBuckets:  storageBuckets,
+		transactor:      transactor,
 		logger:          logger,
 		now:             now,
 	}
@@ -328,7 +331,7 @@ func (uc *seriesUseCase) saveVenue(ctx context.Context, plan *venuePlan, inp *Dr
 	if !plan.stored {
 		venueID, err := uc.venueRepo.Create(ctx, plan.venue)
 		if err != nil {
-			return "", fmt.Errorf("create venue: %w", err)
+			return "", fmt.Errorf("create venue for event on %s: %w", inp.LocalDate.Format("2006-01-02"), err)
 		}
 		if venueID != plan.venue.ID {
 			held, err := uc.venueRepo.Get(ctx, venueID)
@@ -380,17 +383,13 @@ func (uc *seriesUseCase) planDraftEvent(ctx context.Context, inp *DraftEventInpu
 	return plan, nil
 }
 
-// newDraftEvent stores the planned Venue of a new or DRAFT event input and
-// returns the event to store. The id is left as given: empty for a new date.
-func (uc *seriesUseCase) newDraftEvent(ctx context.Context, seriesID, eventID string, inp *DraftEventInput, plan *venuePlan) (*entity.Event, error) {
-	venueID, err := uc.saveVenue(ctx, plan, inp)
-	if err != nil {
-		return nil, fmt.Errorf("resolve venue for event on %s: %w", inp.LocalDate.Format("2006-01-02"), err)
-	}
+// newDraftEvent returns the event to store for a new or DRAFT event input at
+// the Venue. The id is left as given: empty for a new date.
+func newDraftEvent(seriesID, eventID string, inp *DraftEventInput, venueID string) *entity.Event {
 	lvn := inp.VenueName
 	event := entity.NewAuthoredEvent(seriesID, venueID, &lvn, inp.LocalDate, inp.StartTime, inp.OpenTime, inp.PerAccountLimit)
 	event.ID = eventID
-	return event, nil
+	return event
 }
 
 // Create authors a new first-party series whose events are all DRAFT.
@@ -436,11 +435,11 @@ func (uc *seriesUseCase) Create(
 	// Store the new venues and build the DRAFT events.
 	events := make([]*entity.Event, 0, len(eventInputs))
 	for i, inp := range eventInputs {
-		e, err := uc.newDraftEvent(ctx, draft.ID, entity.NewID(), inp, plans[i])
+		venueID, err := uc.saveVenue(ctx, plans[i], inp)
 		if err != nil {
 			return nil, nil, err
 		}
-		events = append(events, e)
+		events = append(events, newDraftEvent(draft.ID, entity.NewID(), inp, venueID))
 	}
 
 	if err := uc.seriesRepo.CreateDraft(ctx, draft, events, performerArtistIDs); err != nil {
@@ -494,38 +493,58 @@ func checkEveryDateGiven(storedEvents []*entity.Event, eventInputs []*DraftEvent
 	return nil
 }
 
-// updatedEvents builds the events of an update from its inputs: a new draft
-// for an input that names no event or a DRAFT one, and the correction of a
-// published or cancelled event otherwise. Every input is checked before any
-// Venue is stored.
-func (uc *seriesUseCase) updatedEvents(ctx context.Context, seriesID string, eventInputs []*DraftEventInput, stored map[string]*entity.Event) ([]*entity.Event, error) {
+// venuesOfUpdate returns the Venue id of each input that is a new or a DRAFT
+// event, by the input's index, and stores the new Venues. Every input is
+// checked before any Venue is stored. It asks the map catalog, so it runs
+// before the Series is locked.
+func (uc *seriesUseCase) venuesOfUpdate(ctx context.Context, eventInputs []*DraftEventInput, stored map[string]*entity.Event) (map[int]string, error) {
 	newPlaces := make(map[string]*venuePlan)
 	plans := make([]*venuePlan, len(eventInputs))
-	events := make([]*entity.Event, len(eventInputs))
 	for i, inp := range eventInputs {
 		var err error
 		if current := eventNamedBy(inp, stored); current == nil || current.HasPublishState(entity.PublishStateDraft) {
 			plans[i], err = uc.planDraftEvent(ctx, inp, newPlaces)
 		} else {
-			events[i], err = uc.correctedEvent(ctx, current, inp)
+			_, err = uc.correctedEvent(ctx, current, inp)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	for i, inp := range eventInputs {
-		if plans[i] == nil {
+	venueIDs := make(map[int]string, len(eventInputs))
+	for i, plan := range plans {
+		if plan == nil {
 			continue
 		}
-		eventID := ""
-		if current := eventNamedBy(inp, stored); current != nil {
-			eventID = current.ID
-		}
-		e, err := uc.newDraftEvent(ctx, seriesID, eventID, inp, plans[i])
+		venueID, err := uc.saveVenue(ctx, plan, eventInputs[i])
 		if err != nil {
 			return nil, err
 		}
-		events[i] = e
+		venueIDs[i] = venueID
+	}
+	return venueIDs, nil
+}
+
+// updatedEvents builds the events of an update from its inputs: a new draft
+// for an input that names no event or a DRAFT one, at its Venue in venueIDs,
+// and the correction of a published or cancelled event otherwise.
+func (uc *seriesUseCase) updatedEvents(ctx context.Context, seriesID string, eventInputs []*DraftEventInput, stored map[string]*entity.Event, venueIDs map[int]string) ([]*entity.Event, error) {
+	events := make([]*entity.Event, len(eventInputs))
+	for i, inp := range eventInputs {
+		current := eventNamedBy(inp, stored)
+		if current == nil {
+			events[i] = newDraftEvent(seriesID, "", inp, venueIDs[i])
+			continue
+		}
+		if current.HasPublishState(entity.PublishStateDraft) {
+			events[i] = newDraftEvent(seriesID, current.ID, inp, venueIDs[i])
+			continue
+		}
+		corrected, err := uc.correctedEvent(ctx, current, inp)
+		if err != nil {
+			return nil, err
+		}
+		events[i] = corrected
 	}
 	return events, nil
 }
@@ -538,7 +557,69 @@ func eventNamedBy(inp *DraftEventInput, stored map[string]*entity.Event) *entity
 	return stored[*inp.EventID]
 }
 
-// Update edits a concert, published or not (design D9).
+// ownSeries reads the Series with its Concerts and fails with a non-revealing
+// PermissionDenied when it does not exist or is not the caller's.
+func (uc *seriesUseCase) ownSeries(ctx context.Context, callerOrgID, seriesID string) (*entity.Series, []*entity.Concert, error) {
+	series, concerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
+	if err != nil {
+		if errors.Is(err, apperr.ErrNotFound) {
+			return nil, nil, apperr.New(codes.PermissionDenied, "permission denied")
+		}
+		return nil, nil, err
+	}
+	if err := uc.assertOwnsSeries(series, callerOrgID); err != nil {
+		return nil, nil, err
+	}
+	return series, concerts, nil
+}
+
+// checkUpdate reads the caller's Series and checks the edit against it as it is
+// stored now: the performers, the given events and what publish fixed. It
+// returns the stored events by id.
+func (uc *seriesUseCase) checkUpdate(
+	ctx context.Context,
+	callerOrgID string,
+	draft *entity.Series,
+	eventInputs []*DraftEventInput,
+	performerArtistIDs []string,
+) (map[string]*entity.Event, error) {
+	existing, storedConcerts, err := uc.ownSeries(ctx, callerOrgID, draft.ID)
+	if err != nil {
+		return nil, err
+	}
+	storedEvents := entity.EventsOf(storedConcerts)
+
+	// Performer ownership check.
+	if err := uc.checkPerformerOwnership(ctx, callerOrgID, performerArtistIDs); err != nil {
+		return nil, err
+	}
+
+	// Basic validation.
+	if err := draft.ValidateDraft(len(eventInputs)); err != nil {
+		return nil, err
+	}
+	stored := make(map[string]*entity.Event, len(storedEvents))
+	for _, e := range storedEvents {
+		stored[e.ID] = e
+	}
+	if err := uc.checkGivenEvents(eventInputs, stored); err != nil {
+		return nil, err
+	}
+
+	draft.OrganizerID = existing.OrganizerID
+	if err := existing.CheckChange(draft, storedEvents); err != nil {
+		return nil, err
+	}
+	if err := checkEveryDateGiven(storedEvents, eventInputs); err != nil {
+		return nil, err
+	}
+	return stored, nil
+}
+
+// Update edits a concert, published or not (design D9). The map catalog is
+// asked before the Series is locked, so the edit is checked twice: first so
+// that a refused save creates no Venue, then under the lock against the Series
+// it is applied to.
 func (uc *seriesUseCase) Update(
 	ctx context.Context,
 	callerOrgID, seriesID string,
@@ -546,58 +627,40 @@ func (uc *seriesUseCase) Update(
 	eventInputs []*DraftEventInput,
 	performerArtistIDs []string,
 ) (*entity.Series, []*entity.Concert, error) {
-	existing, storedConcerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			return nil, nil, apperr.New(codes.PermissionDenied, "permission denied")
-		}
-		return nil, nil, err
-	}
-	if err := uc.assertOwnsSeries(existing, callerOrgID); err != nil {
-		return nil, nil, err
-	}
-	storedEvents := entity.EventsOf(storedConcerts)
-
-	// Performer ownership check.
-	if err := uc.checkPerformerOwnership(ctx, callerOrgID, performerArtistIDs); err != nil {
-		return nil, nil, err
-	}
-
-	// Basic validation.
-	if err := draft.ValidateDraft(len(eventInputs)); err != nil {
-		return nil, nil, err
-	}
-	stored := make(map[string]*entity.Event, len(storedEvents))
-	for _, e := range storedEvents {
-		stored[e.ID] = e
-	}
-	if err := uc.checkGivenEvents(eventInputs, stored); err != nil {
-		return nil, nil, err
-	}
-
-	// Corrections keep what publish fixed; checked before any write, and
-	// before any venue is resolved, so a refused save creates nothing.
 	draft.ID = seriesID
-	draft.OrganizerID = existing.OrganizerID
-	if err := existing.CheckChange(draft, storedEvents); err != nil {
+	found, err := uc.checkUpdate(ctx, callerOrgID, draft, eventInputs, performerArtistIDs)
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := checkEveryDateGiven(storedEvents, eventInputs); err != nil {
-		return nil, nil, err
-	}
-
-	events, err := uc.updatedEvents(ctx, seriesID, eventInputs, stored)
+	venueIDs, err := uc.venuesOfUpdate(ctx, eventInputs, found)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if err := uc.seriesRepo.Update(ctx, draft, events, performerArtistIDs); err != nil {
-		return nil, nil, fmt.Errorf("update series: %w", err)
-	}
-
-	series, concerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
+	var (
+		series   *entity.Series
+		concerts []*entity.Concert
+	)
+	err = lockSeries(ctx, uc.transactor, seriesID, func(ctx context.Context) error {
+		stored, err := uc.checkUpdate(ctx, callerOrgID, draft, eventInputs, performerArtistIDs)
+		if err != nil {
+			return err
+		}
+		events, err := uc.updatedEvents(ctx, seriesID, eventInputs, stored, venueIDs)
+		if err != nil {
+			return err
+		}
+		if err := uc.seriesRepo.Update(ctx, draft, events, performerArtistIDs); err != nil {
+			return fmt.Errorf("update series: %w", err)
+		}
+		series, concerts, err = uc.seriesRepo.GetAuthored(ctx, seriesID)
+		if err != nil {
+			return fmt.Errorf("get authored after update: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("get authored after update: %w", err)
+		return nil, nil, err
 	}
 	return series, concerts, nil
 }
@@ -646,26 +709,42 @@ func (uc *seriesUseCase) Publish(
 	callerOrgID, seriesID string,
 	eventIDs []string,
 ) (*entity.Series, []*entity.Concert, error) {
-	series, concerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			return nil, nil, apperr.New(codes.PermissionDenied, "permission denied")
+	var (
+		published         *entity.Series
+		publishedConcerts []*entity.Concert
+	)
+	err := lockSeries(ctx, uc.transactor, seriesID, func(ctx context.Context) error {
+		if err := uc.publish(ctx, callerOrgID, seriesID, eventIDs); err != nil {
+			return err
 		}
+		var err error
+		published, publishedConcerts, err = uc.seriesRepo.GetAuthored(ctx, seriesID)
+		if err != nil {
+			return fmt.Errorf("get authored after publish: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, nil, err
 	}
-	if err := uc.assertOwnsSeries(series, callerOrgID); err != nil {
-		return nil, nil, err
-	}
+	return published, publishedConcerts, nil
+}
 
+// publish checks and publishes under the lock of the Series.
+func (uc *seriesUseCase) publish(ctx context.Context, callerOrgID, seriesID string, eventIDs []string) error {
+	series, concerts, err := uc.ownSeries(ctx, callerOrgID, seriesID)
+	if err != nil {
+		return err
+	}
 	targets, err := entity.EventsToPublish(entity.EventsOf(concerts), eventIDs)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 
 	// Final server-side gate: re-validate the complete required-field set so an
 	// incomplete draft (missing performer, venue, or date) can never go live.
 	if err := validatePublishReadiness(series, targets, entity.Performers(concerts)); err != nil {
-		return nil, nil, err
+		return err
 	}
 
 	targetIDs := make([]string, len(targets))
@@ -680,81 +759,72 @@ func (uc *seriesUseCase) Publish(
 	if series.Visibility != nil && *series.Visibility == entity.SeriesVisibilityUnlisted && series.UnlistedToken == nil {
 		t, err := generateUnlistedToken()
 		if err != nil {
-			return nil, nil, fmt.Errorf("generate unlisted token: %w", err)
+			return fmt.Errorf("generate unlisted token: %w", err)
 		}
 		token = &t
 	}
 	// Series.PublishEvents announces the new concerts of a PUBLIC series.
 	if _, err := uc.seriesRepo.PublishEvents(ctx, seriesID, targetIDs, token); err != nil {
-		return nil, nil, fmt.Errorf("publish events: %w", err)
+		return fmt.Errorf("publish events: %w", err)
 	}
-
-	published, publishedConcerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("get authored after publish: %w", err)
-	}
-
-	return published, publishedConcerts, nil
+	return nil
 }
 
 // Cancel cancels the named events of a series, or every DRAFT one and every
 // PUBLISHED one still cancellable.
 func (uc *seriesUseCase) Cancel(ctx context.Context, callerOrgID, seriesID string, eventIDs []string) error {
-	series, concerts, err := uc.seriesRepo.GetAuthored(ctx, seriesID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			return apperr.New(codes.PermissionDenied, "permission denied")
+	return lockSeries(ctx, uc.transactor, seriesID, func(ctx context.Context) error {
+		_, concerts, err := uc.ownSeries(ctx, callerOrgID, seriesID)
+		if err != nil {
+			return err
 		}
-		return err
-	}
-	events := entity.EventsOf(concerts)
-	if err := uc.assertOwnsSeries(series, callerOrgID); err != nil {
-		return err
-	}
 
-	now := uc.now()
-	targets := eventIDs
-	if len(targets) == 0 {
-		for _, e := range events {
-			if e.IsCancellableAt(now) || e.HasPublishState(entity.PublishStateDraft) {
-				targets = append(targets, e.ID)
+		now := uc.now()
+		targets := eventIDs
+		if len(targets) == 0 {
+			for _, e := range entity.EventsOf(concerts) {
+				if e.IsCancellableAt(now) || e.HasPublishState(entity.PublishStateDraft) {
+					targets = append(targets, e.ID)
+				}
+			}
+			if len(targets) == 0 {
+				return apperr.New(codes.FailedPrecondition, "the concert has no draft date or cancellable published date to cancel")
 			}
 		}
-		if len(targets) == 0 {
-			return apperr.New(codes.FailedPrecondition, "the concert has no draft date or cancellable published date to cancel")
-		}
-	}
 
-	if _, err := uc.seriesRepo.CancelEvents(ctx, seriesID, targets, now); err != nil {
-		return fmt.Errorf("cancel events: %w", err)
-	}
-	return nil
+		if _, err := uc.seriesRepo.CancelEvents(ctx, seriesID, targets, now); err != nil {
+			return fmt.Errorf("cancel events: %w", err)
+		}
+		return nil
+	})
 }
 
 // RegenerateShareURL issues a fresh share token for an UNLISTED series.
 func (uc *seriesUseCase) RegenerateShareURL(ctx context.Context, callerOrgID, seriesID string) (string, error) {
-	series, err := uc.seriesRepo.Get(ctx, seriesID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			return "", apperr.New(codes.PermissionDenied, "permission denied")
+	var token string
+	err := lockSeries(ctx, uc.transactor, seriesID, func(ctx context.Context) error {
+		series, err := uc.seriesRepo.Get(ctx, seriesID)
+		if err != nil {
+			return err
 		}
-		return "", err
-	}
-	if err := uc.assertOwnsSeries(series, callerOrgID); err != nil {
-		return "", err
-	}
-	if series.Visibility == nil || *series.Visibility != entity.SeriesVisibilityUnlisted {
-		return "", apperr.New(codes.FailedPrecondition, "series is not UNLISTED; no share token applies")
-	}
-
-	token, err := generateUnlistedToken()
+		if err := uc.assertOwnsSeries(series, callerOrgID); err != nil {
+			return err
+		}
+		if series.Visibility == nil || *series.Visibility != entity.SeriesVisibilityUnlisted {
+			return apperr.New(codes.FailedPrecondition, "series is not UNLISTED; no share token applies")
+		}
+		token, err = generateUnlistedToken()
+		if err != nil {
+			return fmt.Errorf("generate token: %w", err)
+		}
+		if err := uc.seriesRepo.SetUnlistedToken(ctx, seriesID, token); err != nil {
+			return fmt.Errorf("set unlisted token: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return "", fmt.Errorf("generate token: %w", err)
+		return "", err
 	}
-	if err := uc.seriesRepo.SetUnlistedToken(ctx, seriesID, token); err != nil {
-		return "", fmt.Errorf("set unlisted token: %w", err)
-	}
-
 	// The share URL is the token itself — the frontend constructs the full URL.
 	// Return the token directly; the handler converts to a share URL.
 	return token, nil

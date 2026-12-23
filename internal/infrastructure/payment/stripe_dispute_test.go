@@ -593,8 +593,10 @@ func TestStripeMoneyErrors(t *testing.T) {
 	ctx := context.Background()
 
 	for status, want := range map[int]error{
-		http.StatusTooManyRequests:     apperr.ErrUnavailable,
-		http.StatusServiceUnavailable:  apperr.ErrUnavailable,
+		http.StatusTooManyRequests:    apperr.ErrUnavailable,
+		http.StatusServiceUnavailable: apperr.ErrUnavailable,
+		// The first request with the same idempotency key is still in flight.
+		http.StatusConflict:            apperr.ErrUnavailable,
 		http.StatusInternalServerError: apperr.ErrInternal,
 		http.StatusBadGateway:          apperr.ErrInternal,
 	} {

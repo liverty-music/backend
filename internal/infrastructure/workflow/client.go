@@ -69,6 +69,11 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	if queue == "" {
 		queue = DefaultQueue
 	}
+	// DBOS enqueues a workflow without the partition key its queue needs, and
+	// never runs it.
+	if (queue == usecase.InOrderQueue) != (o.PartitionKey != "") {
+		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" needs a partition key on the queue "+usecase.InOrderQueue+" and on no other")
+	}
 	enqueueOpts := []dbos.EnqueueOption{
 		dbos.WithEnqueueWorkflowID(id),
 		dbos.WithEnqueueApplicationVersion(ApplicationVersion),
@@ -77,6 +82,9 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	}
 	if attrs := traceAttributes(traceCtx); attrs != nil {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueAttributes(attrs))
+	}
+	if o.PartitionKey != "" {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueQueuePartitionKey(o.PartitionKey))
 	}
 	if o.Delay > 0 {
 		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueDelay(o.Delay))
@@ -120,7 +128,7 @@ func (c *Client) Await(ctx context.Context, id string, timeout time.Duration, ou
 	if err != nil {
 		return toAppErr(err, "find workflow "+id)
 	}
-	raw, err := handle.GetResult(dbos.WithHandleTimeout(timeout))
+	raw, err := handle.GetResult(dbos.WithHandleTimeout(timeout), dbos.WithHandlePollingInterval(awaitPollingInterval))
 	if _, ok := errors.AsType[*runFailure](err); ok {
 		return fmt.Errorf("workflow %s: %w: %w", id, usecase.ErrWorkflowFailed, err)
 	}
@@ -185,7 +193,7 @@ func (c *Client) Steps(ctx context.Context, id string) ([]dbos.StepInfo, error) 
 // same id, once its cause is fixed. DBOS resumes no workflow that ended
 // successfully or in an error, and reports no failure when asked to, so Resume
 // fails with FailedPrecondition for one: [Client.Fork] runs it again. A run
-// of a workflow that belongs on a queue goes back on it (rerunQueue).
+// that waited on a queue goes back on it.
 func (c *Client) Resume(ctx context.Context, id string) error {
 	found, err := dbos.ListWorkflows(c.c, dbos.WithFilterWorkflowIDs(id),
 		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
@@ -200,7 +208,7 @@ func (c *Client) Resume(ctx context.Context, id string) error {
 			"workflow "+id+" ended in "+string(s)+" and cannot be resumed; fork it from the step to run again")
 	}
 	var opts []dbos.ResumeWorkflowOption
-	if queue := rerunQueue(found[0]); queue != "" {
+	if queue := found[0].QueueName; queue != "" {
 		// Without it DBOS resumes the run on its internal queue, outside the
 		// queue's concurrency.
 		opts = append(opts, dbos.WithResumeQueue(queue))
@@ -210,8 +218,7 @@ func (c *Client) Resume(ctx context.Context, id string) error {
 }
 
 // Fork starts a new workflow from the steps of id before startStep, which it
-// runs again, on the queue id belongs on (rerunQueue), and returns the new
-// workflow's id.
+// runs again, on the queue id ran on, and returns the new workflow's id.
 func (c *Client) Fork(ctx context.Context, id string, startStep uint) (string, error) {
 	found, err := dbos.ListWorkflows(c.c, dbos.WithFilterWorkflowIDs(id),
 		dbos.WithFilterLoadInput(false), dbos.WithFilterLoadOutput(false))
@@ -225,7 +232,7 @@ func (c *Client) Fork(ctx context.Context, id string, startStep uint) (string, e
 		OriginalWorkflowID: id,
 		StartStep:          startStep,
 		ApplicationVersion: ApplicationVersion,
-		QueueName:          rerunQueue(found[0]),
+		QueueName:          found[0].QueueName,
 		// DBOS gives a fork no timeout of its own. Without the original's, a
 		// run retrying an Unavailable step would hold its queue without end.
 		Timeout: found[0].Timeout,
@@ -234,17 +241,6 @@ func (c *Client) Fork(ctx context.Context, id string, startStep uint) (string, e
 		return "", toAppErr(err, "fork workflow "+id)
 	}
 	return handle.GetWorkflowID(), nil
-}
-
-// rerunQueue returns the queue the run s is run again on: the one its record
-// still names, else the one its workflow belongs on
-// ([usecase.QueueOfWorkflow]), since DBOS clears the queue of a run it
-// cancels; "" for none.
-func rerunQueue(s dbos.WorkflowStatus) string {
-	if s.QueueName != "" {
-		return s.QueueName
-	}
-	return usecase.QueueOfWorkflow(s.Name)
 }
 
 // Delete deletes the record of the workflow id, after an admin handled it by

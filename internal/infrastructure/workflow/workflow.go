@@ -55,6 +55,10 @@ const (
 	startupRetryInterval = 10 * time.Second
 )
 
+// awaitPollingInterval is how often Await looks whether the workflow has ended;
+// DBOS's default of 1 s would add up to that to every answer a person waits for.
+const awaitPollingInterval = 200 * time.Millisecond
+
 // Step defaults: a step that fails with Unavailable or DeadlineExceeded is
 // tried again after 1 s, then at doubling intervals of at most 1 h. The limit
 // is the workflow's deadline, not the count, because the in-memory count

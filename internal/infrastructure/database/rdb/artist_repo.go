@@ -110,13 +110,13 @@ const (
 		LIMIT $2
 	`
 	getOfficialSiteQuery = `
-		SELECT id, artist_id, url
+		SELECT id, artist_id, url, url_decided_by
 		FROM artist_official_site
 		WHERE artist_id = $1
 	`
 	insertOfficialSiteQuery = `
-		INSERT INTO artist_official_site (id, artist_id, url)
-		VALUES ($1, $2, $3)
+		INSERT INTO artist_official_site (id, artist_id, url, url_decided_by)
+		VALUES ($1, $2, $3, $4)
 	`
 	// A value read from the catalog for an MBID is stored only while the
 	// artist still has that MBID.
@@ -152,7 +152,7 @@ const (
 		LIMIT $2
 	`
 	updateOfficialSiteURLQuery = `
-		UPDATE artist_official_site SET url = $2 WHERE artist_id = $1
+		UPDATE artist_official_site SET url = $2, url_decided_by = $3 WHERE artist_id = $1
 	`
 	listArtistsByMBIDStatusQuery = `
 		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
@@ -161,10 +161,11 @@ const (
 		ORDER BY a.id
 	`
 	markArtistMBIDAmbiguousQuery = `
-		UPDATE artists SET mbid_status = 'ambiguous', mbid_candidates = $2 WHERE id = $1
+		UPDATE artists SET mbid_status = 'ambiguous', mbid_candidates = $3
+		WHERE id = $1 AND mbid = $2 AND mbid_status = 'unverified'
 	`
 	lockArtistForMBIDUpdateQuery = `
-		SELECT mbid FROM artists WHERE id = $1 FOR UPDATE
+		SELECT mbid, mbid_status FROM artists WHERE id = $1 FOR UPDATE
 	`
 	artistMBIDTakenQuery = `
 		SELECT EXISTS (
@@ -571,9 +572,9 @@ func (r *ArtistRepository) UpdateKnownNames(ctx context.Context, id, mbid string
 }
 
 // execWhileMBID runs query, an update of one value of the artist with the id $1
-// that applies only while its mbid is $2, and reports whether it stored the
-// value. It stores nothing and succeeds when the artist has another MBID by
-// now, and fails with NotFound when no artist has the id. what names the value
+// that applies only while its mbid is $2 (and whatever else query checks), and
+// reports whether it stored the value. It stores nothing and succeeds when the
+// artist was changed meanwhile, and fails with NotFound when no artist has the id. what names the value
 // in errors and logs.
 func (r *ArtistRepository) execWhileMBID(ctx context.Context, query, what, id, mbid string, value any) (bool, error) {
 	tag, err := r.db.Pool.Exec(ctx, query, id, mbid, value)
@@ -591,7 +592,7 @@ func (r *ArtistRepository) execWhileMBID(ctx context.Context, query, what, id, m
 	if !exists {
 		return false, apperr.New(codes.NotFound, "artist not found", slog.String("id", id))
 	}
-	r.db.logger.Info(ctx, "artist "+what+" not stored: the artist's MBID changed after it was read",
+	r.db.logger.Info(ctx, "artist "+what+" not stored: the artist's MBID or its status changed after it was read",
 		slog.String("id", id),
 		slog.String("mbid", mbid),
 	)
@@ -608,37 +609,78 @@ func (r *ArtistRepository) execWhileMBID(ctx context.Context, query, what, id, m
 //
 // Nothing.
 func (r *ArtistRepository) UpdateMBID(ctx context.Context, id, mbid, name string, activityEnded bool, knownNames []string) error {
+	_, err := r.updateMBID(ctx, id, nil, mbid, name, activityEnded, knownNames)
+	return err
+}
+
+// VerifyMBID runs UpdateMBID only while the artist is Unverified with the MBID
+// lookedUp, checked under the artist's row lock, and reports whether it did.
+//
+// # Announces
+//
+// Nothing.
+func (r *ArtistRepository) VerifyMBID(ctx context.Context, id, lookedUp, mbid, name string, activityEnded bool, knownNames []string) (bool, error) {
+	return r.updateMBID(ctx, id, &lookedUp, mbid, name, activityEnded, knownNames)
+}
+
+// updateMBID is UpdateMBID, and VerifyMBID when lookedUp is given.
+func (r *ArtistRepository) updateMBID(ctx context.Context, id string, lookedUp *string, mbid, name string, activityEnded bool, knownNames []string) (bool, error) {
 	if err := entity.ValidateMBID(mbid); err != nil {
-		return err
+		return false, err
 	}
 
 	known := knownNamesWith(name, knownNames)
 
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
-		return toAppErr(err, "failed to begin artist mbid update transaction")
+		return false, toAppErr(err, "failed to begin artist mbid update transaction")
 	}
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, artistMBIDLockQuery); err != nil {
-		return toAppErr(err, "failed to lock artist mbids")
+		return false, toAppErr(err, "failed to lock artist mbids")
 	}
 
-	var current string
-	if err := tx.QueryRow(ctx, lockArtistForMBIDUpdateQuery, id).Scan(&current); err != nil {
-		return toAppErr(err, "failed to lock artist for mbid update", slog.String("id", id))
+	var (
+		current string
+		status  entity.MBIDStatus
+	)
+	if err := tx.QueryRow(ctx, lockArtistForMBIDUpdateQuery, id).Scan(&current, &status); err != nil {
+		return false, toAppErr(err, "failed to lock artist for mbid update", slog.String("id", id))
+	}
+	if lookedUp != nil && (status != entity.MBIDStatusUnverified || current != *lookedUp) {
+		return false, nil
 	}
 	if current == mbid {
 		if _, err := tx.Exec(ctx, verifyArtistMBIDQuery, id, name, activityEnded, known); err != nil {
-			return toAppErr(err, "failed to verify artist mbid", slog.String("id", id))
+			return false, toAppErr(err, "failed to verify artist mbid", slog.String("id", id))
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return toAppErr(err, "failed to commit artist mbid update transaction")
+			return false, toAppErr(err, "failed to commit artist mbid update transaction")
 		}
-		return nil
+		return true, nil
 	}
 
+	if err := replaceMBID(ctx, tx, id, mbid, name, activityEnded, known); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, toAppErr(err, "failed to commit artist mbid update transaction")
+	}
+
+	r.db.logger.Info(ctx, "artist mbid replaced",
+		slog.String("entityType", "artist"),
+		slog.String("id", id),
+		slog.String("old_mbid", current),
+		slog.String("new_mbid", mbid),
+	)
+	return true, nil
+}
+
+// replaceMBID gives the locked artist another MBID and removes the official
+// site of the replaced one.
+func replaceMBID(ctx context.Context, tx pgx.Tx, id, mbid, name string, activityEnded bool, known []string) error {
 	var taken bool
 	if err := tx.QueryRow(ctx, artistMBIDTakenQuery, id, mbid).Scan(&taken); err != nil {
 		return toAppErr(err, "failed to check whether the mbid belongs to another artist", slog.String("id", id))
@@ -653,38 +695,22 @@ func (r *ArtistRepository) UpdateMBID(ctx context.Context, id, mbid, name string
 	if _, err := tx.Exec(ctx, deleteArtistOfficialSiteQuery, id); err != nil {
 		return toAppErr(err, "failed to remove the official site of the replaced mbid", slog.String("id", id))
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit artist mbid update transaction")
-	}
-
-	r.db.logger.Info(ctx, "artist mbid replaced",
-		slog.String("entityType", "artist"),
-		slog.String("id", id),
-		slog.String("old_mbid", current),
-		slog.String("new_mbid", mbid),
-	)
 	return nil
 }
 
 // MarkMBIDAmbiguous sets the artist's MBID status to ambiguous and records the
-// catalog artists that were compared, in one UPDATE.
+// catalog artists that were compared, in one UPDATE that applies only while the
+// artist is Unverified with the MBID lookedUp.
 //
 // # Announces
 //
 // Nothing.
-func (r *ArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id string, candidates []*entity.CatalogArtist) error {
+func (r *ArtistRepository) MarkMBIDAmbiguous(ctx context.Context, id, lookedUp string, candidates []*entity.CatalogArtist) (bool, error) {
 	encoded, err := encodeMBIDCandidates(candidates)
 	if err != nil {
-		return toAppErr(err, "failed to encode the mbid candidates", slog.String("id", id))
+		return false, toAppErr(err, "failed to encode the mbid candidates", slog.String("id", id))
 	}
-	tag, err := r.db.Pool.Exec(ctx, markArtistMBIDAmbiguousQuery, id, encoded)
-	if err != nil {
-		return toAppErr(err, "failed to mark artist mbid ambiguous", slog.String("id", id))
-	}
-	if tag.RowsAffected() == 0 {
-		return apperr.New(codes.NotFound, "artist not found", slog.String("id", id))
-	}
-	return nil
+	return r.execWhileMBID(ctx, markArtistMBIDAmbiguousQuery, "mbid status", id, lookedUp, encoded)
 }
 
 // ListByMBIDStatus returns the artists in the MBID status, oldest first: ids
@@ -742,7 +768,7 @@ func (r *ArtistRepository) ListRefreshDue(ctx context.Context, slots, slot int) 
 
 // CreateOfficialSite saves the official site for an artist.
 func (r *ArtistRepository) CreateOfficialSite(ctx context.Context, site *entity.OfficialSite) error {
-	_, err := r.db.Pool.Exec(ctx, insertOfficialSiteQuery, site.ID, site.ArtistID, site.URL)
+	_, err := r.db.Pool.Exec(ctx, insertOfficialSiteQuery, site.ID, site.ArtistID, site.URL, string(site.URLDecidedBy))
 	if err != nil {
 		return toAppErr(err, "failed to create official site", slog.String("artist_id", site.ArtistID))
 	}
@@ -758,7 +784,7 @@ func (r *ArtistRepository) CreateOfficialSite(ctx context.Context, site *entity.
 func (r *ArtistRepository) GetOfficialSite(ctx context.Context, artistID string) (*entity.OfficialSite, error) {
 	var s entity.OfficialSite
 	err := r.db.Pool.QueryRow(ctx, getOfficialSiteQuery, artistID).Scan(
-		&s.ID, &s.ArtistID, &s.URL,
+		&s.ID, &s.ArtistID, &s.URL, &s.URLDecidedBy,
 	)
 	if err != nil {
 		return nil, toAppErr(err, "failed to get official site", slog.String("artist_id", artistID))
@@ -886,14 +912,14 @@ func (r *ArtistRepository) ListStaleOfficialSite(ctx context.Context, now time.T
 	return artists, nil
 }
 
-// UpdateOfficialSiteURL replaces the URL of the artist's official site,
-// keeping the site's id.
-func (r *ArtistRepository) UpdateOfficialSiteURL(ctx context.Context, artistID, url string) error {
+// UpdateOfficialSiteURL replaces the URL of the artist's official site and who
+// decided it, keeping the site's id.
+func (r *ArtistRepository) UpdateOfficialSiteURL(ctx context.Context, artistID, url string, by entity.OfficialSiteDecider) error {
 	if err := entity.ValidateOfficialSiteURL(url); err != nil {
 		return err
 	}
 
-	tag, err := r.db.Pool.Exec(ctx, updateOfficialSiteURLQuery, artistID, url)
+	tag, err := r.db.Pool.Exec(ctx, updateOfficialSiteURLQuery, artistID, url, string(by))
 	if err != nil {
 		return toAppErr(err, "failed to update official site url", slog.String("artist_id", artistID))
 	}

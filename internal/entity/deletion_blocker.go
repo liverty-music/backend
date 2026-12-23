@@ -16,9 +16,12 @@ const (
 	// Entered, awaiting its draw.
 	DeletionBlockerKindPendingLotteryEntry DeletionBlockerKind = 3
 	// DeletionBlockerKindPaymentInProgress is a payment in progress: a
-	// Checkout Committed, or Held before its hold expiry, or a LotteryEntry in
-	// state Won whose Order is not issued yet.
+	// Checkout Committed, or Held before its hold expiry, or a LotteryEntry or
+	// a ResaleEntry in state Won whose Order is Pending.
 	DeletionBlockerKindPaymentInProgress DeletionBlockerKind = 4
+	// DeletionBlockerKindPendingResaleEntry is a ResaleEntry in state Entered,
+	// awaiting its draw.
+	DeletionBlockerKindPendingResaleEntry DeletionBlockerKind = 5
 )
 
 // DeletionBlocker is one kind of in-progress activity a User has, with how

@@ -76,32 +76,53 @@ type LotteryEntryUseCase interface {
 	//  - Unavailable: card payments cannot be reached.
 	AuthorizeCard(ctx context.Context, saleID entity.TicketSaleID, stockID entity.TicketStockID, userID entity.UserID, count int, fullName, phoneNumber string, code *entity.ReferralCode) (*entity.CardAuthorization, error)
 
-	// Confirm makes the Entered entry and its Pending Order from an
+	// Confirm makes the Entered entry and its Pending Order from the caller's
 	// Authorized card authorization for a lottery entry and returns the entry
 	// with its Order, or returns the entry the card authorization already
-	// made. caller is the fan who confirms; nil when the payment provider
-	// reports the card authorization Authorized, and then a Checkout's card
-	// authorization is left as it is and Confirm returns no entry and no
-	// error. An Authorized card authorization that Confirm rejects is
-	// released before Confirm fails; one an Order holds is never released.
-	// Nothing is captured.
+	// made. RunConfirm decides; every Confirm and StartConfirm of one card
+	// authorization share one decision. An Authorized card authorization that
+	// is refused is released before Confirm fails; one an Order holds is never
+	// released. Nothing is captured.
 	//
 	// # Possible errors
 	//
 	//  - PermissionDenied: the card authorization does not exist, is not for a
 	//    lottery entry, or is not the caller's.
 	//  - FailedPrecondition: the card authorization is Pending, Captured or
-	//    Released (nothing is released), or it was rejected and released: the
-	//    TicketStock no longer exists, the stock's event is not PUBLISHED (a
-	//    中止 (cancelled) concert), the card brand is not accepted, the
-	//    application no longer fits the event, the fan already has another
-	//    entry in the sale for the event, or the sale's end time has passed.
+	//    Released (nothing is decided or released), or it was refused and
+	//    released: the TicketStock or the User no longer exists, the stock's
+	//    event is not PUBLISHED (a 中止 (cancelled) concert), the card brand is
+	//    not accepted, the application no longer fits the event, the fan
+	//    already has another entry in the sale for the event, or the sale's
+	//    end time has passed.
 	//  - InvalidArgument: the amount differs from the stock's SeatType amount
 	//    for the count; the card authorization was released.
+	//  - Unavailable: the decision has not ended after 8 seconds; it goes on.
+	//  - Errors of reading the card authorization or the entry, unchanged.
+	Confirm(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*entity.LotteryEntry, error)
+
+	// StartConfirm starts the decision of a card authorization that the
+	// payment provider reports Authorized, without waiting for it, so the
+	// entry is made when the fan closed the browser. Starting it again changes
+	// nothing.
+	//
+	// # Possible errors
+	//
+	//  - Errors of starting the workflow, unchanged.
+	StartConfirm(ctx context.Context, cardAuthorizationID string) error
+
+	// RunConfirm is the workflow that decides one card authorization
+	// ([WorkflowConfirmLotteryEntry], named [ConfirmWorkflowID]): it makes the entry
+	// and its Pending Order, or refuses the card authorization and then
+	// releases it. A refusal is its result, not an error. One an Order holds
+	// is never released.
+	//
+	// # Possible errors
+	//
 	//  - Errors of reading the card authorization or the TicketStock, of
-	//    storing the entry, or of releasing a rejected card authorization,
-	//    unchanged.
-	Confirm(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*entity.LotteryEntry, error)
+	//    storing the entry, or of the release, unchanged; Unavailable is tried
+	//    again until the workflow's deadline.
+	RunConfirm(ctx context.Context, f Flow, in ConfirmRequest) (ConfirmResult, error)
 
 	// ListByTicketSale returns the fan's entries in the Lottery sale, at most
 	// one for each event it names, each with its Order, in every state, newest
@@ -169,13 +190,14 @@ type lotteryEntryUseCase struct {
 	clock                    Clock
 	newRand                  func() *mrand.Rand
 	logger                   *logging.Logger
+	confirmation             entryConfirmation
 }
 
 // Compile-time interface compliance check.
 var _ LotteryEntryUseCase = (*lotteryEntryUseCase)(nil)
 
 // LotteryEntryDeps are the dependencies of [NewLotteryEntryUseCase]. All are
-// required.
+// required but Workflows.
 type LotteryEntryDeps struct {
 	SaleRepo                 entity.TicketSaleRepository
 	StockRepo                entity.TicketStockRepository
@@ -186,8 +208,11 @@ type LotteryEntryDeps struct {
 	IdentityVerificationRepo entity.IdentityVerificationRepository
 	UserRepo                 entity.UserRepository
 	CardAuthorizations       entity.CardAuthorizationRepository
-	Clock                    Clock
-	Logger                   *logging.Logger
+	// Workflows starts and awaits the confirm workflow; nil in the worker,
+	// which only runs it.
+	Workflows Workflows
+	Clock     Clock
+	Logger    *logging.Logger
 }
 
 // NewLotteryEntryUseCase constructs a LotteryEntryUseCase with the given
@@ -211,6 +236,13 @@ func newLotteryUseCase(d LotteryEntryDeps, newRand func() *mrand.Rand) *lotteryE
 		clock:                    d.Clock,
 		newRand:                  newRand,
 		logger:                   d.Logger,
+		confirmation: entryConfirmation{
+			workflow:           WorkflowConfirmLotteryEntry,
+			workflows:          d.Workflows,
+			cardAuthorizations: d.CardAuthorizations,
+			clock:              d.Clock,
+			logger:             d.Logger,
+		},
 	}
 }
 
@@ -339,30 +371,17 @@ func (uc *lotteryEntryUseCase) checkVerification(ctx context.Context, sale *enti
 	return nil
 }
 
-// Confirm implements [LotteryEntryUseCase].
-func (uc *lotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*entity.LotteryEntry, error) {
-	notCallers := func() error {
-		return apperr.New(codes.PermissionDenied, "the card authorization is not the caller's lottery entry",
-			slog.String("card_authorization_id", cardAuthorizationID))
-	}
+// Confirm implements [LotteryEntryUseCase]. The checks before the decision run
+// here: a workflow runs once per id, so an outcome it recorded for a card
+// authorization that is not Authorized yet would answer the fan's next try too.
+func (uc *lotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*entity.LotteryEntry, error) {
+	attrs := slog.String("card_authorization_id", cardAuthorizationID)
 	authorization, err := uc.cardAuthorizations.Get(ctx, cardAuthorizationID)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, notCallers()
-		}
+	if err != nil && !isNotFound(err) {
 		return nil, err
 	}
-	purchase := authorization.Purchase
-	if !purchase.IsLotteryEntry() {
-		if caller == nil && purchase.Purpose == entity.CardAuthorizationPurposeCheckout {
-			// The notice of a Checkout's card authorization: its own
-			// Confirm settles it.
-			return nil, nil
-		}
-		return nil, notCallers()
-	}
-	if caller != nil && !purchase.BelongsTo(*caller) {
-		return nil, notCallers()
+	if err != nil || !authorization.Purchase.IsLotteryEntry() || !authorization.Purchase.BelongsTo(caller) {
+		return nil, apperr.New(codes.PermissionDenied, "the card authorization is not the caller's lottery entry", attrs)
 	}
 
 	entry, err := uc.entryRepo.GetByCardAuthorizationID(ctx, cardAuthorizationID)
@@ -374,97 +393,57 @@ func (uc *lotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID 
 	}
 	if authorization.Status != entity.CardAuthorizationStatusAuthorized {
 		return nil, apperr.New(codes.FailedPrecondition,
-			"the card authorization is not authorized; card authentication must complete first",
-			slog.String("card_authorization_id", cardAuthorizationID))
+			"the card authorization is not authorized; card authentication must complete first", attrs)
 	}
-
-	now := uc.clock()
-	stock, err := uc.confirmableStock(ctx, authorization, purchase, now)
-	if err != nil {
+	if err := uc.confirmation.decide(ctx, cardAuthorizationID); err != nil {
 		return nil, err
 	}
-	return uc.createEntry(ctx, cardAuthorizationID, purchase, stock, now)
+	return uc.entryRepo.GetByCardAuthorizationID(ctx, cardAuthorizationID)
 }
 
-// confirmableStock returns the ticket stock of the purchase when the
-// authorization can confirm it: the stock exists, its concert is published,
-// the authorization matches the purchase and its amount, and the application
-// still fits the event's limits. Otherwise it releases the authorization
-// (reject) and returns the refusal.
-func (uc *lotteryEntryUseCase) confirmableStock(ctx context.Context, authorization *entity.CardAuthorization, purchase entity.CardAuthorizationPurchase, now time.Time) (*entity.TicketStock, error) {
-	cardAuthorizationID := authorization.ID
+// StartConfirm implements [LotteryEntryUseCase].
+func (uc *lotteryEntryUseCase) StartConfirm(ctx context.Context, cardAuthorizationID string) error {
+	return uc.confirmation.start(ctx, cardAuthorizationID)
+}
+
+// RunConfirm implements [LotteryEntryUseCase].
+func (uc *lotteryEntryUseCase) RunConfirm(ctx context.Context, f Flow, in ConfirmRequest) (ConfirmResult, error) {
+	return uc.confirmation.run(ctx, f, in, uc.makeEntry)
+}
+
+// makeEntry makes the lottery entry and its Pending Order for the card
+// authorization, or returns why it refuses it. A card authorization that
+// already has its entry is never refused. What the fan, the sale or the event
+// changed since the authorization is judged by LotteryEntry.Create, as it
+// stores the entry.
+func (uc *lotteryEntryUseCase) makeEntry(ctx context.Context, authorization *entity.CardAuthorization) (*Refusal, error) {
+	if _, err := uc.entryRepo.GetByCardAuthorizationID(ctx, authorization.ID); !isNotFound(err) {
+		return nil, err
+	}
+	purchase, now := authorization.Purchase, uc.clock()
 	stock, err := uc.stockRepo.Get(ctx, purchase.TicketStockID, now)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, uc.reject(ctx, cardAuthorizationID,
-				apperr.New(codes.FailedPrecondition, "the ticket stock no longer exists"))
-		}
-		return nil, err
+	if isNotFound(err) {
+		return newRefusal(apperr.New(codes.FailedPrecondition, "the ticket stock no longer exists")), nil
 	}
-	published, err := uc.eventState.IsEventPublished(ctx, stock.EventID)
 	if err != nil {
 		return nil, err
-	}
-	if !published {
-		return nil, uc.reject(ctx, cardAuthorizationID,
-			apperr.New(codes.FailedPrecondition, "the concert is not published; it may have been cancelled",
-				slog.String("event_id", stock.EventID)))
 	}
 	if err := authorization.Confirm(purchase, stock.SeatType.AmountFor(purchase.TicketCount)); err != nil {
-		return nil, uc.reject(ctx, cardAuthorizationID, err)
+		return newRefusal(err), nil
 	}
-	event, err := uc.eventRepo.Get(ctx, stock.EventID)
-	if err != nil {
-		return nil, err
-	}
-	held, err := uc.orderRepo.GetHeldForEvent(ctx, purchase.UserID, stock.EventID, nil, now)
-	if err != nil {
-		return nil, err
-	}
-	if !event.Fits(held, stock.SeatTypeID, purchase.TicketCount) {
-		return nil, uc.reject(ctx, cardAuthorizationID,
-			apperr.New(codes.FailedPrecondition, "the application no longer fits the event's per-account limit or seat type"))
-	}
-	return stock, nil
-}
 
-// createEntry makes the lottery entry and its Pending Order for the confirmed
-// purchase. A refusal of the repository (the fan already entered, or another
-// failed precondition) releases the authorization.
-func (uc *lotteryEntryUseCase) createEntry(ctx context.Context, cardAuthorizationID string, purchase entity.CardAuthorizationPurchase, stock *entity.TicketStock, now time.Time) (*entity.LotteryEntry, error) {
 	order := entity.NewPendingOrder(purchase.UserID, stock, purchase.TicketCount, purchase.ReferralCode, entity.OrderPaymentProvider)
-	order.CardAuthorizationID = cardAuthorizationID
-	entry, err := uc.entryRepo.Create(ctx, entity.NewLotteryEntry(order, purchase.TicketSaleID), now)
-	if err != nil {
-		switch {
-		case errors.Is(err, apperr.ErrAlreadyExists):
-			return nil, uc.reject(ctx, cardAuthorizationID,
-				apperr.Wrap(err, codes.FailedPrecondition, "the fan has already entered this sale for the event"))
-		case errors.Is(err, apperr.ErrFailedPrecondition):
-			return nil, uc.reject(ctx, cardAuthorizationID, err)
-		}
-		return nil, err
+	order.CardAuthorizationID = authorization.ID
+	_, err = uc.entryRepo.Create(ctx, entity.NewLotteryEntry(order, purchase.TicketSaleID), now)
+	switch {
+	case errors.Is(err, apperr.ErrAlreadyExists):
+		return newRefusal(apperr.Wrap(err, codes.FailedPrecondition, "the fan has already entered this sale for the event")), nil
+	case errors.Is(err, apperr.ErrNotFound):
+		return newRefusal(apperr.Wrap(err, codes.FailedPrecondition, "the ticket stock or the user no longer exists")), nil
+	case errors.Is(err, apperr.ErrFailedPrecondition):
+		return newRefusal(err), nil
 	}
-	return entry, nil
-}
-
-// reject releases an Authorized card authorization that Confirm refused and
-// returns the refusal, or the release's failure so the rejection is tried
-// again.
-func (uc *lotteryEntryUseCase) reject(ctx context.Context, cardAuthorizationID string, refusal error) error {
-	if err := uc.cardAuthorizations.Release(ctx, cardAuthorizationID); err != nil {
-		uc.logger.Warn(ctx, "confirm: releasing a rejected card authorization failed",
-			slog.String("card_authorization_id", cardAuthorizationID),
-			slog.Any("refusal", refusal),
-			slog.Any("error", err),
-		)
-		return err
-	}
-	uc.logger.Info(ctx, "confirm: rejected card authorization released",
-		slog.String("card_authorization_id", cardAuthorizationID),
-		slog.Any("refusal", refusal),
-	)
-	return refusal
+	return nil, err
 }
 
 // EndForCancelledEvent implements [LotteryEntryUseCase].

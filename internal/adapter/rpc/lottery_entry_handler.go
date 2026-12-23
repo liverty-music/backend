@@ -88,7 +88,7 @@ func (h *LotteryEntryHandler) Confirm(
 		return nil, err
 	}
 
-	entry, err := h.lotteryEntryUC.Confirm(ctx, req.GetCardAuthorizationId().GetValue(), &userID)
+	entry, err := h.lotteryEntryUC.Confirm(ctx, req.GetCardAuthorizationId().GetValue(), userID)
 	if err != nil {
 		return nil, err
 	}

@@ -231,7 +231,7 @@ func TestAdmin_ResumeAndForkKeepTheDiscoveryQueue(t *testing.T) {
 	assert.Positive(t, workflowTimeoutMillis(t, dsn, forked), "the fork keeps a limit, so it cannot hold the queue without end")
 	require.Error(t, client.Await(ctx, forked, waitLimit, &got))
 
-	// DBOS clears the queue of a run it cancels at its deadline.
+	// A run that DBOS cancels at its deadline keeps its queue.
 	require.NoError(t, client.Start(ctx, usecase.WorkflowCreateFromDiscovered, "cancelled-batch", "wait",
 		queue, usecase.WithDeadline(time.Now().Add(3*time.Second))))
 	require.Eventually(t, func() bool { return workflowStatus(t, dsn, "cancelled-batch") == "CANCELLED" }, waitLimit, 100*time.Millisecond)

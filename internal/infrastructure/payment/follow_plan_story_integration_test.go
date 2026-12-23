@@ -3,12 +3,12 @@ package payment_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ThreeDotsLabs/watermill"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -20,7 +20,9 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
+	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/stripesandbox"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 )
@@ -45,7 +47,7 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 	sc := stripe.NewClient(key)
 
 	requireStripePermissions(t, sc)
-	prices, portalID := provisionFollowPlan(t, sc)
+	prices, portalID := stripesandbox.ProvisionFollowPlan(t, sc)
 	subscriptions, err := payment.NewStripeFollowPlanSubscriptions(ctx, key, prices, portalID, logger)
 	require.NoError(t, err)
 
@@ -257,8 +259,10 @@ type storyFan struct {
 	follows  *rdb.FollowRepository
 	planRepo *rdb.FollowPlanRepository
 	plans    usecase.FollowPlanUseCase
-	userID   string
-	seeded   int
+	// workflows waits for the workflows the fan's calls start.
+	workflows *workflow.Client
+	userID    string
+	seeded    int
 	// clock is the time of the fan's Stripe test clock once it has been
 	// advanced; nil means the real time.
 	clock *time.Time
@@ -294,12 +298,49 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 		planRepo: planRepo,
 		userID:   entity.NewID(),
 	}
-	f.plans = usecase.NewFollowPlanUseCase(planRepo, subscriptions, follows, rdb.NewUserRepository(db, outbox), "https://example.com/plan", true, f.now, logger)
+	f.startWorkflows(clone, usecase.FollowPlanDeps{
+		Plans: planRepo, Subscriptions: subscriptions, Follows: follows, Users: rdb.NewUserRepository(db, outbox),
+		Transactor: rdb.NewTransactor(db), ReturnURL: "https://example.com/plan", SellsPaid: true, Now: f.now, Logger: logger,
+	})
 	_, err = db.Pool.Exec(ctx,
 		`INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, 'E2E fan', 'fan@example.com', $2, 'ja')`,
 		f.userID, "e2e-"+f.userID)
 	require.NoError(t, err)
 	return f
+}
+
+// startWorkflows starts the worker that runs the fan's tier changes and Syncs,
+// and the API's use case that starts them.
+func (f *storyFan) startWorkflows(clone testutil.TestDatabase, deps usecase.FollowPlanDeps) {
+	f.t.Helper()
+	ctx := context.Background()
+	newPool := func() *pgxpool.Pool {
+		pool, err := pgxpool.New(ctx, clone.URL("app")+"&pool_max_conns=3")
+		require.NoError(f.t, err)
+		f.t.Cleanup(pool.Close)
+		return pool
+	}
+	rt, err := workflow.NewRuntime(ctx, newPool(), deps.Logger)
+	require.NoError(f.t, err)
+	worker := usecase.NewFollowPlanUseCase(deps)
+	workflow.Register(rt, usecase.WorkflowChangeFollowPlan, worker.RunChange)
+	workflow.Register(rt, usecase.WorkflowSyncFollowPlan, worker.RunSync)
+	require.NoError(f.t, rt.Launch())
+	f.t.Cleanup(func() { _ = rt.Close() })
+	f.workflows, err = workflow.NewClient(ctx, newPool(), deps.Logger)
+	require.NoError(f.t, err)
+	f.t.Cleanup(func() { _ = f.workflows.Close() })
+	deps.Workflows = f.workflows
+	f.plans = usecase.NewFollowPlanUseCase(deps)
+}
+
+// sync runs a Sync to its end, as a notice of Stripe starts one.
+func (f *storyFan) sync(ctx context.Context, subscriptionID string) error {
+	eventID := entity.NewID()
+	if err := f.plans.StartSync(ctx, eventID, subscriptionID); err != nil {
+		return err
+	}
+	return f.workflows.Await(ctx, usecase.WorkflowSyncFollowPlan+":"+eventID, time.Minute, nil)
 }
 
 // newArtist stores an artist and returns its id.
@@ -421,7 +462,7 @@ func (f *storyFan) syncUntil(subscriptionID string, check func(c *assert.Collect
 	f.t.Helper()
 	ctx := context.Background()
 	require.EventuallyWithT(f.t, func(c *assert.CollectT) {
-		if !assert.NoError(c, f.plans.Sync(ctx, subscriptionID)) {
+		if !assert.NoError(c, f.sync(ctx, subscriptionID)) {
 			return
 		}
 		plan, err := f.plans.Get(ctx, f.userID)
@@ -586,87 +627,4 @@ func firstErr[T any](seq func(yield func(T, error) bool)) error {
 		return err
 	}
 	return nil
-}
-
-// The sandbox's follow plan objects, found again by these keys.
-const (
-	e2eHallLookupKey   = "e2e_follow_plan_hall"
-	e2eArenaLookupKey  = "e2e_follow_plan_arena"
-	e2eMetadataKey     = "e2e"
-	e2eMetadataValue   = "follow-plan"
-	e2eProductName     = "E2E follow plan"
-	e2ePortalNameValue = "E2E follow plan billing page"
-)
-
-// provisionFollowPlan returns the sandbox's HALL and ARENA Prices and billing
-// portal configuration, creating what is missing: Prices as cloud-provisioning
-// makes them (monthly JPY, tax inclusive, follow_plan_tier metadata) and a
-// configuration with the same features (update the card, see the invoices).
-func provisionFollowPlan(t *testing.T, sc *stripe.Client) (payment.FollowPlanPriceIDs, string) {
-	t.Helper()
-	ctx := context.Background()
-	found := map[string]*stripe.Price{}
-	for p, err := range sc.V1Prices.List(ctx, &stripe.PriceListParams{
-		LookupKeys: []*string{stripe.String(e2eHallLookupKey), stripe.String(e2eArenaLookupKey)},
-	}).All(ctx) {
-		require.NoError(t, err)
-		found[p.LookupKey] = p
-	}
-	productID := ""
-	for _, p := range found {
-		if p.Product != nil {
-			productID = p.Product.ID
-		}
-	}
-	price := func(lookupKey string, tier entity.FollowPlanTier) string {
-		if p, ok := found[lookupKey]; ok {
-			return p.ID
-		}
-		if productID == "" {
-			params := &stripe.ProductCreateParams{Name: stripe.String(e2eProductName)}
-			params.AddMetadata(e2eMetadataKey, e2eMetadataValue)
-			product, err := sc.V1Products.Create(ctx, params)
-			require.NoError(t, err, "create the E2E Product (needs Products: Write)")
-			productID = product.ID
-		}
-		params := &stripe.PriceCreateParams{
-			Product:     stripe.String(productID),
-			Currency:    stripe.String(string(stripe.CurrencyJPY)),
-			UnitAmount:  new(tier.MonthlyPrice()),
-			TaxBehavior: stripe.String(string(stripe.PriceTaxBehaviorInclusive)),
-			Recurring:   &stripe.PriceCreateRecurringParams{Interval: stripe.String(string(stripe.PriceRecurringIntervalMonth))},
-			LookupKey:   stripe.String(lookupKey),
-			Nickname:    stripe.String(fmt.Sprintf("E2E follow plan %s", tier)),
-		}
-		params.AddMetadata("follow_plan_tier", string(tier))
-		created, err := sc.V1Prices.Create(ctx, params)
-		require.NoError(t, err, "create the E2E %s Price (needs Prices: Write)", tier)
-		return created.ID
-	}
-	prices := payment.FollowPlanPriceIDs{
-		Hall:  price(e2eHallLookupKey, entity.FollowPlanTierHall),
-		Arena: price(e2eArenaLookupKey, entity.FollowPlanTierArena),
-	}
-
-	for c, err := range sc.V1BillingPortalConfigurations.List(ctx, &stripe.BillingPortalConfigurationListParams{
-		Active: new(true),
-	}).All(ctx) {
-		require.NoError(t, err)
-		if c.Metadata[e2eMetadataKey] == e2eMetadataValue {
-			return prices, c.ID
-		}
-	}
-	params := &stripe.BillingPortalConfigurationCreateParams{
-		Name: stripe.String(e2ePortalNameValue),
-		Features: &stripe.BillingPortalConfigurationCreateFeaturesParams{
-			PaymentMethodUpdate: &stripe.BillingPortalConfigurationCreateFeaturesPaymentMethodUpdateParams{Enabled: new(true)},
-			InvoiceHistory:      &stripe.BillingPortalConfigurationCreateFeaturesInvoiceHistoryParams{Enabled: new(true)},
-			CustomerUpdate:      &stripe.BillingPortalConfigurationCreateFeaturesCustomerUpdateParams{Enabled: new(false)},
-			SubscriptionCancel:  &stripe.BillingPortalConfigurationCreateFeaturesSubscriptionCancelParams{Enabled: new(false)},
-		},
-	}
-	params.AddMetadata(e2eMetadataKey, e2eMetadataValue)
-	created, err := sc.V1BillingPortalConfigurations.Create(ctx, params)
-	require.NoError(t, err, "create the E2E billing portal configuration (needs Customer portal: Write)")
-	return prices, created.ID
 }

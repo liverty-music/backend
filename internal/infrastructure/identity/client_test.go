@@ -298,7 +298,7 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 		users := mocks.NewMockUserRepository(t)
 		users.EXPECT().Get(mock.Anything, fan.ID).Return(fan, nil).Once()
 		client := identity.NewUserClient(startIdentityService(t, f))
-		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, client, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, logger)
+		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, client, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, nil, time.Now, logger)
 
 		require.NoError(t, uc.VerifyEmail(ctx, fan.ID, "ABC123"))
 
@@ -343,15 +343,17 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 		listings.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		entries := mocks.NewMockLotteryEntryRepository(t)
 		entries.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
+		resaleEntries := mocks.NewMockResaleEntryRepository(t)
+		resaleEntries.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		checkouts := mocks.NewMockCheckoutRepository(t)
 		checkouts.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		plans := mocks.NewMockFollowPlanRepository(t)
 		plans.EXPECT().GetByUserID(mock.Anything, fan.ID).Return(nil, apperr.ErrNotFound).Once()
 		client := identity.NewUserClient(startIdentityService(t, f))
 		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{
-			Tickets: tickets, ResaleListings: listings, LotteryEntries: entries, Checkouts: checkouts, Now: time.Now,
+			Tickets: tickets, ResaleListings: listings, LotteryEntries: entries, ResaleEntries: resaleEntries, Checkouts: checkouts, Now: time.Now,
 		}, nil, nil, nil, client, usecase.PasskeyMailers{},
-			usecase.FollowPlanEnding{Plans: plans, Subscriptions: mocks.NewMockFollowPlanSubscriptions(t)}, time.Now, logger)
+			usecase.FollowPlanEnding{Plans: plans, Subscriptions: mocks.NewMockFollowPlanSubscriptions(t)}, nil, time.Now, logger)
 
 		_, err := uc.RunDeleteUser(ctx, inlineSteps{}, usecase.UserDeletion{UserID: fan.ID, ProviderUserID: fan.ProviderUserID})
 		require.NoError(t, err)

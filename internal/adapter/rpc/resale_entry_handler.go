@@ -57,7 +57,7 @@ func (h *ResaleEntryHandler) Confirm(ctx context.Context, req *resaleentryv1.Con
 	if err != nil {
 		return nil, err
 	}
-	view, err := h.resaleEntryUC.Confirm(ctx, req.GetCardAuthorizationId().GetValue(), &userID)
+	view, err := h.resaleEntryUC.Confirm(ctx, req.GetCardAuthorizationId().GetValue(), userID)
 	if err != nil {
 		return nil, err
 	}

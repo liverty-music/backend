@@ -655,6 +655,7 @@ func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 		wantErr error
 	}{
 		{
+			// @spec components/entity/artist/create-official-site "First site for an artist"
 			name: "creates site for existing artist",
 			setup: func() string {
 				cleanTables(t, db)
@@ -665,13 +666,14 @@ func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 			wantErr: nil,
 		},
 		{
+			// @spec components/entity/artist/create-official-site "Artist already has a site"
 			name: "returns AlreadyExists when creating second site for same artist",
 			setup: func() string {
 				cleanTables(t, db)
 				created, err := repo.Create(ctx, entity.NewArtist("Site Artist Dup", "dd000000-0000-0000-0000-00000site002"))
 				require.NoError(t, err)
 				artistID := created[0].ID
-				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://first.example.com"))
+				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://first.example.com", entity.OfficialSiteDecidedByCatalog))
 				require.NoError(t, err)
 				return artistID
 			},
@@ -682,18 +684,47 @@ func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			artistID := tt.setup()
-			tt.args = args{site: entity.NewOfficialSite(artistID, "https://example.com")}
+			tt.args = args{site: entity.NewOfficialSite(artistID, "https://example.com", entity.OfficialSiteDecidedByCatalog)}
 
 			err := repo.CreateOfficialSite(ctx, tt.args.site)
 
+			got, getErr := repo.GetOfficialSite(ctx, artistID)
+			require.NoError(t, getErr)
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
+				assert.Equal(t, "https://first.example.com", got.URL, "the existing site is kept")
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, tt.args.site, got)
 		})
 	}
+
+	t.Run("unknown artist", func(t *testing.T) {
+		// @spec components/entity/artist/create-official-site "Unknown artist"
+		artistID := entity.NewID()
+
+		err := repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://example.com", entity.OfficialSiteDecidedByCatalog))
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		_, err = repo.GetOfficialSite(ctx, artistID)
+		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+
+	t.Run("site without an id", func(t *testing.T) {
+		// @spec components/entity/artist/create-official-site "Site without an id"
+		cleanTables(t, db)
+		artistID := seedArtist(t, db, "Site Artist", "dd000000-0000-0000-0000-00000site003")
+		site := entity.NewOfficialSite(artistID, "https://example.com", entity.OfficialSiteDecidedByCatalog)
+		site.ID = ""
+
+		err := repo.CreateOfficialSite(ctx, site)
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+		_, err = repo.GetOfficialSite(ctx, artistID)
+		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
 }
 
 func TestArtistRepository_GetOfficialSite(t *testing.T) {
@@ -720,7 +751,7 @@ func TestArtistRepository_GetOfficialSite(t *testing.T) {
 				created, err := repo.Create(ctx, entity.NewArtist("Get Site Artist", "ee000000-0000-0000-0000-0000getsite1"))
 				require.NoError(t, err)
 				artistID := created[0].ID
-				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://getsite.example.com"))
+				err = repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://getsite.example.com", entity.OfficialSiteDecidedByCatalog))
 				require.NoError(t, err)
 				return artistID
 			},

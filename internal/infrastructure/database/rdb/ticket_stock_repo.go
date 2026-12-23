@@ -2,6 +2,7 @@ package rdb
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"time"
 
@@ -81,6 +82,18 @@ const (
 	// It stays FOR UPDATE: EndEnteredByEvent and the draws rely on it waiting
 	// for an entry creation's in-flight Order insert (design D3).
 	ticketStockLockQuery = `SELECT 1 FROM ticket_stocks WHERE id = $1 FOR UPDATE`
+	// ticketStockKeepQuery keeps the stock from being removed, without waiting
+	// for or blocking another purchase of it: the lock the insert of an Order
+	// takes anyway, taken here before the event's (stock, then event).
+	ticketStockKeepQuery = `SELECT 1 FROM ticket_stocks WHERE id = $1 FOR KEY SHARE`
+	// ticketStockEventStateQuery reads the publish state of the stock's event
+	// and keeps it: a cancellation, which updates the event, waits for the
+	// transaction, and one that came first is seen. The caller holds the
+	// stock's lock.
+	ticketStockEventStateQuery = `
+		SELECT e.publish_state FROM ticket_stocks s JOIN events e ON e.id = s.event_id
+		WHERE s.id = $1 FOR SHARE OF e
+	`
 	// databaseTimeQuery reads the database's time at the start of its own
 	// statement; lockTicketStock runs it after the lock is granted.
 	databaseTimeQuery = `SELECT statement_timestamp()`
@@ -202,4 +215,14 @@ func listTicketStocks(ctx context.Context, q rowQuerier, query string, at time.T
 		s.SeatType = &st
 		return &s, nil
 	})
+}
+
+// keepEventPublished reports whether the event of the locked stock is
+// PUBLISHED, and keeps it so until tx ends.
+func keepEventPublished(ctx context.Context, tx pgx.Tx, stockID entity.TicketStockID) (bool, error) {
+	var state sql.NullString
+	if err := tx.QueryRow(ctx, ticketStockEventStateQuery, string(stockID)).Scan(&state); err != nil {
+		return false, err
+	}
+	return state.String == string(entity.PublishStatePublished), nil
 }

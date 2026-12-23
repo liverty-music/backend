@@ -51,31 +51,54 @@ type ResaleEntryUseCase interface {
 	//  - Unavailable: card payments cannot be reached.
 	AuthorizeCard(ctx context.Context, stockID entity.TicketStockID, userID entity.UserID, count int, fullName, phoneNumber string, code *entity.ReferralCode) (*entity.CardAuthorization, error)
 
-	// Confirm makes the Entered entry and its Pending Order from an
+	// Confirm makes the Entered entry and its Pending Order from the caller's
 	// Authorized card authorization for a resale entry and returns it with its
 	// stock and next draw time, or returns the entry the card authorization
-	// already made. caller is the
-	// fan who confirms; nil when the payment provider reports the card
-	// authorization Authorized. An Authorized card authorization that
-	// ResaleEntry.Create refuses is released before Confirm fails with the
-	// same error. Nothing is captured.
+	// already made. RunConfirm decides; every Confirm and StartConfirm of one
+	// card authorization share one decision. An Authorized card authorization
+	// that ResaleEntry.Create refuses is released before Confirm fails with
+	// the refusal's code. Nothing is captured.
 	//
 	// # Possible errors
 	//
 	//  - PermissionDenied: the card authorization does not exist, is not for a
 	//    resale entry, or is not the caller's.
 	//  - FailedPrecondition: the card authorization is not Authorized
-	//    (nothing changes), or it was rejected and released: resale is no
+	//    (nothing is decided), or it was refused and released: resale is no
 	//    longer open, the application no longer fits the event, or the
 	//    TicketStock no longer exists.
 	//  - AlreadyExists: the fan already has another Entered resale entry for
 	//    the event; the card authorization was released.
+	//  - NotFound: the User no longer exists; the card authorization was
+	//    released.
 	//  - InvalidArgument: the amount differs from the stock's SeatType amount
 	//    for the count; the card authorization was released.
+	//  - Unavailable: the decision has not ended after 8 seconds; it goes on.
+	//  - Errors of reading the card authorization or the entry, unchanged.
+	Confirm(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*ResaleEntryView, error)
+
+	// StartConfirm starts the decision of a card authorization that the
+	// payment provider reports Authorized, without waiting for it, so the
+	// entry is made when the fan closed the browser. Starting it again changes
+	// nothing.
+	//
+	// # Possible errors
+	//
+	//  - Errors of starting the workflow, unchanged.
+	StartConfirm(ctx context.Context, cardAuthorizationID string) error
+
+	// RunConfirm is the workflow that decides one card authorization
+	// ([WorkflowConfirmResaleEntry], named [ConfirmWorkflowID]): it makes the entry
+	// and its Pending Order, or refuses the card authorization and then
+	// releases it. A refusal is its result, not an error. One an Order holds
+	// is never released.
+	//
+	// # Possible errors
+	//
 	//  - Errors of reading the card authorization or the TicketStock, of
-	//    storing the entry, or of releasing a rejected card authorization,
-	//    unchanged.
-	Confirm(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*ResaleEntryView, error)
+	//    storing the entry, or of the release, unchanged; Unavailable is tried
+	//    again until the workflow's deadline.
+	RunConfirm(ctx context.Context, f Flow, in ConfirmRequest) (ConfirmResult, error)
 
 	// List returns the fan's resale entries, newest first, each with its
 	// TicketStock and SeatType and, for an Entered one, its event's next draw
@@ -140,13 +163,14 @@ type resaleEntryUseCase struct {
 	clock                    Clock
 	newRand                  func() *mrand.Rand
 	logger                   *logging.Logger
+	confirmation             entryConfirmation
 }
 
 // Compile-time interface compliance check.
 var _ ResaleEntryUseCase = (*resaleEntryUseCase)(nil)
 
 // ResaleEntryDeps are the dependencies of [NewResaleEntryUseCase]. All are
-// required.
+// required but Workflows.
 type ResaleEntryDeps struct {
 	EntryRepo                entity.ResaleEntryRepository
 	StockRepo                entity.TicketStockRepository
@@ -157,8 +181,11 @@ type ResaleEntryDeps struct {
 	IdentityVerificationRepo entity.IdentityVerificationRepository
 	UserRepo                 entity.UserRepository
 	CardAuthorizations       entity.CardAuthorizationRepository
-	Clock                    Clock
-	Logger                   *logging.Logger
+	// Workflows starts and awaits the confirm workflow; nil in the worker,
+	// which only runs it.
+	Workflows Workflows
+	Clock     Clock
+	Logger    *logging.Logger
 }
 
 // NewResaleEntryUseCase constructs a ResaleEntryUseCase whose draws take
@@ -182,6 +209,13 @@ func newResaleEntryUseCase(d ResaleEntryDeps, newRand func() *mrand.Rand) *resal
 		cardAuthorizations:       d.CardAuthorizations,
 		clock:                    d.Clock,
 		logger:                   d.Logger,
+		confirmation: entryConfirmation{
+			workflow:           WorkflowConfirmResaleEntry,
+			workflows:          d.Workflows,
+			cardAuthorizations: d.CardAuthorizations,
+			clock:              d.Clock,
+			logger:             d.Logger,
+		},
 	}
 }
 
@@ -269,8 +303,10 @@ func (uc *resaleEntryUseCase) checkVerification(ctx context.Context, eventID str
 	return nil
 }
 
-// Confirm implements [ResaleEntryUseCase].
-func (uc *resaleEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*ResaleEntryView, error) {
+// Confirm implements [ResaleEntryUseCase]. The checks before the decision run
+// here: a workflow runs once per id, so an outcome it recorded for a card
+// authorization that is not Authorized yet would answer the fan's next try too.
+func (uc *resaleEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*ResaleEntryView, error) {
 	entry, err := uc.confirm(ctx, cardAuthorizationID, caller)
 	if err != nil {
 		return nil, err
@@ -283,21 +319,14 @@ func (uc *resaleEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID s
 }
 
 // confirm makes or returns the entry of the card authorization.
-func (uc *resaleEntryUseCase) confirm(ctx context.Context, cardAuthorizationID string, caller *entity.UserID) (*entity.ResaleEntry, error) {
-	notCallers := func() error {
-		return apperr.New(codes.PermissionDenied, "the card authorization is not the caller's resale entry",
-			slog.String("card_authorization_id", cardAuthorizationID))
-	}
+func (uc *resaleEntryUseCase) confirm(ctx context.Context, cardAuthorizationID string, caller entity.UserID) (*entity.ResaleEntry, error) {
+	attrs := slog.String("card_authorization_id", cardAuthorizationID)
 	authorization, err := uc.cardAuthorizations.Get(ctx, cardAuthorizationID)
-	if err != nil {
-		if isNotFound(err) {
-			return nil, notCallers()
-		}
+	if err != nil && !isNotFound(err) {
 		return nil, err
 	}
-	purchase := authorization.Purchase
-	if !purchase.IsResaleEntry() || (caller != nil && !purchase.BelongsTo(*caller)) {
-		return nil, notCallers()
+	if err != nil || !authorization.Purchase.IsResaleEntry() || !authorization.Purchase.BelongsTo(caller) {
+		return nil, apperr.New(codes.PermissionDenied, "the card authorization is not the caller's resale entry", attrs)
 	}
 	entry, err := uc.entryRepo.GetByCardAuthorizationID(ctx, cardAuthorizationID)
 	if err == nil {
@@ -308,61 +337,54 @@ func (uc *resaleEntryUseCase) confirm(ctx context.Context, cardAuthorizationID s
 	}
 	if authorization.Status != entity.CardAuthorizationStatusAuthorized {
 		return nil, apperr.New(codes.FailedPrecondition,
-			"the card authorization is not authorized; card authentication must complete first",
-			slog.String("card_authorization_id", cardAuthorizationID))
+			"the card authorization is not authorized; card authentication must complete first", attrs)
 	}
+	if err := uc.confirmation.decide(ctx, cardAuthorizationID); err != nil {
+		return nil, err
+	}
+	return uc.entryRepo.GetByCardAuthorizationID(ctx, cardAuthorizationID)
+}
 
-	now := uc.clock()
+// StartConfirm implements [ResaleEntryUseCase].
+func (uc *resaleEntryUseCase) StartConfirm(ctx context.Context, cardAuthorizationID string) error {
+	return uc.confirmation.start(ctx, cardAuthorizationID)
+}
+
+// RunConfirm implements [ResaleEntryUseCase].
+func (uc *resaleEntryUseCase) RunConfirm(ctx context.Context, f Flow, in ConfirmRequest) (ConfirmResult, error) {
+	return uc.confirmation.run(ctx, f, in, uc.makeEntry)
+}
+
+// makeEntry makes the resale entry and its Pending Order for the card
+// authorization, or returns why it refuses it. A card authorization that
+// already has its entry is never refused. Whether resale is open and the
+// application still fits is judged by ResaleEntry.Create, as it stores the
+// entry.
+func (uc *resaleEntryUseCase) makeEntry(ctx context.Context, authorization *entity.CardAuthorization) (*Refusal, error) {
+	if _, err := uc.entryRepo.GetByCardAuthorizationID(ctx, authorization.ID); !isNotFound(err) {
+		return nil, err
+	}
+	purchase, now := authorization.Purchase, uc.clock()
 	stock, err := uc.stockRepo.Get(ctx, purchase.TicketStockID, now)
+	if isNotFound(err) {
+		return newRefusal(apperr.New(codes.FailedPrecondition, "the ticket stock no longer exists")), nil
+	}
 	if err != nil {
-		if isNotFound(err) {
-			return nil, uc.reject(ctx, cardAuthorizationID,
-				apperr.New(codes.FailedPrecondition, "the ticket stock no longer exists"))
-		}
 		return nil, err
 	}
 	if err := authorization.Confirm(purchase, stock.SeatType.AmountFor(purchase.TicketCount)); err != nil {
-		return nil, uc.reject(ctx, cardAuthorizationID, err)
+		return newRefusal(err), nil
 	}
-	return uc.createEntry(ctx, authorization, stock, now)
-}
 
-// createEntry makes the resale entry and its Pending Order for the confirmed
-// authorization. A refusal of the repository (the entry exists, a failed
-// precondition, a stock that is gone) releases the authorization.
-func (uc *resaleEntryUseCase) createEntry(ctx context.Context, authorization *entity.CardAuthorization, stock *entity.TicketStock, now time.Time) (*entity.ResaleEntry, error) {
-	purchase := authorization.Purchase
 	order := entity.NewPendingOrder(purchase.UserID, stock, purchase.TicketCount, purchase.ReferralCode, entity.OrderPaymentProvider)
 	order.CardAuthorizationID = authorization.ID
-	newEntry := entity.NewResaleEntry(order, now)
-	newEntry.CardAuthorizationExpireTime = authorization.ExpireTime
-	entry, err := uc.entryRepo.Create(ctx, newEntry)
-	if err != nil {
-		if errors.Is(err, apperr.ErrAlreadyExists) || errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) {
-			return nil, uc.reject(ctx, authorization.ID, err)
-		}
-		return nil, err
+	entry := entity.NewResaleEntry(order, now)
+	entry.CardAuthorizationExpireTime = authorization.ExpireTime
+	_, err = uc.entryRepo.Create(ctx, entry)
+	if errors.Is(err, apperr.ErrAlreadyExists) || errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) {
+		return newRefusal(err), nil
 	}
-	return entry, nil
-}
-
-// reject releases an Authorized card authorization that Confirm refused and
-// returns the refusal, or the release's failure so the rejection is tried
-// again.
-func (uc *resaleEntryUseCase) reject(ctx context.Context, cardAuthorizationID string, refusal error) error {
-	if err := uc.cardAuthorizations.Release(ctx, cardAuthorizationID); err != nil {
-		uc.logger.Warn(ctx, "resale confirm: releasing a rejected card authorization failed",
-			slog.String("card_authorization_id", cardAuthorizationID),
-			slog.Any("refusal", refusal),
-			slog.Any("error", err),
-		)
-		return err
-	}
-	uc.logger.Info(ctx, "resale confirm: rejected card authorization released",
-		slog.String("card_authorization_id", cardAuthorizationID),
-		slog.Any("refusal", refusal),
-	)
-	return refusal
+	return nil, err
 }
 
 // Withdraw implements [ResaleEntryUseCase].

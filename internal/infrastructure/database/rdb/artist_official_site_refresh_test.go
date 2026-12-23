@@ -92,7 +92,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 		noSiteID := seedArtist(t, db, "No Site", "53000000-0000-0000-0000-00000000aa02")
 		followArtist(t, db, userID, withSiteID)
 		followArtist(t, db, userID, noSiteID)
-		require.NoError(t, repo.CreateOfficialSite(ctx, entity.NewOfficialSite(withSiteID, "https://example.com/")))
+		require.NoError(t, repo.CreateOfficialSite(ctx, entity.NewOfficialSite(withSiteID, "https://example.com/", entity.OfficialSiteDecidedByCatalog)))
 
 		got, err := repo.ListStaleOfficialSite(ctx, time.Now(), age, 10)
 
@@ -158,10 +158,10 @@ func TestArtistRepository_UpdateOfficialSiteURL(t *testing.T) {
 	t.Run("Artist with a site", func(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "羊文学", "61000000-0000-0000-0000-00000000aa01")
-		site := entity.NewOfficialSite(artistID, "http://hitsujibungaku.jimdo.com/")
+		site := entity.NewOfficialSite(artistID, "http://hitsujibungaku.jimdo.com/", entity.OfficialSiteDecidedByCatalog)
 		require.NoError(t, repo.CreateOfficialSite(ctx, site))
 
-		err := repo.UpdateOfficialSiteURL(ctx, artistID, "https://www.hitsujibungaku.info/")
+		err := repo.UpdateOfficialSiteURL(ctx, artistID, "https://www.hitsujibungaku.info/", entity.OfficialSiteDecidedByCatalog)
 
 		require.NoError(t, err)
 		got, err := repo.GetOfficialSite(ctx, artistID)
@@ -176,7 +176,7 @@ func TestArtistRepository_UpdateOfficialSiteURL(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "No Site", "61000000-0000-0000-0000-00000000aa02")
 
-		err := repo.UpdateOfficialSiteURL(ctx, artistID, "https://example.com/")
+		err := repo.UpdateOfficialSiteURL(ctx, artistID, "https://example.com/", entity.OfficialSiteDecidedByCatalog)
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 		_, err = repo.GetOfficialSite(ctx, artistID)
@@ -186,7 +186,7 @@ func TestArtistRepository_UpdateOfficialSiteURL(t *testing.T) {
 	t.Run("unknown artist fails with NotFound", func(t *testing.T) {
 		cleanTables(t, db)
 
-		err := repo.UpdateOfficialSiteURL(ctx, entity.NewID(), "https://example.com/")
+		err := repo.UpdateOfficialSiteURL(ctx, entity.NewID(), "https://example.com/", entity.OfficialSiteDecidedByCatalog)
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
@@ -195,10 +195,10 @@ func TestArtistRepository_UpdateOfficialSiteURL(t *testing.T) {
 	t.Run("Invalid URL", func(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "Long URL", "61000000-0000-0000-0000-00000000aa03")
-		require.NoError(t, repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://example.com/")))
+		require.NoError(t, repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://example.com/", entity.OfficialSiteDecidedByCatalog)))
 		overlong := "https://example.com/" + strings.Repeat("a", 2049)
 
-		err := repo.UpdateOfficialSiteURL(ctx, artistID, overlong)
+		err := repo.UpdateOfficialSiteURL(ctx, artistID, overlong, entity.OfficialSiteDecidedByCatalog)
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 		got, err := repo.GetOfficialSite(ctx, artistID)
@@ -217,7 +217,7 @@ func TestArtistRepository_MarkOfficialSiteChecked(t *testing.T) {
 	t.Run("Artist checked", func(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "Checked", "71000000-0000-0000-0000-00000000aa01")
-		require.NoError(t, repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://example.com/")))
+		require.NoError(t, repo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, "https://example.com/", entity.OfficialSiteDecidedByCatalog)))
 		checkTime := time.Date(2026, 10, 5, 19, 0, 0, 0, time.UTC)
 
 		err := repo.MarkOfficialSiteChecked(ctx, artistID, checkTime)

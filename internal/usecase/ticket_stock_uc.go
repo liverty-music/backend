@@ -54,6 +54,7 @@ type ticketStockUseCase struct {
 	eventRepo      entity.EventRepository
 	seriesRepo     entity.SeriesRepository
 	eventOrganizer EventOrganizerRepository
+	transactor     Transactor
 	clock          Clock
 }
 
@@ -67,6 +68,7 @@ func NewTicketStockUseCase(
 	eventRepo entity.EventRepository,
 	seriesRepo entity.SeriesRepository,
 	eventOrganizer EventOrganizerRepository,
+	transactor Transactor,
 	clock Clock,
 ) TicketStockUseCase {
 	return &ticketStockUseCase{
@@ -75,6 +77,7 @@ func NewTicketStockUseCase(
 		eventRepo:      eventRepo,
 		seriesRepo:     seriesRepo,
 		eventOrganizer: eventOrganizer,
+		transactor:     transactor,
 		clock:          clock,
 	}
 }
@@ -101,27 +104,48 @@ func (uc *ticketStockUseCase) ownEvent(ctx context.Context, organizerID, eventID
 	return event, nil
 }
 
+// lockOwnEvent locks the Series of the event and runs fn with the event, read
+// under the lock and checked to be the Organizer's. The event is read once
+// before, only to know its Series.
+func (uc *ticketStockUseCase) lockOwnEvent(ctx context.Context, organizerID, eventID string, fn func(ctx context.Context, event *entity.Event) error) error {
+	found, err := uc.ownEvent(ctx, organizerID, eventID)
+	if err != nil {
+		return err
+	}
+	return lockSeries(ctx, uc.transactor, found.SeriesID, func(ctx context.Context) error {
+		event, err := uc.ownEvent(ctx, organizerID, eventID)
+		if err != nil {
+			return err
+		}
+		return fn(ctx, event)
+	})
+}
+
 // Create implements [TicketStockUseCase].
 func (uc *ticketStockUseCase) Create(ctx context.Context, organizerID, eventID string, seatTypeID entity.SeatTypeID, quantity int) (*entity.TicketStock, error) {
-	event, err := uc.ownEvent(ctx, organizerID, eventID)
+	var created *entity.TicketStock
+	err := uc.lockOwnEvent(ctx, organizerID, eventID, func(ctx context.Context, event *entity.Event) error {
+		seatTypes, err := uc.seatTypeRepo.ListBySeries(ctx, event.SeriesID)
+		if err != nil {
+			return err
+		}
+		if !entity.HasSeatType(seatTypes, seatTypeID) {
+			return apperr.New(codes.InvalidArgument, "the seat type is not one of the series' seat types")
+		}
+		stock := entity.NewTicketStock(eventID, seatTypeID, quantity)
+		if err := stock.Validate(); err != nil {
+			return err
+		}
+		if err := event.CanBeStocked(); err != nil {
+			return err
+		}
+		created, err = uc.stockRepo.Create(ctx, stock)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	seatTypes, err := uc.seatTypeRepo.ListBySeries(ctx, event.SeriesID)
-	if err != nil {
-		return nil, err
-	}
-	if !entity.HasSeatType(seatTypes, seatTypeID) {
-		return nil, apperr.New(codes.InvalidArgument, "the seat type is not one of the series' seat types")
-	}
-	stock := entity.NewTicketStock(eventID, seatTypeID, quantity)
-	if err := stock.Validate(); err != nil {
-		return nil, err
-	}
-	if err := event.CanBeStocked(); err != nil {
-		return nil, err
-	}
-	return uc.stockRepo.Create(ctx, stock)
+	return created, nil
 }
 
 // Delete implements [TicketStockUseCase].
@@ -133,10 +157,9 @@ func (uc *ticketStockUseCase) Delete(ctx context.Context, organizerID string, id
 		}
 		return err
 	}
-	if _, err := uc.ownEvent(ctx, organizerID, stock.EventID); err != nil {
-		return err
-	}
-	return uc.stockRepo.Delete(ctx, id)
+	return uc.lockOwnEvent(ctx, organizerID, stock.EventID, func(ctx context.Context, _ *entity.Event) error {
+		return uc.stockRepo.Delete(ctx, id)
+	})
 }
 
 // ListByEvent implements [TicketStockUseCase].

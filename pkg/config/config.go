@@ -116,6 +116,11 @@ type WorkerConfig struct {
 	// Required outside local; StripeSecretKey must be a key of that mode.
 	StripeMode string `envconfig:"STRIPE_MODE"`
 
+	// StripeFollowPlan names the Stripe objects of the paid follow plans, which
+	// the change-follow-plan and sync-follow-plan workflows read and charge.
+	// Required whenever StripeSecretKey is set.
+	StripeFollowPlan StripeFollowPlanConfig `envconfig:""`
+
 	// SettlementDisputeBufferDays is the minimum number of calendar days that
 	// must elapse after the event's start_time before the release-due-settlements
 	// schedule releases funds to the Organizer. This dispute-safety buffer
@@ -130,7 +135,8 @@ type WorkerConfig struct {
 // outside local the NATS URL, the VAPID keys, the identity service, the
 // issuer, the GCP project, the Gemini key, the Stripe secret key, and the
 // emails' Reply-To address and mail service token, without which no
-// verification email is sent. The Stripe secret key must be of the mode
+// verification email is sent. With a Stripe secret key it needs the follow plan
+// settings. The Stripe secret key must be of the mode
 // STRIPE_MODE declares.
 func (c *WorkerConfig) Validate() error {
 	if err := c.BaseConfig.Validate(); err != nil {
@@ -140,6 +146,9 @@ func (c *WorkerConfig) Validate() error {
 		return err
 	}
 	if err := validateStripeMode(c.StripeSecretKey, c.StripeMode, c.IsLocal()); err != nil {
+		return err
+	}
+	if err := c.StripeFollowPlan.Validate(c.StripeSecretKey); err != nil {
 		return err
 	}
 	if c.IsLocal() {

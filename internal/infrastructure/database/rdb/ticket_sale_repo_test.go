@@ -482,7 +482,8 @@ func TestTicketSaleRepository_SetVerificationRequirement(t *testing.T) {
 
 	t.Run("requirement changed", func(t *testing.T) {
 		// @spec components/entity/ticket-sale/set-verification-requirement "Requirement changed"
-		sale := createSale(t, db, newSaleFor(t, db, entity.TicketSaleMethodLottery, saleWindowStart, saleWindowStart.Add(7*24*time.Hour), seedPublishedEvent(t, db)))
+		opensSoon := time.Now().Add(time.Hour).Truncate(time.Minute)
+		sale := createSale(t, db, newSaleFor(t, db, entity.TicketSaleMethodLottery, opensSoon, opensSoon.Add(7*24*time.Hour), seedPublishedEvent(t, db)))
 		require.Equal(t, entity.VerificationRequirementNone, sale.VerificationRequirement)
 
 		got, err := repo.SetVerificationRequirement(ctx, sale.ID, entity.VerificationRequirementJPKIOnly)
@@ -495,6 +496,22 @@ func TestTicketSaleRepository_SetVerificationRequirement(t *testing.T) {
 		stored, err := repo.Get(ctx, sale.ID)
 		require.NoError(t, err)
 		assert.Equal(t, entity.VerificationRequirementJPKIOnly, stored.VerificationRequirement)
+	})
+
+	t.Run("sale opened", func(t *testing.T) {
+		// @spec components/entity/ticket-sale/set-verification-requirement "Sale opened"
+		// @spec components/usecase/ticket-sale/set-verification-requirement "Open sale"
+		opened := time.Now().Add(-time.Minute).Truncate(time.Minute)
+		for _, method := range []entity.TicketSaleMethod{entity.TicketSaleMethodLottery, entity.TicketSaleMethodFirstCome} {
+			sale := createSale(t, db, newSaleFor(t, db, method, opened, opened.Add(7*24*time.Hour), seedPublishedEvent(t, db)))
+
+			_, err := repo.SetVerificationRequirement(ctx, sale.ID, entity.VerificationRequirementJPKIOnly)
+
+			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+			stored, err := repo.Get(ctx, sale.ID)
+			require.NoError(t, err)
+			assert.Equal(t, entity.VerificationRequirementNone, stored.VerificationRequirement)
+		}
 	})
 
 	t.Run("unknown id", func(t *testing.T) {

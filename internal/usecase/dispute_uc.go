@@ -209,8 +209,12 @@ func (uc *disputeUseCase) StartRespond(ctx context.Context, req RespondDisputeRe
 // StartSettle implements [DisputeUseCase].
 func (uc *disputeUseCase) StartSettle(ctx context.Context, req SettleDisputeRequest) error {
 	return uc.Workflows.Start(ctx, WorkflowSettleDispute, settleWorkflowID(req.ProviderDisputeID, req.Outcome), req,
-		WithDeadline(uc.Clock().Add(disputeSettleDeadline)))
+		settlesInOrder(req.OrderID), WithDeadline(uc.Clock().Add(disputeSettleDeadline)))
 }
+
+// settlesInOrder runs the settles of one Order one after the other: each
+// counts what the ones before it took from the Organizer's share.
+func settlesInOrder(orderID entity.OrderID) StartOption { return InOrderOf(string(orderID)) }
 
 // PageReview implements [DisputeUseCase].
 func (uc *disputeUseCase) PageReview(ctx context.Context, f Flow, req ReviewDisputeRequest) (struct{}, error) {
@@ -468,7 +472,7 @@ func (uc *disputeUseCase) accept(ctx context.Context, f Flow, orderID entity.Ord
 		return err
 	}
 	return f.Start(context.WithoutCancel(ctx), WorkflowSettleDispute, settleWorkflowID(d.ProviderDisputeID, req.Outcome), req,
-		WithDeadline(deadline))
+		settlesInOrder(orderID), WithDeadline(deadline))
 }
 
 // answerAgain follows a refusal to accept: it syncs the dispute and, when the

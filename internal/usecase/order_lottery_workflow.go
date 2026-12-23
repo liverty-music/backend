@@ -21,24 +21,27 @@ const (
 	// that releases a Void Order's card authorization.
 	WorkflowReleaseCardAuthorization = "release-card-authorization"
 
-	// PaymentQueue runs the workflows that call the payment provider. Its
-	// global concurrency is set where it is registered, in the workflow
-	// worker.
+	// PaymentQueue runs the workflows that call the payment provider. It is
+	// registered in the workflow worker.
 	PaymentQueue = "payment"
 
-	// PaymentQueueConcurrency is how many workflows of [PaymentQueue] run at
-	// once: each step holds at most one of the worker's 5 database
-	// connections, so 2 leave room for DBOS and the draw.
-	PaymentQueueConcurrency = 2
+	// PaymentQueueStarts is how many workflows of [PaymentQueue] start in a
+	// second. The queues that call the payment provider limit the starts, not
+	// the workflows under way: one that waits up to an hour for its next try
+	// would keep its place, and a few would stop everyone else's. Together the
+	// starts stay near the 100 requests a second Stripe allows; a request over
+	// it is tried again.
+	PaymentQueueStarts = 10
 
-	// CheckoutQueue runs the issue of a placed Checkout, apart from
-	// [PaymentQueue], so a fan waiting on the screen never waits behind a
-	// large lottery's issues.
+	// CheckoutQueue runs the workflows a person waits for on the screen (the
+	// issue of a placed Checkout, the confirmation of an entry), apart from
+	// [PaymentQueue], so nobody waits behind a large lottery's issues.
 	CheckoutQueue = "checkout"
 
-	// CheckoutQueueConcurrency is how many workflows of [CheckoutQueue] run at
-	// once, for the same reason as [PaymentQueueConcurrency].
-	CheckoutQueueConcurrency = 2
+	// CheckoutQueueStarts is how many workflows of [CheckoutQueue] start in a
+	// second, limited as [PaymentQueueStarts]: 200 people who confirm at once
+	// have their answers within the [callerWait] of 8 seconds.
+	CheckoutQueueStarts = 40
 
 	// paymentWorkflowDeadline is how long Issue and ReleaseCardAuthorization
 	// try before they stop and an admin is told. A JPY card authorization in

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -256,6 +257,150 @@ func (_c *MockFollowPlanUseCase_PreviewTier_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// RunChange provides a mock function for the type MockFollowPlanUseCase
+func (_mock *MockFollowPlanUseCase) RunChange(ctx context.Context, f usecase.Flow, in usecase.ChangeFollowPlanRequest) (usecase.ChangeFollowPlanResult, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunChange")
+	}
+
+	var r0 usecase.ChangeFollowPlanResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ChangeFollowPlanRequest) (usecase.ChangeFollowPlanResult, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.ChangeFollowPlanRequest) usecase.ChangeFollowPlanResult); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(usecase.ChangeFollowPlanResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.ChangeFollowPlanRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFollowPlanUseCase_RunChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunChange'
+type MockFollowPlanUseCase_RunChange_Call struct {
+	*mock.Call
+}
+
+// RunChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.ChangeFollowPlanRequest
+func (_e *MockFollowPlanUseCase_Expecter) RunChange(ctx any, f any, in any) *MockFollowPlanUseCase_RunChange_Call {
+	return &MockFollowPlanUseCase_RunChange_Call{Call: _e.mock.On("RunChange", ctx, f, in)}
+}
+
+func (_c *MockFollowPlanUseCase_RunChange_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.ChangeFollowPlanRequest)) *MockFollowPlanUseCase_RunChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.ChangeFollowPlanRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.ChangeFollowPlanRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_RunChange_Call) Return(changeFollowPlanResult usecase.ChangeFollowPlanResult, err error) *MockFollowPlanUseCase_RunChange_Call {
+	_c.Call.Return(changeFollowPlanResult, err)
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_RunChange_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.ChangeFollowPlanRequest) (usecase.ChangeFollowPlanResult, error)) *MockFollowPlanUseCase_RunChange_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunSync provides a mock function for the type MockFollowPlanUseCase
+func (_mock *MockFollowPlanUseCase) RunSync(ctx context.Context, f usecase.Flow, in usecase.SyncFollowPlanRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunSync")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.SyncFollowPlanRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.SyncFollowPlanRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.SyncFollowPlanRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFollowPlanUseCase_RunSync_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunSync'
+type MockFollowPlanUseCase_RunSync_Call struct {
+	*mock.Call
+}
+
+// RunSync is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.SyncFollowPlanRequest
+func (_e *MockFollowPlanUseCase_Expecter) RunSync(ctx any, f any, in any) *MockFollowPlanUseCase_RunSync_Call {
+	return &MockFollowPlanUseCase_RunSync_Call{Call: _e.mock.On("RunSync", ctx, f, in)}
+}
+
+func (_c *MockFollowPlanUseCase_RunSync_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.SyncFollowPlanRequest)) *MockFollowPlanUseCase_RunSync_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.SyncFollowPlanRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.SyncFollowPlanRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_RunSync_Call) Return(val struct{}, err error) *MockFollowPlanUseCase_RunSync_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_RunSync_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.SyncFollowPlanRequest) (struct{}, error)) *MockFollowPlanUseCase_RunSync_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetKeptArtists provides a mock function for the type MockFollowPlanUseCase
 func (_mock *MockFollowPlanUseCase) SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error {
 	ret := _mock.Called(ctx, userID, artistIDs)
@@ -399,6 +544,69 @@ func (_c *MockFollowPlanUseCase_SetTier_Call) RunAndReturn(run func(ctx context.
 	return _c
 }
 
+// StartSync provides a mock function for the type MockFollowPlanUseCase
+func (_mock *MockFollowPlanUseCase) StartSync(ctx context.Context, providerEventID string, providerSubscriptionID string) error {
+	ret := _mock.Called(ctx, providerEventID, providerSubscriptionID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StartSync")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = returnFunc(ctx, providerEventID, providerSubscriptionID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockFollowPlanUseCase_StartSync_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartSync'
+type MockFollowPlanUseCase_StartSync_Call struct {
+	*mock.Call
+}
+
+// StartSync is a helper method to define mock.On call
+//   - ctx context.Context
+//   - providerEventID string
+//   - providerSubscriptionID string
+func (_e *MockFollowPlanUseCase_Expecter) StartSync(ctx any, providerEventID any, providerSubscriptionID any) *MockFollowPlanUseCase_StartSync_Call {
+	return &MockFollowPlanUseCase_StartSync_Call{Call: _e.mock.On("StartSync", ctx, providerEventID, providerSubscriptionID)}
+}
+
+func (_c *MockFollowPlanUseCase_StartSync_Call) Run(run func(ctx context.Context, providerEventID string, providerSubscriptionID string)) *MockFollowPlanUseCase_StartSync_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_StartSync_Call) Return(err error) *MockFollowPlanUseCase_StartSync_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_StartSync_Call) RunAndReturn(run func(ctx context.Context, providerEventID string, providerSubscriptionID string) error) *MockFollowPlanUseCase_StartSync_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Subscribe provides a mock function for the type MockFollowPlanUseCase
 func (_mock *MockFollowPlanUseCase) Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error) {
 	ret := _mock.Called(ctx, userID, tier)
@@ -467,63 +675,6 @@ func (_c *MockFollowPlanUseCase_Subscribe_Call) Return(s string, err error) *Moc
 }
 
 func (_c *MockFollowPlanUseCase_Subscribe_Call) RunAndReturn(run func(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)) *MockFollowPlanUseCase_Subscribe_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Sync provides a mock function for the type MockFollowPlanUseCase
-func (_mock *MockFollowPlanUseCase) Sync(ctx context.Context, providerSubscriptionID string) error {
-	ret := _mock.Called(ctx, providerSubscriptionID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Sync")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) error); ok {
-		r0 = returnFunc(ctx, providerSubscriptionID)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockFollowPlanUseCase_Sync_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Sync'
-type MockFollowPlanUseCase_Sync_Call struct {
-	*mock.Call
-}
-
-// Sync is a helper method to define mock.On call
-//   - ctx context.Context
-//   - providerSubscriptionID string
-func (_e *MockFollowPlanUseCase_Expecter) Sync(ctx any, providerSubscriptionID any) *MockFollowPlanUseCase_Sync_Call {
-	return &MockFollowPlanUseCase_Sync_Call{Call: _e.mock.On("Sync", ctx, providerSubscriptionID)}
-}
-
-func (_c *MockFollowPlanUseCase_Sync_Call) Run(run func(ctx context.Context, providerSubscriptionID string)) *MockFollowPlanUseCase_Sync_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockFollowPlanUseCase_Sync_Call) Return(err error) *MockFollowPlanUseCase_Sync_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockFollowPlanUseCase_Sync_Call) RunAndReturn(run func(ctx context.Context, providerSubscriptionID string) error) *MockFollowPlanUseCase_Sync_Call {
 	_c.Call.Return(run)
 	return _c
 }

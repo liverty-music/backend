@@ -31,8 +31,9 @@ var followPlanPrices = payment.FollowPlanPriceIDs{Hall: hallPrice, Arena: arenaP
 
 // followPlanCall is one request the stub received, its query and form merged.
 type followPlanCall struct {
-	method, path string
-	form         url.Values
+	method, path   string
+	form           url.Values
+	idempotencyKey string
 }
 
 // followPlanStub is a minimal Stripe API keyed by "METHOD /path". A route
@@ -62,7 +63,7 @@ func (s *followPlanStub) handler(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	form, _ := url.ParseQuery(string(raw))
 	maps.Copy(form, r.URL.Query())
-	s.calls = append(s.calls, followPlanCall{method: r.Method, path: r.URL.Path, form: form})
+	s.calls = append(s.calls, followPlanCall{method: r.Method, path: r.URL.Path, form: form, idempotencyKey: r.Header.Get("Idempotency-Key")})
 	if hook := s.hooks[r.Method+" "+r.URL.Path]; hook != nil {
 		hook()
 	}
@@ -307,7 +308,7 @@ func TestStripeFollowPlanSubscriptions_PriceCheck(t *testing.T) {
 		plans := newFollowPlans(t, stub)
 		stub.setRoute("GET /v1/prices/"+arenaPrice, ok(priceBody(arenaPrice, 770, "jpy", "month", "inclusive")))
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		assertCode(t, apperr.ErrInternal, err)
 		assert.Empty(t, stub.writes())
@@ -601,7 +602,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		plans := newFollowPlans(t, stub)
 		old := periodEnd.AddDate(-1, 0, 0)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, &old)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, &old)
 
 		assert.ErrorIs(t, err, apperr.ErrAborted)
 		assert.Empty(t, stub.writes())
@@ -617,10 +618,13 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, &quoteTime)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, &quoteTime)
 
 		require.NoError(t, err)
 		assert.Equal(t, strconv.FormatInt(quoteTime.Unix(), 10), stub.form(t, updateSub, 0).Get("proration_date"))
+		charge := stub.calls[len(stub.calls)-1]
+		assert.Equal(t, "/v1/subscriptions/sub_1", charge.path)
+		assert.Equal(t, "follow-plan-change:change-1", charge.idempotencyKey, "a repeat of the change charges once")
 	})
 
 	// @spec components/entity/follow-plan/change-subscription "Hall to Arena"
@@ -632,7 +636,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{updateSub}, stub.writes())
@@ -653,7 +657,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{createSched, updateSched}, stub.writes(), "the price is not changed now")
@@ -673,7 +677,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{updateSub}, stub.writes())
@@ -691,7 +695,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierHall, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{updateSub}, stub.writes())
@@ -707,7 +711,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{updateSub}, stub.writes(), "the charge and the withdrawal are one update")
@@ -728,7 +732,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{releaseSched, updateSub}, stub.writes(), "the move to Hall is withdrawn first")
@@ -745,7 +749,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		assertCode(t, apperr.ErrFailedPrecondition, err)
 		assert.Equal(t, []string{updateSub}, stub.writes(), "the scheduled end is left in place")
@@ -760,7 +764,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
 
 		require.Error(t, err)
 		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes())
@@ -786,7 +790,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		stub.beforeAnswer(releaseSched, func() { stub.routes[updateSub] = ok(subscriptionBody("active", arenaPrice, nil)) })
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
 
 		require.Error(t, err)
 		assert.Equal(t, []string{updateSub, createSched, updateSub, releaseSched, updateSub}, stub.writes())
@@ -807,7 +811,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
 
 		require.NoError(t, err, "the move to Hall is in place")
 		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes(), "the other request's Schedule is not released")
@@ -823,7 +827,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		stub.beforeAnswer(createSched, func() { stub.routes[getSub] = serverError })
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
 
 		require.Error(t, err)
 		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes(), "the cancel is tried without a re-read")
@@ -841,7 +845,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
 
 		require.Error(t, err)
 		assert.Equal(t, []string{updateSub, createSched, updateSched, releaseSched, updateSub}, stub.writes())
@@ -861,7 +865,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		stub.beforeAnswer(updateSub, cancel)
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, nil)
+		err := plans.ChangeSubscription(ctx, "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, nil)
 
 		require.Error(t, err)
 		assert.Equal(t, []string{releaseSched, updateSub, createSched, updateSched}, stub.writes(), "the move to Hall is scheduled again")
@@ -876,7 +880,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse, nil)
 
 		require.NoError(t, err, "a fan can stop paying while the Prices cannot be checked")
 	})
@@ -892,7 +896,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierLiveHouse, nil)
 
 		require.Error(t, err)
 		assert.Equal(t, []string{releaseSched, updateSub, createSched, updateSched}, stub.writes())
@@ -908,7 +912,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{releaseSched, updateSub}, stub.writes())
@@ -919,7 +923,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		stub := newFollowPlanStub(map[string]*stubResponse{getSub: ok(subscriptionBody("canceled", hallPrice, nil))})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		assertCode(t, apperr.ErrNotFound, err)
 		assert.Empty(t, stub.writes())
@@ -932,7 +936,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		})
 		plans := newFollowPlans(t, stub)
 
-		err := plans.ChangeSubscription(context.Background(), "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		assertCode(t, apperr.ErrNotFound, err)
 	})
@@ -952,21 +956,6 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 		body["id"] = id
 		return body
 	}
-
-	t.Run("the ender of the worker needs only the key", func(t *testing.T) {
-		t.Parallel()
-		stub := newFollowPlanStub(map[string]*stubResponse{
-			listSubs:                         list(subscriptionBody("active", arenaPrice, nil)),
-			"DELETE /v1/subscriptions/sub_1": ok(subscriptionBody("canceled", arenaPrice, nil)),
-		})
-		srv := httptest.NewServer(http.HandlerFunc(stub.handler))
-		t.Cleanup(srv.Close)
-		ender := payment.NewStripeFollowPlanEnderForTest("sk_test_stub", srv.URL, mustLogger(t))
-
-		require.NoError(t, ender.EndSubscriptions(context.Background(), "cus_1"))
-		// No Price is read: only the list and the cancel.
-		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1"}, stub.writes())
-	})
 
 	// @spec components/entity/follow-plan/end-subscriptions "Active subscription"
 	t.Run("Active subscription", func(t *testing.T) {
@@ -1068,6 +1057,17 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 		return got
 	}
 	liveHouse, hall := entity.FollowPlanTierLiveHouse, entity.FollowPlanTierHall
+
+	t.Run("Stripe answers with a server error", func(t *testing.T) {
+		t.Parallel()
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{
+			getSub: {status: http.StatusInternalServerError, body: stripeErrorBody("api_error", "")},
+		}))
+
+		_, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "a read is tried again")
+	})
 
 	// @spec components/entity/follow-plan/get-subscription "Paid subscription"
 	t.Run("Paid subscription", func(t *testing.T) {
@@ -1244,7 +1244,7 @@ func TestNoopFollowPlanSubscriptions(t *testing.T) {
 
 	_, err := noop.StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, nil)
 	assertCode(t, apperr.ErrUnavailable, err)
-	assertCode(t, apperr.ErrUnavailable, noop.ChangeSubscription(ctx, "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil))
+	assertCode(t, apperr.ErrUnavailable, noop.ChangeSubscription(ctx, "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil))
 	assertCode(t, apperr.ErrUnavailable, noop.EndSubscriptions(ctx, "cus_1"))
 	_, err = noop.GetSubscription(ctx, "sub_1")
 	assertCode(t, apperr.ErrUnavailable, err)

@@ -60,6 +60,19 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 			},
 		},
 		{
+			name: "resale entry",
+			create: func(t *testing.T, userID entity.UserID) (func() error, func() int) {
+				f := seedResaleStock(t, db, 10, 4)
+				repo := rdb.NewResaleEntryRepository(db, testOutbox)
+				return func() error {
+						_, err := repo.Create(ctx, newResaleEntry(db, f, userID, 1))
+						return err
+					}, func() int {
+						return countUserRows(db, ctx, t, `SELECT count(*) FROM orders WHERE user_id = $1`, string(userID))
+					}
+			},
+		},
+		{
 			name: "checkout",
 			create: func(t *testing.T, userID entity.UserID) (func() error, func() int) {
 				f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 10, 4)

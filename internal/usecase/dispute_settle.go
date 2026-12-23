@@ -139,7 +139,7 @@ func (uc *disputeUseCase) acceptRefundedInquiry(ctx context.Context, f Flow, req
 		return false, err
 	}
 	return true, f.Start(context.WithoutCancel(ctx), WorkflowSettleDispute, settleWorkflowID(req.ProviderDisputeID, lost.Outcome), lost,
-		WithDeadline(deadline))
+		settlesInOrder(req.OrderID), WithDeadline(deadline))
 }
 
 // awaitsAcceptedSettlement reports whether a refunded Dispute still has its

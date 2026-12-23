@@ -291,7 +291,7 @@ func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID
 //   - LiveHouse releases an attached Schedule, then sets cancel_at_period_end;
 //   - the current tier releases an attached Schedule and clears a pending
 //     cancel.
-func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, providerSubscriptionID string, from, to entity.FollowPlanTier, quoteTime *time.Time) error {
+func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, changeID, providerSubscriptionID string, from, to entity.FollowPlanTier, quoteTime *time.Time) error {
 	if !to.IsValid() {
 		return apperr.New(codes.InvalidArgument, "unknown tier", slog.String("tier", string(to)))
 	}
@@ -314,7 +314,7 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 
 	switch {
 	case from.IsSmallerThan(to):
-		return s.upgrade(ctx, sub, schedule, to, quoteTime)
+		return s.upgrade(ctx, changeID, sub, schedule, to, quoteTime)
 	case to == entity.FollowPlanTierLiveHouse:
 		return s.scheduleEnd(ctx, sub, schedule)
 	case to.IsSmallerThan(from):
@@ -490,7 +490,7 @@ func restoreContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // the charge; a declined charge then leaves the Subscription as it was. A
 // Schedule that still has a next phase would be lost by a declined charge, so
 // it fails loudly instead of being released.
-func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, to entity.FollowPlanTier, quoteTime *time.Time) error {
+func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, changeID string, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, to entity.FollowPlanTier, quoteTime *time.Time) error {
 	item := firstItem(sub)
 	if item == nil {
 		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
@@ -516,6 +516,7 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, sub *stripe
 		// and leaves the Subscription at its tier.
 		PaymentBehavior: stripe.String("error_if_incomplete"),
 	}
+	params.SetIdempotencyKey("follow-plan-change:" + changeID)
 	if quoteTime != nil {
 		params.ProrationDate = new(quoteTime.Unix())
 	}
@@ -618,7 +619,7 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(providerCustomerID), Status: stripe.String("all")}
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if err != nil {
-			return s.endAppErr(ctx, err, "failed to list the Customer's subscriptions")
+			return s.repeatableAppErr(ctx, err, "failed to list the Customer's subscriptions")
 		}
 		if subscriptionEnded(sub.Status) {
 			continue
@@ -632,7 +633,7 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 			if current, getErr := s.retrieveSubscription(ctx, sub.ID); getErr == nil && subscriptionEnded(current.Status) {
 				continue
 			}
-			return s.endAppErr(ctx, err, "failed to end a subscription")
+			return s.repeatableAppErr(ctx, err, "failed to end a subscription")
 		}
 		s.logger.Info(ctx, "Stripe Subscription ended", slog.String("subscription_id", sub.ID), slog.String("customer_id", providerCustomerID))
 	}
@@ -749,7 +750,7 @@ func (s *StripeFollowPlanSubscriptions) retrieveSubscription(ctx context.Context
 	params.AddExpand("schedule.phases.items.price")
 	sub, err := s.client.V1Subscriptions.Retrieve(ctx, id, params)
 	if err != nil {
-		return nil, s.appErr(ctx, err, "failed to retrieve the subscription")
+		return nil, s.repeatableAppErr(ctx, err, "failed to retrieve the subscription")
 	}
 	return sub, nil
 }
@@ -771,11 +772,12 @@ func (s *StripeFollowPlanSubscriptions) appErr(ctx context.Context, err error, m
 	return toMoneyAppErr(ctx, err, msg, s.logger)
 }
 
-// endAppErr maps a failure of EndSubscriptions. Unlike a charge, ending is
-// safe to repeat (ended subscriptions are skipped, and a cancel that fails on
-// one that ended meanwhile counts as done), so any answer that is not about
-// the request itself, a 5xx included, is Unavailable and the caller retries.
-func (s *StripeFollowPlanSubscriptions) endAppErr(ctx context.Context, err error, msg string) error {
+// repeatableAppErr maps a failure of a request that is safe to repeat, unlike a
+// charge: a read, or an ending (ended subscriptions are skipped, and a cancel
+// that fails on one that ended meanwhile counts as done). Any answer that is
+// not about the request itself, a 5xx included, is Unavailable and the caller
+// retries.
+func (s *StripeFollowPlanSubscriptions) repeatableAppErr(ctx context.Context, err error, msg string) error {
 	if stripeUnreachable(err) {
 		return toPaymentAppErrCode(ctx, err, codes.Unavailable, msg, s.logger)
 	}
@@ -860,36 +862,4 @@ func nextPhasePriceID(schedule *stripe.SubscriptionSchedule) string {
 		return price.ID
 	}
 	return ""
-}
-
-// StripeFollowPlanEnder ends every subscription of a Stripe Customer, as
-// [StripeFollowPlanSubscriptions.EndSubscriptions] does. It needs only the
-// secret key, not the plan Prices, so the workflow worker, which ends a
-// removed fan's plan and nothing else, has no follow plan settings.
-type StripeFollowPlanEnder struct {
-	subscriptions *StripeFollowPlanSubscriptions
-}
-
-// NewStripeFollowPlanEnder creates the ender for the Stripe account of
-// secretKey.
-func NewStripeFollowPlanEnder(secretKey string, logger *logging.Logger) *StripeFollowPlanEnder {
-	return newStripeFollowPlanEnder(secretKey, "", logger)
-}
-
-func newStripeFollowPlanEnder(secretKey, apiURL string, logger *logging.Logger) *StripeFollowPlanEnder {
-	return &StripeFollowPlanEnder{subscriptions: &StripeFollowPlanSubscriptions{
-		client: newStripeClient(secretKey, apiURL),
-		logger: logger,
-	}}
-}
-
-// EndSubscriptions ends at once, without a refund, every subscription of the
-// Customer that has not ended.
-//
-// # Possible errors
-//
-//   - Unavailable: Stripe could not be reached.
-//   - Internal: Stripe refused the call.
-func (e *StripeFollowPlanEnder) EndSubscriptions(ctx context.Context, providerCustomerID string) error {
-	return e.subscriptions.EndSubscriptions(ctx, providerCustomerID)
 }

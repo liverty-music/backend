@@ -54,7 +54,7 @@ func InitializeOfficialSiteRefreshJobApp(ctx context.Context) (*OfficialSiteRefr
 	catalog := rdb.NewCatalogArtistRepository(db)
 
 	// Use Cases
-	officialSiteRefreshUC := usecase.NewOfficialSiteRefreshUseCase(artistRepo, followRepo, catalog, time.Now, logger)
+	officialSiteRefreshUC := usecase.NewOfficialSiteRefreshUseCase(artistRepo, followRepo, catalog, rdb.NewTransactor(db), time.Now, logger)
 
 	// Register shutdown phases.
 	shutdown.Init(logger)

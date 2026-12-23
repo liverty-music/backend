@@ -24,6 +24,11 @@ const (
 	// is not a concert"). It expects events aliased as e.
 	catalogEventCondition = `e.` + notDraftPredicate
 
+	// discoveredEventCondition keeps the discovered events: an Organizer's
+	// event, whatever its publish state, keeps its listed venue name and times
+	// against discovery and approval. It expects events aliased as e.
+	discoveredEventCondition = `e.publish_state IS NULL`
+
 	// fanVisibleCondition keeps the events visible to fans: a discovered
 	// event, or a PUBLISHED event of a PUBLIC first-party series
 	// (components/entity/event "Public visibility"). It expects events aliased

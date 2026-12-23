@@ -47,7 +47,7 @@ const (
 	// the entry it pays for, with no calling fan.
 	StripeEventPaymentIntentAmountCapturableUpdated StripeEventType = "payment_intent.amount_capturable_updated"
 	// StripeEventCustomerSubscriptionCreated fires when a Subscription is
-	// created. HandleEvent runs FollowPlanUseCase.Sync for it, as for the two
+	// created. HandleEvent starts FollowPlanUseCase.RunSync for it, as for the two
 	// below.
 	StripeEventCustomerSubscriptionCreated StripeEventType = "customer.subscription.created"
 	// StripeEventCustomerSubscriptionUpdated fires when a Subscription changes:
@@ -57,11 +57,11 @@ const (
 	StripeEventCustomerSubscriptionDeleted StripeEventType = "customer.subscription.deleted"
 )
 
-// FollowPlanSyncer brings a fan's FollowPlan in line with a plan
-// subscription. FollowPlanUseCase satisfies it.
-type FollowPlanSyncer interface {
-	// Sync is [FollowPlanUseCase.Sync].
-	Sync(ctx context.Context, providerSubscriptionID string) error
+// FollowPlanSyncStarter starts the workflow that brings a fan's FollowPlan in
+// line with a plan subscription. FollowPlanUseCase satisfies it.
+type FollowPlanSyncStarter interface {
+	// StartSync is [FollowPlanUseCase.StartSync].
+	StartSync(ctx context.Context, providerEventID, providerSubscriptionID string) error
 }
 
 // DisputeStarter starts the workflows that answer and settle a dispute.
@@ -123,18 +123,18 @@ type StripeWebhookService interface {
 	// level; they are NOT errors.
 	//
 	// A card authorization that became Authorized
-	// (payment_intent.amount_capturable_updated) is made into the entry it pays
-	// for by its purpose: a lottery entry with LotteryEntryUseCase.Confirm, a
-	// resale entry with ResaleEntryUseCase.Confirm. One the platform did not
-	// open (NotFound), one that pays for a Checkout or has no known purpose,
-	// and one Confirm rejects (PermissionDenied, FailedPrecondition,
-	// InvalidArgument, AlreadyExists; Confirm has already released what it
-	// rejected) are acknowledged without effect.
+	// (payment_intent.amount_capturable_updated) is decided by the entry it
+	// pays for, by its purpose: LotteryEntryUseCase.StartConfirm for a lottery
+	// entry, ResaleEntryUseCase.StartConfirm for a resale entry. The notice is
+	// acknowledged once the decision started, whatever its outcome. One the
+	// platform did not open (NotFound), one that is not Authorized any more,
+	// and one that pays for a Checkout or has no known purpose are
+	// acknowledged without effect.
 	//
 	// A Subscription that was created, changed or ended
-	// (customer.subscription.*) is synced to the fan's FollowPlan with
-	// FollowPlanUseCase.Sync; one that is not a follow plan subscription
-	// (NotFound) is acknowledged without effect.
+	// (customer.subscription.*) starts FollowPlanUseCase.RunSync, which has no
+	// effect for one that is not a follow plan subscription; the notice is
+	// acknowledged once the workflow is started.
 	//
 	// # Possible errors
 	//
@@ -151,7 +151,7 @@ type stripeWebhookService struct {
 	cardAuthorizations entity.CardAuthorizationRepository
 	lotteryEntries     LotteryEntryUseCase
 	resaleEntries      ResaleEntryUseCase
-	followPlans        FollowPlanSyncer
+	followPlans        FollowPlanSyncStarter
 	logger             *logging.Logger
 }
 
@@ -167,7 +167,7 @@ func NewStripeWebhookService(
 	cardAuthorizations entity.CardAuthorizationRepository,
 	lotteryEntries LotteryEntryUseCase,
 	resaleEntries ResaleEntryUseCase,
-	followPlans FollowPlanSyncer,
+	followPlans FollowPlanSyncStarter,
 	logger *logging.Logger,
 ) StripeWebhookService {
 	return &stripeWebhookService{
@@ -281,10 +281,9 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 	}
 }
 
-// syncFollowPlan runs FollowPlanUseCase.Sync for the Subscription of a
-// customer.subscription.* notice. A Subscription that is not a follow plan
-// subscription (NotFound) is acknowledged; any other failure is Internal, so
-// the notice is not recorded and Stripe delivers it again.
+// syncFollowPlan starts FollowPlanUseCase.RunSync for the Subscription of a
+// customer.subscription.* notice. A start that fails is Internal, so the
+// notice is not recorded and Stripe delivers it again.
 func (s *stripeWebhookService) syncFollowPlan(ctx context.Context, event StripeWebhookEvent) error {
 	attrs := []slog.Attr{
 		slog.String("event_id", event.ProviderEventID),
@@ -294,13 +293,8 @@ func (s *stripeWebhookService) syncFollowPlan(ctx context.Context, event StripeW
 	if event.ProviderSubscriptionID == "" {
 		return apperr.New(codes.Internal, "stripe webhook: subscription notice without a subscription id", attrs...)
 	}
-	err := s.followPlans.Sync(ctx, event.ProviderSubscriptionID)
-	if errors.Is(err, apperr.ErrNotFound) {
-		s.logger.Info(ctx, "stripe webhook: not a follow plan subscription; acknowledged", attrs...)
-		return nil
-	}
-	if err != nil {
-		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to sync the follow plan", attrs...)
+	if err := s.followPlans.StartSync(ctx, event.ProviderEventID, event.ProviderSubscriptionID); err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to start the sync of the follow plan", attrs...)
 	}
 	return nil
 }
@@ -378,8 +372,8 @@ func (s *stripeWebhookService) disputedOrder(ctx context.Context, event StripeWe
 }
 
 // confirmEntry finds the card authorization the payment provider reports
-// Authorized by the payment provider's ID and makes it into the entry it pays
-// for, by its purpose, without a calling fan. See [StripeWebhookService.HandleEvent]
+// Authorized by the payment provider's ID and starts the decision that makes it
+// into the entry it pays for, by its purpose, without waiting for the outcome. See [StripeWebhookService.HandleEvent]
 // for what is acknowledged without effect. Any other failure is returned as
 // Internal so the provider delivers the notice again.
 func (s *stripeWebhookService) confirmEntry(ctx context.Context, event StripeWebhookEvent) error {
@@ -400,30 +394,20 @@ func (s *stripeWebhookService) confirmEntry(ctx context.Context, event StripeWeb
 			slog.String("event_id", event.ProviderEventID),
 			slog.String("provider_payment_id", event.ProviderPaymentID))
 	}
-	switch {
-	case ca.Purchase.IsLotteryEntry():
-		_, err = s.lotteryEntries.Confirm(ctx, ca.ID, nil)
-	case ca.Purchase.IsResaleEntry():
-		_, err = s.resaleEntries.Confirm(ctx, ca.ID, nil)
-	default:
+	if ca.Status != entity.CardAuthorizationStatusAuthorized {
+		// Decided already, or lapsed: a late or repeated notice.
 		return nil
 	}
 	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, apperr.ErrPermissionDenied),
-		errors.Is(err, apperr.ErrFailedPrecondition),
-		errors.Is(err, apperr.ErrInvalidArgument),
-		errors.Is(err, apperr.ErrAlreadyExists):
-		s.logger.Info(ctx, "stripe webhook: card authorization not made into an entry; acknowledged",
-			slog.String("event_id", event.ProviderEventID),
-			slog.String("provider_payment_id", event.ProviderPaymentID),
-			slog.Any("error", err),
-		)
-		return nil
-	default:
-		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to confirm the entry",
+	case ca.Purchase.IsLotteryEntry():
+		err = s.lotteryEntries.StartConfirm(ctx, ca.ID)
+	case ca.Purchase.IsResaleEntry():
+		err = s.resaleEntries.StartConfirm(ctx, ca.ID)
+	}
+	if err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to start the confirmation of the entry",
 			slog.String("event_id", event.ProviderEventID),
 			slog.String("provider_payment_id", event.ProviderPaymentID))
 	}
+	return nil
 }

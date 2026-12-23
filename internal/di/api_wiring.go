@@ -103,8 +103,6 @@ type apiRepos struct {
 	ticketRepo                *rdb.TicketRepository
 	issuanceRepo              *rdb.IssuanceRepository
 	settlementRepo            *repository.SettlementRepository
-	refundRepo                *rdb.RefundRepository
-	disputeRepo               *rdb.DisputeRepository
 	payoutAccountRepo         *repository.PayoutAccountRepository
 	eventStartTimeRepo        *rdb.EventStartTimeRepository
 	eventOrganizerRepo        *rdb.EventOrganizerRepository
@@ -150,8 +148,6 @@ func newAPIRepos(db *rdb.Database, cfg *config.ServerConfig, logger *logging.Log
 		ticketRepo:                rdb.NewTicketRepository(db, newOutbox(logger)),
 		issuanceRepo:              rdb.NewIssuanceRepository(db, newOutbox(logger)),
 		settlementRepo:            repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
-		refundRepo:                rdb.NewRefundRepository(db, newOutbox(logger)),
-		disputeRepo:               rdb.NewDisputeRepository(db, payments.disputes),
 		payoutAccountRepo:         repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(db), payments.payoutAccounts),
 		eventStartTimeRepo:        rdb.NewEventStartTimeRepository(db),
 		eventOrganizerRepo:        rdb.NewEventOrganizerRepository(db),
@@ -263,10 +259,11 @@ func (w *apiWiring) buildCatalogue() error {
 		Events:         w.eventRepo,
 		ResaleListings: w.resaleListingRepo,
 		LotteryEntries: w.lotteryEntryRepo,
+		ResaleEntries:  w.resaleEntryRepo,
 		Checkouts:      w.checkoutRepo,
 		Orders:         w.orderRepo,
 		Now:            time.Now,
-	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, logger)
+	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(w.db), time.Now, logger)
 	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newOutbox(logger)), w.userRepo, w.workflows, time.Now, logger)
 
 	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), time.Now, logger)
@@ -277,10 +274,10 @@ func (w *apiWiring) buildCatalogue() error {
 	if err != nil {
 		return err
 	}
-	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog)
+	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog, rdb.NewTransactor(w.db))
 	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, listenbrainzClient, catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
-	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, w.businessMetrics, logger)
+	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, rdb.NewTransactor(w.db), w.businessMetrics, logger)
 	w.externals = append(w.externals, listenbrainzClient)
 	return nil
 }
@@ -305,7 +302,7 @@ func (w *apiWiring) buildOrganizer() error {
 	// The API starts the send-sign-in-links workflow; the workflow worker sends.
 	w.organizerUC = usecase.NewOrganizerUseCase(w.organizerRepo, nil, w.workflows, nil, w.artistRepo, organizationRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.imageStorer,
 		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket},
-		w.businessMetrics, time.Now, logger)
+		w.businessMetrics, rdb.NewTransactor(db), time.Now, logger)
 	// Run the provisioning reconciler only on the workload that provisions
 	// organizers (the isolated admin workload); it completes any organizer left
 	// in the provisioning state after a partial failure.
@@ -313,7 +310,7 @@ func (w *apiWiring) buildOrganizer() error {
 		startOrganizerReconciler(ctx, w.organizerUC, logger)
 	}
 	w.seriesUC = usecase.NewSeriesUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.venueRepo, w.mapCatalog, w.organizerRepo, w.ticketSaleRepo,
-		w.imageStorer, usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, logger, time.Now)
+		w.imageStorer, usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, rdb.NewTransactor(db), logger, time.Now)
 
 	// Identity verification — select the real Pocket Sign Stamp client when all four
 	// POCKET_SIGN_* fields (base URL, token, tenant id, callback URL) are
@@ -346,7 +343,7 @@ func (w *apiWiring) buildOrganizer() error {
 		pocketSignVerifier = infrapocketsign.NewStubVerifier()
 		logger.Info(ctx, "pocket sign verify client not configured; using stub (identity verification unavailable)")
 	}
-	w.identityVerificationUC = usecase.NewIdentityVerificationUseCase(w.identityVerificationRepo, w.userRepo, pocketSignVerifier, time.Now, logger)
+	w.identityVerificationUC = usecase.NewIdentityVerificationUseCase(w.identityVerificationRepo, w.userRepo, pocketSignVerifier, rdb.NewTransactor(w.db), time.Now, logger)
 	// SeriesImageUseCase.Process is never called from the RPC server (only the dedicated
 	// series-image-consumer job in series_image_consumer.go invokes it), so no SeriesImageProcessor is
 	// wired here.
@@ -370,8 +367,18 @@ func (w *apiWiring) buildFollowPlanSubscriptions() error {
 		return err
 	}
 	w.followPlanSubscriptions = plans
-	w.followPlanUC = usecase.NewFollowPlanUseCase(rdb.NewFollowPlanRepository(w.db), plans, w.followRepo, w.userRepo,
-		strings.TrimRight(w.cfg.FanWebBaseURL, "/")+"/settings/plan", w.cfg.SellsPaidFollowPlans(), time.Now, w.logger)
+	w.followPlanUC = usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
+		Plans:         rdb.NewFollowPlanRepository(w.db),
+		Subscriptions: plans,
+		Follows:       w.followRepo,
+		Users:         w.userRepo,
+		Transactor:    rdb.NewTransactor(w.db),
+		Workflows:     w.workflows,
+		ReturnURL:     strings.TrimRight(w.cfg.FanWebBaseURL, "/") + "/settings/plan",
+		SellsPaid:     w.cfg.SellsPaidFollowPlans(),
+		Now:           time.Now,
+		Logger:        w.logger,
+	})
 	return nil
 }
 
@@ -416,6 +423,7 @@ func (w *apiWiring) buildEntries() error {
 		IdentityVerificationRepo: w.identityVerificationRepo,
 		UserRepo:                 w.userRepo,
 		CardAuthorizations:       w.lotteryCardAuthorizations,
+		Workflows:                w.workflows,
 		Clock:                    time.Now,
 		Logger:                   logger,
 	})
@@ -432,6 +440,7 @@ func (w *apiWiring) buildEntries() error {
 		IdentityVerificationRepo: w.identityVerificationRepo,
 		UserRepo:                 w.userRepo,
 		CardAuthorizations:       w.lotteryCardAuthorizations,
+		Workflows:                w.workflows,
 		Clock:                    time.Now,
 		Logger:                   logger,
 	})
@@ -447,8 +456,8 @@ func (w *apiWiring) buildTicketing() error {
 	// sell the stocks of their events, and the fan's 15-minute first-come
 	// checkout.
 	w.seatTypeUC = usecase.NewSeatTypeUseCase(w.seatTypeRepo, w.seriesRepo)
-	w.ticketStockUC = usecase.NewTicketStockUseCase(w.ticketStockRepo, w.seatTypeRepo, w.eventRepo, w.seriesRepo, w.eventOrganizerRepo, time.Now)
-	w.ticketSaleUC = usecase.NewTicketSaleUseCase(w.ticketSaleRepo, w.ticketStockRepo, w.lotteryEntryRepo, w.orderRepo, w.seriesRepo, w.organizerRepo, w.eventRepo, w.eventPublishState, w.eventStartTimeRepo, time.Now)
+	w.ticketStockUC = usecase.NewTicketStockUseCase(w.ticketStockRepo, w.seatTypeRepo, w.eventRepo, w.seriesRepo, w.eventOrganizerRepo, rdb.NewTransactor(w.db), time.Now)
+	w.ticketSaleUC = usecase.NewTicketSaleUseCase(w.ticketSaleRepo, w.ticketStockRepo, w.lotteryEntryRepo, w.orderRepo, w.seriesRepo, w.organizerRepo, w.eventRepo, w.eventPublishState, w.eventStartTimeRepo, rdb.NewTransactor(w.db), time.Now)
 	w.checkoutUC = usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
 		CheckoutRepo:             w.checkoutRepo,
 		SaleRepo:                 w.ticketSaleRepo,
@@ -467,12 +476,11 @@ func (w *apiWiring) buildTicketing() error {
 
 	// ⑥ ticket wallet and venue admission (Scanners).
 	w.walletPublicKeyUC = usecase.NewWalletPublicKeyUseCase(w.walletPublicKeyRepo, logger)
-	w.scannerUC = usecase.NewScannerUseCase(w.scannerRepo, w.eventRepo, w.eventOrganizerRepo, logger)
+	w.scannerUC = usecase.NewScannerUseCase(w.scannerRepo, w.eventRepo, w.eventOrganizerRepo, rdb.NewTransactor(w.db), logger)
 
 	// Orders: the fan's and the admin's reads, the placing of a fan's
-	// Checkout (its issue runs as a workflow in the workflow worker), and the
-	// refund policy (w.refundRepo provides the single
-	// atomic DB commit; the idempotent Stripe calls run first).
+	// Checkout and the refund of an Order (the issue and the refund run as
+	// workflows in the workflow worker).
 	w.orderUC = usecase.NewOrderUseCase(usecase.OrderDeps{
 		IssuanceRepo:             w.issuanceRepo,
 		OrderRepo:                w.orderRepo,
@@ -488,8 +496,6 @@ func (w *apiWiring) buildTicketing() error {
 		EventRepo:                w.eventRepo,
 		CardAuthorizations:       w.checkoutCardAuthorizations,
 		Clock:                    time.Now,
-		RefundRepo:               w.refundRepo,
-		DisputeRepo:              w.disputeRepo,
 		SettlementRepo:           w.settlementRepo,
 		Workflows:                w.workflows,
 		Logger:                   logger,
@@ -846,7 +852,7 @@ func (w *apiWiring) adminServer() *server.ConnectServer {
 		},
 		// Admin OfficialSiteService: Create, Update.
 		func(s *connect.Server) {
-			adminofficialsiteconnect.RegisterOfficialSiteServiceHandler(s, rpc.NewAdminOfficialSiteHandler(usecase.NewOfficialSiteUseCase(w.artistRepo), logger))
+			adminofficialsiteconnect.RegisterOfficialSiteServiceHandler(s, rpc.NewAdminOfficialSiteHandler(usecase.NewOfficialSiteUseCase(w.artistRepo, rdb.NewTransactor(w.db)), logger))
 		},
 		// Admin NotificationService: NotifyNewConcerts.
 		func(s *connect.Server) {

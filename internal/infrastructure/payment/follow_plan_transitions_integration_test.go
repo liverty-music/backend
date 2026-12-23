@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liverty-music/backend/internal/testutil/stripesandbox"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,7 +41,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 	sc := stripe.NewClient(key)
 
 	requireStripePermissions(t, sc)
-	prices, portalID := provisionFollowPlan(t, sc)
+	prices, portalID := stripesandbox.ProvisionFollowPlan(t, sc)
 	subscriptions, err := payment.NewStripeFollowPlanSubscriptions(ctx, key, prices, portalID, logger)
 	require.NoError(t, err)
 
@@ -256,7 +257,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 			_, err := f.plans.SetTier(ctx, f.userID, arena, nil)
 
 			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-			require.NoError(t, f.plans.Sync(ctx, paid.subscriptionID))
+			require.NoError(t, f.sync(ctx, paid.subscriptionID))
 			requirePlan(t, f.plan(), from.tier, from.next)
 			assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID))
 		})

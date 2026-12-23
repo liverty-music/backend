@@ -2,7 +2,6 @@ package rdb_test
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/usecase"
 )
 
 // seedFollows makes the user follow n new artists through the repository and
@@ -157,7 +157,7 @@ func TestFollowRepository_Follow_Limits(t *testing.T) {
 		var syncErr error
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			syncErr = plans.Serialize(ctx, userID, func(ctx context.Context) error {
+			syncErr = rdb.NewTransactor(db).Run(ctx, usecase.LockUser(entity.UserID(userID)), func(ctx context.Context) error {
 				close(syncStarted)
 				// Let the follow reach the lock before the plan drops.
 				time.Sleep(200 * time.Millisecond)
@@ -347,37 +347,5 @@ func TestFollowPlanRepository(t *testing.T) {
 		err := plans.SetKeptArtists(ctx, userID, picks)
 
 		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
-	})
-
-	t.Run("serialize rolls back every write when fn fails", func(t *testing.T) {
-		follows := rdb.NewFollowRepository(db, testOutbox)
-		userID, artistID := seedFan(t, db)
-		seedPaidPlan(t, plans, userID, entity.FollowPlanTierHall)
-		require.NoError(t, follows.Follow(ctx, userID, artistID))
-		boom := errors.New("boom")
-
-		err := plans.Serialize(ctx, userID, func(ctx context.Context) error {
-			if err := follows.Unfollow(ctx, userID, artistID); err != nil {
-				return err
-			}
-			if err := plans.Upsert(ctx, entity.NewFollowPlan(userID)); err != nil {
-				return err
-			}
-			return boom
-		})
-
-		assert.ErrorIs(t, err, boom)
-		assert.Equal(t, 1, followCount(t, db, userID))
-		got, err := plans.GetByUserID(ctx, userID)
-		require.NoError(t, err)
-		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
-	})
-
-	t.Run("serialize for an unknown fan", func(t *testing.T) {
-		ran := false
-		err := plans.Serialize(ctx, entity.NewID(), func(context.Context) error { ran = true; return nil })
-
-		assert.ErrorIs(t, err, apperr.ErrNotFound)
-		assert.False(t, ran)
 	})
 }

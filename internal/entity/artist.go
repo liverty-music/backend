@@ -265,6 +265,24 @@ type OfficialSite struct {
 	ArtistID string
 	// URL is the validated HTTPS address of the website.
 	URL string
+	// URLDecidedBy is who decided URL.
+	URLDecidedBy OfficialSiteDecider
+}
+
+// OfficialSiteDecider is who decided the URL of an [OfficialSite].
+type OfficialSiteDecider string
+
+const (
+	// OfficialSiteDecidedByCatalog is a URL read from the music catalog.
+	OfficialSiteDecidedByCatalog OfficialSiteDecider = "catalog"
+	// OfficialSiteDecidedByAdmin is a URL an admin gave.
+	OfficialSiteDecidedByAdmin OfficialSiteDecider = "admin"
+)
+
+// ReplaceableBy reports whether a URL that by decided may replace the site's
+// URL: the catalog never replaces an admin's.
+func (s *OfficialSite) ReplaceableBy(by OfficialSiteDecider) bool {
+	return by == OfficialSiteDecidedByAdmin || s.URLDecidedBy == OfficialSiteDecidedByCatalog
 }
 
 // maxOfficialSiteURLLength is the longest official site URL accepted, in characters.
@@ -361,12 +379,13 @@ func FilterArtistsByMBID(artists []*Artist) []*Artist {
 }
 
 // NewOfficialSite creates a new OfficialSite for the given artist with an
-// auto-generated UUIDv7 ID.
-func NewOfficialSite(artistID, url string) *OfficialSite {
+// auto-generated UUIDv7 ID and the URL that by decided.
+func NewOfficialSite(artistID, url string, by OfficialSiteDecider) *OfficialSite {
 	return &OfficialSite{
-		ID:       NewID(),
-		ArtistID: artistID,
-		URL:      url,
+		ID:           NewID(),
+		ArtistID:     artistID,
+		URL:          url,
+		URLDecidedBy: by,
 	}
 }
 
@@ -529,11 +548,27 @@ type ArtistRepository interface {
 	// Nothing.
 	UpdateMBID(ctx context.Context, id, mbid, name string, activityEnded bool, knownNames []string) error
 
+	// VerifyMBID does what UpdateMBID does, only while the artist is
+	// Unverified and its MBID is lookedUp, the one the decision was made for.
+	// It reports whether it stored the decision: when an admin or another
+	// check decided the MBID meanwhile, it changes nothing and succeeds.
+	//
+	// # Possible errors:
+	//
+	// Those of UpdateMBID. AlreadyExists only while the condition holds.
+	//
+	// # Announces
+	//
+	// Nothing.
+	VerifyMBID(ctx context.Context, id, lookedUp, mbid, name string, activityEnded bool, knownNames []string) (bool, error)
+
 	// MarkMBIDAmbiguous sets, in one change, the MBIDStatus of the artist with
 	// the given id to Ambiguous and its MBIDCandidates to candidates (the
-	// catalog artists the check compared, in the order to show them),
-	// replacing earlier ones, and changes nothing else. An artist already
-	// Ambiguous stays so with the new candidates.
+	// catalog artists the check compared, in the order to show them), and
+	// changes nothing else. It does so only while the artist is Unverified and
+	// its MBID is lookedUp, the one the decision was made for, and reports
+	// whether it did: when an admin or another check decided the MBID
+	// meanwhile, it changes nothing and succeeds.
 	//
 	// # Possible errors:
 	//
@@ -543,7 +578,7 @@ type ArtistRepository interface {
 	// # Announces
 	//
 	// Nothing.
-	MarkMBIDAmbiguous(ctx context.Context, id string, candidates []*CatalogArtist) error
+	MarkMBIDAmbiguous(ctx context.Context, id, lookedUp string, candidates []*CatalogArtist) (bool, error)
 
 	// ListByMBIDStatus returns every artist whose MBIDStatus is status, in the
 	// order the artists were registered, oldest first. It is empty when no
@@ -651,14 +686,14 @@ type ArtistRepository interface {
 	ListStaleOfficialSite(ctx context.Context, now time.Time, age time.Duration, limit int) ([]*Artist, error)
 
 	// UpdateOfficialSiteURL replaces the URL of the official site stored for
-	// the artist, keeping the site's id. The stored site is unchanged on failure.
+	// the artist and records that by decided it, keeping the site's id. The stored site is unchanged on failure.
 	//
 	// # Possible errors:
 	//
 	//   - InvalidArgument: the URL is not a valid official site URL.
 	//   - NotFound: the artist has no official site, or no artist has the id.
 	//   - Internal: database execution failure.
-	UpdateOfficialSiteURL(ctx context.Context, artistID, url string) error
+	UpdateOfficialSiteURL(ctx context.Context, artistID, url string, by OfficialSiteDecider) error
 
 	// MarkOfficialSiteChecked records checkTime as the artist's official site
 	// check time, whether or not the artist has an official site.

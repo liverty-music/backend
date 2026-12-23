@@ -136,7 +136,7 @@ func TestReferralStory_AbandonedCheckoutIsNotCounted(t *testing.T) {
 	s.authorizeCheckout(checkout, fan)
 
 	// The hold lapses and its expiry ends the checkout.
-	s.now = checkout.HoldExpireTime.Add(time.Minute)
+	s.setNow(checkout.HoldExpireTime.Add(time.Minute))
 	s.endLapsedHolds()
 	assert.Equal(t, entity.OrderStatusVoid, orderStatusOf(t, db, checkout.OrderID))
 	assert.Empty(t, s.salesTab(), "nothing is counted under member-a")

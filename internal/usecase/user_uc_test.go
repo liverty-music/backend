@@ -32,6 +32,7 @@ type userTestDeps struct {
 	entryRepo       *mocks.MockLotteryEntryRepository
 	checkoutRepo    *mocks.MockCheckoutRepository
 	orderRepo       *mocks.MockOrderRepository
+	resaleEntryRepo *mocks.MockResaleEntryRepository
 	emailVerifier   *mocks.MockEmailVerifier
 	emailCodes      *mocks.MockEmailCodeVerifier
 	identityRemover *mocks.MockIdentityRemover
@@ -79,6 +80,7 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		entryRepo:       mocks.NewMockLotteryEntryRepository(t),
 		checkoutRepo:    mocks.NewMockCheckoutRepository(t),
 		orderRepo:       mocks.NewMockOrderRepository(t),
+		resaleEntryRepo: mocks.NewMockResaleEntryRepository(t),
 		emailVerifier:   mocks.NewMockEmailVerifier(t),
 		emailCodes:      mocks.NewMockEmailCodeVerifier(t),
 		identityRemover: mocks.NewMockIdentityRemover(t),
@@ -98,11 +100,12 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		Events:         d.eventRepo,
 		ResaleListings: d.listingRepo,
 		LotteryEntries: d.entryRepo,
+		ResaleEntries:  d.resaleEntryRepo,
 		Checkouts:      d.checkoutRepo,
 		Orders:         d.orderRepo,
 		Now:            func() time.Time { return userTestNow },
 	}, d.workflows, d.emailVerifier, d.emailCodes, d.identityRemover, usecase.PasskeyMailers{Email: d.email.uc},
-		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, time.Now, newTestLogger(t))
+		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -113,7 +116,7 @@ func newUserTestDepsNoVerifier(t *testing.T) *userTestDeps {
 	d := &userTestDeps{
 		repo: mocks.NewMockUserRepository(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -821,7 +824,7 @@ func newUserTestDepsWithWorkflows(t *testing.T) (*userTestDeps, *ucmocks.MockWor
 		repo:          mocks.NewMockUserRepository(t),
 		emailVerifier: mocks.NewMockEmailVerifier(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, func() time.Time { return resendNow }, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
 	return d, workflows
 }
 
@@ -861,7 +864,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		t.Parallel()
 		workflows := ucmocks.NewMockWorkflows(t)
 		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, func() time.Time { return resendNow }, newTestLogger(t))
+		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
 
 		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
@@ -956,7 +959,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		w := ucmocks.NewMockWorkflows(t)
 		starts := captureStarts(w)
 		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
 		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Twice()
 
@@ -1207,14 +1210,15 @@ func listedFor(id, eventID string) *entity.ResaleListing {
 
 // deletionReads are what the deletion tests' User has; a nil list is empty.
 type deletionReads struct {
-	tickets   []*entity.Ticket
-	events    []*entity.Event
-	listings  []*entity.ResaleListing
-	entries   []*entity.LotteryEntry
-	checkouts []*entity.Checkout
-	// issued are the Won entries that have an Order; every other Won entry
-	// has none.
-	issued []entity.LotteryEntryID
+	tickets       []*entity.Ticket
+	events        []*entity.Event
+	listings      []*entity.ResaleListing
+	entries       []*entity.LotteryEntry
+	checkouts     []*entity.Checkout
+	resaleEntries []*entity.ResaleEntry
+	// paid are the Won entries, by id, whose Order is Paid; the Order of every
+	// other Won entry is Pending.
+	paid []string
 }
 
 // expect makes the read mocks return r for the deletion test user.
@@ -1230,13 +1234,24 @@ func (r deletionReads) expect(ctx context.Context, d *userTestDeps, times int) {
 		if e.State != entity.LotteryEntryStateWon {
 			continue
 		}
-		if slices.Contains(r.issued, e.ID) {
-			d.orderRepo.EXPECT().GetByLotteryEntryID(ctx, e.ID).Return(&entity.Order{ID: entity.OrderID("o-" + string(e.ID)), LotteryEntryID: e.ID}, nil).Times(times)
-		} else {
-			d.orderRepo.EXPECT().GetByLotteryEntryID(ctx, e.ID).Return(nil, apperr.New(codes.NotFound, "no order")).Times(times)
+		d.orderRepo.EXPECT().GetByLotteryEntryID(ctx, e.ID).Return(r.orderOf(string(e.ID)), nil).Times(times)
+	}
+	d.resaleEntryRepo.EXPECT().ListByUser(ctx, uid).Return(r.resaleEntries, nil).Times(times)
+	for _, e := range r.resaleEntries {
+		if e.State == entity.ResaleEntryStateWon {
+			d.orderRepo.EXPECT().Get(ctx, e.OrderID).Return(r.orderOf(string(e.ID)), nil).Times(times)
 		}
 	}
 	d.checkoutRepo.EXPECT().ListByUser(ctx, uid).Return(r.checkouts, nil).Times(times)
+}
+
+// orderOf returns the Order of the Won entry.
+func (r deletionReads) orderOf(entryID string) *entity.Order {
+	o := &entity.Order{ID: entity.OrderID("o-" + entryID), Status: entity.OrderStatusPending}
+	if slices.Contains(r.paid, entryID) {
+		o.Status = entity.OrderStatusPaid
+	}
+	return o
 }
 
 // issuedTicketFor returns an Issued ticket of the deletion test user for the
@@ -1328,18 +1343,43 @@ func TestUserUseCase_ListDeletionBlockers(t *testing.T) {
 		},
 		{
 			// @spec components/usecase/user/list-deletion-blockers "Win being charged"
-			name:  "counts a won entry with no order as a payment in progress",
+			name:  "counts a won entry whose order is pending as a payment in progress",
 			reads: deletionReads{entries: []*entity.LotteryEntry{{ID: "le1", State: entity.LotteryEntryStateWon}}},
 			want:  []entity.DeletionBlocker{{Kind: entity.DeletionBlockerKindPaymentInProgress, Count: 1}},
 		},
 		{
 			// @spec components/usecase/user/list-deletion-blockers "Win already issued"
-			name: "ignores a won entry with an order whose ticket is for a past event",
+			name: "ignores a won entry with a paid order whose ticket is for a past event",
 			reads: deletionReads{
 				tickets: []*entity.Ticket{issuedTicketFor("t1", "e1")},
 				events:  []*entity.Event{eventOn("e1", -1)},
 				entries: []*entity.LotteryEntry{{ID: "le1", State: entity.LotteryEntryStateWon}},
-				issued:  []entity.LotteryEntryID{"le1"},
+				paid:    []string{"le1"},
+			},
+			want: []entity.DeletionBlocker{},
+		},
+		{
+			// @spec components/usecase/user/list-deletion-blockers "Resale entry awaiting its draw"
+			name:  "counts an entered resale entry",
+			reads: deletionReads{resaleEntries: []*entity.ResaleEntry{{ID: "re1", OrderID: "o-re1", State: entity.ResaleEntryStateEntered}}},
+			want:  []entity.DeletionBlocker{{Kind: entity.DeletionBlockerKindPendingResaleEntry, Count: 1}},
+		},
+		{
+			// @spec components/usecase/user/list-deletion-blockers "Resale win being charged"
+			name:  "counts a won resale entry whose order is pending as a payment in progress",
+			reads: deletionReads{resaleEntries: []*entity.ResaleEntry{{ID: "re1", OrderID: "o-re1", State: entity.ResaleEntryStateWon}}},
+			want:  []entity.DeletionBlocker{{Kind: entity.DeletionBlockerKindPaymentInProgress, Count: 1}},
+		},
+		{
+			name: "ignores a paid resale win and a lost, a lapsed and a withdrawn resale entry",
+			reads: deletionReads{
+				resaleEntries: []*entity.ResaleEntry{
+					{ID: "re1", OrderID: "o-re1", State: entity.ResaleEntryStateWon},
+					{ID: "re2", State: entity.ResaleEntryStateLost},
+					{ID: "re3", State: entity.ResaleEntryStateLapsed},
+					{ID: "re4", State: entity.ResaleEntryStateWithdrawn},
+				},
+				paid: []string{"re1"},
 			},
 			want: []entity.DeletionBlocker{},
 		},
@@ -1372,7 +1412,7 @@ func TestUserUseCase_ListDeletionBlockers(t *testing.T) {
 			name: "ignores completed, expired and released checkouts and issued wins",
 			reads: deletionReads{
 				entries: []*entity.LotteryEntry{{ID: "le1", State: entity.LotteryEntryStateWon}},
-				issued:  []entity.LotteryEntryID{"le1"},
+				paid:    []string{"le1"},
 				checkouts: []*entity.Checkout{
 					{ID: "c1", Status: entity.CheckoutStatusCompleted},
 					{ID: "c2", Status: entity.CheckoutStatusExpired},
@@ -1384,16 +1424,18 @@ func TestUserUseCase_ListDeletionBlockers(t *testing.T) {
 		{
 			name: "returns every kind the user has in a fixed order",
 			reads: deletionReads{
-				tickets:   []*entity.Ticket{issuedTicketFor("t1", "e1")},
-				events:    []*entity.Event{eventStartingIn("e1", 3*24*time.Hour)},
-				listings:  []*entity.ResaleListing{listedFor("l1", "e1")},
-				entries:   []*entity.LotteryEntry{{ID: "le1", State: entity.LotteryEntryStateEntered}},
-				checkouts: []*entity.Checkout{{ID: "c1", Status: entity.CheckoutStatusCommitted}},
+				tickets:       []*entity.Ticket{issuedTicketFor("t1", "e1")},
+				events:        []*entity.Event{eventStartingIn("e1", 3*24*time.Hour)},
+				listings:      []*entity.ResaleListing{listedFor("l1", "e1")},
+				entries:       []*entity.LotteryEntry{{ID: "le1", State: entity.LotteryEntryStateEntered}},
+				resaleEntries: []*entity.ResaleEntry{{ID: "re1", State: entity.ResaleEntryStateEntered}},
+				checkouts:     []*entity.Checkout{{ID: "c1", Status: entity.CheckoutStatusCommitted}},
 			},
 			want: []entity.DeletionBlocker{
 				{Kind: entity.DeletionBlockerKindUpcomingTicket, Count: 1},
 				{Kind: entity.DeletionBlockerKindListedResale, Count: 1},
 				{Kind: entity.DeletionBlockerKindPendingLotteryEntry, Count: 1},
+				{Kind: entity.DeletionBlockerKindPendingResaleEntry, Count: 1},
 				{Kind: entity.DeletionBlockerKindPaymentInProgress, Count: 1},
 			},
 		},
@@ -1492,6 +1534,7 @@ func TestUserUseCase_Update(t *testing.T) {
 			args: args{fullName: strPtr("佐藤 花子")},
 			setup: func(d *userTestDeps) {
 				d.repo.EXPECT().GetByProviderUserID(ctx, extID).Return(current(), nil).Once()
+				d.repo.EXPECT().Get(ctx, "user-update-1").Return(current(), nil).Once()
 				d.repo.EXPECT().UpdatePersonalDetails(ctx, "user-update-1", new("佐藤 花子"), new("+819012345678")).
 					Return(&entity.User{ID: "user-update-1", FullName: new("佐藤 花子"), PhoneNumber: new("+819012345678")}, nil).Once()
 			},
@@ -1503,6 +1546,7 @@ func TestUserUseCase_Update(t *testing.T) {
 			args: args{phoneNumber: strPtr("+818011112222")},
 			setup: func(d *userTestDeps) {
 				d.repo.EXPECT().GetByProviderUserID(ctx, extID).Return(current(), nil).Once()
+				d.repo.EXPECT().Get(ctx, "user-update-1").Return(current(), nil).Once()
 				d.repo.EXPECT().UpdatePersonalDetails(ctx, "user-update-1", new("山田 花子"), new("+818011112222")).
 					Return(&entity.User{ID: "user-update-1", FullName: new("山田 花子"), PhoneNumber: new("+818011112222")}, nil).Once()
 			},
@@ -1514,6 +1558,7 @@ func TestUserUseCase_Update(t *testing.T) {
 			args: args{phoneNumber: strPtr("090-1234-5678")},
 			setup: func(d *userTestDeps) {
 				d.repo.EXPECT().GetByProviderUserID(ctx, extID).Return(current(), nil).Once()
+				d.repo.EXPECT().Get(ctx, "user-update-1").Return(current(), nil).Once()
 			},
 			wantErr: apperr.ErrInvalidArgument,
 		},
@@ -1630,7 +1675,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		t.Parallel()
 		w := ucmocks.NewMockWorkflows(t)
 		starts := captureStarts(w)
-		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, time.Now, newTestLogger(t))
+		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
 
 		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))
 		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))

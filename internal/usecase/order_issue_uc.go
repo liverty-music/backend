@@ -87,10 +87,6 @@ func (uc *orderUseCase) identityVerificationBinding(ctx context.Context, sale *e
 	return identityVerification.ID, nil
 }
 
-// placeWait is how long Place waits for the issue of a Checkout before it
-// tells the fan the purchase is still being completed.
-const placeWait = 30 * time.Second
-
 // Place implements [OrderUseCase]. Every check a fan can fix runs here, before
 // the workflow starts: a workflow runs once per id, so an outcome it records
 // would answer the fan's next try too.
@@ -132,10 +128,7 @@ func (uc *orderUseCase) Place(ctx context.Context, checkoutID entity.CheckoutID,
 		WithQueue(CheckoutQueue), WithDeadline(now.Add(paymentWorkflowDeadline))); err != nil {
 		return nil, err
 	}
-	result, err := Await[IssueResult](ctx, uc.workflows, id, placeWait)
-	if errors.Is(err, apperr.ErrDeadlineExceeded) && !errors.Is(err, ErrWorkflowFailed) {
-		return nil, apperr.Wrap(err, codes.Unavailable, "the purchase is still being completed", attrs)
-	}
+	result, err := awaitForCaller[IssueResult](ctx, uc.workflows, id, "the purchase is still being completed")
 	if err != nil {
 		return nil, err
 	}
