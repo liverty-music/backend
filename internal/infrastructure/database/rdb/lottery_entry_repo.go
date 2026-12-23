@@ -335,9 +335,13 @@ type drawnRow struct {
 // sale, the stock, whether the user has entered the sale for the event, the
 // event's per-account limit and the tickets the user holds) and asks
 // [entity.LotteryEntry.CheckCreate]. A stock that does not exist fails with
-// FailedPrecondition.
+// FailedPrecondition, as does one whose event is not PUBLISHED; a cancellation
+// of the event waits for the entry, so EndEnteredByEvent ends it, or is seen.
 func checkEntryAllowed(ctx context.Context, tx pgx.Tx, entry *entity.LotteryEntry, now time.Time, attrs []slog.Attr) error {
 	order := entry.Order
+	if _, err := tx.Exec(ctx, ticketStockKeepQuery, string(order.TicketStockID)); err != nil {
+		return toAppErr(err, "failed to lock the entry's stock", attrs...)
+	}
 	sale, err := getTicketSale(ctx, tx, entry.TicketSaleID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return toAppErr(err, "failed to read the entry's sale", attrs...)
@@ -364,9 +368,19 @@ func checkEntryAllowed(ctx context.Context, tx pgx.Tx, entry *entity.LotteryEntr
 	if err != nil {
 		return toAppErr(err, "failed to count the user's tickets", attrs...)
 	}
-	return entry.CheckCreate(entity.LotteryEntryCreateSnapshot{
+	if err := entry.CheckCreate(entity.LotteryEntryCreateSnapshot{
 		Sale: sale, Stock: stock, Event: event, EnteredForEvent: entered, Held: held,
-	})
+	}); err != nil {
+		return err
+	}
+	published, err := keepEventPublished(ctx, tx, order.TicketStockID)
+	if err != nil {
+		return toAppErr(err, "failed to read the publish state of the entry's event", attrs...)
+	}
+	if !published {
+		return apperr.New(codes.FailedPrecondition, "the concert is not published or was cancelled", attrs...)
+	}
+	return nil
 }
 
 // PersistDrawOutcome admits each stock's entries in draw order against the

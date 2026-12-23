@@ -17,8 +17,10 @@ const eventOrderIDsSubquery = `
 	WHERE s.event_id = ANY($1::uuid[])
 `
 
-// eventRemovalLockQueries lock, FOR UPDATE, the events' TicketStocks bound
-// to $1, then their checkouts, lottery entries and resale entries, then their
+// eventRemovalLockQueries lock, FOR UPDATE, the Series of the events bound to
+// $1, which every change by an Organizer (a cancellation among them) locks
+// first and the removal deletes once emptied, then the events' TicketStocks,
+// then their checkouts, lottery entries and resale entries, then their
 // Orders, then the events: the order every purchase path takes them in (the
 // stock before the rows that change its counts, a checkout or entry before its
 // Order), so the
@@ -28,6 +30,7 @@ const eventOrderIDsSubquery = `
 // then seen by the later statements and the blocker check; one that inserts
 // after waits and then fails on the removed rows.
 var eventRemovalLockQueries = []string{
+	`SELECT 1 FROM series WHERE id IN (SELECT series_id FROM events WHERE id = ANY($1::uuid[])) ORDER BY id FOR UPDATE`,
 	`SELECT 1 FROM ticket_stocks WHERE event_id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
 	`SELECT 1 FROM checkouts c JOIN orders o ON o.id = c.order_id JOIN ticket_stocks s ON s.id = o.ticket_stock_id
 	 WHERE s.event_id = ANY($1::uuid[]) ORDER BY c.id FOR UPDATE OF c`,

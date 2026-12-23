@@ -382,8 +382,8 @@ type CheckoutRepository interface {
 	// time of any change of the stock that held the lock before, so a hold
 	// another start already counted as lapsed is never committed. Its Order's
 	// ticket count then counts in the stock's sold count. It
-	// is one indivisible step that succeeds only while the Checkout is Held
-	// and before its hold expiry. A Committed or Completed Checkout reports
+	// is one indivisible step that succeeds only while the Checkout is Held,
+	// before its hold expiry and while the stock's event is PUBLISHED. A Committed or Completed Checkout reports
 	// Committed without a change; any other reports NotHeld.
 	//
 	// # Possible errors

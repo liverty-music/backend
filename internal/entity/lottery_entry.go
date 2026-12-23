@@ -418,8 +418,11 @@ type LotteryEntryRepository interface {
 	//    stock's event, of any stock of that event; nothing is stored.
 	//  - FailedPrecondition: the application does not fit the stock's event
 	//    ([Event.Fits] with [OrderRepository.GetHeldForEvent]), the sale or
-	//    the stock does not exist, or the sale's end time has passed; nothing
-	//    is stored.
+	//    the stock does not exist, the stock's event is not PUBLISHED, or the
+	//    sale's end time has passed; nothing is stored. A cancellation of the
+	//    event at the same moment is either seen here or takes effect after the
+	//    entry is stored, so [LotteryEntryRepository.EndEnteredByEvent] finds
+	//    it.
 	//  - NotFound: the user does not exist, also when it was deleted while
 	//    the call waited; nothing is stored.
 	//  - Unavailable: the wait for a concurrent call or a lock timed out, or
