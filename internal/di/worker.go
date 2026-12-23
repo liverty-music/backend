@@ -331,6 +331,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		Events:         rdb.NewEventRepository(db),
 		ResaleListings: rdb.NewResaleListingRepository(db, outbox),
 		LotteryEntries: rdb.NewLotteryEntryRepository(db, outbox),
+		ResaleEntries:  rdb.NewResaleEntryRepository(db, outbox),
 		Checkouts:      rdb.NewCheckoutRepository(db, outbox),
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,

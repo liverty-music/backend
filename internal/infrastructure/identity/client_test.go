@@ -343,13 +343,15 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 		listings.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		entries := mocks.NewMockLotteryEntryRepository(t)
 		entries.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
+		resaleEntries := mocks.NewMockResaleEntryRepository(t)
+		resaleEntries.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		checkouts := mocks.NewMockCheckoutRepository(t)
 		checkouts.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		plans := mocks.NewMockFollowPlanRepository(t)
 		plans.EXPECT().GetByUserID(mock.Anything, fan.ID).Return(nil, apperr.ErrNotFound).Once()
 		client := identity.NewUserClient(startIdentityService(t, f))
 		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{
-			Tickets: tickets, ResaleListings: listings, LotteryEntries: entries, Checkouts: checkouts, Now: time.Now,
+			Tickets: tickets, ResaleListings: listings, LotteryEntries: entries, ResaleEntries: resaleEntries, Checkouts: checkouts, Now: time.Now,
 		}, nil, nil, nil, client, usecase.PasskeyMailers{},
 			usecase.FollowPlanEnding{Plans: plans, Subscriptions: mocks.NewMockFollowPlanSubscriptions(t)}, nil, time.Now, logger)
 

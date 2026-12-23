@@ -351,6 +351,7 @@ type DeletionBlockerReads struct {
 	Events         entity.EventRepository
 	ResaleListings entity.ResaleListingRepository
 	LotteryEntries entity.LotteryEntryRepository
+	ResaleEntries  entity.ResaleEntryRepository
 	Checkouts      entity.CheckoutRepository
 	Orders         entity.OrderRepository
 	// Now is the clock (time.Now in production).
@@ -616,7 +617,7 @@ func (uc *userUseCase) ListDeletionBlockers(ctx context.Context, id string) ([]e
 	}
 	userID := entity.UserID(id)
 	for _, count := range []func(context.Context, entity.UserID) error{
-		c.countUpcomingTickets, c.countListedResales, c.countLotteryEntries, c.countCheckouts,
+		c.countUpcomingTickets, c.countListedResales, c.countLotteryEntries, c.countResaleEntries, c.countCheckouts,
 	} {
 		if err := count(ctx, userID); err != nil {
 			return nil, err
@@ -629,6 +630,7 @@ func (uc *userUseCase) ListDeletionBlockers(ctx context.Context, id string) ([]e
 		entity.DeletionBlockerKindUpcomingTicket,
 		entity.DeletionBlockerKindListedResale,
 		entity.DeletionBlockerKindPendingLotteryEntry,
+		entity.DeletionBlockerKindPendingResaleEntry,
 		entity.DeletionBlockerKindPaymentInProgress,
 	} {
 		if n := counts[kind]; n > 0 {
@@ -718,18 +720,44 @@ func (c *deletionBlockerCounter) countLotteryEntries(ctx context.Context, userID
 		case entity.LotteryEntryStateEntered:
 			c.counts[entity.DeletionBlockerKindPendingLotteryEntry]++
 		case entity.LotteryEntryStateWon:
-			// A win with no Order is not charged yet: its issuance still
-			// charges the card and reads the User.
-			_, err := c.reads.Orders.GetByLotteryEntryID(ctx, e.ID)
-			switch {
-			case errors.Is(err, apperr.ErrNotFound):
-				c.counts[entity.DeletionBlockerKindPaymentInProgress]++
-			case err != nil:
+			order, err := c.reads.Orders.GetByLotteryEntryID(ctx, e.ID)
+			if err != nil {
 				return err
 			}
+			c.countWin(order)
 		}
 	}
 	return nil
+}
+
+// countResaleEntries counts the resale entries waiting for a draw and the wins
+// not charged yet.
+func (c *deletionBlockerCounter) countResaleEntries(ctx context.Context, userID entity.UserID) error {
+	entries, err := c.reads.ResaleEntries.ListByUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		switch e.State {
+		case entity.ResaleEntryStateEntered:
+			c.counts[entity.DeletionBlockerKindPendingResaleEntry]++
+		case entity.ResaleEntryStateWon:
+			order, err := c.reads.Orders.Get(ctx, e.OrderID)
+			if err != nil {
+				return err
+			}
+			c.countWin(order)
+		}
+	}
+	return nil
+}
+
+// countWin counts a win whose Order is Pending: its issuance still charges the
+// card and reads the User.
+func (c *deletionBlockerCounter) countWin(order *entity.Order) {
+	if order.Status == entity.OrderStatusPending {
+		c.counts[entity.DeletionBlockerKindPaymentInProgress]++
+	}
 }
 
 // countCheckouts counts the checkouts holding or committed.

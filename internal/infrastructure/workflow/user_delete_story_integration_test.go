@@ -86,6 +86,7 @@ func newDeletionStory(t *testing.T, apiClock usecase.Clock) *deletionStory {
 		Events:         rdb.NewEventRepository(db),
 		ResaleListings: rdb.NewResaleListingRepository(db, outbox),
 		LotteryEntries: rdb.NewLotteryEntryRepository(db, outbox),
+		ResaleEntries:  rdb.NewResaleEntryRepository(db, outbox),
 		Checkouts:      rdb.NewCheckoutRepository(db, outbox),
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), payment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,

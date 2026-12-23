@@ -159,8 +159,13 @@ func TestUserUseCase_Delete(t *testing.T) {
 		},
 		{
 			// @spec components/usecase/user/delete "User whose win is being charged"
-			name:  "refuses a user with a won entry that has no order yet",
+			name:  "refuses a user with a won entry whose order is pending",
 			reads: deletionReads{entries: []*entity.LotteryEntry{{ID: "le1", State: entity.LotteryEntryStateWon}}},
+		},
+		{
+			// @spec components/usecase/user/delete "User with a resale entry awaiting its draw"
+			name:  "refuses a user with an entered resale entry",
+			reads: deletionReads{resaleEntries: []*entity.ResaleEntry{{ID: "re1", State: entity.ResaleEntryStateEntered}}},
 		},
 	}
 	for _, tt := range refused {
@@ -243,6 +248,7 @@ func TestUserUseCase_RunDeleteUser(t *testing.T) {
 		d.ticketRepo.EXPECT().ListByUser(mock.Anything, uid).Return(nil, nil).Times(times)
 		d.listingRepo.EXPECT().ListByUser(mock.Anything, uid).Return(nil, nil).Times(times)
 		d.entryRepo.EXPECT().ListByUser(mock.Anything, uid).Return(nil, nil).Times(times)
+		d.resaleEntryRepo.EXPECT().ListByUser(mock.Anything, uid).Return(nil, nil).Times(times)
 		d.checkoutRepo.EXPECT().ListByUser(mock.Anything, uid).Return(nil, nil).Times(checkouts)
 	}
 

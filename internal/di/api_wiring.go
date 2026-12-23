@@ -263,6 +263,7 @@ func (w *apiWiring) buildCatalogue() error {
 		Events:         w.eventRepo,
 		ResaleListings: w.resaleListingRepo,
 		LotteryEntries: w.lotteryEntryRepo,
+		ResaleEntries:  w.resaleEntryRepo,
 		Checkouts:      w.checkoutRepo,
 		Orders:         w.orderRepo,
 		Now:            time.Now,
