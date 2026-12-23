@@ -1058,6 +1058,17 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 	}
 	liveHouse, hall := entity.FollowPlanTierLiveHouse, entity.FollowPlanTierHall
 
+	t.Run("Stripe answers with a server error", func(t *testing.T) {
+		t.Parallel()
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{
+			getSub: {status: http.StatusInternalServerError, body: stripeErrorBody("api_error", "")},
+		}))
+
+		_, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "a read is tried again")
+	})
+
 	// @spec components/entity/follow-plan/get-subscription "Paid subscription"
 	t.Run("Paid subscription", func(t *testing.T) {
 		t.Parallel()

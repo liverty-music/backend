@@ -794,6 +794,33 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		require.NoError(t, d.sync(ctx, "sub_other"))
 	})
 
+	t.Run("run again after a newer Sync stored its state", func(t *testing.T) {
+		t.Parallel()
+		// The first run read HALL and could not store it. A newer Sync stored
+		// ARENA before an admin ran the first again.
+		d := newFollowPlanTestDeps(t)
+		d.lockRuns("user-1")
+		d.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1"}, nil)
+		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall), nil).Once()
+		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil).Once()
+		d.plans.EXPECT().Upsert(mock.Anything, mock.Anything).Return(apperr.New(codes.Internal, "broken")).Once()
+		flow, in := newReplayFlow(), usecase.SyncFollowPlanRequest{ProviderSubscriptionID: "sub_1"}
+		_, err := d.uc.RunSync(ctx, flow, in)
+		require.ErrorIs(t, err, apperr.ErrInternal)
+
+		d.subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").Return(activeSubscription("user-1", "sub_1", entity.FollowPlanTierArena), nil).Once()
+		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierArena, "sub_1"), nil).Once()
+		var stored *entity.FollowPlan
+		d.plans.EXPECT().Upsert(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, p *entity.FollowPlan) error {
+			stored = p
+			return nil
+		}).Once()
+		_, err = d.uc.RunSync(ctx, flow, in)
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanTierArena, stored.Tier, "the state read again, not the one of the first run")
+	})
+
 	t.Run("started once per notice, in order of the subscription", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)

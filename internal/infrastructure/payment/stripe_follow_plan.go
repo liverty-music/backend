@@ -619,7 +619,7 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 	params := &stripe.SubscriptionListParams{Customer: stripe.String(providerCustomerID), Status: stripe.String("all")}
 	for sub, err := range s.client.V1Subscriptions.List(ctx, params).All(ctx) {
 		if err != nil {
-			return s.endAppErr(ctx, err, "failed to list the Customer's subscriptions")
+			return s.repeatableAppErr(ctx, err, "failed to list the Customer's subscriptions")
 		}
 		if subscriptionEnded(sub.Status) {
 			continue
@@ -633,7 +633,7 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 			if current, getErr := s.retrieveSubscription(ctx, sub.ID); getErr == nil && subscriptionEnded(current.Status) {
 				continue
 			}
-			return s.endAppErr(ctx, err, "failed to end a subscription")
+			return s.repeatableAppErr(ctx, err, "failed to end a subscription")
 		}
 		s.logger.Info(ctx, "Stripe Subscription ended", slog.String("subscription_id", sub.ID), slog.String("customer_id", providerCustomerID))
 	}
@@ -750,7 +750,7 @@ func (s *StripeFollowPlanSubscriptions) retrieveSubscription(ctx context.Context
 	params.AddExpand("schedule.phases.items.price")
 	sub, err := s.client.V1Subscriptions.Retrieve(ctx, id, params)
 	if err != nil {
-		return nil, s.appErr(ctx, err, "failed to retrieve the subscription")
+		return nil, s.repeatableAppErr(ctx, err, "failed to retrieve the subscription")
 	}
 	return sub, nil
 }
@@ -772,11 +772,12 @@ func (s *StripeFollowPlanSubscriptions) appErr(ctx context.Context, err error, m
 	return toMoneyAppErr(ctx, err, msg, s.logger)
 }
 
-// endAppErr maps a failure of EndSubscriptions. Unlike a charge, ending is
-// safe to repeat (ended subscriptions are skipped, and a cancel that fails on
-// one that ended meanwhile counts as done), so any answer that is not about
-// the request itself, a 5xx included, is Unavailable and the caller retries.
-func (s *StripeFollowPlanSubscriptions) endAppErr(ctx context.Context, err error, msg string) error {
+// repeatableAppErr maps a failure of a request that is safe to repeat, unlike a
+// charge: a read, or an ending (ended subscriptions are skipped, and a cancel
+// that fails on one that ended meanwhile counts as done). Any answer that is
+// not about the request itself, a 5xx included, is Unavailable and the caller
+// retries.
+func (s *StripeFollowPlanSubscriptions) repeatableAppErr(ctx context.Context, err error, msg string) error {
 	if stripeUnreachable(err) {
 		return toPaymentAppErrCode(ctx, err, codes.Unavailable, msg, s.logger)
 	}

@@ -115,8 +115,8 @@ type FollowPlanUseCase interface {
 
 	// RunSync is the Sync workflow ([WorkflowSyncFollowPlan]). It brings the
 	// FollowPlan of the fan the subscription names in line with the
-	// subscription's current state at the payment provider: its steps read the
-	// subscription, then store the FollowPlan and remove the follows beyond a
+	// subscription's current state at the payment provider: its step reads the
+	// subscription, then stores the FollowPlan and removes the follows beyond a
 	// lower limit, in one transaction under the lock on the fan's users row.
 	// When the fan no longer exists, it ends every subscription of the customer
 	// instead. A subscription that is not a follow plan's changes nothing.
@@ -470,12 +470,17 @@ func (uc *followPlanUseCase) StartSync(ctx context.Context, providerEventID, pro
 		InOrderOf(providerSubscriptionID), WithTimeout(followPlanWorkflowTimeout))
 }
 
-// storedFollowPlan is what the step "store" of RunSync did, as it is recorded.
+// storedFollowPlan is what the step "sync" of RunSync did, as it is recorded.
 type storedFollowPlan struct {
+	// UserID is the fan the subscription names; empty when it is not a follow
+	// plan's or its first payment has not completed, and nothing was stored.
+	UserID string `json:"user_id,omitempty"`
+	// ProviderCustomerID is the fan's customer at the payment provider.
+	ProviderCustomerID string `json:"provider_customer_id,omitempty"`
 	// FanGone is true when the fan no longer exists; nothing was stored.
 	FanGone bool `json:"fan_gone,omitempty"`
-	// PaidSubscriptionID is the other subscription the fan already pays for;
-	// nothing was stored.
+	// PaidSubscriptionID is the other subscription the fan already pays for
+	// while this one is paid too; nothing was stored.
 	PaidSubscriptionID string `json:"paid_subscription_id,omitempty"`
 	// RemovedFollows is how many follows the lower limit removed.
 	RemovedFollows int `json:"removed_follows,omitempty"`
@@ -484,22 +489,13 @@ type storedFollowPlan struct {
 // RunSync implements FollowPlanUseCase.
 func (uc *followPlanUseCase) RunSync(ctx context.Context, f Flow, in SyncFollowPlanRequest) (struct{}, error) {
 	done := struct{}{}
-	// Read outside the lock: only the Syncs and changes of this subscription
-	// could make the state old, and they run before or after this one.
-	sub, err := Step(ctx, f, "read", func(ctx context.Context) (*entity.FollowPlanSubscription, error) {
-		sub, err := uc.subscriptions.GetSubscription(ctx, in.ProviderSubscriptionID)
-		if errors.Is(err, apperr.ErrNotFound) {
-			return nil, nil // not a follow plan's subscription
-		}
-		return sub, err
+	// The state read and its store are one step, which a run that an admin
+	// resumes days later makes again: a state recorded on its own would then
+	// overwrite the newer one. Both are safe to repeat.
+	stored, err := Step(ctx, f, "sync", func(ctx context.Context) (storedFollowPlan, error) {
+		return uc.syncSubscription(ctx, in.ProviderSubscriptionID)
 	})
-	if err != nil || sub == nil || sub.State == entity.FollowPlanSubscriptionPending {
-		return done, err
-	}
-	attrs := []slog.Attr{slog.String("user_id", sub.UserID), slog.String("provider_subscription_id", sub.ProviderSubscriptionID)}
-	stored, err := Transaction(ctx, f, "store", func(ctx context.Context) (storedFollowPlan, error) {
-		return uc.storeSubscription(ctx, sub)
-	})
+	attrs := []slog.Attr{slog.String("user_id", stored.UserID), slog.String("provider_subscription_id", in.ProviderSubscriptionID)}
 	switch {
 	case err != nil:
 		return done, err
@@ -507,15 +503,32 @@ func (uc *followPlanUseCase) RunSync(ctx context.Context, f Flow, in SyncFollowP
 		// A payment made around the deletion must never renew.
 		uc.logger.Info(ctx, "follow plan subscription of a deleted fan; ending the customer's subscriptions", attrs...)
 		return Step(ctx, f, "end", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.subscriptions.EndSubscriptions(ctx, sub.ProviderCustomerID)
+			return struct{}{}, uc.subscriptions.EndSubscriptions(ctx, stored.ProviderCustomerID)
 		})
-	case stored.PaidSubscriptionID != "" && sub.State != entity.FollowPlanSubscriptionEnded:
+	case stored.PaidSubscriptionID != "":
 		uc.logger.Error(ctx, "a second paid follow plan subscription for one fan; cancel and refund it by hand", nil,
 			append(attrs, slog.String("stored_provider_subscription_id", stored.PaidSubscriptionID))...)
 	case stored.RemovedFollows > 0:
 		uc.logger.Info(ctx, "follows removed under a lower follow limit", append(attrs, slog.Int("removed", stored.RemovedFollows))...)
 	}
 	return done, nil
+}
+
+// syncSubscription reads the subscription at the payment provider and stores
+// it. It reads outside the fan's lock: only the Syncs and changes of this
+// subscription could make the state old meanwhile, and they run before or
+// after this one.
+func (uc *followPlanUseCase) syncSubscription(ctx context.Context, providerSubscriptionID string) (storedFollowPlan, error) {
+	sub, err := uc.subscriptions.GetSubscription(ctx, providerSubscriptionID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return storedFollowPlan{}, nil // not a follow plan's subscription
+	}
+	if err != nil || sub.State == entity.FollowPlanSubscriptionPending {
+		return storedFollowPlan{}, err
+	}
+	stored, err := uc.storeSubscription(ctx, sub)
+	stored.UserID, stored.ProviderCustomerID = sub.UserID, sub.ProviderCustomerID
+	return stored, err
 }
 
 // storeSubscription stores sub on the FollowPlan of its fan under the fan's
@@ -548,7 +561,9 @@ func (uc *followPlanUseCase) applySubscription(ctx context.Context, sub *entity.
 		return done, err
 	}
 	if stored.ProviderSubscriptionID != nil && *stored.ProviderSubscriptionID != sub.ProviderSubscriptionID && stored.Tier.IsPaid() {
-		done.PaidSubscriptionID = *stored.ProviderSubscriptionID
+		if sub.State != entity.FollowPlanSubscriptionEnded {
+			done.PaidSubscriptionID = *stored.ProviderSubscriptionID
+		}
 		return done, nil
 	}
 	next := followPlanFrom(sub)
