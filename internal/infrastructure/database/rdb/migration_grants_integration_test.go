@@ -46,6 +46,11 @@ var (
 	grantsAdminRole   = "admin-console-api@" + grantsRoleProject
 	grantsBackendRole = "backend-app@" + grantsRoleProject
 	grantsFanRole     = "fan-api@" + grantsRoleProject
+
+	// grantsWorkerRole is the IAM user of the workflow worker. As in
+	// production, it is created after grantsBeforeWorkerVersion is applied, so
+	// no earlier grant loop reaches it.
+	grantsWorkerRole = "workflow-worker@" + grantsRoleProject
 )
 
 const (
@@ -55,6 +60,10 @@ const (
 	// grantsRevisionTable is Atlas's migration history, which only the
 	// owner of the schema may write.
 	grantsRevisionTable = "atlas_schema_revisions"
+	// grantsBeforeWorkerVersion is the last migration production had applied
+	// when Pulumi created the workflow-worker role;
+	// 20261223110000_grant_workflow_worker.sql is the next one.
+	grantsBeforeWorkerVersion = "20261223014300"
 )
 
 // grantsReadWriteRoles keep full CRUD on the app schema.
@@ -62,6 +71,7 @@ var grantsReadWriteRoles = []string{
 	grantsAdminRole,
 	grantsBackendRole,
 	grantsFanRole,
+	grantsWorkerRole,
 	"series-image-consumer@" + grantsRoleProject,
 }
 
@@ -359,7 +369,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 			require.NoError(t, conn.QueryRow(ctx, `SELECT has_table_privilege($1, $2, $3)`, role, table, privilege).Scan(&ok))
 			return ok
 		}
-		for _, role := range []string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsArtistHeroMirrorRole, grantsAdminRole, grantsBackendRole, grantsFanRole} {
+		for _, role := range []string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsArtistHeroMirrorRole, grantsAdminRole, grantsBackendRole, grantsFanRole, grantsWorkerRole} {
 			assert.True(t, hasPrivilege(role, "SELECT"), "SELECT for %s", role)
 		}
 		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE"} {
@@ -400,14 +410,22 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		}
 	})
 
-	// fan-api runs and starts workflows; backend-app (the event consumer and
-	// the jobs) and admin-console-api start them
+	// 20261223110000_grant_workflow_worker.sql: the worker ran as fan-api until
+	// it got its own role, so the two roles hold the same privileges.
+	t.Run("workflow-worker holds exactly the privileges of fan-api", func(t *testing.T) {
+		fan := listPrivileges(t, ctx, conn, grantsFanRole)
+		require.NotEmpty(t, fan)
+		assert.Equal(t, fan, listPrivileges(t, ctx, conn, grantsWorkerRole))
+	})
+
+	// fan-api and workflow-worker run and start workflows; backend-app (the
+	// event consumer and the jobs) and admin-console-api start them
 	// (20261031090000_grant_dbos_to_backend_app_and_admin_console_api.sql), and
 	// so does organizer-console-api, for the sign-in links email
 	// (the migration grant_dbos_to_organizer_console_api).
-	t.Run("only fan-api, backend-app, admin-console-api and organizer-console-api reach the workflow tables in schema dbos", func(t *testing.T) {
+	t.Run("only fan-api, workflow-worker, backend-app, admin-console-api and organizer-console-api reach the workflow tables in schema dbos", func(t *testing.T) {
 		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...) {
-			want := role == grantsFanRole || role == grantsBackendRole || role == grantsAdminRole || role == grantsOrganizerRole
+			want := role == grantsFanRole || role == grantsWorkerRole || role == grantsBackendRole || role == grantsAdminRole || role == grantsOrganizerRole
 			assert.Equal(t, want, hasSchemaPrivilege(t, ctx, conn, role, "dbos", "USAGE"), "USAGE on schema dbos for %s", role)
 			assert.Equal(t, want, hasTablePrivilegeIn(t, ctx, conn, role, "dbos", "workflow_status", "SELECT"), "SELECT on dbos.workflow_status for %s", role)
 		}
@@ -449,18 +467,54 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close(context.Background())) })
 
-	for _, role := range roles {
+	createRole := func(role string) {
 		_, err := db.Pool.Exec(ctx, "CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" NOLOGIN")
 		require.NoError(t, err)
 	}
-
-	out, err := exec.CommandContext(ctx, atlasPath, "migrate", "apply",
-		"--url", dsn, "--dir", "file://"+migrationsDir).CombinedOutput()
-	require.NoError(t, err, "atlas migrate apply: %s", out)
+	applyMigrations := func(flags ...string) {
+		args := append([]string{"migrate", "apply", "--url", dsn, "--dir", "file://" + migrationsDir}, flags...)
+		out, err := exec.CommandContext(ctx, atlasPath, args...).CombinedOutput()
+		require.NoError(t, err, "atlas migrate apply: %s", out)
+	}
+	for _, role := range roles {
+		if role != grantsWorkerRole {
+			createRole(role)
+		}
+	}
+	applyMigrations("--to-version", grantsBeforeWorkerVersion)
+	createRole(grantsWorkerRole)
+	applyMigrations()
 
 	_, err = conn.Exec(ctx, "CREATE TABLE app."+grantsProbeTable+" (id UUID PRIMARY KEY, note TEXT)")
 	require.NoError(t, err)
 	return conn
+}
+
+// listPrivileges returns every privilege granted to role by name in the
+// database, one line each: on schemas, tables and sequences, columns,
+// functions, and as default privileges for objects created later.
+func listPrivileges(t *testing.T, ctx context.Context, conn *pgx.Conn, role string) []string {
+	t.Helper()
+	rows, err := conn.Query(ctx, `
+		WITH acls AS (
+			SELECT 'schema ' || nspname AS object, nspacl AS acl FROM pg_namespace
+			UNION ALL
+			SELECT 'relation ' || oid::regclass, relacl FROM pg_class
+			UNION ALL
+			SELECT 'column ' || attrelid::regclass || '.' || attname, attacl FROM pg_attribute
+			UNION ALL
+			SELECT 'function ' || oid::regprocedure, proacl FROM pg_proc
+			UNION ALL
+			SELECT 'default ' || defaclnamespace::regnamespace || ' ' || defaclobjtype::text || ' by ' || defaclrole::regrole, defaclacl FROM pg_default_acl
+		)
+		SELECT object || ': ' || a.privilege_type || CASE WHEN a.is_grantable THEN ' with grant option' ELSE '' END
+		FROM acls, aclexplode(acl) a
+		WHERE a.grantee = (SELECT oid FROM pg_roles WHERE rolname = $1)
+		ORDER BY 1`, role)
+	require.NoError(t, err)
+	privileges, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return privileges
 }
 
 func listAppTables(t *testing.T, ctx context.Context, conn *pgx.Conn) []string {

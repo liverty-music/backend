@@ -205,6 +205,7 @@ configMapGenerator:
   - migrations/20261220012515_drop_email_send_times.sql
   - migrations/20261222080000_delete_sandbox_payments.sql
   - migrations/20261223014300_add_official_site_url_decided_by.sql
+  - migrations/20261223110000_grant_workflow_worker.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir
