@@ -1,7 +1,9 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +32,9 @@ type approvalTestDeps struct {
 	areas           *entitymocks.MockAreaRepository
 	places          *entitymocks.MockVenueMapCatalog
 	uc              usecase.ConcertCandidateUseCase
+	// commitErr is what committing the decision returns.
+	commitErr error
+	logs      *bytes.Buffer
 
 	createdVenues   []*entity.Venue
 	createdConcerts []*entity.Concert
@@ -71,8 +76,10 @@ func approvalAreas(m *entitymocks.MockAreaRepository) {
 
 func newApprovalTestDeps(t *testing.T, artist *entity.Artist) *approvalTestDeps {
 	t.Helper()
+	logger, logs := newCaptureLogger(t)
 	d := &approvalTestDeps{
 		artist:          artist,
+		logs:            logs,
 		candidateRepo:   entitymocks.NewMockConcertCandidateRepository(t),
 		rejectedConcert: entitymocks.NewMockRejectedConcertRepository(t),
 		venueRepo:       entitymocks.NewMockVenueRepository(t),
@@ -105,9 +112,17 @@ func newApprovalTestDeps(t *testing.T, artist *entity.Artist) *approvalTestDeps 
 		nil,                       // analytics — not used by admin methods
 		usecase.SearchFreshness{}, // not used by admin methods
 		time.Now,
-		newTestLogger(t),
+		logger,
 	)
-	d.uc = usecase.NewConcertCandidateUseCase(concerts, d.places, runsAnyLock(t))
+	transactor := ucmocks.NewMockTransactor(t)
+	transactor.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
+			if err := fn(ctx); err != nil {
+				return err
+			}
+			return d.commitErr
+		}).Maybe()
+	d.uc = usecase.NewConcertCandidateUseCase(concerts, d.places, transactor)
 	return d
 }
 
@@ -399,6 +414,23 @@ func TestConcertCandidateUseCase_Approve(t *testing.T) {
 			Return(nil, apperr.New(codes.Unavailable, "failed to record the announcement")).Once()
 
 		assert.ErrorIs(t, d.approve(sc, nil, nil), apperr.ErrUnavailable)
+	})
+
+	t.Run("a decision that is not committed is not logged as made", func(t *testing.T) {
+		t.Parallel()
+		for _, commitErr := range []error{apperr.New(codes.Unavailable, "commit failed"), nil} {
+			d := newApprovalTestDeps(t, artist)
+			d.commitErr = commitErr
+			sc := d.candidate(new("JP-13"), nil, nil)
+			d.createsVenue(nil, "Zepp Haneda(TOKYO)", "JP-13")
+			d.slotFree()
+			d.inserts()
+			d.deletes(sc.ID)
+
+			assert.ErrorIs(t, d.approve(sc, nil, nil), commitErr)
+			logged := strings.Contains(d.logs.String(), "concert candidate approved and published")
+			assert.Equal(t, commitErr == nil, logged)
+		}
 	})
 
 	t.Run("a time the venue's clocks skip is published as unknown", func(t *testing.T) {

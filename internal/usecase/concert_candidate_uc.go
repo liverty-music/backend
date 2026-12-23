@@ -291,14 +291,18 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 		return nil, fmt.Errorf("resolve or create venue for concert candidate %q: %w", concertCandidateID, err)
 	}
 
-	var result *ApproveResult
+	// report logs the decision, once it is committed.
+	var (
+		result *ApproveResult
+		report func()
+	)
 	found, err := uc.lockCandidate(ctx, concertCandidateID, func(ctx context.Context, current *entity.ConcertCandidate) error {
 		// Discovery may have refreshed the candidate since it was read. The
 		// details read then are the ones approved, so they are published, and
 		// the refreshed candidate stays for another decision.
 		refreshed := !reflect.DeepEqual(sc, current)
 		var err error
-		result, err = uc.approveAt(ctx, sc, venueID, refreshed, resolution, reviewerID)
+		result, report, err = uc.approveAt(ctx, sc, venueID, refreshed, resolution, reviewerID)
 		return err
 	})
 	if err != nil {
@@ -309,24 +313,26 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 			slog.String("concert_candidate_id", concertCandidateID))
 		return &ApproveResult{}, nil
 	}
+	report()
 	return result, nil
 }
 
 // approveAt approves the candidate at the Venue, under the candidate's lock.
-// keep leaves the candidate in place.
-func (uc *concertCandidateUseCase) approveAt(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, error) {
+// keep leaves the candidate in place. The returned func logs the outcome; the
+// caller calls it once the transaction is committed.
+func (uc *concertCandidateUseCase) approveAt(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, func(), error) {
 	sc, err := uc.dropSkippedTimes(ctx, sc, venueID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	venueEvents, err := uc.concertRepo.FindEventsByVenueAndDate(ctx, []string{venueID}, []time.Time{sc.LocalDate})
 	if err != nil {
-		return nil, fmt.Errorf("find events at the venue of concert candidate %q: %w", sc.ID, err)
+		return nil, nil, fmt.Errorf("find events at the venue of concert candidate %q: %w", sc.ID, err)
 	}
 	artistEvents, err := uc.concertRepo.FindEventsByArtistAndDate(ctx, sc.ArtistID, []time.Time{sc.LocalDate})
 	if err != nil {
-		return nil, fmt.Errorf("find events of the artist of concert candidate %q: %w", sc.ID, err)
+		return nil, nil, fmt.Errorf("find events of the artist of concert candidate %q: %w", sc.ID, err)
 	}
 
 	// Decided on every call, so a two-phase reconcile re-validates. Nothing
@@ -345,32 +351,33 @@ func (uc *concertCandidateUseCase) approveAt(ctx context.Context, sc *entity.Con
 // the Artist's unknown-start event at the Venue and date (outcomeFill), or
 // adds the candidate as a Concert under its Series (Concert.Create, which
 // announces it), never creating a Series. It then removes the candidate.
-func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, d sameConcertDecision) (*ApproveResult, error) {
+func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, d sameConcertDecision) (*ApproveResult, func(), error) {
 	var insertedIDs []string
 	if d.outcome == outcomeFill {
 		if err := uc.concertRepo.FillEventStartTimes(ctx, []string{d.event.ID}, []*entity.TimeOfDay{sc.StartTime}, []*entity.TimeOfDay{sc.OpenTime}); err != nil {
-			return nil, fmt.Errorf("fill event start times for concert candidate %q: %w", sc.ID, err)
+			return nil, nil, fmt.Errorf("fill event start times for concert candidate %q: %w", sc.ID, err)
 		}
 	} else {
 		ids, err := uc.concertRepo.Create(ctx, candidateToEvent(sc).ToConcertUnderSeries(sc.ArtistID, sc.SeriesID, entity.NewID(), venueID))
 		if err != nil {
-			return nil, fmt.Errorf("create concert for concert candidate %q: %w", sc.ID, err)
+			return nil, nil, fmt.Errorf("create concert for concert candidate %q: %w", sc.ID, err)
 		}
 		insertedIDs = ids
 	}
 
 	if err := uc.removeDecided(ctx, sc, keep); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A series a fill-only approval leaves empty is removed by
 	// RemoveEmptyDiscoveredSeries a day later.
-	uc.logger.Info(ctx, "concert candidate approved and published", analyticslog.Attrs(analyticslog.TopicCatalogReview,
-		slog.String("artist_id", sc.ArtistID),
-		slog.String("series_id", sc.SeriesID),
-		slog.String("concert_candidate_id", sc.ID),
-		slog.Int("inserted", len(insertedIDs)),
-	)...)
-	return &ApproveResult{}, nil
+	return &ApproveResult{}, func() {
+		uc.logger.Info(ctx, "concert candidate approved and published", analyticslog.Attrs(analyticslog.TopicCatalogReview,
+			slog.String("artist_id", sc.ArtistID),
+			slog.String("series_id", sc.SeriesID),
+			slog.String("concert_candidate_id", sc.ID),
+			slog.Int("inserted", len(insertedIDs)),
+		)...)
+	}, nil
 }
 
 // removeDecided deletes the approved candidate, unless keep says that discovery
@@ -462,61 +469,63 @@ func (uc *concertCandidateUseCase) placeCoordinates(placeID string) func(context
 // reconcileDuplicate applies the reviewer's resolution to a candidate that
 // collides with existing; venueEvents are the events at the candidate's
 // Venue and date.
-func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueEvents []*entity.Concert, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, error) {
+func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueEvents []*entity.Concert, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, func(), error) {
 	switch resolution {
 	case ApproveResolutionKeepExisting:
 		reason := fmt.Sprintf("duplicate of existing event %s", existing.ID)
 		if err := uc.appendRejectionLog(ctx, sc, reason, reviewerID); err != nil {
-			return nil, fmt.Errorf("keep-existing: append rejection log: %w", err)
+			return nil, nil, fmt.Errorf("keep-existing: append rejection log: %w", err)
 		}
 		if err := uc.concertRepo.AddOtherListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
-			return nil, fmt.Errorf("keep-existing: add other listed venue name: %w", err)
+			return nil, nil, fmt.Errorf("keep-existing: add other listed venue name: %w", err)
 		}
 
 	case ApproveResolutionAdoptCandidate:
 		if existing.PublishState != nil {
-			return nil, apperr.New(codes.FailedPrecondition, "an Organizer's event keeps its listed venue name and times; keep it or reject the candidate",
+			return nil, nil, apperr.New(codes.FailedPrecondition, "an Organizer's event keeps its listed venue name and times; keep it or reject the candidate",
 				slog.String("concert_candidate_id", sc.ID), slog.String("existing_event_id", existing.ID))
 		}
 		// Replace the display venue name (keeping the replaced one) and fill
 		// start/open only where unknown, leaving venue identity and the shared
 		// series title untouched.
 		if err := uc.concertRepo.UpdateEventListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
-			return nil, fmt.Errorf("adopt-candidate: update listed venue name: %w", err)
+			return nil, nil, fmt.Errorf("adopt-candidate: update listed venue name: %w", err)
 		}
 		if err := uc.concertRepo.FillEventStartTimes(ctx,
 			[]string{existing.ID},
 			[]*entity.TimeOfDay{sc.StartTime},
 			[]*entity.TimeOfDay{sc.OpenTime},
 		); err != nil {
-			return nil, fmt.Errorf("adopt-candidate: fill start/open times: %w", err)
+			return nil, nil, fmt.Errorf("adopt-candidate: fill start/open times: %w", err)
 		}
 
 	default:
 		// Unspecified: surface the conflict for reviewer choice; do not mutate.
 		conflict, err := uc.buildDuplicateConflict(ctx, sc, &existing.Event)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		uc.logger.Info(ctx, "approve: duplicate event detected — returning conflict for reviewer choice",
-			slog.String("concert_candidate_id", sc.ID),
-			slog.String("existing_event_id", existing.ID),
-		)
-		return &ApproveResult{Conflict: conflict}, nil
+		return &ApproveResult{Conflict: conflict}, func() {
+			uc.logger.Info(ctx, "approve: duplicate event detected — returning conflict for reviewer choice",
+				slog.String("concert_candidate_id", sc.ID),
+				slog.String("existing_event_id", existing.ID),
+			)
+		}, nil
 	}
 
 	if err := uc.shareBill(ctx, sc, existing, venueEvents); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := uc.removeDecided(ctx, sc, keep); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	uc.logger.Info(ctx, "duplicate reconciled", analyticslog.Attrs(analyticslog.TopicCatalogReview,
-		slog.String("concert_candidate_id", sc.ID),
-		slog.String("existing_event_id", existing.ID),
-		slog.Int("resolution", int(resolution)),
-	)...)
-	return &ApproveResult{}, nil
+	return &ApproveResult{}, func() {
+		uc.logger.Info(ctx, "duplicate reconciled", analyticslog.Attrs(analyticslog.TopicCatalogReview,
+			slog.String("concert_candidate_id", sc.ID),
+			slog.String("existing_event_id", existing.ID),
+			slog.Int("resolution", int(resolution)),
+		)...)
+	}, nil
 }
 
 // shareBill makes the candidate's Artist a performer of existing when the
