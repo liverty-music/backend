@@ -17,7 +17,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
-	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/eventmsg"
 )
@@ -400,18 +399,7 @@ func TestResaleDrawStory_CancelledBeforeTheDraw(t *testing.T) {
 // refund runs an admin's refund of the Order to its end, refunding at the
 // Stripe test API.
 func (s *resaleStory) refund(ctx context.Context, orderID entity.OrderID) (usecase.RefundResult, error) {
-	orders := usecase.NewOrderUseCase(usecase.OrderDeps{
-		OrderRepo:         repository.NewOrderRepository(rdb.NewOrderRepository(s.db), payment.NewStripeOrderPayments(s.key, s.logger)),
-		TicketRepo:        rdb.NewTicketRepository(s.db, testOutbox),
-		EventRepo:         rdb.NewEventRepository(s.db),
-		RefundRepo:        rdb.NewRefundRepository(s.db, testOutbox),
-		DisputeRepo:       rdb.NewDisputeRepository(s.db, nil),
-		SettlementRepo:    repository.NewSettlementRepository(rdb.NewSettlementRepository(s.db), payment.NewNoopSettlementPayouts(s.logger)),
-		ResaleListingRepo: rdb.NewResaleListingRepository(s.db, testOutbox),
-		Clock:             func() time.Time { return s.now },
-		Logger:            s.logger,
-	})
-	return orders.RunRefund(ctx, inlineFlow{}, usecase.RefundRequest{OrderID: orderID})
+	return s.cancellationRefunds(nil).RunRefund(ctx, inlineFlow{}, usecase.RefundRequest{OrderID: orderID})
 }
 
 // orderOf returns the Order that issued the listed Ticket to the seller.

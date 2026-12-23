@@ -10,6 +10,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
+	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
@@ -96,6 +97,7 @@ func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 		Clock:                    clock,
 		Logger:                   logger,
 	})
+	s.refundWorker = s.cancellationRefunds(nil)
 	s.checkouts = usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
 		CheckoutRepo:             rdb.NewCheckoutRepository(db, testOutbox),
 		SaleRepo:                 rdb.NewTicketSaleRepository(db, testOutbox),
@@ -121,6 +123,23 @@ func newFirstComeStory(t *testing.T, db *rdb.Database) *firstComeStory {
 		Logger:     logger,
 	})
 	return s
+}
+
+// cancellationRefunds is the OrderUseCase of an admin's refund, refunding at
+// the Stripe test API: the admin API's when it is given workflows to start.
+func (s *firstComeStory) cancellationRefunds(workflows usecase.Workflows) usecase.OrderUseCase {
+	return usecase.NewOrderUseCase(usecase.OrderDeps{
+		OrderRepo:         repository.NewOrderRepository(rdb.NewOrderRepository(s.db), payment.NewStripeOrderPayments(s.key, s.logger)),
+		TicketRepo:        rdb.NewTicketRepository(s.db, testOutbox),
+		EventRepo:         rdb.NewEventRepository(s.db),
+		RefundRepo:        rdb.NewRefundRepository(s.db, testOutbox),
+		DisputeRepo:       rdb.NewDisputeRepository(s.db, nil),
+		SettlementRepo:    repository.NewSettlementRepository(rdb.NewSettlementRepository(s.db), payment.NewNoopSettlementPayouts(s.logger)),
+		ResaleListingRepo: rdb.NewResaleListingRepository(s.db, testOutbox),
+		Workflows:         workflows,
+		Clock:             func() time.Time { return s.now },
+		Logger:            s.logger,
+	})
 }
 
 // paymentIntent reads a PaymentIntent from the Stripe test API.
@@ -267,6 +286,45 @@ func TestFirstComeStory_TwoTicketsBought(t *testing.T) {
 	// -- one confirmation email: the Order is announced as paid once, and the
 	//    consumer sends the email at most once per Order --
 	assert.Len(t, announced, 1, "the Order is announced as paid once")
+}
+
+// The refund an admin makes after the event is cancelled, through the workflow
+// and the Stripe test API.
+func TestFirstComeStory_CancelledAfterThePurchase(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	// @spec components/usecase/order/refund "Concurrent refund"
+	s := newFirstComeStory(t, db)
+	stock := s.stock("S席", 3000, 150)
+	s.openFirstCome()
+	fan := s.newFan()
+	order := s.buy(stock.ID, fan, 2, nil)
+	require.NoError(t, s.series.Cancel(s.ctx, s.organizerID, s.seriesID, []string{s.eventID}))
+	admin := s.cancellationRefunds(s.client)
+
+	// The admin presses Refund twice at once.
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := admin.Refund(s.ctx, order.ID, usecase.RefundReasonCancellation)
+			errs <- err
+		}()
+	}
+	require.NoError(t, <-errs)
+	require.NoError(t, <-errs)
+
+	refunded, err := s.orderRepo.Get(s.ctx, order.ID)
+	require.NoError(t, err)
+	assert.Equal(t, entity.OrderStatusRefunded, refunded.Status)
+	made := 0
+	for refund, err := range stripe.NewClient(s.key).V1Refunds.List(s.ctx, &stripe.RefundListParams{
+		PaymentIntent: stripe.String(order.Payment.ProviderPaymentID),
+	}).All(s.ctx) {
+		require.NoError(t, err)
+		assert.Equal(t, int64(6000), refund.Amount)
+		made++
+	}
+	assert.Equal(t, 1, made, "the fan is refunded once")
 }
 
 func TestFirstComeStory_LastTicketTwoFans(t *testing.T) {

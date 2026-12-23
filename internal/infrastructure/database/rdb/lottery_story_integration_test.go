@@ -98,6 +98,9 @@ type lotteryStory struct {
 	lottery       usecase.LotteryEntryUseCase
 	lotteryWorker usecase.LotteryEntryUseCase
 	orders        usecase.OrderUseCase
+	// refundWorker runs an admin's refund; the stories with a payment provider
+	// set it.
+	refundWorker  usecase.OrderUseCase
 	tickets       usecase.TicketUseCase
 	journeys      usecase.TicketJourneyUseCase
 	webhooks      usecase.StripeWebhookService
@@ -355,6 +358,9 @@ func (s *lotteryStory) startWorker() {
 	workflow.Register(rt, usecase.WorkflowIssue, s.orders.Issue)
 	workflow.Register(rt, usecase.WorkflowReleaseCardAuthorization, s.orders.ReleaseCardAuthorization)
 	require.NoError(s.t, rt.RegisterWaitedQueue(usecase.CheckoutQueue, usecase.CheckoutQueueStarts))
+	workflow.Register(rt, usecase.WorkflowRefundOrder, func(ctx context.Context, f usecase.Flow, in usecase.RefundRequest) (usecase.RefundResult, error) {
+		return s.refundWorker.RunRefund(ctx, f, in)
+	})
 	workflow.Register(rt, usecase.WorkflowExpireCheckout, s.expiry.Expire)
 	workflow.Register(rt, usecase.WorkflowDrawResaleStock, s.resaleWorker.DrawStock)
 	workflow.Register(rt, usecase.WorkflowDrawResale, s.resaleWorker.DrawResale)
