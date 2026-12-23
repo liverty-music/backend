@@ -277,7 +277,7 @@ func (w *apiWiring) buildCatalogue() error {
 	if err != nil {
 		return err
 	}
-	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog)
+	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog, rdb.NewTransactor(w.db))
 	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, listenbrainzClient, catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
 	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, w.businessMetrics, logger)

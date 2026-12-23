@@ -149,7 +149,7 @@ const (
 		    local_open_time  = COALESCE(e.local_open_time, u.open_time::time)
 		FROM unnest($1::uuid[], $2::text[], $3::text[]) AS u(id, start_time, open_time)
 		WHERE e.id = u.id
-		  AND ` + catalogEventCondition + `
+		  AND ` + discoveredEventCondition + `
 	`
 
 	// fanVisibilityGuard leaves out every concert that is not visible to fans.
@@ -1195,7 +1195,7 @@ func (r *ConcertRepository) ListEventsBySeries(ctx context.Context, seriesID str
 
 // FillEventStartTimes implements entity.ConcertRepository. It fills local_start_time /
 // local_open_time on existing events by id, using COALESCE so a known time is never
-// overwritten. It is one statement, so a fill that takes another event's slot
+// overwritten, and only on discovered events. It is one statement, so a fill that takes another event's slot
 // violates uq_events_natural_key, fails with AlreadyExists and changes none of
 // the events.
 func (r *ConcertRepository) FillEventStartTimes(ctx context.Context, eventIDs []string, startTimes, openTimes []*entity.TimeOfDay) error {
@@ -1222,12 +1222,13 @@ const updateEventListedVenueNameQuery = `
 	    END
 	WHERE e.id = $1
 	  AND e.listed_venue_name IS DISTINCT FROM $2
-	  AND ` + catalogEventCondition
+	  AND ` + discoveredEventCondition
 
 // UpdateEventListedVenueName implements entity.ConcertRepository. It replaces
 // the listed_venue_name display field of an existing event, keeping the
 // replaced name among its other listed venue names, and leaves venue_id and
-// google_place_id untouched. A missing id updates zero rows and is a no-op.
+// google_place_id untouched. A missing id or an Organizer's event updates
+// zero rows and is a no-op.
 func (r *ConcertRepository) UpdateEventListedVenueName(ctx context.Context, eventID string, listedVenueName string) error {
 	if _, err := r.db.Pool.Exec(ctx, updateEventListedVenueNameQuery, eventID, listedVenueName); err != nil {
 		return toAppErr(err, "failed to update event listed venue name", slog.String("event_id", eventID))

@@ -779,8 +779,8 @@ type ConcertRepository interface {
 	// where it is unknown, for a later discovery that supplies a time the
 	// first one lacked. The three slices are zipped element-wise; a known time
 	// is never overwritten and a nil time leaves the event unchanged. An
-	// unknown event id is ignored, and so is the id of a DRAFT event, which is
-	// not a Concert. An empty request changes nothing.
+	// unknown event id is ignored, and so is the id of an Organizer's event,
+	// which keeps its times. An empty request changes nothing.
 	//
 	// # Possible errors
 	//
@@ -792,7 +792,8 @@ type ConcertRepository interface {
 	// given name and keeps the name it replaces among the event's other listed
 	// venue names, leaving its Venue, the Venue's place id, its Series and its
 	// times unchanged. Giving the name the event already lists changes
-	// nothing. An unknown event id is a success that changes nothing.
+	// nothing. An unknown event id and the id of an Organizer's event are a
+	// success that changes nothing.
 	UpdateEventListedVenueName(ctx context.Context, eventID string, listedVenueName string) error
 	// AddOtherListedVenueName adds the listed venue name, normalized
 	// ([NormalizeVenueName]), to the event's other listed venue names, leaving

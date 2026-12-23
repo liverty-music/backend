@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"time"
 
@@ -174,7 +175,8 @@ type ConcertCandidateUseCase interface {
 type concertCandidateUseCase struct {
 	*concertUseCase
 	// places reads a new Venue's coordinates by its place id.
-	places entity.VenueMapCatalog
+	places     entity.VenueMapCatalog
+	transactor Transactor
 }
 
 var _ ConcertCandidateUseCase = (*concertCandidateUseCase)(nil)
@@ -182,8 +184,8 @@ var _ ConcertCandidateUseCase = (*concertCandidateUseCase)(nil)
 // NewConcertCandidateUseCase creates the ConcertCandidate review use case on
 // the dependencies of concerts and the map catalog that gives a new Venue
 // its coordinates.
-func NewConcertCandidateUseCase(concerts *concertUseCase, places entity.VenueMapCatalog) ConcertCandidateUseCase {
-	return &concertCandidateUseCase{concertUseCase: concerts, places: places}
+func NewConcertCandidateUseCase(concerts *concertUseCase, places entity.VenueMapCatalog, transactor Transactor) ConcertCandidateUseCase {
+	return &concertCandidateUseCase{concertUseCase: concerts, places: places, transactor: transactor}
 }
 
 // List returns all concert candidates awaiting review, each paired with
@@ -241,8 +243,30 @@ func (uc *concertCandidateUseCase) dropSkippedTimes(ctx context.Context, sc *ent
 	return &kept, nil
 }
 
+// lockCandidate locks the candidate and runs fn with it, read under the lock.
+// It reports false, without running fn, when the candidate is gone: it was
+// already approved or rejected.
+func (uc *concertCandidateUseCase) lockCandidate(ctx context.Context, id string, fn func(ctx context.Context, current *entity.ConcertCandidate) error) (bool, error) {
+	found := false
+	err := uc.transactor.Run(ctx, LockConcertCandidate(id), func(ctx context.Context) error {
+		current, err := uc.concertCandidateRepo.GetByID(ctx, id)
+		if err != nil {
+			return fmt.Errorf("get concert candidate: %w", err)
+		}
+		found = true
+		return fn(ctx, current)
+	})
+	// A NotFound after found is one of fn's own and is returned.
+	if !found && errors.Is(err, apperr.ErrNotFound) {
+		return false, nil
+	}
+	return found, err
+}
+
 // Approve promotes a pending concert candidate to a published event, reconciling a
-// duplicate existing event per the resolution when one is detected.
+// duplicate existing event per the resolution when one is detected. The Venue
+// is decided and stored first, because a new one asks the map catalog; what
+// follows runs under the candidate's lock.
 func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidateID string, resolution ApproveResolution, area, timeZone *string, reviewerID string) (*ApproveResult, error) {
 	sc, err := uc.concertCandidateRepo.GetByID(ctx, concertCandidateID)
 	if err != nil {
@@ -267,18 +291,42 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 		return nil, fmt.Errorf("resolve or create venue for concert candidate %q: %w", concertCandidateID, err)
 	}
 
-	sc, err = uc.dropSkippedTimes(ctx, sc, venueID)
+	var result *ApproveResult
+	found, err := uc.lockCandidate(ctx, concertCandidateID, func(ctx context.Context, current *entity.ConcertCandidate) error {
+		// Discovery may have refreshed the candidate since it was read. The
+		// details read then are the ones approved, so they are published, and
+		// the refreshed candidate stays for another decision.
+		refreshed := !reflect.DeepEqual(sc, current)
+		var err error
+		result, err = uc.approveAt(ctx, sc, venueID, refreshed, resolution, reviewerID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		uc.logger.Info(ctx, "approve: concert candidate decided meanwhile — treating as success",
+			slog.String("concert_candidate_id", concertCandidateID))
+		return &ApproveResult{}, nil
+	}
+	return result, nil
+}
+
+// approveAt approves the candidate at the Venue, under the candidate's lock.
+// keep leaves the candidate in place.
+func (uc *concertCandidateUseCase) approveAt(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, error) {
+	sc, err := uc.dropSkippedTimes(ctx, sc, venueID)
 	if err != nil {
 		return nil, err
 	}
 
 	venueEvents, err := uc.concertRepo.FindEventsByVenueAndDate(ctx, []string{venueID}, []time.Time{sc.LocalDate})
 	if err != nil {
-		return nil, fmt.Errorf("find events at the venue of concert candidate %q: %w", concertCandidateID, err)
+		return nil, fmt.Errorf("find events at the venue of concert candidate %q: %w", sc.ID, err)
 	}
 	artistEvents, err := uc.concertRepo.FindEventsByArtistAndDate(ctx, sc.ArtistID, []time.Time{sc.LocalDate})
 	if err != nil {
-		return nil, fmt.Errorf("find events of the artist of concert candidate %q: %w", concertCandidateID, err)
+		return nil, fmt.Errorf("find events of the artist of concert candidate %q: %w", sc.ID, err)
 	}
 
 	// Decided on every call, so a two-phase reconcile re-validates. Nothing
@@ -287,9 +335,9 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 	d := decideFoundEvent(found, artistEvents, venueEvents, map[string]*entity.TimeOfDay{})
 	switch d.outcome {
 	case outcomeFill, outcomePublish:
-		return uc.publishCandidate(ctx, sc, venueID, d)
+		return uc.publishCandidate(ctx, sc, venueID, keep, d)
 	default:
-		return uc.reconcileDuplicate(ctx, sc, d.event, venueEvents, resolution, reviewerID)
+		return uc.reconcileDuplicate(ctx, sc, d.event, venueEvents, keep, resolution, reviewerID)
 	}
 }
 
@@ -297,7 +345,7 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 // the Artist's unknown-start event at the Venue and date (outcomeFill), or
 // adds the candidate as a Concert under its Series (Concert.Create, which
 // announces it), never creating a Series. It then removes the candidate.
-func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *entity.ConcertCandidate, venueID string, d sameConcertDecision) (*ApproveResult, error) {
+func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, d sameConcertDecision) (*ApproveResult, error) {
 	var insertedIDs []string
 	if d.outcome == outcomeFill {
 		if err := uc.concertRepo.FillEventStartTimes(ctx, []string{d.event.ID}, []*entity.TimeOfDay{sc.StartTime}, []*entity.TimeOfDay{sc.OpenTime}); err != nil {
@@ -311,9 +359,8 @@ func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *ent
 		insertedIDs = ids
 	}
 
-	// Delete the concert candidate only after a successful publish/fill.
-	if err := uc.concertCandidateRepo.Delete(ctx, sc.ID); err != nil {
-		return nil, fmt.Errorf("delete concert candidate after approval: %w", err)
+	if err := uc.removeDecided(ctx, sc, keep); err != nil {
+		return nil, err
 	}
 	// A series a fill-only approval leaves empty is removed by
 	// RemoveEmptyDiscoveredSeries a day later.
@@ -324,6 +371,20 @@ func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *ent
 		slog.Int("inserted", len(insertedIDs)),
 	)...)
 	return &ApproveResult{}, nil
+}
+
+// removeDecided deletes the approved candidate, unless keep says that discovery
+// refreshed it meanwhile.
+func (uc *concertCandidateUseCase) removeDecided(ctx context.Context, sc *entity.ConcertCandidate, keep bool) error {
+	if keep {
+		uc.logger.Info(ctx, "approve: discovery refreshed the concert candidate meanwhile; it stays for review",
+			slog.String("concert_candidate_id", sc.ID))
+		return nil
+	}
+	if err := uc.concertCandidateRepo.Delete(ctx, sc.ID); err != nil {
+		return fmt.Errorf("delete concert candidate after approval: %w", err)
+	}
+	return nil
 }
 
 // decideVenue decides, before any change, the first-level Area and time zone
@@ -401,7 +462,7 @@ func (uc *concertCandidateUseCase) placeCoordinates(placeID string) func(context
 // reconcileDuplicate applies the reviewer's resolution to a candidate that
 // collides with existing; venueEvents are the events at the candidate's
 // Venue and date.
-func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueEvents []*entity.Concert, resolution ApproveResolution, reviewerID string) (*ApproveResult, error) {
+func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueEvents []*entity.Concert, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, error) {
 	switch resolution {
 	case ApproveResolutionKeepExisting:
 		reason := fmt.Sprintf("duplicate of existing event %s", existing.ID)
@@ -447,8 +508,8 @@ func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *e
 	if err := uc.shareBill(ctx, sc, existing, venueEvents); err != nil {
 		return nil, err
 	}
-	if err := uc.concertCandidateRepo.Delete(ctx, sc.ID); err != nil {
-		return nil, fmt.Errorf("reconcile: delete concert candidate: %w", err)
+	if err := uc.removeDecided(ctx, sc, keep); err != nil {
+		return nil, err
 	}
 	uc.logger.Info(ctx, "duplicate reconciled", analyticslog.Attrs(analyticslog.TopicCatalogReview,
 		slog.String("concert_candidate_id", sc.ID),
@@ -532,24 +593,26 @@ func (uc *concertCandidateUseCase) buildDuplicateConflict(ctx context.Context, s
 // Reject records the concert candidate in the rejection log and deletes the
 // concert candidate.
 func (uc *concertCandidateUseCase) Reject(ctx context.Context, concertCandidateID string, reason string, reviewedBy string) error {
-	sc, err := uc.concertCandidateRepo.GetByID(ctx, concertCandidateID)
-	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			// Idempotent: concert candidate already gone.
-			uc.logger.Info(ctx, "reject: concert candidate already gone — treating as success",
-				slog.String("concert_candidate_id", concertCandidateID),
-			)
-			return nil
+	var sc *entity.ConcertCandidate
+	found, err := uc.lockCandidate(ctx, concertCandidateID, func(ctx context.Context, current *entity.ConcertCandidate) error {
+		sc = current
+		if err := uc.appendRejectionLog(ctx, current, reason, reviewedBy); err != nil {
+			return err
 		}
-		return fmt.Errorf("get concert candidate: %w", err)
-	}
-
-	if err := uc.appendRejectionLog(ctx, sc, reason, reviewedBy); err != nil {
+		if err := uc.concertCandidateRepo.Delete(ctx, concertCandidateID); err != nil {
+			return fmt.Errorf("delete concert candidate after rejection: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-
-	if err := uc.concertCandidateRepo.Delete(ctx, concertCandidateID); err != nil {
-		return fmt.Errorf("delete concert candidate after rejection: %w", err)
+	if !found {
+		// Idempotent: concert candidate already gone.
+		uc.logger.Info(ctx, "reject: concert candidate already gone — treating as success",
+			slog.String("concert_candidate_id", concertCandidateID),
+		)
+		return nil
 	}
 
 	// A series this rejection leaves empty is removed by

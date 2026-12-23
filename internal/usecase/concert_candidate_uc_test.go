@@ -107,13 +107,14 @@ func newApprovalTestDeps(t *testing.T, artist *entity.Artist) *approvalTestDeps 
 		time.Now,
 		newTestLogger(t),
 	)
-	d.uc = usecase.NewConcertCandidateUseCase(concerts, d.places)
+	d.uc = usecase.NewConcertCandidateUseCase(concerts, d.places, runsAnyLock(t))
 	return d
 }
 
-// pending expects sc to be read once by its id.
+// pending expects sc to be read by its id: once by Reject, and by Approve a
+// second time under the lock.
 func (d *approvalTestDeps) pending(sc *entity.ConcertCandidate) {
-	d.candidateRepo.EXPECT().GetByID(mock.Anything, sc.ID).Return(sc, nil).Once()
+	d.candidateRepo.EXPECT().GetByID(mock.Anything, sc.ID).Return(sc, nil)
 }
 
 // gone expects the concert candidate id to be read once and not found.
@@ -533,12 +534,12 @@ func TestConcertCandidateUseCase_Approve_Reconciliation(t *testing.T) {
 		d.logsRejection()
 		d.concertRepo.EXPECT().AddOtherListedVenueName(mock.Anything, "event-1", "Venue ABC").Return(nil).Once()
 		d.deletes(sc.ID)
-		// The second read finds the concert candidate already cleared.
-		d.gone(sc.ID)
 
 		_, err := d.uc.Approve(context.Background(), sc.ID, usecase.ApproveResolutionKeepExisting, nil, nil, "reviewer-1")
 		require.NoError(t, err)
 
+		d.candidateRepo.On("GetByID", mock.Anything, sc.ID).Unset()
+		d.gone(sc.ID)
 		// Second call: concert candidate already cleared → non-conflict success,
 		// with no event mutation (no UpdateEventListedVenueName is expected).
 		result, err := d.uc.Approve(context.Background(), sc.ID, usecase.ApproveResolutionAdoptCandidate, nil, nil, "reviewer-1")

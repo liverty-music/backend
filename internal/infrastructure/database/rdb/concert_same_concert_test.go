@@ -273,6 +273,17 @@ func TestConcertRepository_FillEventStartTimes(t *testing.T) {
 		assert.Nil(t, f.read(unknown).start, "the event still has no start time")
 		assert.Nil(t, f.read(other).start, "no other given event is changed")
 	})
+
+	t.Run("Organizer's event", func(t *testing.T) {
+		// @spec components/entity/concert/fill-event-start-times "Organizer's event"
+		f := newVisibilityFixture(t, db)
+		a, v := f.artist(), f.venue("JP-13", nil, nil)
+		s := f.firstPartySeries(entity.SeriesVisibilityPublic)
+		id := f.store(slotEvent{series: s, venue: v, date: slotDate, state: "PUBLISHED", artists: []string{a}})
+
+		require.NoError(t, f.repo.FillEventStartTimes(f.ctx, []string{id}, at(18), []*entity.TimeOfDay{nil}))
+		assert.Nil(t, f.read(id).start)
+	})
 }
 
 func TestConcertRepository_UpdateEventListedVenueNameKeepsTheReplacedName(t *testing.T) {
@@ -308,6 +319,17 @@ func TestConcertRepository_UpdateEventListedVenueNameKeepsTheReplacedName(t *tes
 		// @spec components/entity/concert/update-event-listed-venue-name "Unknown event"
 		f := newVisibilityFixture(t, db)
 		require.NoError(t, f.repo.UpdateEventListedVenueName(f.ctx, entity.NewID(), "Zepp"))
+	})
+
+	t.Run("Organizer's event", func(t *testing.T) {
+		// @spec components/entity/concert/update-event-listed-venue-name "Organizer's event"
+		f := newVisibilityFixture(t, db)
+		a, v := f.artist(), f.venue("JP-13", nil, nil)
+		s := f.firstPartySeries(entity.SeriesVisibilityPublic)
+		id := f.store(slotEvent{series: s, venue: v, date: slotDate, start: "18:00", state: "PUBLISHED", listed: "Zepp", artists: []string{a}})
+
+		require.NoError(t, f.repo.UpdateEventListedVenueName(f.ctx, id, "Zepp DiverCity"))
+		assert.Equal(t, new("Zepp"), f.read(id).listed)
 	})
 }
 
