@@ -72,7 +72,7 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 		userID := entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
 		authorization, err := uc.AuthorizeCard(ctx, f.SaleID, f.ID, userID, 1, "Test Fan", "+819012345678", nil)
 		require.NoError(t, err)
-		confirmCardAuthorization(t, db, key, authorization.ID) // → requires_capture
+		confirmCardAuthorization(t, db, key, authorization.ID, "pm_card_visa") // → requires_capture
 		result, err := uc.RunConfirm(ctx, inlineFlow{}, usecase.ConfirmRequest{CardAuthorizationID: authorization.ID})
 		require.NoError(t, err)
 		require.Nil(t, result.Refusal)
@@ -202,13 +202,13 @@ func lotteryEntryDeps(t *testing.T, db *rdb.Database, cardAuthorizations entity.
 }
 
 // confirmCardAuthorization drives a freshly-created manual-capture PaymentIntent to
-// requires_capture using a non-3DS test card, standing in for the fan's
-// in-browser 3DS confirmation.
-func confirmCardAuthorization(t *testing.T, db *rdb.Database, key, cardAuthorizationID string) {
+// requires_capture with a non-3DS card of the Stripe test payment method,
+// standing in for the fan's in-browser 3DS confirmation.
+func confirmCardAuthorization(t *testing.T, db *rdb.Database, key, cardAuthorizationID, paymentMethod string) {
 	t.Helper()
 	sc := stripe.NewClient(key)
 	pi, err := sc.V1PaymentIntents.Confirm(context.Background(), providerCardAuthorizationID(t, db, cardAuthorizationID), &stripe.PaymentIntentConfirmParams{
-		PaymentMethod: stripe.String("pm_card_visa"),
+		PaymentMethod: stripe.String(paymentMethod),
 		// The app asks for 3D Secure on every card, which only a browser can
 		// answer.
 		PaymentMethodOptions: &stripe.PaymentIntentPaymentMethodOptionsParams{

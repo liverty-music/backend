@@ -196,7 +196,7 @@ func (s *firstComeStory) authorizeCheckout(checkout *entity.Checkout, fan entity
 	require.NoError(s.t, err)
 	id := got.Order.CardAuthorizationID
 	require.NotEmpty(s.t, id)
-	confirmCardAuthorization(s.t, s.db, s.key, providerCardAuthorizationID(s.t, s.db, id))
+	confirmCardAuthorization(s.t, s.db, s.key, id, "pm_card_visa")
 	return id
 }
 

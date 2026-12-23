@@ -93,11 +93,7 @@ func (s *resaleStory) apply(stockID entity.TicketStockID, fan entity.UserID, cou
 	s.t.Helper()
 	ca, err := s.entries.AuthorizeCard(s.ctx, stockID, fan, count, storyFanName, storyFanPhone, nil)
 	require.NoError(s.t, err)
-	pi, err := stripe.NewClient(s.key).V1PaymentIntents.Confirm(s.ctx, ca.ProviderID, &stripe.PaymentIntentConfirmParams{
-		PaymentMethod: stripe.String(paymentMethod),
-	})
-	require.NoError(s.t, err)
-	require.Equal(s.t, stripe.PaymentIntentStatusRequiresCapture, pi.Status)
+	confirmCardAuthorization(s.t, s.db, s.key, ca.ID, paymentMethod)
 	view, err := s.entries.Confirm(s.ctx, ca.ID, fan)
 	require.NoError(s.t, err)
 	require.Equal(s.t, entity.ResaleEntryStateEntered, view.Entry.State)
