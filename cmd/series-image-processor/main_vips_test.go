@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"sync"
@@ -31,7 +32,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/di"
+	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/config"
 )
 
 const (
@@ -162,19 +166,56 @@ func TestSeriesImageProcess(t *testing.T) {
 		_, err = render(make([]byte, di.SeriesImageProcessorReadMaxBytes), thumb)
 		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "the process does not read it: %v", err)
 	})
+}
 
-	// @spec components/infrastructure/backend/process/series-image-isolation "Two images at once"
-	t.Run("two images sent at once are both made", func(t *testing.T) {
-		var wg sync.WaitGroup
-		for _, original := range [][]byte{jpegPhoto, webpPhoto} {
-			wg.Go(func() {
-				file, err := render(original, large)
-				assert.NoError(t, err)
-				assert.NotEmpty(t, file)
+// decodingTimes notes when each call of the renderer it wraps ran.
+type decodingTimes struct {
+	entity.SeriesImageRenderer
+	mu    sync.Mutex
+	calls []decodingTime
+}
+
+type decodingTime struct{ start, end time.Time }
+
+func (d *decodingTimes) RenderVariant(ctx context.Context, original []byte, variant entity.SeriesImageVariant) ([]byte, error) {
+	call := decodingTime{start: time.Now()}
+	file, err := d.SeriesImageRenderer.RenderVariant(ctx, original, variant)
+	call.end = time.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.calls = append(d.calls, call)
+	return file, err
+}
+
+// @spec components/infrastructure/backend/process/series-image-isolation "Two images at once"
+func TestSeriesImageProcess_TwoImagesAtOnce(t *testing.T) {
+	logger := di.NewBootstrapLogger()
+	renderer, err := event.NewSeriesImageRenderer(logger)
+	require.NoError(t, err)
+	times := &decodingTimes{SeriesImageRenderer: renderer}
+	app := di.NewSeriesImageProcessorApp(&config.SeriesImageProcessorConfig{
+		Listeners: config.SeriesImageProcessorListeners{HandlerTimeout: time.Minute},
+	}, times, logger)
+	srv := httptest.NewServer(app.WorkflowWorkerServer.Handler())
+	t.Cleanup(srv.Close)
+	client := backendseriesimagev1connect.NewSeriesImageServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+
+	var wg sync.WaitGroup
+	for _, name := range []string{"valid_photo_4000x3000.jpg", "valid_photo_4000x3000.webp"} {
+		original := readPhoto(t, name)
+		wg.Go(func() {
+			resp, err := client.RenderVariant(t.Context(), &backendseriesimagev1.RenderVariantRequest{
+				Original: &entityv1.SeriesImageOriginal{Value: original},
+				Variant:  large,
 			})
-		}
-		wg.Wait()
-	})
+			assert.NoError(t, err)
+			assert.NotEmpty(t, resp.GetFile().GetValue())
+		})
+	}
+	wg.Wait()
+
+	require.Len(t, times.calls, 2) // in the order they ended
+	assert.False(t, times.calls[1].start.Before(times.calls[0].end), "the second image is decoded after the first")
 }
 
 func freePort(t *testing.T) int {
