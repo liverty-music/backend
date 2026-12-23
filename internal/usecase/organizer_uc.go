@@ -272,13 +272,14 @@ func isPermanentProvisioningFailure(err error) bool {
 		errors.Is(err, apperr.ErrFailedPrecondition)
 }
 
-// identitiesLeftOnError reports that an Organizer was deactivated while it was
-// provisioned and that turning off the identities of its Organization failed.
+// identitiesLeftOnError reports that a provisioning may have left identities on
+// in the Organization of a deactivated Organizer: turning them off failed, or
+// whether the Organizer was deactivated meanwhile could not be read.
 // Deactivate, called again by an admin, turns them off.
 type identitiesLeftOnError struct{ err error }
 
 func (e *identitiesLeftOnError) Error() string {
-	return "the organizer is deactivated but identities of its organization may still be on: " + e.err.Error()
+	return "identities may still be on if the organizer was deactivated meanwhile: " + e.err.Error()
 }
 
 func (e *identitiesLeftOnError) Unwrap() error { return e.err }
@@ -348,7 +349,8 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 	}
 
 	if err := uc.organizationRepo.Provision(ctx, org.ProviderOrganizerID, org.ShortName, org.OwnerEmail); err != nil {
-		return fail(err)
+		// It may have created identities before it failed.
+		return fail(uc.failedWhileDeactivated(ctx, org, err))
 	}
 
 	// Flip to active only if the row is still provisioning. A concurrent
@@ -357,10 +359,13 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 	// unconditional flip would silently clobber that. Deactivation wins.
 	activated, err := uc.organizerRepo.CompareAndSetStatus(ctx, org.ID, entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive)
 	if err != nil {
-		return err
+		return uc.failedWhileDeactivated(ctx, org, err)
 	}
 	if !activated {
-		return uc.endSuperseded(ctx, org)
+		uc.logger.Info(ctx, "organizer provisioning superseded before activation; skipping",
+			slog.String("organizer_id", org.ID),
+		)
+		return uc.turnOffIfDeactivated(ctx, org)
 	}
 
 	org.Status = entity.OrganizerStatusActive
@@ -373,15 +378,13 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 	return nil
 }
 
-// endSuperseded ends a provisioning whose Organizer is no longer provisioning.
-// When the Organizer was deactivated, its Organization's identities are turned
-// off: the deactivation could not reach the ones Provision created after it.
-// When another provisioning made it active, or it is gone, nothing is left to
-// do.
-func (uc *organizerUseCase) endSuperseded(ctx context.Context, org *entity.Organizer) error {
-	uc.logger.Info(ctx, "organizer provisioning superseded before activation; skipping",
-		slog.String("organizer_id", org.ID),
-	)
+// turnOffIfDeactivated turns off the identities of the Organizer's
+// Organization when the Organizer was deactivated while it was provisioned: the
+// deactivation could not reach the ones Provision created after it, and no
+// later sweep revisits a deactivated Organizer. It does so even when the
+// caller has gone away. It fails with identitiesLeftOnError only.
+func (uc *organizerUseCase) turnOffIfDeactivated(ctx context.Context, org *entity.Organizer) error {
+	ctx = context.WithoutCancel(ctx)
 	current, err := uc.organizerRepo.Get(ctx, org.ID)
 	if errors.Is(err, apperr.ErrNotFound) {
 		return nil
@@ -396,6 +399,15 @@ func (uc *organizerUseCase) endSuperseded(ctx context.Context, org *entity.Organ
 		return &identitiesLeftOnError{err}
 	}
 	return nil
+}
+
+// failedWhileDeactivated runs turnOffIfDeactivated after a failure of the
+// provisioning and returns cause, joined with its error when it has one.
+func (uc *organizerUseCase) failedWhileDeactivated(ctx context.Context, org *entity.Organizer, cause error) error {
+	if err := uc.turnOffIfDeactivated(ctx, org); err != nil {
+		return errors.Join(cause, err)
+	}
+	return cause
 }
 
 // ReconcileProvisioning retries the Zitadel provisioning saga for every
@@ -423,7 +435,7 @@ func (uc *organizerUseCase) ReconcileProvisioning(ctx context.Context) error {
 		case leavesIdentitiesOn(err):
 			// The sweep never sees a deactivated Organizer again, so this is
 			// logged as an error, which alerts an admin.
-			uc.logger.Error(ctx, "reconcile: identities of a deactivated organizer may still be on; deactivate it again via the admin console", err,
+			uc.logger.Error(ctx, "reconcile: identities may still be on; if the organizer is deactivated, deactivate it again via the admin console", err,
 				slog.String("organizer_id", org.ID),
 			)
 		case isPermanentProvisioningFailure(err):
@@ -614,7 +626,7 @@ func (uc *organizerUseCase) Deactivate(ctx context.Context, organizerID string) 
 
 	// A provisioning that made the Organizer active after the identities were
 	// turned off may have created identities in between. One still running finds
-	// the Organizer deactivated and turns them off itself (endSuperseded).
+	// the Organizer deactivated and turns them off itself (turnOffIfDeactivated).
 	if org.Status == entity.OrganizerStatusProvisioning && last.Status == entity.OrganizerStatusActive {
 		return uc.turnOffIdentities(ctx, last)
 	}

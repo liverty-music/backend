@@ -117,8 +117,9 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 	expectDiscard := func(d *organizerTestDeps, calls *[]string, deleteErr error) {
 		withOrg := &entity.Organizer{ID: "org-1", ProviderOrganizerID: "zitadel-org-1", Status: entity.OrganizerStatusProvisioning}
 		deactivated := &entity.Organizer{ID: "org-1", ProviderOrganizerID: "zitadel-org-1", Status: entity.OrganizerStatusDeactivated}
-		// Read once before the identities are turned off and once under the lock.
-		d.orgRepo.EXPECT().Get(mock.Anything, "org-1").Return(withOrg, nil).Twice()
+		// Read after the failed provisioning, then by Deactivate before the
+		// identities are turned off and under the lock.
+		d.orgRepo.EXPECT().Get(mock.Anything, "org-1").Return(withOrg, nil).Times(3)
 		d.organizationRepo.EXPECT().DeactivateIdentities(mock.Anything, "zitadel-org-1").Return(nil).Once()
 		d.orgRepo.EXPECT().FreeArtists(mock.Anything, "org-1").Return(nil).Once()
 		d.orgRepo.EXPECT().SetStatus(mock.Anything, "org-1", entity.OrganizerStatusDeactivated).Run(func(context.Context, string, entity.OrganizerStatus) {
@@ -222,6 +223,7 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 				expectOrganization(d, calls)
 				d.organizationRepo.EXPECT().Provision(mock.Anything, "zitadel-org-1", shortName, email).Return(apperr.ErrInternal).Once()
 				d.metrics.EXPECT().RecordOrganizerProvisioning(mock.Anything, "failed").Return().Once()
+				d.orgRepo.EXPECT().Get(mock.Anything, "org-1").Return(&entity.Organizer{ID: "org-1", ProviderOrganizerID: "zitadel-org-1", Status: entity.OrganizerStatusProvisioning}, nil).Once()
 				// No compensation: the reconciler retries with the recorded id.
 			},
 			wantCalls: []string{"create-org", "store-org-id"},
@@ -350,6 +352,7 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 					CompareAndSetStatus(mock.Anything, "org-1", entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive).
 					Return(false, apperr.New(codes.Unavailable, "failed to record the announcement")).
 					Once()
+				d.orgRepo.EXPECT().Get(mock.Anything, "org-1").Return(&entity.Organizer{ID: "org-1", ProviderOrganizerID: "zitadel-org-1", Status: entity.OrganizerStatusProvisioning}, nil).Once()
 			},
 			wantCalls: []string{"create-org", "store-org-id"},
 			wantErr:   apperr.ErrUnavailable,
@@ -1147,6 +1150,28 @@ func TestOrganizerUseCase_ReconcileProvisioning(t *testing.T) {
 		assert.NoError(t, d.uc.ReconcileProvisioning(ctx))
 	})
 
+	for _, fails := range []string{"Provision", "CompareAndSetStatus"} {
+		// @spec components/usecase/organizer/reconcile-provisioning "Provisioning fails after a deactivation"
+		t.Run("turns off the identities of an Organizer deactivated before "+fails+" failed", func(t *testing.T) {
+			t.Parallel()
+			d := newOrganizerTestDeps(t)
+			stuck := &entity.Organizer{ID: "org-1", Name: "Acme", ShortName: "acme", OwnerEmail: "a@acme.com", ProviderOrganizerID: "z-org-1", Status: entity.OrganizerStatusProvisioning}
+			d.orgRepo.EXPECT().ListByStatus(ctx, entity.OrganizerStatusProvisioning).Return([]*entity.Organizer{stuck}, nil).Once()
+			if fails == "Provision" {
+				d.organizationRepo.EXPECT().Provision(mock.Anything, "z-org-1", "acme", "a@acme.com").Return(apperr.ErrInternal).Once()
+				d.metrics.EXPECT().RecordOrganizerProvisioning(mock.Anything, "failed").Return().Once()
+			} else {
+				d.organizationRepo.EXPECT().Provision(mock.Anything, "z-org-1", "acme", "a@acme.com").Return(nil).Once()
+				d.orgRepo.EXPECT().CompareAndSetStatus(mock.Anything, "org-1", entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive).Return(false, apperr.ErrUnavailable).Once()
+			}
+			d.orgRepo.EXPECT().Get(mock.Anything, "org-1").
+				Return(&entity.Organizer{ID: "org-1", ProviderOrganizerID: "z-org-1", Status: entity.OrganizerStatusDeactivated}, nil).Once()
+			d.organizationRepo.EXPECT().DeactivateIdentities(mock.Anything, "z-org-1").Return(nil).Once()
+
+			assert.NoError(t, d.uc.ReconcileProvisioning(ctx))
+		})
+	}
+
 	t.Run("leaves the Organizer provisioning when the existing Organization is not found by name", func(t *testing.T) {
 		t.Parallel()
 		d := newOrganizerTestDeps(t)
@@ -1173,6 +1198,7 @@ func TestOrganizerUseCase_ReconcileProvisioning(t *testing.T) {
 
 		// org-bad: still failing transiently -> failed metric, no status change.
 		d.organizationRepo.EXPECT().Provision(mock.Anything, "z-bad", "bad", "x@bad.com").Return(apperr.ErrInternal).Once()
+		d.orgRepo.EXPECT().Get(mock.Anything, "org-bad").Return(stuck[0], nil).Once()
 		d.metrics.EXPECT().RecordOrganizerProvisioning(mock.Anything, "failed").Return().Once()
 
 		d.organizationRepo.EXPECT().Provision(mock.Anything, "z-ok", "okay", "y@ok.com").Return(nil).Once()
@@ -1196,7 +1222,7 @@ func TestOrganizerUseCase_ReconcileProvisioning(t *testing.T) {
 		d.metrics.EXPECT().RecordOrganizerProvisioning(mock.Anything, "failed").Return().Once()
 
 		// Terminal: Deactivate moves it out of provisioning; nothing is deleted.
-		d.orgRepo.EXPECT().Get(ctx, "org-taken").Return(&entity.Organizer{ID: "org-taken", ProviderOrganizerID: "394277002850336802", Status: entity.OrganizerStatusProvisioning}, nil).Twice()
+		d.orgRepo.EXPECT().Get(mock.Anything, "org-taken").Return(&entity.Organizer{ID: "org-taken", ProviderOrganizerID: "394277002850336802", Status: entity.OrganizerStatusProvisioning}, nil).Times(3)
 		d.organizationRepo.EXPECT().DeactivateIdentities(ctx, "394277002850336802").Return(nil).Once()
 		d.orgRepo.EXPECT().FreeArtists(ctx, "org-taken").Return(nil).Once()
 		d.orgRepo.EXPECT().SetStatus(ctx, "org-taken", entity.OrganizerStatusDeactivated).Return(nil).Once()
