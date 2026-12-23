@@ -65,29 +65,23 @@ func TestArtistImageSyncUseCase_RunSyncArtistImage_WithoutMBID(t *testing.T) {
 	assert.NoError(t, d.uc.RunSyncArtistImage(context.Background(), newReplayFlow(), "artist-1", ""))
 }
 
-// trackingRun is a run of the search that follows a Tracking of a concert with
-// two performers, each of whom needs a search over a series of their own.
-type trackingRun struct {
+// discoverRun is a run of the search for one artist of a tracked concert.
+type discoverRun struct {
 	*discoveryMocks
-	uc      usecase.TicketSaleDiscoveryUseCase
-	journey *entity.TicketJourney
-	now     time.Time
+	uc  usecase.TicketSaleDiscoveryUseCase
+	now time.Time
 }
 
-func newTrackingRun(t *testing.T) *trackingRun {
+func newDiscoverRun(t *testing.T) *discoverRun {
 	t.Helper()
 	m := newDiscoveryMocks(t)
 	now := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
-	r := &trackingRun{discoveryMocks: m, now: now, journey: &entity.TicketJourney{UserID: "fan-1", EventID: "event-1", Status: entity.TicketJourneyStatusTracking}}
-	r.uc = usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo, m.searcher, nil, func() time.Time { return now }, newTestLogger(t))
-	m.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{"event-1"}).Return([]*entity.Concert{{
-		ID: "event-1", Artists: []*entity.Artist{{ID: "first"}, {ID: "second"}},
-	}}, nil).Once()
-	return r
+	return &discoverRun{discoveryMocks: m, now: now, uc: usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo,
+		m.searchRepo, m.journeyRepo, m.searcher, nil, func() time.Time { return now }, newTestLogger(t))}
 }
 
 // asks makes the performer need a search, times times.
-func (r *trackingRun) asks(artistID string, times int) {
+func (r *discoverRun) asks(artistID string, times int) {
 	seriesID := "series-" + artistID
 	r.artistRepo.EXPECT().Get(mock.Anything, artistID).Return(&entity.Artist{ID: artistID, Name: artistID}, nil).Times(times)
 	r.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, artistID, mock.Anything).
@@ -100,7 +94,7 @@ func (r *trackingRun) asks(artistID string, times int) {
 }
 
 // answers makes one search for the performer return sale or err.
-func (r *trackingRun) answers(artistID string, sale *entity.DiscoveredTicketSale, err error) {
+func (r *discoverRun) answers(artistID string, sale *entity.DiscoveredTicketSale, err error) {
 	var found []*entity.DiscoveredTicketSale
 	if sale != nil {
 		found = append(found, sale)
@@ -110,12 +104,12 @@ func (r *trackingRun) answers(artistID string, sale *entity.DiscoveredTicketSale
 }
 
 // stores expects the sale and the search of the performer to be stored once.
-func (r *trackingRun) stores(artistID string, sale *entity.DiscoveredTicketSale) {
+func (r *discoverRun) stores(artistID string, sale *entity.DiscoveredTicketSale) {
 	r.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, sale, mock.Anything).Return("sale", entity.UpsertOutcomeInserted, nil).Once()
 	r.searchRepo.EXPECT().Record(mock.Anything, []string{"series-" + artistID}, r.now).Return(nil).Once()
 }
 
-func (r *trackingRun) sale(artistID string) *entity.DiscoveredTicketSale {
+func (r *discoverRun) sale(artistID string) *entity.DiscoveredTicketSale {
 	return &entity.DiscoveredTicketSale{
 		SeriesID: "series-" + artistID, Method: entity.TicketSaleMethodLottery,
 		SaleStartTime: r.now.AddDate(0, 0, 7), SaleEndTime: r.now.AddDate(0, 0, 14),
@@ -126,58 +120,70 @@ func TestTicketSaleDiscoveryUseCase_RunDiscoverOnTracking(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
+	t.Run("each performer has a run, in order of the artist", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{"event-1"}).Return([]*entity.Concert{{
+			ID: "event-1", Artists: []*entity.Artist{{ID: "first"}, {ID: "second"}},
+		}}, nil).Once()
+		flow := &inlineFlow{}
+
+		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", &entity.TicketJourney{EventID: "event-1", Status: entity.TicketJourneyStatusTracking}))
+
+		require.Len(t, flow.starts, 2)
+		for i, artistID := range []string{"first", "second"} {
+			s := flow.starts[i]
+			assert.Equal(t, usecase.WorkflowDiscoverTicketSales, s.workflow)
+			assert.Equal(t, "discover-ticket-sales:announcement-1:"+artistID, s.id)
+			assert.Equal(t, usecase.TicketSaleDiscovery{ArtistID: artistID}, s.input)
+			assert.Equal(t, usecase.TicketSaleSearchQueue, s.options.Queue)
+			assert.Equal(t, artistID, s.options.PartitionKey)
+		}
+	})
+
+	t.Run("a journey that is not Tracking starts nothing", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		flow := &inlineFlow{}
+		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", &entity.TicketJourney{EventID: "event-1", Status: entity.TicketJourneyStatusPaid}))
+		assert.Empty(t, flow.starts)
+	})
+}
+
+func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := usecase.TicketSaleDiscovery{ArtistID: "first"}
+
 	t.Run("a worker stopped after the answer searches once", func(t *testing.T) {
 		t.Parallel()
-		r := newTrackingRun(t)
+		r := newDiscoverRun(t)
 		r.asks("first", 1)
 		r.answers("first", r.sale("first"), nil)
 		flow := newReplayFlow()
-		flow.stopAt = "store the sales of first"
-		require.ErrorIs(t, r.uc.RunDiscoverOnTracking(ctx, flow, r.journey), errStopped)
+		flow.stopAt = "store the sales"
+		_, err := r.uc.RunDiscover(ctx, flow, in)
+		require.ErrorIs(t, err, errStopped)
 
 		flow.stopAt = ""
 		r.stores("first", r.sale("first"))
-		r.asks("second", 1)
-		r.answers("second", r.sale("second"), nil)
-		r.stores("second", r.sale("second"))
-		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, r.journey))
-	})
-
-	t.Run("a failed search for the second performer does not repeat the first", func(t *testing.T) {
-		t.Parallel()
-		r := newTrackingRun(t)
-		r.asks("first", 1)
-		r.answers("first", r.sale("first"), nil)
-		r.stores("first", r.sale("first"))
-		r.asks("second", 2)
-		r.answers("second", nil, apperr.New(codes.Internal, "refused"))
-		flow := newReplayFlow()
-		require.ErrorIs(t, r.uc.RunDiscoverOnTracking(ctx, flow, r.journey), apperr.ErrInternal)
-
-		r.answers("second", r.sale("second"), nil)
-		r.stores("second", r.sale("second"))
-		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, r.journey))
+		_, err = r.uc.RunDiscover(ctx, flow, in)
+		require.NoError(t, err)
 	})
 
 	t.Run("a sale the database cannot take now is stored later, without another search", func(t *testing.T) {
 		t.Parallel()
-		r := newTrackingRun(t)
+		r := newDiscoverRun(t)
 		r.asks("first", 1)
 		r.answers("first", r.sale("first"), nil)
 		r.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, r.sale("first"), mock.Anything).
 			Return("", entity.UpsertOutcomeSkipped, apperr.New(codes.Unavailable, "no database")).Once()
 		flow := newReplayFlow()
-		require.ErrorIs(t, r.uc.RunDiscoverOnTracking(ctx, flow, r.journey), apperr.ErrUnavailable, "the search is not recorded")
+		_, err := r.uc.RunDiscover(ctx, flow, in)
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the search is not recorded")
 
 		r.stores("first", r.sale("first"))
-		flow.stopAt = "search the sales of second"
-		require.ErrorIs(t, r.uc.RunDiscoverOnTracking(ctx, flow, r.journey), errStopped)
-	})
-
-	t.Run("a journey that is not Tracking searches nothing", func(t *testing.T) {
-		t.Parallel()
-		m := newDiscoveryMocks(t)
-		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo, m.searcher, nil, time.Now, newTestLogger(t))
-		assert.NoError(t, uc.RunDiscoverOnTracking(ctx, newReplayFlow(), &entity.TicketJourney{EventID: "event-1", Status: entity.TicketJourneyStatusPaid}))
+		_, err = r.uc.RunDiscover(ctx, flow, in)
+		require.NoError(t, err)
 	})
 }

@@ -71,8 +71,8 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	}
 	// DBOS enqueues a workflow without the partition key its queue needs, and
 	// never runs it.
-	if (queue == usecase.InOrderQueue) != (o.PartitionKey != "") {
-		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" needs a partition key on the queue "+usecase.InOrderQueue+" and on no other")
+	if usecase.RunsInOrder(queue) != (o.PartitionKey != "") {
+		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" on the queue "+queue+": a queue that runs in order needs a partition key, and no other takes one")
 	}
 	enqueueOpts := []dbos.EnqueueOption{
 		dbos.WithEnqueueWorkflowID(id),

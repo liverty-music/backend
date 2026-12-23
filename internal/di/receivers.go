@@ -253,8 +253,10 @@ type receiverHandlers struct {
 	resaleEntry            *event.ResaleEntryConsumer
 	resaleListingSold      *event.ResaleListingSoldConsumer
 	checkout               *event.CheckoutConsumer
-	// ticketJourneyTracking is nil in a local process without the Gemini key.
+	// ticketJourneyTracking and ticketSaleDiscover, whose workflow it starts, are
+	// nil in a local process without the Gemini key.
 	ticketJourneyTracking *event.TicketJourneyTrackingConsumer
+	ticketSaleDiscover    usecase.TicketSaleDiscoveryUseCase
 }
 
 // handlersOf builds the handlers over uc.
@@ -311,6 +313,7 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 		Logger:    logger,
 	}), logger)
 	if uc.ticketSaleDiscover != nil {
+		h.ticketSaleDiscover = uc.ticketSaleDiscover
 		h.ticketJourneyTracking = event.NewTicketJourneyTrackingConsumer(uc.ticketSaleDiscover, logger)
 	}
 	return h
@@ -372,7 +375,7 @@ func (h *receiverHandlers) receivers(images *event.SeriesImageReceiver) []usecas
 	}
 	if h.ticketJourneyTracking != nil {
 		table = append(table, usecase.Receiver{Name: "discover-ticket-sales-on-tracking", Subjects: on(entity.SubjectTicketJourneyStatusChanged),
-			Queue: usecase.TicketSaleSearchQueue, Receive: h.ticketJourneyTracking.Receive})
+			Queue: usecase.DeliveryQueue, Receive: h.ticketJourneyTracking.Receive})
 	}
 	return table
 }

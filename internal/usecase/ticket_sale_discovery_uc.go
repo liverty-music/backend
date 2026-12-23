@@ -35,11 +35,19 @@ type TicketSaleDiscoveryUseCase interface {
 	//     discovery fails, so the caller can run it again; a series whose
 	//     search was already recorded is not searched again.
 	DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error
-	// RunDiscoverOnTracking is DiscoverOnTracking as a workflow. For each
-	// performer one step searches and the next stores what was found, so a
-	// search that was answered is not paid again when the worker stops, or when
-	// the search for a later performer fails.
-	RunDiscoverOnTracking(ctx context.Context, f Flow, journey *entity.TicketJourney) error
+	// RunDiscoverOnTracking is DiscoverOnTracking for the workflow that handles
+	// the status change: it starts [WorkflowDiscoverTicketSales] for each
+	// performer and does not wait for it. requestID names the status change;
+	// the same one starts each run once.
+	RunDiscoverOnTracking(ctx context.Context, f Flow, requestID string, journey *entity.TicketJourney) error
+	// RunDiscover is the workflow [WorkflowDiscoverTicketSales]: DiscoverForArtist
+	// with the trigger tracking.
+	//
+	// # Possible errors
+	//
+	//   - Internal: the search service failed on the third try; the run ends, and
+	//     the daily run searches the artist again.
+	RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (struct{}, error)
 }
 
 // DiscoveryTrigger names what started a DiscoverForArtist run, reported as the
@@ -135,9 +143,13 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverOnTracking(ctx context.Context, jo
 //  5. Store each returned sale (TicketSale.UpsertDiscovered announces the
 //     newly created ones), then record the search of every kept series.
 func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (int, error) {
-	search, err := uc.searchForArtist(ctx, artist, trigger)
-	if err != nil || len(search.SeriesIDs) == 0 {
+	input, err := uc.whatToSearch(ctx, artist)
+	if err != nil || input == nil {
 		return 0, err
+	}
+	search, err := uc.search(ctx, input, trigger)
+	if err != nil {
+		return 0, searchFailure(trigger, err)
 	}
 	// A sale that cannot be stored now is left to a later search.
 	totalNew, _ := uc.storeFound(ctx, search.Found, artistAttrs(artist))
@@ -149,13 +161,11 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 }
 
 // artistSearch is the answer of one search for the published sales of an
-// artist, recorded between the steps of
-// [TicketSaleDiscoveryUseCase.RunDiscoverOnTracking].
+// artist, recorded between the steps of [TicketSaleDiscoveryUseCase.RunDiscover].
 type artistSearch struct {
 	ArtistID   string
 	ArtistName string
-	// SeriesIDs are the series the search was for; empty when the artist needed
-	// no search, so nothing was asked.
+	// SeriesIDs are the series the search was for.
 	SeriesIDs []string
 	Found     []*entity.DiscoveredTicketSale
 	// SearchTime is when the search was made.
@@ -166,42 +176,48 @@ func artistAttrs(artist *entity.Artist) []slog.Attr {
 	return []slog.Attr{slog.String("artist_id", artist.ID), slog.String("artist_name", artist.Name)}
 }
 
-// searchForArtist makes steps 1 to 4 of [ticketSaleDiscoveryUseCase.DiscoverForArtist].
-// It stores nothing; a failed search is reported to product analytics.
-func (uc *ticketSaleDiscoveryUseCase) searchForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (artistSearch, error) {
+// whatToSearch makes steps 1 to 3 of [ticketSaleDiscoveryUseCase.DiscoverForArtist].
+// It returns nil when the artist needs no search.
+func (uc *ticketSaleDiscoveryUseCase) whatToSearch(ctx context.Context, artist *entity.Artist) (*entity.PublishedSaleSearchInput, error) {
 	attrs := artistAttrs(artist)
 	if !artist.IsActive() {
 		uc.logger.Info(ctx, "ticket_sale_discovery: skipping artist whose activity has ended", attrs...)
-		return artistSearch{}, nil
+		return nil, nil
 	}
 	uc.logger.Info(ctx, "ticket_sale_discovery: starting for artist", attrs...)
 
 	seriesRefs, err := uc.seriesToSearch(ctx, artist.ID, attrs)
 	if err != nil || len(seriesRefs) == 0 {
-		return artistSearch{}, err
+		return nil, err
 	}
 
 	siteURL, err := uc.groundingSeed(ctx, artist.ID, attrs)
 	if err != nil || siteURL == "" {
-		return artistSearch{}, err
+		return nil, err
 	}
-
-	searchedTime := uc.clock()
-	found, err := uc.searcher.SearchPublishedSales(ctx, &entity.PublishedSaleSearchInput{
+	return &entity.PublishedSaleSearchInput{
 		ArtistID:        artist.ID,
 		ArtistName:      artist.Name,
 		OfficialSiteURL: siteURL,
 		Series:          seriesRefs,
-	})
+	}, nil
+}
+
+// search makes step 4 of [ticketSaleDiscoveryUseCase.DiscoverForArtist]. It
+// stores nothing; a failed search is reported to product analytics.
+func (uc *ticketSaleDiscoveryUseCase) search(ctx context.Context, in *entity.PublishedSaleSearchInput, trigger DiscoveryTrigger) (artistSearch, error) {
+	attrs := []slog.Attr{slog.String("artist_id", in.ArtistID), slog.String("artist_name", in.ArtistName)}
+	searchedTime := uc.clock()
+	found, err := uc.searcher.SearchPublishedSales(ctx, in)
 	if err != nil {
 		// Nothing is recorded, so the next daily run searches these series again.
 		uc.logger.Error(ctx, "ticket_sale_discovery: searcher failed for artist", err, attrs...)
-		uc.reportSearch(ctx, artist.ID, trigger, err, len(seriesRefs), 0, 0)
-		return artistSearch{}, searchFailure(trigger, err)
+		uc.reportSearch(ctx, in.ArtistID, trigger, err, len(in.Series), 0, 0)
+		return artistSearch{}, err
 	}
 	uc.logger.Info(ctx, "ticket_sale_discovery: searcher returned sales",
-		append(attrs, slog.Int("series_count", len(seriesRefs)), slog.Int("count", len(found)))...)
-	return artistSearch{ArtistID: artist.ID, ArtistName: artist.Name, SeriesIDs: seriesIDsOf(seriesRefs), Found: found, SearchTime: searchedTime}, nil
+		append(attrs, slog.Int("series_count", len(in.Series)), slog.Int("count", len(found)))...)
+	return artistSearch{ArtistID: in.ArtistID, ArtistName: in.ArtistName, SeriesIDs: seriesIDsOf(in.Series), Found: found, SearchTime: searchedTime}, nil
 }
 
 // recordSearch records that the series of search were searched.
@@ -215,75 +231,12 @@ func (uc *ticketSaleDiscoveryUseCase) recordSearch(ctx context.Context, search a
 	return nil
 }
 
-// RunDiscoverOnTracking implements [TicketSaleDiscoveryUseCase].
-func (uc *ticketSaleDiscoveryUseCase) RunDiscoverOnTracking(ctx context.Context, f Flow, journey *entity.TicketJourney) error {
-	if journey.Status != entity.TicketJourneyStatusTracking {
-		return nil
-	}
-	performers, err := Step(ctx, f, "read the performers", func(ctx context.Context) ([]string, error) {
-		concerts, err := uc.concertRepo.ListByIDs(ctx, []string{journey.EventID})
-		if err != nil {
-			return nil, err
-		}
-		var ids []string
-		for _, performer := range entity.Performers(concerts) {
-			ids = append(ids, performer.ID)
-		}
-		return ids, nil
-	})
-	if err != nil {
-		return err
-	}
-	for _, id := range performers {
-		if err := uc.runDiscoverForPerformer(ctx, f, id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// runDiscoverForPerformer makes the steps of RunDiscoverOnTracking for one
-// performer.
-func (uc *ticketSaleDiscoveryUseCase) runDiscoverForPerformer(ctx context.Context, f Flow, artistID string) error {
-	search, err := Step(ctx, f, "search the sales of "+artistID, func(ctx context.Context) (artistSearch, error) {
-		artist, err := uc.artistRepo.Get(ctx, artistID)
-		if errors.Is(err, apperr.ErrNotFound) {
-			return artistSearch{}, nil
-		}
-		if err != nil {
-			return artistSearch{}, err
-		}
-		return uc.searchForArtist(ctx, artist, DiscoveryTriggerTracking)
-	})
-	if err != nil || len(search.SeriesIDs) == 0 {
-		return err
-	}
-	totalNew, err := Transaction(ctx, f, "store the sales of "+artistID, func(ctx context.Context) (int, error) {
-		totalNew, err := uc.storeFound(ctx, search.Found, []slog.Attr{slog.String("artist_id", artistID)})
-		if err != nil {
-			return 0, err
-		}
-		return totalNew, uc.recordSearch(ctx, search, totalNew)
-	})
-	if err != nil {
-		return err
-	}
-	_, err = Step(ctx, f, "report the search of "+artistID, func(ctx context.Context) (struct{}, error) {
-		uc.reportSearch(ctx, artistID, DiscoveryTriggerTracking, nil, len(search.SeriesIDs), len(search.Found), totalNew)
-		return struct{}{}, nil
-	})
-	return err
-}
-
-// searchFailure is the error DiscoverForArtist returns for a failed search.
-// The search is started by the delivery of a message when a fan starts
-// tracking, and the router delivers a message again after a minute, as often
-// as it takes, when its handler fails with Unavailable or DeadlineExceeded.
-// Gemini bills a search whether or not its answer arrives in time, so a search
-// that always times out would be paid every minute: that failure is returned
-// as Internal text, which keeps the 3 tries of the router and the poison
-// queue, and the daily run searches the series again. A failure of the
-// database stays Unavailable and is delivered again later.
+// searchFailure is the error with which a discovery that a fan's tracking
+// started ends when its search fails. Gemini bills a search whether or not its
+// answer arrives in time, so a search that always times out must not be tried
+// for as long as its caller tries: a failure with Unavailable or
+// DeadlineExceeded becomes Internal with its text, and the daily run searches
+// the series again. A failure of the database stays Unavailable.
 func searchFailure(trigger DiscoveryTrigger, err error) error {
 	if trigger != DiscoveryTriggerTracking ||
 		(!errors.Is(err, apperr.ErrUnavailable) && !errors.Is(err, apperr.ErrDeadlineExceeded)) {

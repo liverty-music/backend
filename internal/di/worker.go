@@ -159,6 +159,9 @@ func registerDeliveries(ctx context.Context, rt *workflow.Runtime, cfg *config.W
 	if err != nil {
 		return err
 	}
+	if handlers.ticketSaleDiscover != nil {
+		workflow.Register(rt, usecase.WorkflowDiscoverTicketSales, handlers.ticketSaleDiscover.RunDiscover)
+	}
 	return RegisterReceivers(rt, handlers.receivers(images))
 }
 
@@ -178,7 +181,7 @@ func RegisterReceivers(rt *workflow.Runtime, receivers []usecase.Receiver) error
 	}{
 		{usecase.AnalyticsQueue, usecase.AnalyticsQueueStarts, time.Second},
 		{usecase.ArtistLookupQueue, usecase.ArtistLookupQueueStarts, time.Second},
-		{usecase.TicketSaleSearchQueue, usecase.TicketSaleSearchQueueStarts, time.Minute},
+		{usecase.TicketSaleSearchQueue, usecase.TicketSaleSearchQueueStarts, usecase.TicketSaleSearchQueuePeriod},
 		{usecase.SeriesImageQueue, usecase.SeriesImageQueueStarts, time.Minute},
 	} {
 		if err := rt.RegisterRateLimitedQueue(q.name, q.starts, q.period); err != nil {

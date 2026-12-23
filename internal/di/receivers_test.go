@@ -69,10 +69,9 @@ func TestReceivers_Queues(t *testing.T) {
 	t.Parallel()
 	receivers, _ := di.ReceiverTables()
 	own := map[string]string{
-		"refresh-artist":                    usecase.ArtistLookupQueue,
-		"resolve-artist-image":              usecase.ArtistLookupQueue,
-		"discover-ticket-sales-on-tracking": usecase.TicketSaleSearchQueue,
-		"process-series-image":              usecase.SeriesImageQueue,
+		"refresh-artist":       usecase.ArtistLookupQueue,
+		"resolve-artist-image": usecase.ArtistLookupQueue,
+		"process-series-image": usecase.SeriesImageQueue,
 	}
 	for _, r := range receivers {
 		want, ok := own[r.Name]

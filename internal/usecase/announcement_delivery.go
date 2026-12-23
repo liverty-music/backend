@@ -49,12 +49,6 @@ const (
 	// ArtistLookupQueueStarts is how many of its runs start in a second.
 	ArtistLookupQueueStarts = 1
 
-	// TicketSaleSearchQueue is the queue of the receiver that searches with
-	// Gemini for the ticket sales of a tracked concert.
-	TicketSaleSearchQueue = "ticket-sale-search"
-	// TicketSaleSearchQueueStarts is how many of its runs start in a minute.
-	TicketSaleSearchQueueStarts = 8
-
 	// SeriesImageQueue is the queue of the receiver that processes an uploaded
 	// series image.
 	SeriesImageQueue = "series-image"

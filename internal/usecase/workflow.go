@@ -96,9 +96,9 @@ type StartOptions struct {
 	// Priority orders the workflows that wait on one queue: the lowest starts
 	// first, and of equal ones the oldest. Zero, the default, is the lowest.
 	Priority uint
-	// PartitionKey is the key [InOrderQueue] runs the workflow in order of.
-	// That queue needs one, or its workflow would never run, and no other
-	// queue takes one; Start refuses both.
+	// PartitionKey is the key the queue runs the workflow in order of. A queue
+	// [RunsInOrder] names needs one, or its workflow would never run, and no
+	// other queue takes one; Start refuses both.
 	PartitionKey string
 }
 
@@ -164,8 +164,16 @@ const InOrderQueueStarts = 10
 // InOrderOf runs the workflow on [InOrderQueue], after the workflows started
 // before it with the same key: the id of the subject that must see one change
 // at a time.
-func InOrderOf(key string) StartOption {
-	return func(o *StartOptions) { o.Queue, o.PartitionKey = InOrderQueue, key }
+func InOrderOf(key string) StartOption { return InOrderOn(InOrderQueue, key) }
+
+// InOrderOn is [InOrderOf] on a queue of its own, one that [RunsInOrder] names.
+func InOrderOn(queue, key string) StartOption {
+	return func(o *StartOptions) { o.Queue, o.PartitionKey = queue, key }
+}
+
+// RunsInOrder reports whether the workflows of queue run in order of a key.
+func RunsInOrder(queue string) bool {
+	return queue == InOrderQueue || queue == TicketSaleSearchQueue
 }
 
 // NewStartOptions applies opts in order.

@@ -39,10 +39,10 @@ func (h *TicketJourneyTrackingConsumer) Handle(ctx context.Context, a entity.Ann
 }
 
 // Receive handles a TICKET_JOURNEY.status_changed announcement as the workflow
-// f, with the result of Handle.
+// f: it starts the discovery for the performers and does not wait for it.
 func (h *TicketJourneyTrackingConsumer) Receive(ctx context.Context, f usecase.Flow, a entity.Announcement) error {
 	return h.handle(ctx, a, func(ctx context.Context, journey *entity.TicketJourney) error {
-		return h.discoveryUC.RunDiscoverOnTracking(ctx, f, journey)
+		return h.discoveryUC.RunDiscoverOnTracking(ctx, f, a.ID, journey)
 	})
 }
 

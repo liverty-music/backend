@@ -179,8 +179,15 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 // RegisterRateLimitedQueue registers the named queue, starting at most limit
 // of its workflows in each period across workers, however many are still
 // running. Its settings live only here, as for [Runtime.RegisterQueue].
+//
+// On a queue that [usecase.RunsInOrder] names, the workflows of one key also run
+// one after the other; the limit is over all keys.
 func (r *Runtime) RegisterRateLimitedQueue(name string, limit int, period time.Duration) error {
-	_, err := dbos.RegisterQueue(r.ctx, name, dbos.WithRateLimiter(&dbos.RateLimiter{Limit: limit, Period: period}))
+	opts := []dbos.QueueOption{dbos.WithRateLimiter(&dbos.RateLimiter{Limit: limit, Period: period})}
+	if usecase.RunsInOrder(name) {
+		opts = append(opts, dbos.WithPartitionConcurrency(1))
+	}
+	_, err := dbos.RegisterQueue(r.ctx, name, opts...)
 	return toAppErr(err, "register the workflow queue "+name)
 }
 
