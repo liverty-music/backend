@@ -17,6 +17,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/server"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/stripesandbox"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-logging/logging"
@@ -291,6 +292,11 @@ func newDisputeE2E(t *testing.T, key string) *disputeE2E {
 	t.Setenv("DATABASE_USER", "test-user")
 	t.Setenv("LOGGING_LEVEL", "info")
 	t.Setenv("STRIPE_SECRET_KEY", key)
+	// The worker checks the follow plans' Prices when it starts.
+	prices, billingPortal := stripesandbox.ProvisionFollowPlan(t, stripe.NewClient(key))
+	t.Setenv("STRIPE_FOLLOW_PLAN_HALL_PRICE_ID", prices.Hall)
+	t.Setenv("STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID", prices.Arena)
+	t.Setenv("STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID", billingPortal)
 
 	logger, err := logging.New(logging.WithWriter(io.Discard))
 	require.NoError(t, err)
@@ -302,7 +308,17 @@ func newDisputeE2E(t *testing.T, key string) *disputeE2E {
 		cancel()
 		assert.NoError(t, <-done)
 	})
-	require.Eventually(t, func() bool { return probe(health, "/readyz") == 200 }, 90*time.Second, 200*time.Millisecond)
+	ready := time.After(90 * time.Second)
+	for probe(health, "/readyz") != 200 {
+		select {
+		case err := <-done:
+			done <- err // the cleanup reads it too
+			require.FailNow(t, "the worker stopped before it was ready", "%v", err)
+		case <-ready:
+			require.FailNow(t, "the worker was not ready within 90 seconds")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 
 	workflows, _, err := di.InitializeWorkflowAdmin(ctx)
 	require.NoError(t, err)

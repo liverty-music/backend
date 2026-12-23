@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liverty-music/backend/internal/testutil/stripesandbox"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,7 +41,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 	sc := stripe.NewClient(key)
 
 	requireStripePermissions(t, sc)
-	prices, portalID := provisionFollowPlan(t, sc)
+	prices, portalID := stripesandbox.ProvisionFollowPlan(t, sc)
 	subscriptions, err := payment.NewStripeFollowPlanSubscriptions(ctx, key, prices, portalID, logger)
 	require.NoError(t, err)
 

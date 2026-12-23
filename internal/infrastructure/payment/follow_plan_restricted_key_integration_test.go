@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liverty-music/backend/internal/testutil/stripesandbox"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	stripe "github.com/stripe/stripe-go/v87"
@@ -37,7 +38,7 @@ func TestFollowPlanRestrictedKey_Integration(t *testing.T) {
 
 	ctx := context.Background()
 	logger := mustLogger(t)
-	prices, portalID := provisionFollowPlan(t, sc)
+	prices, portalID := stripesandbox.ProvisionFollowPlan(t, sc)
 	plans, err := payment.NewStripeFollowPlanSubscriptions(ctx, key, prices, portalID, logger)
 	require.NoError(t, err, "start: read the Prices")
 
