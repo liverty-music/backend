@@ -120,7 +120,7 @@ func TestTicketSaleDiscoveryUseCase_RunDiscoverOnTracking(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("each performer has a run, in order of the artist", func(t *testing.T) {
+	t.Run("the run for the performers starts, in order of the first artist", func(t *testing.T) {
 		t.Parallel()
 		r := newDiscoverRun(t)
 		r.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{"event-1"}).Return([]*entity.Concert{{
@@ -130,15 +130,13 @@ func TestTicketSaleDiscoveryUseCase_RunDiscoverOnTracking(t *testing.T) {
 
 		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", &entity.TicketJourney{EventID: "event-1", Status: entity.TicketJourneyStatusTracking}))
 
-		require.Len(t, flow.starts, 2)
-		for i, artistID := range []string{"first", "second"} {
-			s := flow.starts[i]
-			assert.Equal(t, usecase.WorkflowDiscoverTicketSales, s.workflow)
-			assert.Equal(t, "discover-ticket-sales:announcement-1:"+artistID, s.id)
-			assert.Equal(t, usecase.TicketSaleDiscovery{ArtistID: artistID}, s.input)
-			assert.Equal(t, usecase.TicketSaleSearchQueue, s.options.Queue)
-			assert.Equal(t, artistID, s.options.PartitionKey)
-		}
+		require.Len(t, flow.starts, 1)
+		s := flow.starts[0]
+		assert.Equal(t, usecase.WorkflowDiscoverTicketSales, s.workflow)
+		assert.Equal(t, "discover-ticket-sales:announcement-1:first", s.id)
+		assert.Equal(t, usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"first", "second"}}, s.input)
+		assert.Equal(t, usecase.TicketSaleSearchQueue, s.options.Queue)
+		assert.Equal(t, "first", s.options.PartitionKey)
 	})
 
 	t.Run("a journey that is not Tracking starts nothing", func(t *testing.T) {
@@ -153,7 +151,7 @@ func TestTicketSaleDiscoveryUseCase_RunDiscoverOnTracking(t *testing.T) {
 func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	in := usecase.TicketSaleDiscovery{ArtistID: "first"}
+	in := usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"first"}}
 
 	t.Run("a worker stopped after the answer searches once", func(t *testing.T) {
 		t.Parallel()

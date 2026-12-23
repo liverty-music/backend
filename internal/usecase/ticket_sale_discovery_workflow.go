@@ -8,6 +8,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 )
 
 // WorkflowDiscoverTicketSales is the registered name of
@@ -36,7 +37,13 @@ const (
 
 // TicketSaleDiscovery is the input of one run of [WorkflowDiscoverTicketSales].
 type TicketSaleDiscovery struct {
-	ArtistID string `json:"artist_id"`
+	// RequestID names what asked for the discovery: the id of the announcement
+	// of the fan's status change.
+	RequestID string `json:"request_id"`
+	// ArtistIDs are the performers still to discover for. A run takes the first
+	// and starts the run for the rest, so performers who share a Series are
+	// searched one after the other and the second finds the search recorded.
+	ArtistIDs []string `json:"artist_ids"`
 }
 
 // RunDiscoverOnTracking implements [TicketSaleDiscoveryUseCase].
@@ -58,24 +65,45 @@ func (uc *ticketSaleDiscoveryUseCase) RunDiscoverOnTracking(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	// Each performer has a run of its own, so a search that fails for one does
-	// not keep the others from being searched.
-	for _, id := range performers {
-		err := f.Start(context.WithoutCancel(ctx), WorkflowDiscoverTicketSales,
-			WorkflowDiscoverTicketSales+":"+requestID+":"+id, TicketSaleDiscovery{ArtistID: id},
-			InOrderOn(TicketSaleSearchQueue, id), WithTimeout(DeliveryTimeout))
-		if err != nil {
-			return err
-		}
+	return startDiscovery(ctx, f, TicketSaleDiscovery{RequestID: requestID, ArtistIDs: performers})
+}
+
+// startDiscovery starts the run for the first of in's artists, after the runs
+// already started for that artist. It starts nothing when no artist is left.
+func startDiscovery(ctx context.Context, f Flow, in TicketSaleDiscovery) error {
+	if len(in.ArtistIDs) == 0 {
+		return nil
 	}
-	return nil
+	return f.Start(context.WithoutCancel(ctx), WorkflowDiscoverTicketSales,
+		WorkflowDiscoverTicketSales+":"+in.RequestID+":"+in.ArtistIDs[0], in,
+		InOrderOn(TicketSaleSearchQueue, in.ArtistIDs[0]), WithTimeout(DeliveryTimeout))
 }
 
 // RunDiscover implements [TicketSaleDiscoveryUseCase]. The search and the
 // storing of its answer are separate steps, so an answered search is not paid
-// again when the worker stops between them.
+// again when the worker stops between them. A search that failed for good is
+// the result of its step, not an error, so the other performers are still
+// searched before the run ends with that failure.
 func (uc *ticketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (struct{}, error) {
-	artistID := in.ArtistID
+	if len(in.ArtistIDs) == 0 {
+		return struct{}{}, nil
+	}
+	failure, err := uc.discoverOne(ctx, f, in.ArtistIDs[0])
+	if err != nil {
+		return struct{}{}, err
+	}
+	if err := startDiscovery(ctx, f, TicketSaleDiscovery{RequestID: in.RequestID, ArtistIDs: in.ArtistIDs[1:]}); err != nil {
+		return struct{}{}, err
+	}
+	if failure != nil {
+		return struct{}{}, apperr.New(codes.Internal, "search the published ticket sales: "+failure.Text)
+	}
+	return struct{}{}, nil
+}
+
+// discoverOne makes the steps of RunDiscover for one artist and returns why its
+// search failed, nil when it did not.
+func (uc *ticketSaleDiscoveryUseCase) discoverOne(ctx context.Context, f Flow, artistID string) (*artistSearchFailure, error) {
 	input, err := Step(ctx, f, "read what to search", func(ctx context.Context) (*entity.PublishedSaleSearchInput, error) {
 		artist, err := uc.artistRepo.Get(ctx, artistID)
 		if errors.Is(err, apperr.ErrNotFound) {
@@ -87,26 +115,49 @@ func (uc *ticketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f Flow, i
 		return uc.whatToSearch(ctx, artist)
 	})
 	if err != nil || input == nil {
-		return struct{}{}, err
+		return nil, err
 	}
-	search, err := Step(ctx, f, "search the sales", func(ctx context.Context) (artistSearch, error) {
-		return uc.search(ctx, input, DiscoveryTriggerTracking)
-	}, WithMaxTries(ticketSaleSearchTries), WithRetryInterval(ticketSaleSearchRetryInterval))
+	search, err := uc.searchWithTries(ctx, f, input)
 	if err != nil {
-		return struct{}{}, searchFailure(DiscoveryTriggerTracking, err)
+		return nil, err
 	}
-	totalNew, err := Transaction(ctx, f, "store the sales", func(ctx context.Context) (int, error) {
-		totalNew, err := uc.storeFound(ctx, search.Found, []slog.Attr{slog.String("artist_id", artistID)})
+	totalNew, kind := 0, ""
+	if search.Failure != nil {
+		kind = search.Failure.Kind
+	} else {
+		totalNew, err = Transaction(ctx, f, "store the sales", func(ctx context.Context) (int, error) {
+			totalNew, err := uc.storeFound(ctx, search.Found, []slog.Attr{slog.String("artist_id", artistID)})
+			if err != nil {
+				return 0, err
+			}
+			return totalNew, uc.recordSearch(ctx, search, totalNew)
+		})
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		return totalNew, uc.recordSearch(ctx, search, totalNew)
-	})
-	if err != nil {
-		return struct{}{}, err
 	}
-	return Step(ctx, f, "report the search", func(ctx context.Context) (struct{}, error) {
-		uc.reportSearch(ctx, artistID, DiscoveryTriggerTracking, nil, len(search.SeriesIDs), len(search.Found), totalNew)
+	_, err = Step(ctx, f, "report the search", func(ctx context.Context) (struct{}, error) {
+		uc.reportSearch(ctx, artistID, DiscoveryTriggerTracking, kind, len(input.Series), len(search.Found), totalNew)
 		return struct{}{}, nil
 	})
+	return search.Failure, err
+}
+
+// searchWithTries is the search step: a search that fails with Unavailable or
+// DeadlineExceeded is made again, up to ticketSaleSearchTries times. The tries
+// are counted in memory, so a restarted worker counts from one again.
+func (uc *ticketSaleDiscoveryUseCase) searchWithTries(ctx context.Context, f Flow, input *entity.PublishedSaleSearchInput) (artistSearch, error) {
+	tries := 0
+	return Step(ctx, f, "search the sales", func(ctx context.Context) (artistSearch, error) {
+		tries++
+		search, err := uc.search(ctx, input)
+		if err == nil {
+			return search, nil
+		}
+		// A search cut off because the worker stops has not failed.
+		if ctx.Err() != nil || (isTransient(err) && tries < ticketSaleSearchTries) {
+			return artistSearch{}, err
+		}
+		return artistSearch{Failure: &artistSearchFailure{Kind: errorCode(err), Text: err.Error()}}, nil
+	}, WithRetryInterval(ticketSaleSearchRetryInterval))
 }
