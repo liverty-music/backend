@@ -85,7 +85,6 @@ func follow(user string) messaging.Announcement {
 	}}
 }
 
-// @spec components/infrastructure/backend/process/event-delivery "Announcement of a list"
 func TestAnnouncer_Record(t *testing.T) {
 	ctx := context.Background()
 	announcer := messaging.NewAnnouncer(protoEncoder(t))
