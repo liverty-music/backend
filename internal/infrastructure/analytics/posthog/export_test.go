@@ -1,8 +1,12 @@
 package posthog
 
+import "github.com/pannpers/go-logging/logging"
+
 // NewWithEnqueuer exposes the unexported newWithEnqueuer constructor to
 // tests in the posthog_test package so they can inject a fake enqueuer.
-var NewWithEnqueuer = newWithEnqueuer
+func NewWithEnqueuer(client Enqueuer, process, appVersion string, logger *logging.Logger) *AnalyticsClient {
+	return newWithEnqueuer(client, newAnswers(), process, appVersion, logger)
+}
 
 // Enqueuer re-exports the unexported enqueuer interface so tests can
 // declare a fake that satisfies it.

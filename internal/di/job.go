@@ -31,11 +31,11 @@ type JobApp struct {
 // job calls no external search itself; the workflow worker does.
 func provideJobConcertUseCase(ctx context.Context, cfg *config.JobConfig, db *rdb.Database, logger *logging.Logger) (usecase.ConcertUseCase, error) {
 	// Repositories
-	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
-	concertRepo := rdb.NewConcertRepository(db, newOutbox(logger))
+	artistRepo := rdb.NewArtistRepository(db, newAnnouncer())
+	concertRepo := rdb.NewConcertRepository(db, newAnnouncer())
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, newOutbox(logger))
-	organizerRepo := rdb.NewOrganizerRepository(db, newOutbox(logger))
+	seriesRepo := rdb.NewSeriesRepository(db, newAnnouncer())
+	organizerRepo := rdb.NewOrganizerRepository(db, newAnnouncer())
 	concertSearchRepo := rdb.NewConcertSearchRepository(db)
 	concertCandidateRepo := rdb.NewConcertCandidateRepository(db)
 	rejectedConcertRepo := rdb.NewRejectedConcertRepository(db)
@@ -77,7 +77,7 @@ func InitializeJobApp(ctx context.Context) (*JobApp, error) {
 		return nil, err
 	}
 
-	followRepo := rdb.NewFollowRepository(db, newOutbox(logger))
+	followRepo := rdb.NewFollowRepository(db, newAnnouncer())
 	concertUC, err := provideJobConcertUseCase(ctx, cfg, db, logger)
 	if err != nil {
 		return nil, err

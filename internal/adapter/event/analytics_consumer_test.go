@@ -7,7 +7,6 @@ import (
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -19,7 +18,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 )
 
 const (
@@ -44,16 +42,11 @@ func (stubOrders) Get(_ context.Context, id entity.OrderID) (*entity.Order, erro
 
 // announcedMsg builds an outbox announcement of payload under subject,
 // recorded at recordTime.
-func announcedMsg(t *testing.T, subject string, payload proto.Message, recordTime time.Time) *message.Message {
+func announcedMsg(t *testing.T, subject string, payload proto.Message, recordTime time.Time) entity.Announcement {
 	t.Helper()
 	raw, err := proto.Marshal(payload)
 	require.NoError(t, err)
-	msg := message.NewMessage("announcement-1", raw)
-	msg.Metadata.Set("ce_id", "announcement-1")
-	msg.Metadata.Set("ce_type", subject)
-	msg.Metadata.Set("ce_time", recordTime.Format(time.RFC3339Nano))
-	msg.Metadata.Set("ce_datacontenttype", eventmsg.ContentTypeProtobuf)
-	return msg
+	return entity.Announcement{ID: "announcement-1", Subject: subject, Time: recordTime, Payload: raw}
 }
 
 // edited returns a copy of m changed by edit.
@@ -73,7 +66,7 @@ func consumerMetrics(t *testing.T, status string) *ucmocks.MockAnalyticsConsumer
 	return m
 }
 
-type handler = func(c *event.AnalyticsConsumer, msg *message.Message) error
+type handler = func(c *event.AnalyticsConsumer, ctx context.Context, a entity.Announcement) error
 
 // forwardCase is one subject the consumer forwards: the announced entity
 // recorded at recorded, and what reaches AnalyticsClient.Capture.
@@ -247,7 +240,7 @@ func TestAnalyticsConsumer_Forwards(t *testing.T) {
 			client := ucmocks.NewMockAnalyticsClient(t)
 			// Delivered twice, the event keeps its UUID and time, which
 			// PostHog stores once.
-			client.EXPECT().Capture(mock.Anything, usecase.AnalyticsEvent{
+			client.EXPECT().CaptureAndWait(mock.Anything, usecase.AnalyticsEvent{
 				Name: tt.wantName, UUID: "announcement-1", Time: factMillis, DistinctID: tt.wantID, Properties: tt.wantProps,
 			}).Return(nil).Twice()
 			metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
@@ -255,8 +248,8 @@ func TestAnalyticsConsumer_Forwards(t *testing.T) {
 			metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Twice()
 			c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
 
-			require.NoError(t, tt.handle(c, announcedMsg(t, tt.name, tt.payload, tt.recorded)))
-			require.NoError(t, tt.handle(c, announcedMsg(t, tt.name, tt.payload, tt.recorded)))
+			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.payload, tt.recorded)))
+			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.payload, tt.recorded)))
 		})
 	}
 }
@@ -279,7 +272,7 @@ func TestAnalyticsConsumer_SetBy(t *testing.T) {
 	}
 	tests := []struct {
 		name    string
-		handle  func(*event.AnalyticsConsumer, *message.Message) error
+		handle  handler
 		payload proto.Message
 		want    string
 	}{
@@ -296,7 +289,7 @@ func TestAnalyticsConsumer_SetBy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			client := ucmocks.NewMockAnalyticsClient(t)
-			client.EXPECT().Capture(mock.Anything, mock.MatchedBy(func(e usecase.AnalyticsEvent) bool {
+			client.EXPECT().CaptureAndWait(mock.Anything, mock.MatchedBy(func(e usecase.AnalyticsEvent) bool {
 				got, ok := e.Properties["set_by"]
 				if tt.want == "" {
 					return !ok
@@ -308,7 +301,7 @@ func TestAnalyticsConsumer_SetBy(t *testing.T) {
 			metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Once()
 			c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
 
-			require.NoError(t, tt.handle(c, announcedMsg(t, "", tt.payload, factTime)))
+			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, "", tt.payload, factTime)))
 		})
 	}
 }
@@ -322,21 +315,24 @@ func TestAnalyticsConsumer_Skips(t *testing.T) {
 		t.Run(tt.name+": no client", func(t *testing.T) {
 			t.Parallel()
 			c := event.NewAnalyticsConsumer(nil, consumerMetrics(t, "skipped_nil_client"), stubOrders{}, stubStocks{}, newTestLogger(t))
-			require.NoError(t, tt.handle(c, announcedMsg(t, tt.name, tt.payload, tt.recorded)))
+			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.payload, tt.recorded)))
 		})
 		if tt.noKey != nil {
 			t.Run(tt.name+": no distinct id", func(t *testing.T) {
 				t.Parallel()
 				c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_empty_user_id"), stubOrders{}, stubStocks{}, newTestLogger(t))
-				require.NoError(t, tt.handle(c, announcedMsg(t, tt.name, tt.noKey, tt.recorded)))
+				require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.noKey, tt.recorded)))
 			})
 		}
 		t.Run(tt.name+": no fact time", func(t *testing.T) {
 			t.Parallel()
 			// Redelivering an announcement without the time of its fact would
 			// never add it, so it is acknowledged unsent.
-			c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_parse_error"), stubOrders{}, stubStocks{}, newTestLogger(t))
-			require.NoError(t, tt.handle(c, announcedMsg(t, tt.name, tt.noTime, time.Time{})))
+			// It has no lag either.
+			metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
+			metrics.EXPECT().RecordMessage(mock.Anything, "skipped_parse_error").Once()
+			c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
+			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.noTime, time.Time{})))
 		})
 	}
 }
@@ -348,17 +344,17 @@ func TestAnalyticsConsumer_Failures(t *testing.T) {
 		t.Parallel()
 		c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_parse_error"), stubOrders{}, stubStocks{}, newTestLogger(t))
 		msg := malformedMsg()
-		msg.Metadata.Set("ce_time", time.Now().UTC().Format(time.RFC3339))
-		assert.ErrorIs(t, c.HandleUserCreated(msg), apperr.ErrInternal)
+		msg.Time = time.Now()
+		assert.ErrorIs(t, c.HandleUserCreated(context.Background(), msg), apperr.ErrInternal)
 	})
 
 	t.Run("capture failure is an error", func(t *testing.T) {
 		t.Parallel()
 		client := ucmocks.NewMockAnalyticsClient(t)
-		client.EXPECT().Capture(mock.Anything, mock.Anything).Return(errors.New("queue full")).Once()
+		client.EXPECT().CaptureAndWait(mock.Anything, mock.Anything).Return(errors.New("queue full")).Once()
 		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "enqueue_error"), stubOrders{}, stubStocks{}, newTestLogger(t))
 		follow := &entityv1.Follow{UserId: &entityv1.UserId{Value: fanID}, ArtistId: &entityv1.ArtistId{Value: "a"}, Hype: entityv1.HypeType_HYPE_TYPE_AWAY}
-		err := c.HandleFollowHypeChanged(announcedMsg(t, entity.SubjectFollowHypeChanged, follow, factTime))
+		err := c.HandleFollowHypeChanged(context.Background(), announcedMsg(t, entity.SubjectFollowHypeChanged, follow, factTime))
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 	})
 }
@@ -392,7 +388,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_PaidCheckout(t *testing.T) {
 	t.Parallel()
 
 	client := ucmocks.NewMockAnalyticsClient(t)
-	client.EXPECT().Capture(mock.Anything, usecase.AnalyticsEvent{
+	client.EXPECT().CaptureAndWait(mock.Anything, usecase.AnalyticsEvent{
 		Name:       usecase.EventOrderPaid,
 		UUID:       "announcement-1",
 		Time:       factMillis,
@@ -401,7 +397,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_PaidCheckout(t *testing.T) {
 	}).Return(nil).Once()
 
 	c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, newTestLogger(t))
-	require.NoError(t, c.HandleOrderPaid(announcedMsg(t, entity.SubjectOrderPaid, paidCheckout(), factTime)))
+	require.NoError(t, c.HandleOrderPaid(context.Background(), announcedMsg(t, entity.SubjectOrderPaid, paidCheckout(), factTime)))
 }
 
 // A paid Order is recorded with how it was bought: source names the
@@ -445,7 +441,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_Source(t *testing.T) {
 			// Capture is matched on the whole property set, so an id of
 			// another source, set or empty, fails the test.
 			client := ucmocks.NewMockAnalyticsClient(t)
-			client.EXPECT().Capture(mock.Anything, usecase.AnalyticsEvent{
+			client.EXPECT().CaptureAndWait(mock.Anything, usecase.AnalyticsEvent{
 				Name:       usecase.EventOrderPaid,
 				UUID:       "announcement-1",
 				Time:       factMillis,
@@ -462,7 +458,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_Source(t *testing.T) {
 			}).Return(nil).Once()
 
 			c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, newTestLogger(t))
-			require.NoError(t, c.HandleOrderPaid(announcedMsg(t, entity.SubjectOrderPaid, edited(paidCheckout(), tt.source), factTime)))
+			require.NoError(t, c.HandleOrderPaid(context.Background(), announcedMsg(t, entity.SubjectOrderPaid, edited(paidCheckout(), tt.source), factTime)))
 		})
 	}
 }
@@ -479,7 +475,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_HandledTwice(t *testing.T) {
 	msg := announcedMsg(t, entity.SubjectOrderPaid, paidCheckout(), factTime)
 	var handoffs []usecase.AnalyticsEvent
 	client := ucmocks.NewMockAnalyticsClient(t)
-	client.EXPECT().Capture(mock.Anything, mock.Anything).
+	client.EXPECT().CaptureAndWait(mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, e usecase.AnalyticsEvent) error {
 			handoffs = append(handoffs, e)
 			return nil
@@ -490,13 +486,13 @@ func TestAnalyticsConsumer_HandleOrderPaid_HandledTwice(t *testing.T) {
 	metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Twice()
 	c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
 
-	require.NoError(t, c.HandleOrderPaid(msg))
-	redelivered := msg.Copy()
-	redelivered.Metadata.Set("ce_time", time.Now().Add(10*time.Minute).UTC().Format(time.RFC3339))
-	require.NoError(t, c.HandleOrderPaid(redelivered))
+	require.NoError(t, c.HandleOrderPaid(context.Background(), msg))
+	redelivered := msg
+	redelivered.Time = time.Now().Add(10 * time.Minute)
+	require.NoError(t, c.HandleOrderPaid(context.Background(), redelivered))
 
 	require.Len(t, handoffs, 2)
 	assert.Equal(t, handoffs[0], handoffs[1], "both hand-offs carry the same UUID, time, distinct id and properties")
-	assert.Equal(t, msg.Metadata.Get("ce_id"), handoffs[0].UUID)
+	assert.Equal(t, msg.ID, handoffs[0].UUID)
 	assert.Equal(t, factMillis, handoffs[0].Time, "the Order's pay time, not the delivery time")
 }

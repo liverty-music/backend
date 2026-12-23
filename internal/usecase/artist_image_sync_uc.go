@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/analyticslog"
@@ -17,6 +18,11 @@ type ArtistImageSyncUseCase interface {
 	// the result. When no images are found, the sync timestamp is still
 	// updated to avoid re-fetching on every run.
 	SyncArtistImage(ctx context.Context, artistID, mbid string) error
+
+	// RunSyncArtistImage is SyncArtistImage as a workflow: one step asks the
+	// provider, the next stores its answer, so a run that is taken up again
+	// after a stop does not ask twice.
+	RunSyncArtistImage(ctx context.Context, f Flow, artistID, mbid string) error
 }
 
 // artistImageSyncUseCase implements ArtistImageSyncUseCase.
@@ -58,13 +64,49 @@ func (uc *artistImageSyncUseCase) SyncArtistImage(ctx context.Context, artistID,
 		return nil
 	}
 
+	resolved, err := uc.resolveImages(ctx, artistID, mbid)
+	if err != nil {
+		return err
+	}
+	return uc.storeImages(ctx, artistID, mbid, resolved)
+}
+
+// RunSyncArtistImage implements [ArtistImageSyncUseCase].
+func (uc *artistImageSyncUseCase) RunSyncArtistImage(ctx context.Context, f Flow, artistID, mbid string) error {
+	if mbid == "" {
+		return nil
+	}
+	resolved, err := Step(ctx, f, "resolve the images", func(ctx context.Context) (resolvedImages, error) {
+		return uc.resolveImages(ctx, artistID, mbid)
+	})
+	if err != nil {
+		return err
+	}
+	_, err = Transaction(ctx, f, "store the images", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.storeImages(ctx, artistID, mbid, resolved)
+	})
+	return err
+}
+
+// resolvedImages is the provider's answer for one artist.
+type resolvedImages struct {
+	// Fanart is nil when the provider has no image of the artist.
+	Fanart *entity.Fanart
+	// SyncTime is when the provider answered.
+	SyncTime time.Time
+}
+
+func (uc *artistImageSyncUseCase) resolveImages(ctx context.Context, artistID, mbid string) (resolvedImages, error) {
 	fanart, err := uc.imageResolver.ResolveImages(ctx, mbid)
 	if err != nil {
-		return fmt.Errorf("resolve images for artist %s: %w", artistID, err)
+		return resolvedImages{}, fmt.Errorf("resolve images for artist %s: %w", artistID, err)
 	}
+	return resolvedImages{Fanart: fanart, SyncTime: uc.clock()}, nil
+}
 
-	now := uc.clock()
-	if err := uc.artistRepo.UpdateFanart(ctx, artistID, mbid, fanart, now); err != nil {
+func (uc *artistImageSyncUseCase) storeImages(ctx context.Context, artistID, mbid string, resolved resolvedImages) error {
+	fanart := resolved.Fanart
+	if err := uc.artistRepo.UpdateFanart(ctx, artistID, mbid, fanart, resolved.SyncTime); err != nil {
 		return fmt.Errorf("update fanart for artist %s: %w", artistID, err)
 	}
 

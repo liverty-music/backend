@@ -50,7 +50,7 @@ func candidateIDs(t *testing.T, ctx context.Context, repo *rdb.ArtistRepository)
 func TestArtistRepository_ListHeroCandidates(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("returns an artist with a background image", func(t *testing.T) {
@@ -121,7 +121,7 @@ func TestArtistRepository_ListHeroCandidates(t *testing.T) {
 func TestArtistRepository_UpdateHero(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	heroOf := func(t *testing.T, id string) *string {
@@ -213,8 +213,8 @@ func TestArtistRepository_UpdateHero(t *testing.T) {
 func TestConcertRepository_PerformersCarryTheHeroID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	withHero := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e201", nil, "10361")
@@ -235,8 +235,8 @@ func TestConcertRepository_PerformersCarryTheHeroID(t *testing.T) {
 func TestFollowRepository_ListByUserCarriesTheHeroID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	artistRepo := rdb.NewArtistRepository(db, testOutbox)
-	followRepo := rdb.NewFollowRepository(db, testOutbox)
+	artistRepo := rdb.NewArtistRepository(db, testAnnouncer)
+	followRepo := rdb.NewFollowRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	withHero := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e301", nil, "10361")

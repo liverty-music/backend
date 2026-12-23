@@ -235,7 +235,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewOrganizerRepository(db, testOutbox)
+	repo := rdb.NewOrganizerRepository(db, testAnnouncer)
 
 	t.Run("deletes a deactivated organizer with a published series", func(t *testing.T) {
 		// @spec components/entity/organizer/delete "Organizer with a published Series"
@@ -383,7 +383,7 @@ func TestOrganizerRepository_DeleteWithTicketSale(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewOrganizerRepository(db, testOutbox)
+	repo := rdb.NewOrganizerRepository(db, testAnnouncer)
 	start := saleWindowStart.Add(time.Hour)
 
 	t.Run("removes the sale and its ended checkouts", func(t *testing.T) {

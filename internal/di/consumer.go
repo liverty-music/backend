@@ -3,6 +3,7 @@ package di
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
@@ -86,14 +87,11 @@ func InitializeConsumerApp(ctx context.Context) (*ConsumerApp, error) {
 	// probe (set below) reports whether the router is running.
 	consumerHealth := messaging.NewConsumerHealth()
 
-	b, err := newConsumerBuilder(ctx, cfg, db, logger)
+	handlers, externals, err := consumerHandlers(ctx, cfg, db, logger)
 	if err != nil {
 		return nil, err
 	}
-	behaviorTable, externals, err := b.behaviors()
-	if err != nil {
-		return nil, err
-	}
+	behaviorTable := handlers.behaviors(logger)
 
 	router, err := provideRouter(ctx, behaviorTable, cfg.NATS, goChannel, wmLogger, publisher, consumerHealth, logger)
 	if err != nil {
@@ -116,6 +114,22 @@ func InitializeConsumerApp(ctx context.Context) (*ConsumerApp, error) {
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		Health:          consumerHealth,
 	}, nil
+}
+
+// consumerHandlers builds the receivers' handlers for the event consumer, with
+// the clients to close when it stops.
+func consumerHandlers(ctx context.Context, cfg *config.ConsumerConfig, db *rdb.Database, logger *logging.Logger) (*receiverHandlers, []io.Closer, error) {
+	workflows, err := provideWorkflows(ctx, db, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	analyticsClient, err := provideAnalyticsClient(cfg.PostHog, cfg.Telemetry, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	return newReceiverBuilder(ctx, receiverSettings{
+		local: cfg.IsLocal(), fanartTVAPIKey: cfg.FanartTVAPIKey, vapid: cfg.VAPID, gcp: cfg.GCP,
+	}, db, workflows, analyticsClient, logger).handlers()
 }
 
 // notificationMailers are the senders of the emails the consumer's

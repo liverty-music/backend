@@ -30,9 +30,9 @@ func TestTicketJourneyRepository_UpsertAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 
-	journeysOf := func(t *testing.T, mark int64, userID string) []*entityv1.TicketJourney {
+	journeysOf := func(t *testing.T, mark string, userID string) []*entityv1.TicketJourney {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectTicketJourneyStatusChanged, func() *entityv1.TicketJourney { return &entityv1.TicketJourney{} },
 			func(j *entityv1.TicketJourney) bool { return j.GetUserId().GetValue() == userID })
@@ -53,7 +53,7 @@ func TestTicketJourneyRepository_UpsertAnnounces(t *testing.T) {
 	t.Run("first status announced", func(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert "First status announced"
 		userID, eventID := newJourneyFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, upsert(t, repo, userID, eventID, entity.TicketJourneyStatusTracking))
 
@@ -66,7 +66,7 @@ func TestTicketJourneyRepository_UpsertAnnounces(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert "Status changed"
 		userID, eventID := newJourneyFan(t, db)
 		require.NoError(t, upsert(t, repo, userID, eventID, entity.TicketJourneyStatusApplied))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, upsert(t, repo, userID, eventID, entity.TicketJourneyStatusLost))
 
@@ -79,7 +79,7 @@ func TestTicketJourneyRepository_UpsertAnnounces(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert "Same status again"
 		userID, eventID := newJourneyFan(t, db)
 		require.NoError(t, upsert(t, repo, userID, eventID, entity.TicketJourneyStatusPaid))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, upsert(t, repo, userID, eventID, entity.TicketJourneyStatusPaid))
 
@@ -92,7 +92,7 @@ func TestTicketJourneyRepository_UpsertAnnounces(t *testing.T) {
 		userID, eventID := newJourneyFan(t, db)
 		require.NoError(t, upsert(t, repo, userID, eventID, entity.TicketJourneyStatusApplied))
 
-		err := upsert(t, rdb.NewTicketJourneyRepository(db, failingOutbox{}), userID, eventID, entity.TicketJourneyStatusLost)
+		err := upsert(t, rdb.NewTicketJourneyRepository(db, failingAnnouncer{}), userID, eventID, entity.TicketJourneyStatusLost)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, entity.TicketJourneyStatusApplied, statusOf(t, userID, eventID))
@@ -102,7 +102,7 @@ func TestTicketJourneyRepository_UpsertAnnounces(t *testing.T) {
 // journeyOf returns the stored journey of the user for the event, or nil.
 func journeyOf(t *testing.T, db *rdb.Database, userID, eventID string) *entity.TicketJourney {
 	t.Helper()
-	j, err := rdb.NewTicketJourneyRepository(db, testOutbox).Get(context.Background(), userID, eventID)
+	j, err := rdb.NewTicketJourneyRepository(db, testAnnouncer).Get(context.Background(), userID, eventID)
 	if errors.Is(err, apperr.ErrNotFound) {
 		return nil
 	}
@@ -110,7 +110,7 @@ func journeyOf(t *testing.T, db *rdb.Database, userID, eventID string) *entity.T
 	return j
 }
 
-func journeyAnnouncementsOf(t *testing.T, db *rdb.Database, mark int64, userID string) []*entityv1.TicketJourney {
+func journeyAnnouncementsOf(t *testing.T, db *rdb.Database, mark string, userID string) []*entityv1.TicketJourney {
 	t.Helper()
 	return announcedSince(t, db, mark, entity.SubjectTicketJourneyStatusChanged, func() *entityv1.TicketJourney { return &entityv1.TicketJourney{} },
 		func(j *entityv1.TicketJourney) bool { return j.GetUserId().GetValue() == userID })
@@ -120,7 +120,7 @@ func TestTicketJourneyRepository_UpsertSetBy(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	upsert := func(t *testing.T, userID, eventID string, s entity.TicketJourneyStatus, by entity.TicketJourneySetBy) {
 		t.Helper()
 		require.NoError(t, repo.Upsert(ctx, &entity.TicketJourney{UserID: userID, EventID: eventID, Status: s, StatusSetBy: by}))
@@ -130,7 +130,7 @@ func TestTicketJourneyRepository_UpsertSetBy(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert "First status for an event"
 		// @spec components/entity/ticket-journey/upsert "First status announced"
 		userID, eventID := newJourneyFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		upsert(t, userID, eventID, entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan)
 
@@ -156,7 +156,7 @@ func TestTicketJourneyRepository_UpsertSetBy(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert "Same status again"
 		userID, eventID := newJourneyFan(t, db)
 		upsert(t, userID, eventID, entity.TicketJourneyStatusPaid, entity.TicketJourneySetByPlatform)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		upsert(t, userID, eventID, entity.TicketJourneyStatusPaid, entity.TicketJourneySetByPlatform)
 
@@ -168,7 +168,7 @@ func TestTicketJourneyRepository_UpsertSetBy(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert "The fan confirms an inferred status"
 		userID, eventID := newJourneyFan(t, db)
 		upsert(t, userID, eventID, entity.TicketJourneyStatusTracking, entity.TicketJourneySetByInference)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		upsert(t, userID, eventID, entity.TicketJourneyStatusTracking, entity.TicketJourneySetByFan)
 
@@ -183,7 +183,7 @@ func TestTicketJourneyRepository_UpsertIfReplaceable(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
 	journey := func(userID, eventID string, s entity.TicketJourneyStatus, by entity.TicketJourneySetBy) *entity.TicketJourney {
 		return &entity.TicketJourney{UserID: userID, EventID: eventID, Status: s, StatusSetBy: by}
 	}
@@ -192,7 +192,7 @@ func TestTicketJourneyRepository_UpsertIfReplaceable(t *testing.T) {
 		// @spec components/entity/ticket-journey/upsert-if-replaceable "No journey yet"
 		// @spec components/entity/ticket-journey/upsert-if-replaceable "Status stored"
 		userID, eventID := newJourneyFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		tracking := journey(userID, eventID, entity.TicketJourneyStatusTracking, entity.TicketJourneySetByInference)
 
 		stored, err := repo.UpsertIfReplaceable(ctx, tracking)
@@ -212,7 +212,7 @@ func TestTicketJourneyRepository_UpsertIfReplaceable(t *testing.T) {
 		userID, eventID := newJourneyFan(t, db)
 		applied := journey(userID, eventID, entity.TicketJourneyStatusApplied, entity.TicketJourneySetByFan)
 		require.NoError(t, repo.Upsert(ctx, applied))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		stored, err := repo.UpsertIfReplaceable(ctx, journey(userID, eventID, entity.TicketJourneyStatusTracking, entity.TicketJourneySetByInference))
 
@@ -229,7 +229,7 @@ func TestTicketJourneyRepository_UpsertIfReplaceable(t *testing.T) {
 		applied := journey(userID, eventID, entity.TicketJourneyStatusApplied, entity.TicketJourneySetByPlatform)
 		_, err := repo.UpsertIfReplaceable(ctx, applied)
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		stored, err := repo.UpsertIfReplaceable(ctx, applied)
 
@@ -290,7 +290,7 @@ func TestTicketJourneyRepository_UpsertIfReplaceable(t *testing.T) {
 	t.Run("announcement cannot be recorded", func(t *testing.T) {
 		userID, eventID := newJourneyFan(t, db)
 
-		_, err := rdb.NewTicketJourneyRepository(db, failingOutbox{}).UpsertIfReplaceable(ctx,
+		_, err := rdb.NewTicketJourneyRepository(db, failingAnnouncer{}).UpsertIfReplaceable(ctx,
 			journey(userID, eventID, entity.TicketJourneyStatusTracking, entity.TicketJourneySetByInference))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
@@ -305,9 +305,9 @@ func TestTicketJourneyUseCase_InferTrackingAfterUndo(t *testing.T) {
 	ctx := context.Background()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	repo := rdb.NewTicketJourneyRepository(db, testOutbox)
-	uc := usecase.NewTicketJourneyUseCase(repo, rdb.NewUserRepository(db, testOutbox), rdb.NewConcertRepository(db, testOutbox),
-		rdb.NewFollowRepository(db, testOutbox), rdb.NewLotteryEntryRepository(db, testOutbox), nil, nil, logger)
+	repo := rdb.NewTicketJourneyRepository(db, testAnnouncer)
+	uc := usecase.NewTicketJourneyUseCase(repo, rdb.NewUserRepository(db, testAnnouncer), rdb.NewConcertRepository(db, testAnnouncer),
+		rdb.NewFollowRepository(db, testAnnouncer), rdb.NewLotteryEntryRepository(db, testAnnouncer), nil, nil, rdb.NewTransactor(db), logger)
 	userID, eventID := newJourneyFan(t, db)
 	started, err := uc.InferTracking(ctx, userID, eventID)
 	require.NoError(t, err)

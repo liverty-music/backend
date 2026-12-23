@@ -28,7 +28,7 @@ func newTopFixture(t *testing.T, db *rdb.Database) *topFixture {
 	f := newVisibilityFixture(t, db)
 	return &topFixture{
 		visibilityFixture: f,
-		repo:              rdb.NewArtistRepository(db, testOutbox),
+		repo:              rdb.NewArtistRepository(db, testAnnouncer),
 		series:            f.discoveredSeries(),
 		jp:                f.venue("JP-13", nil, nil),
 		kr:                f.venue("KR-11", nil, nil),
@@ -197,7 +197,7 @@ func TestArtistRepository_ListTop_StoreUnreachable(t *testing.T) {
 	proxy := startProxy(t, clone.Port)
 	through := clone
 	through.Port = proxy.port()
-	repo := rdb.NewArtistRepository(openTestDB(t, through, 2), testOutbox)
+	repo := rdb.NewArtistRepository(openTestDB(t, through, 2), testAnnouncer)
 	_, err := repo.ListTop(ctx, "Japan", 0)
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 

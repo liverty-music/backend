@@ -63,8 +63,8 @@ func TestCreateFromDiscovered_ProcessedAgain(t *testing.T) {
 	uc := usecase.NewConcertCreationUseCase(
 		rdb.NewConcertCandidateRepository(db),
 		rdb.NewVenueRepository(db),
-		rdb.NewConcertRepository(db, testOutbox),
-		rdb.NewSeriesRepository(db, testOutbox),
+		rdb.NewConcertRepository(db, testAnnouncer),
+		rdb.NewSeriesRepository(db, testAnnouncer),
 		places, nil, time.Now, logger,
 	)
 	day := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)

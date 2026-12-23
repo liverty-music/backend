@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestNotificationConsumer_Handle(t *testing.T) {
 		pushUC.EXPECT().NotifyNewConcerts(anyCtx, data).Return(fmt.Errorf("push service unavailable")).Once()
 
 		list := &entityv1.ConcertList{Concerts: []*entityv1.Concert{{Event: &entityv1.Event{Id: &entityv1.EventId{Value: "concert-3"}}}}}
-		err := handler.Handle(makeAnnouncementMsg(t, "announcement-1", "artist-2", list))
+		err := handler.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "artist-2", list))
 		assert.Error(t, err)
 	})
 
@@ -42,7 +43,7 @@ func TestNotificationConsumer_Handle(t *testing.T) {
 		pushUC := ucmocks.NewMockNotificationUseCase(t)
 		handler := event.NewNotificationConsumer(pushUC, newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		assert.Error(t, err)
 	})
 }

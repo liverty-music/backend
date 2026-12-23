@@ -1,4 +1,4 @@
-h1:9qHiAXaFGHsDpyLPccNyyB+7m2QjeELu3h6o+jvtTuw=
+h1:vywuiBCbHCggsnDN9RVXIOyShZ/+maFQshO9TaswOxs=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -191,3 +191,4 @@ h1:9qHiAXaFGHsDpyLPccNyyB+7m2QjeELu3h6o+jvtTuw=
 20261222080000_delete_sandbox_payments.sql h1:OgIwrbvjwUqJroFYlI9OzWJdaVL4ExtFIxHTkgPIStI=
 20261223014300_add_official_site_url_decided_by.sql h1:rEhG8bEUWAOwQT5hPO657UJUGEPW/xuMRbKPFJvm17g=
 20261223110000_grant_workflow_worker.sql h1:VgWpBwAVtSHpbVm6hvPgNuLWyiPM3i7wH/xAzXGm/es=
+20261223150000_create_record_announcements.sql h1:Pqtq79e7ZSFMd7i9kIt9gVCUAMJ9LlibHhvtW1uSnOI=

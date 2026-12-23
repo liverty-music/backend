@@ -56,7 +56,7 @@ func TestCheckoutRepository_GetOrCreateHeld_ReferralCode(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	ctx := context.Background()
 	code := func(c entity.ReferralCode) *entity.ReferralCode { return &c }
 

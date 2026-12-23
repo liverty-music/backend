@@ -47,6 +47,63 @@ func (_m *MockTransactor) EXPECT() *MockTransactor_Expecter {
 	return &MockTransactor_Expecter{mock: &_m.Mock}
 }
 
+// Attempt provides a mock function for the type MockTransactor
+func (_mock *MockTransactor) Attempt(ctx context.Context, fn func(ctx context.Context) error) error {
+	ret := _mock.Called(ctx, fn)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Attempt")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, func(ctx context.Context) error) error); ok {
+		r0 = returnFunc(ctx, fn)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTransactor_Attempt_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Attempt'
+type MockTransactor_Attempt_Call struct {
+	*mock.Call
+}
+
+// Attempt is a helper method to define mock.On call
+//   - ctx context.Context
+//   - fn func(ctx context.Context) error
+func (_e *MockTransactor_Expecter) Attempt(ctx any, fn any) *MockTransactor_Attempt_Call {
+	return &MockTransactor_Attempt_Call{Call: _e.mock.On("Attempt", ctx, fn)}
+}
+
+func (_c *MockTransactor_Attempt_Call) Run(run func(ctx context.Context, fn func(ctx context.Context) error)) *MockTransactor_Attempt_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 func(ctx context.Context) error
+		if args[1] != nil {
+			arg1 = args[1].(func(ctx context.Context) error)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTransactor_Attempt_Call) Return(err error) *MockTransactor_Attempt_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTransactor_Attempt_Call) RunAndReturn(run func(ctx context.Context, fn func(ctx context.Context) error) error) *MockTransactor_Attempt_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Run provides a mock function for the type MockTransactor
 func (_mock *MockTransactor) Run(ctx context.Context, lock usecase.Lock, fn func(ctx context.Context) error) error {
 	ret := _mock.Called(ctx, lock, fn)

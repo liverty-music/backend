@@ -1,10 +1,11 @@
 package event
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
-	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -35,10 +36,8 @@ func NewFollowSearchConsumer(
 // and logs it) rather than being swallowed here — the Follow use case has
 // already succeeded and persisted by the time this runs, so retry/poison
 // semantics here never affect the fan-facing Follow call.
-func (h *FollowSearchConsumer) Handle(msg *message.Message) error {
-	ctx := msg.Context()
-
-	data, err := parseFollowCreated(msg)
+func (h *FollowSearchConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	data, err := parseFollowCreated(a)
 	if err != nil {
 		h.logger.Error(ctx, "failed to parse FOLLOW.created event", err)
 		return fmt.Errorf("parse FOLLOW.created event: %w", err)

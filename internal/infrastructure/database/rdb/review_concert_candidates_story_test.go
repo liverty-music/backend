@@ -35,13 +35,13 @@ func newReviewStory(t *testing.T, db *rdb.Database) *reviewStory {
 	t.Helper()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 	candidateRepo := rdb.NewConcertCandidateRepository(db)
 	s := &reviewStory{t: t, ctx: context.Background(), db: db, places: knownPlaces{}}
 	s.creation = usecase.NewConcertCreationUseCase(candidateRepo, venueRepo, concertRepo, seriesRepo, s.places, nil, time.Now, logger)
-	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(db, testOutbox), concertRepo, venueRepo, seriesRepo, nil,
+	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(db, testAnnouncer), concertRepo, venueRepo, seriesRepo, nil,
 		nil, candidateRepo, rdb.NewRejectedConcertRepository(db), nil, rdb.NewAreaRepository(db),
 		nil, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
 	s.review = usecase.NewConcertCandidateUseCase(concerts, nil, rdb.NewTransactor(db))
@@ -103,7 +103,7 @@ func (s *reviewStory) queue(artistID string) []*entity.ConcertCandidate {
 // catalog returns the artist's Concerts in the catalog.
 func (s *reviewStory) catalog(artistID string) []*entity.Concert {
 	s.t.Helper()
-	concerts, err := rdb.NewConcertRepository(s.db, testOutbox).ListCatalogByArtist(s.ctx, artistID)
+	concerts, err := rdb.NewConcertRepository(s.db, testAnnouncer).ListCatalogByArtist(s.ctx, artistID)
 	require.NoError(s.t, err)
 	return concerts
 }
@@ -179,7 +179,7 @@ func TestStory_ReviewConcertCandidates(t *testing.T) {
 		s.discover(sim, "Split Tour", "ゼップ大阪ベイサイド", date, at18)
 		queued := s.queue(sim)
 		require.Len(t, queued, 1, "the other Artist's concert under another name is staged")
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NotNil(t, s.approve(queued[0].ID, usecase.ApproveResolutionUnspecified).Conflict)
 		result := s.approve(queued[0].ID, usecase.ApproveResolutionKeepExisting)
@@ -190,8 +190,8 @@ func TestStory_ReviewConcertCandidates(t *testing.T) {
 		require.Len(t, concerts, 1)
 		assert.ElementsMatch(t, []string{horumon, sim}, concerts[0].ArtistIDs(), "the existing Concert lists both Artists")
 		var toldSiM int
-		for _, msg := range announcedMessages(t, db, mark, entity.SubjectConcertCreated) {
-			if msg.Metadata.Get("ce_subject") == sim {
+		for _, msg := range announcementsSince(t, db, mark, entity.SubjectConcertCreated) {
+			if msg.About == sim {
 				toldSiM++
 			}
 		}

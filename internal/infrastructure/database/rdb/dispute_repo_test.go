@@ -583,8 +583,8 @@ func TestOrderRecords_ByOrder(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	tickets := rdb.NewTicketRepository(db, testOutbox)
-	listings := rdb.NewResaleListingRepository(db, testOutbox)
+	tickets := rdb.NewTicketRepository(db, testAnnouncer)
+	listings := rdb.NewResaleListingRepository(db, testAnnouncer)
 
 	t.Run("tickets of an order", func(t *testing.T) {
 		// @spec components/entity/ticket/list-by-order "One ticket admitted, one resold"
@@ -705,7 +705,7 @@ func TestOrderRecords_ByOrder(t *testing.T) {
 		seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 		var free []entity.ResaleListingID
 
-		_, err := rdb.NewResaleEntryRepository(db, testOutbox).DrawUnderLock(ctx, other.ID, resaleDrawTime,
+		_, err := rdb.NewResaleEntryRepository(db, testAnnouncer).DrawUnderLock(ctx, other.ID, resaleDrawTime,
 			func(_ []*entity.ResaleEntry, listings []entity.ResaleListingID) entity.ResaleDrawOutcome {
 				free = listings
 				return entity.ResaleDrawOutcome{}
@@ -739,7 +739,7 @@ func TestRefundRepository_CommitRefund_Disputes(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	refunds := rdb.NewRefundRepository(db, testOutbox)
+	refunds := rdb.NewRefundRepository(db, testAnnouncer)
 	disputes := rdb.NewDisputeRepository(db, nil)
 	settlements := rdb.NewSettlementRepository(db)
 	dispute := func(p *refundablePurchase, id entity.DisputeID) entity.RefundCommit {
@@ -850,10 +850,10 @@ func TestRefundRepository_CommitRefund_Disputes(t *testing.T) {
 	})
 
 	t.Run("a listing and a refund of the same order never deadlock", func(t *testing.T) {
-		listings := rdb.NewResaleListingRepository(db, testOutbox)
+		listings := rdb.NewResaleListingRepository(db, testAnnouncer)
 		for range 20 {
 			p := seedRefundablePurchase(t, db, 1)
-			ts, err := rdb.NewTicketRepository(db, testOutbox).ListByOrder(ctx, p.orderID)
+			ts, err := rdb.NewTicketRepository(db, testAnnouncer).ListByOrder(ctx, p.orderID)
 			require.NoError(t, err)
 			start := make(chan struct{})
 			created := make(chan error, 1)
@@ -890,9 +890,9 @@ func TestEventRemoval_Disputes(t *testing.T) {
 		e := seedRemovableEvent(t, db, entity.OrganizerStatusDeactivated)
 		seedDispute(t, db, entity.OrderID(e.lottery.orderID), entity.DisputeStatusContested, disputeOpenTime, false)
 
-		err := rdb.NewConcertRepository(db, testOutbox).Delete(ctx, e.eventID)
+		err := rdb.NewConcertRepository(db, testAnnouncer).Delete(ctx, e.eventID)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		err = rdb.NewOrganizerRepository(db, testOutbox).Delete(ctx, e.organizerID, false)
+		err = rdb.NewOrganizerRepository(db, testAnnouncer).Delete(ctx, e.organizerID, false)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.True(t, rowExists(t, db, `SELECT 1 FROM events WHERE id = $1`, e.eventID))
 	})
@@ -903,7 +903,7 @@ func TestEventRemoval_Disputes(t *testing.T) {
 		e := seedRemovableEvent(t, db, entity.OrganizerStatusActive)
 		id := seedDispute(t, db, entity.OrderID(e.lottery.orderID), entity.DisputeStatusLost, disputeOpenTime, true)
 
-		require.NoError(t, rdb.NewConcertRepository(db, testOutbox).Delete(ctx, e.eventID))
+		require.NoError(t, rdb.NewConcertRepository(db, testAnnouncer).Delete(ctx, e.eventID))
 
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM disputes WHERE id = $1`, string(id)))
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM orders WHERE id = $1`, e.lottery.orderID))
@@ -915,7 +915,7 @@ func TestEventRemoval_Disputes(t *testing.T) {
 		e := seedRemovableEvent(t, db, entity.OrganizerStatusDeactivated)
 		id := seedDispute(t, db, entity.OrderID(e.lottery.orderID), entity.DisputeStatusLost, disputeOpenTime, true)
 
-		require.NoError(t, rdb.NewOrganizerRepository(db, testOutbox).Delete(ctx, e.organizerID, false))
+		require.NoError(t, rdb.NewOrganizerRepository(db, testAnnouncer).Delete(ctx, e.organizerID, false))
 
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM disputes WHERE id = $1`, string(id)))
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM organizers WHERE id = $1`, e.organizerID))

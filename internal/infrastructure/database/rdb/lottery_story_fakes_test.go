@@ -2,14 +2,11 @@ package rdb_test
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill/message"
-	"github.com/jackc/pgx/v5"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/require"
@@ -324,31 +321,6 @@ func (p *pushStarts) Send(context.Context, string, string, any) error { return n
 func (p *pushStarts) Await(context.Context, string, time.Duration, any) error { return nil }
 
 func (p *pushStarts) Cancel(context.Context, string) (bool, error) { return false, nil }
-
-// announcedMessages returns the announcements of the subjects recorded after
-// mark, in the order they were recorded, as the messages a durable consumer
-// of those subjects receives: the protobuf payload with the CloudEvents
-// metadata.
-func announcedMessages(t *testing.T, db *rdb.Database, mark int64, subjects ...string) []*message.Message {
-	t.Helper()
-	rows, err := db.Pool.Query(context.Background(),
-		`SELECT payload FROM watermill_events_outbox WHERE "offset" > $1 AND payload->>'destination_topic' = ANY($2) ORDER BY "offset"`,
-		mark, subjects)
-	require.NoError(t, err)
-	raws, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
-	require.NoError(t, err)
-	out := make([]*message.Message, 0, len(raws))
-	for _, raw := range raws {
-		var a recordedAnnouncement
-		require.NoError(t, json.Unmarshal(raw, &a))
-		msg := message.NewMessage(a.ID, a.Payload)
-		for k, v := range a.Metadata {
-			msg.Metadata.Set(k, v)
-		}
-		out = append(out, msg)
-	}
-	return out
-}
 
 // routedCards captures, releases and reads a card authorization with the
 // in-memory provider when it opened it, and with other otherwise: the worker

@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"testing"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
@@ -35,7 +36,7 @@ func TestLotteryEntryEnteredConsumer(t *testing.T) {
 		journeys.EXPECT().MarkApplied(anyCtx, entered).Return(nil).Once()
 		consumer := event.NewLotteryEntryEnteredConsumer(journeys, stubStocks{}, newTestLogger(t))
 
-		assert.NoError(t, consumer.HandleMarkApplied(makeAnnouncementMsg(t, "announcement-1", "", enteredOrder())))
+		assert.NoError(t, consumer.HandleMarkApplied(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", enteredOrder())))
 	})
 
 	t.Run("a failed journey write is returned for redelivery", func(t *testing.T) {
@@ -44,7 +45,7 @@ func TestLotteryEntryEnteredConsumer(t *testing.T) {
 		journeys.EXPECT().MarkApplied(anyCtx, entered).Return(apperr.ErrUnavailable).Once()
 		consumer := event.NewLotteryEntryEnteredConsumer(journeys, stubStocks{}, newTestLogger(t))
 
-		assert.ErrorIs(t, consumer.HandleMarkApplied(makeAnnouncementMsg(t, "announcement-1", "", enteredOrder())), apperr.ErrUnavailable)
+		assert.ErrorIs(t, consumer.HandleMarkApplied(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", enteredOrder())), apperr.ErrUnavailable)
 	})
 
 	t.Run("an Order without a lottery entry is an error", func(t *testing.T) {
@@ -53,13 +54,13 @@ func TestLotteryEntryEnteredConsumer(t *testing.T) {
 		order := enteredOrder()
 		order.Source = nil
 
-		assert.Error(t, consumer.HandleMarkApplied(makeAnnouncementMsg(t, "announcement-1", "", order)))
+		assert.Error(t, consumer.HandleMarkApplied(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", order)))
 	})
 
 	t.Run("a malformed message is an error", func(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewLotteryEntryEnteredConsumer(ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 
-		assert.Error(t, consumer.HandleMarkApplied(malformedMsg()))
+		assert.Error(t, consumer.HandleMarkApplied(context.Background(), malformedMsg()))
 	})
 }

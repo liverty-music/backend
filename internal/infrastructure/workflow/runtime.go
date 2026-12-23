@@ -7,6 +7,7 @@ import (
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
 	apperrcodes "github.com/pannpers/go-apperr/apperr/codes"
@@ -178,8 +179,15 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 // RegisterRateLimitedQueue registers the named queue, starting at most limit
 // of its workflows in each period across workers, however many are still
 // running. Its settings live only here, as for [Runtime.RegisterQueue].
+//
+// On a queue that [usecase.RunsInOrder] names, the workflows of one key also run
+// one after the other; the limit is over all keys.
 func (r *Runtime) RegisterRateLimitedQueue(name string, limit int, period time.Duration) error {
-	_, err := dbos.RegisterQueue(r.ctx, name, dbos.WithRateLimiter(&dbos.RateLimiter{Limit: limit, Period: period}))
+	opts := []dbos.QueueOption{dbos.WithRateLimiter(&dbos.RateLimiter{Limit: limit, Period: period})}
+	if usecase.RunsInOrder(name) {
+		opts = append(opts, dbos.WithPartitionConcurrency(1))
+	}
+	_, err := dbos.RegisterQueue(r.ctx, name, opts...)
 	return toAppErr(err, "register the workflow queue "+name)
 }
 
@@ -231,7 +239,11 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	if err != nil {
 		return *new(Out), err
 	}
-	spanCtx, span := startRunSpan(ctx, status)
+	var announced map[string]string
+	if a, ok := any(in).(entity.Announcement); ok {
+		announced = a.Trace
+	}
+	spanCtx, span := startRunSpan(ctx, status, announced)
 	defer span.End()
 	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database, attempts: status.Attempts}, in)
 	if err != nil {

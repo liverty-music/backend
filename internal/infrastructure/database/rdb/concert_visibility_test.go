@@ -38,7 +38,7 @@ func newVisibilityFixture(t *testing.T, db *rdb.Database) *visibilityFixture {
 		db:    db,
 		t:     t,
 		ctx:   context.Background(),
-		repo:  rdb.NewConcertRepository(db, testOutbox),
+		repo:  rdb.NewConcertRepository(db, testAnnouncer),
 		orgID: seedOrganizer(t, db),
 		today: todayInTokyo(),
 	}

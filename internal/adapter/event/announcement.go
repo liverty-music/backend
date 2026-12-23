@@ -2,28 +2,26 @@ package event
 
 import (
 	"errors"
+	"fmt"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
-	"github.com/liverty-music/backend/pkg/eventmsg"
+	"google.golang.org/protobuf/proto"
 )
 
-// announcementID returns the id of the announcement msg carries: its
-// CloudEvents id, the same on every delivery, or the message UUID when the
-// message has no ce_id.
-func announcementID(msg *message.Message) string {
-	if id := msg.Metadata.Get("ce_id"); id != "" {
-		return id
+// parsePayload unmarshals the binary protobuf payload of a into target.
+func parsePayload(a entity.Announcement, target proto.Message) error {
+	if err := proto.Unmarshal(a.Payload, target); err != nil {
+		return fmt.Errorf("unmarshal the payload of announcement %s: %w", a.ID, err)
 	}
-	return msg.UUID
+	return nil
 }
 
 // parseArtistCreated reads an ARTIST.created announcement: the new Artist.
-func parseArtistCreated(msg *message.Message) (artistCreated, error) {
+func parseArtistCreated(a entity.Announcement) (artistCreated, error) {
 	var artist entityv1.Artist
-	if err := eventmsg.ParseProtobufData(msg, &artist); err != nil {
+	if err := parsePayload(a, &artist); err != nil {
 		return artistCreated{}, err
 	}
 	data := artistCreated{
@@ -38,9 +36,9 @@ func parseArtistCreated(msg *message.Message) (artistCreated, error) {
 }
 
 // parseFollowCreated reads a FOLLOW.created announcement: the new Follow.
-func parseFollowCreated(msg *message.Message) (followCreated, error) {
+func parseFollowCreated(a entity.Announcement) (followCreated, error) {
 	var follow entityv1.Follow
-	if err := eventmsg.ParseProtobufData(msg, &follow); err != nil {
+	if err := parsePayload(a, &follow); err != nil {
 		return followCreated{}, err
 	}
 	data := followCreated{UserID: follow.GetUserId().GetValue(), ArtistID: follow.GetArtistId().GetValue()}
@@ -52,9 +50,9 @@ func parseFollowCreated(msg *message.Message) (followCreated, error) {
 
 // parseTicketSaleDiscovered reads a TICKET_SALE.discovered announcement: the
 // new TicketSale.
-func parseTicketSaleDiscovered(msg *message.Message) (entity.TicketSaleDiscoveredData, error) {
+func parseTicketSaleDiscovered(a entity.Announcement) (entity.TicketSaleDiscoveredData, error) {
 	var sale entityv1.TicketSale
-	if err := eventmsg.ParseProtobufData(msg, &sale); err != nil {
+	if err := parsePayload(a, &sale); err != nil {
 		return entity.TicketSaleDiscoveredData{}, err
 	}
 	start, _, err := pb.SaleTimeFromProto(sale.GetSaleStartTime())
@@ -75,9 +73,9 @@ func parseTicketSaleDiscovered(msg *message.Message) (entity.TicketSaleDiscovere
 
 // parseResaleListingRefunded reads an RESALE_LISTING.refunded
 // announcement: the refunded ResaleListing.
-func parseResaleListingRefunded(msg *message.Message) (entity.ResaleListingRefundedData, error) {
+func parseResaleListingRefunded(a entity.Announcement) (entity.ResaleListingRefundedData, error) {
 	var listing entityv1.ResaleListing
-	if err := eventmsg.ParseProtobufData(msg, &listing); err != nil {
+	if err := parsePayload(a, &listing); err != nil {
 		return entity.ResaleListingRefundedData{}, err
 	}
 	data := entity.ResaleListingRefundedData{

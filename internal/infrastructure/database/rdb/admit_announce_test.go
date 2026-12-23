@@ -18,11 +18,11 @@ func TestTicketRepository_AdmitAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewTicketRepository(db, testOutbox)
+	repo := rdb.NewTicketRepository(db, testAnnouncer)
 
 	// admittedOf returns the admission announcements of the ticket recorded
 	// after mark.
-	admittedOf := func(t *testing.T, mark int64, ticket entity.TicketID) []*entityv1.Ticket {
+	admittedOf := func(t *testing.T, mark string, ticket entity.TicketID) []*entityv1.Ticket {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectTicketAdmitted, func() *entityv1.Ticket { return &entityv1.Ticket{} },
 			func(got *entityv1.Ticket) bool { return got.GetId().GetValue() == string(ticket) })
@@ -38,7 +38,7 @@ func TestTicketRepository_AdmitAnnounces(t *testing.T) {
 	t.Run("first admission announced", func(t *testing.T) {
 		// @spec components/entity/ticket/admit "First admission announced"
 		ticket, scanner := newTicket(t)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := repo.Admit(ctx, ticket, scanner.ID, nov20(18, 32))
 		require.NoError(t, err)
@@ -53,7 +53,7 @@ func TestTicketRepository_AdmitAnnounces(t *testing.T) {
 		ticket, scanner := newTicket(t)
 		_, err := repo.Admit(ctx, ticket, scanner.ID, nov20(18, 32))
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := repo.Admit(ctx, ticket, scanner.ID, nov20(18, 40))
 		require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestTicketRepository_AdmitAnnounces(t *testing.T) {
 		ticket, scanner := newTicket(t)
 		_, err := db.Pool.Exec(ctx, `UPDATE tickets SET status = 2 WHERE id = $1`, string(ticket))
 		require.NoError(t, err)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		got, err := repo.Admit(ctx, ticket, scanner.ID, nov20(18, 32))
 		require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestTicketRepository_AdmitAnnounces(t *testing.T) {
 		// @spec components/entity/ticket/admit "Announcement cannot be recorded"
 		ticket, scanner := newTicket(t)
 
-		_, err := rdb.NewTicketRepository(db, failingOutbox{}).Admit(ctx, ticket, scanner.ID, nov20(18, 32))
+		_, err := rdb.NewTicketRepository(db, failingAnnouncer{}).Admit(ctx, ticket, scanner.ID, nov20(18, 32))
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 
 		var admitted, admissions int

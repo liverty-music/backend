@@ -286,7 +286,7 @@ func TestOrderRepository_GetHeldForEvent(t *testing.T) {
 
 	ctx := context.Background()
 	repo := rdb.NewOrderRepository(db)
-	checkouts := rdb.NewCheckoutRepository(db, testOutbox)
+	checkouts := rdb.NewCheckoutRepository(db, testAnnouncer)
 	at := saleWindowStart.Add(time.Hour)
 	seatType := func(f *stockFixture) *entity.SeatTypeID { return &f.SeatType.ID }
 

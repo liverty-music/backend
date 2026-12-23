@@ -11,12 +11,14 @@ import (
 	"github.com/ThreeDotsLabs/watermill"
 	"github.com/ThreeDotsLabs/watermill/components/forwarder"
 
+	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
+	"github.com/liverty-music/backend/internal/infrastructure/seriesimage"
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
 	infrawebpush "github.com/liverty-music/backend/internal/infrastructure/webpush"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
@@ -34,7 +36,8 @@ import (
 // their queues and their schedules (OpenSpec change introduce-durable-workflows).
 type WorkerApp struct {
 	Runtime *workflow.Runtime
-	// Forwarder delivers the announcements recorded in the outbox to NATS.
+	// Forwarder delivers to NATS the announcements that a process of the previous
+	// release still records in the outbox.
 	// Nil in a local run without NATS: announcements then stay recorded.
 	Forwarder       *forwarder.Forwarder
 	Logger          *logging.Logger
@@ -105,38 +108,119 @@ func InitializeWorkerApp(ctx context.Context) (*WorkerApp, error) {
 // registerWorkflows builds the usecases whose workflows the worker runs and
 // registers each workflow by its stable name.
 func registerWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, logger *logging.Logger) error {
-	outbox := newOutbox(logger)
+	announcer := newAnnouncer()
 	japanTime, err := time.LoadLocation("Asia/Tokyo")
 	if err != nil {
 		return fmt.Errorf("load Asia/Tokyo time zone: %w", err)
 	}
-	if err := registerNotificationWorkflows(ctx, rt, cfg, db, outbox, japanTime, logger); err != nil {
+	if err := registerNotificationWorkflows(ctx, rt, cfg, db, announcer, japanTime, logger); err != nil {
 		return err
 	}
 	followPlans, err := newFollowPlanSubscriptions(ctx, cfg.StripeSecretKey, cfg.StripeFollowPlan, logger)
 	if err != nil {
 		return err
 	}
-	registerFollowPlanWorkflows(rt, followPlans, db, outbox, logger)
-	if err := registerAccountWorkflows(ctx, rt, cfg, db, outbox, japanTime, followPlans, logger); err != nil {
+	registerFollowPlanWorkflows(rt, followPlans, db, announcer, logger)
+	if err := registerAccountWorkflows(ctx, rt, cfg, db, announcer, japanTime, followPlans, logger); err != nil {
 		return err
 	}
-	if err := registerLotteryWorkflows(ctx, rt, cfg, db, outbox, logger); err != nil {
+	if err := registerLotteryWorkflows(ctx, rt, cfg, db, announcer, logger); err != nil {
 		return err
 	}
-	registerSettlementWorkflows(rt, cfg, db, outbox, logger)
-	return registerConcertWorkflows(ctx, rt, cfg, db, outbox, logger)
+	registerSettlementWorkflows(rt, cfg, db, announcer, logger)
+	analyticsClient, err := provideAnalyticsClient(cfg.PostHog, cfg.Telemetry, logger)
+	if err != nil {
+		return err
+	}
+	if err := registerConcertWorkflows(ctx, rt, cfg, db, announcer, analyticsClient, logger); err != nil {
+		return err
+	}
+	return registerDeliveries(ctx, rt, cfg, db, analyticsClient, logger)
+}
+
+// registerDeliveries registers the delivery of announcements: the workflow
+// deliver-announcement, one workflow for each row of the table of receivers, and
+// their queues. A queue is stored when it is registered, and every worker of
+// this application then reads it.
+func registerDeliveries(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, analyticsClient usecase.AnalyticsClient, logger *logging.Logger) error {
+	workflows, err := provideWorkflows(ctx, db, logger)
+	if err != nil {
+		return err
+	}
+	b := newReceiverBuilder(ctx, receiverSettings{
+		local: cfg.IsLocal(), fanartTVAPIKey: cfg.FanartTVAPIKey, vapid: cfg.VAPID, gcp: cfg.GCP,
+	}, db, workflows, analyticsClient, logger)
+	handlers, externals, err := b.handlers()
+	if err != nil {
+		return err
+	}
+	shutdown.AddExternalPhase(externals...)
+	images, err := newSeriesImageReceiver(ctx, cfg, db, logger)
+	if err != nil {
+		return err
+	}
+	if handlers.ticketSaleDiscover != nil {
+		workflow.Register(rt, usecase.WorkflowDiscoverTicketSales, handlers.ticketSaleDiscover.RunDiscover)
+	}
+	return RegisterReceivers(rt, handlers.receivers(images))
+}
+
+// RegisterReceivers registers deliver-announcement for the table receivers, the
+// workflow of each of them, and the queues they run on.
+func RegisterReceivers(rt *workflow.Runtime, receivers []usecase.Receiver) error {
+	if err := rt.RegisterWaitedQueue(usecase.AnnouncementQueue, usecase.AnnouncementQueueStarts); err != nil {
+		return err
+	}
+	if err := rt.RegisterWaitedQueue(usecase.DeliveryQueue, usecase.DeliveryQueueStarts); err != nil {
+		return err
+	}
+	for _, q := range []struct {
+		name   string
+		starts int
+		period time.Duration
+	}{
+		{usecase.AnalyticsQueue, usecase.AnalyticsQueueStarts, time.Second},
+		{usecase.ArtistLookupQueue, usecase.ArtistLookupQueueStarts, time.Second},
+		{usecase.TicketSaleSearchQueue, usecase.TicketSaleSearchQueueStarts, usecase.TicketSaleSearchQueuePeriod},
+		{usecase.SeriesImageQueue, usecase.SeriesImageQueueStarts, time.Minute},
+	} {
+		if err := rt.RegisterRateLimitedQueue(q.name, q.starts, q.period); err != nil {
+			return err
+		}
+	}
+	for _, r := range receivers {
+		workflow.Register(rt, r.WorkflowName(), r.Run)
+	}
+	workflow.Register(rt, usecase.WorkflowDeliverAnnouncement, usecase.NewAnnouncementDelivery(receivers).RunDeliver)
+	return nil
+}
+
+// newSeriesImageReceiver builds the receiver of uploaded series images. The
+// variants are made by the series image process. A local worker has no image
+// storage, and its runs fail with Internal.
+func newSeriesImageReceiver(ctx context.Context, cfg *config.WorkerConfig, db *rdb.Database, logger *logging.Logger) (*event.SeriesImageReceiver, error) {
+	storer, err := provideImageStorer(ctx, cfg.IsLocal(), logger)
+	if err != nil {
+		return nil, err
+	}
+	var images usecase.ImageStorer
+	if storer != nil {
+		images = storer
+	}
+	return event.NewSeriesImageReceiver(usecase.NewSeriesImageProcessingUseCase(
+		rdb.NewSeriesImageRepository(db, newAnnouncer()), images, seriesimage.NewRenderer(cfg.SeriesImageServiceURL),
+		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, logger)), nil
 }
 
 // registerFollowPlanWorkflows registers the change of a fan's tier and the Sync
 // of a FollowPlan with its subscription. The worker's use case only runs them:
 // it starts none, sells no tier and opens no billing page.
-func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.FollowPlanSubscriptions, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) {
+func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.FollowPlanSubscriptions, db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) {
 	plans := usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
 		Plans:         rdb.NewFollowPlanRepository(db),
 		Subscriptions: subscriptions,
-		Follows:       rdb.NewFollowRepository(db, outbox),
-		Users:         rdb.NewUserRepository(db, outbox),
+		Follows:       rdb.NewFollowRepository(db, announcer),
+		Users:         rdb.NewUserRepository(db, announcer),
 		Transactor:    rdb.NewTransactor(db),
 		Now:           time.Now,
 		Logger:        logger,
@@ -147,21 +231,17 @@ func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.Foll
 
 // registerConcertWorkflows registers the concert search and the processing of
 // what it finds. Both report to product analytics when PostHog is configured.
-func registerConcertWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) error {
-	analyticsClient, err := provideAnalyticsClient(cfg.PostHog, cfg.Telemetry, logger)
-	if err != nil {
+func registerConcertWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, analyticsClient usecase.AnalyticsClient, logger *logging.Logger) error {
+	if err := registerSearchConcerts(ctx, rt, cfg, db, announcer, analyticsClient, logger); err != nil {
 		return err
 	}
-	if err := registerSearchConcerts(ctx, rt, cfg, db, outbox, analyticsClient, logger); err != nil {
-		return err
-	}
-	return registerCreateFromDiscovered(ctx, rt, cfg, db, outbox, analyticsClient, logger)
+	return registerCreateFromDiscovered(ctx, rt, cfg, db, announcer, analyticsClient, logger)
 }
 
 // registerSearchConcerts registers the search-concerts workflow and its queue,
 // with the Gemini concert searcher it calls. A local worker without the Gemini
 // key leaves the started searches waiting.
-func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, analyticsClient usecase.AnalyticsClient, logger *logging.Logger) error {
+func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, analyticsClient usecase.AnalyticsClient, logger *logging.Logger) error {
 	areas := rdb.NewAreaRepository(db)
 	searcher, err := provideConcertSearcher(ctx, cfg.GCP, posthog.NewGenerationReporter(analyticsClient, logger),
 		&http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}, areas, logger)
@@ -177,11 +257,11 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		return err
 	}
 	concerts := usecase.NewConcertUseCase(
-		rdb.NewArtistRepository(db, outbox),
-		rdb.NewConcertRepository(db, outbox),
+		rdb.NewArtistRepository(db, announcer),
+		rdb.NewConcertRepository(db, announcer),
 		rdb.NewVenueRepository(db),
-		rdb.NewSeriesRepository(db, outbox),
-		rdb.NewOrganizerRepository(db, outbox),
+		rdb.NewSeriesRepository(db, announcer),
+		rdb.NewOrganizerRepository(db, announcer),
 		rdb.NewConcertSearchRepository(db),
 		rdb.NewConcertCandidateRepository(db),
 		rdb.NewRejectedConcertRepository(db),
@@ -208,7 +288,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 // worker) the payment adapters are the no-ops that fail with Unavailable, so a
 // sweep pays nothing. The releases and dispute answers run on the payment
 // queue, which registerLotteryWorkflows registers.
-func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) {
+func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) {
 	payments := newPaymentProviders(cfg.StripeSecretKey, logger)
 	settlements := repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements)
 	orders := repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders)
@@ -234,16 +314,16 @@ func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig,
 	disputeUC := usecase.NewDisputeUseCase(usecase.DisputeDeps{
 		Disputes:        disputes,
 		Orders:          orders,
-		Refunds:         rdb.NewRefundRepository(db, outbox),
+		Refunds:         rdb.NewRefundRepository(db, announcer),
 		Settlements:     settlements,
 		Events:          events,
 		EventStartTimes: eventStartTimes,
 		Admissions:      rdb.NewAdmissionRepository(db),
-		Tickets:         rdb.NewTicketRepository(db, outbox),
-		Listings:        rdb.NewResaleListingRepository(db, outbox),
-		Users:           rdb.NewUserRepository(db, outbox),
+		Tickets:         rdb.NewTicketRepository(db, announcer),
+		Listings:        rdb.NewResaleListingRepository(db, announcer),
+		Users:           rdb.NewUserRepository(db, announcer),
 		Venues:          rdb.NewVenueRepository(db),
-		Series:          rdb.NewSeriesRepository(db, outbox),
+		Series:          rdb.NewSeriesRepository(db, announcer),
 		Workflows:       rt,
 		Clock:           time.Now,
 		Logger:          logger,
@@ -258,7 +338,7 @@ func registerSettlementWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig,
 // send with: the records of the Orders, entries and listings, the senders
 // (Postmark, or a no-op sender reporting Unavailable without a token) and the
 // Email store with the mail service's search.
-func workerNotificationDeps(cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location,
+func workerNotificationDeps(cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, japanTime *time.Location,
 	logger *logging.Logger, orders entity.OrderRepository, subjects usecase.SubjectDeps) usecase.OrderConfirmationDeps {
 	mailers := provideNotificationMailers(cfg.Postmark, logger)
 	return usecase.OrderConfirmationDeps{
@@ -267,17 +347,17 @@ func workerNotificationDeps(cfg *config.WorkerConfig, db *rdb.Database, outbox r
 		Users:             subjects.Users,
 		Concerts:          subjects.Concerts,
 		EventOrganizer:    rdb.NewEventOrganizerRepository(db),
-		Organizers:        rdb.NewOrganizerRepository(db, outbox),
+		Organizers:        rdb.NewOrganizerRepository(db, announcer),
 		Mailer:            mailers.confirmation,
 		Email:             newEmailUseCase(db, cfg.Postmark, logger),
-		ResaleListings:    rdb.NewResaleListingRepository(db, outbox),
+		ResaleListings:    rdb.NewResaleListingRepository(db, announcer),
 		ResaleMailer:      mailers.resaleSold,
 		Entries:           subjects.Entries,
 		Stocks:            rdb.NewTicketStockRepository(db),
 		LossMailer:        mailers.lotteryLoss,
 		ResaleEntries:     subjects.ResaleEntries,
 		ResaleEntryMailer: mailers.resaleEntryEnded,
-		Tickets:           rdb.NewTicketRepository(db, outbox),
+		Tickets:           rdb.NewTicketRepository(db, announcer),
 		TimeZone:          japanTime,
 	}
 }
@@ -287,7 +367,7 @@ func workerNotificationDeps(cfg *config.WorkerConfig, db *rdb.Database, outbox r
 // read, email through Postmark (a no-op sender reporting Unavailable without
 // a token), then Deliver. The worker refunds nothing, so the Order's payment
 // provider part is the no-op.
-func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location, logger *logging.Logger) error {
+func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, japanTime *time.Location, logger *logging.Logger) error {
 	workflows, err := provideWorkflows(ctx, db, logger)
 	if err != nil {
 		return err
@@ -295,21 +375,21 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 	orderRepo := repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger))
 	subjects := usecase.SubjectDeps{
 		Now:           time.Now,
-		Users:         rdb.NewUserRepository(db, outbox),
-		Follows:       rdb.NewFollowRepository(db, outbox),
-		Artists:       rdb.NewArtistRepository(db, outbox),
-		Concerts:      rdb.NewConcertRepository(db, outbox),
+		Users:         rdb.NewUserRepository(db, announcer),
+		Follows:       rdb.NewFollowRepository(db, announcer),
+		Artists:       rdb.NewArtistRepository(db, announcer),
+		Concerts:      rdb.NewConcertRepository(db, announcer),
 		Orders:        orderRepo,
-		TicketSales:   rdb.NewTicketSaleRepository(db, outbox),
-		Entries:       rdb.NewLotteryEntryRepository(db, outbox),
-		ResaleEntries: rdb.NewResaleEntryRepository(db, outbox),
+		TicketSales:   rdb.NewTicketSaleRepository(db, announcer),
+		Entries:       rdb.NewLotteryEntryRepository(db, announcer),
+		ResaleEntries: rdb.NewResaleEntryRepository(db, announcer),
 	}
 	notifications := usecase.NewNotificationUseCase(
 		rdb.NewNotificationRepository(db),
-		rdb.NewPushSubscriptionRepository(db, outbox),
+		rdb.NewPushSubscriptionRepository(db, announcer),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
 		workflows, infratelemetry.NewBusinessMetrics(), logger,
-		workerNotificationDeps(cfg, db, outbox, japanTime, logger, orderRepo, subjects),
+		workerNotificationDeps(cfg, db, announcer, japanTime, logger, orderRepo, subjects),
 		usecase.NewConcertsDeps{}, subjects,
 	)
 	workflow.Register(rt, usecase.WorkflowDeliverNotification, notifications.RunDeliver)
@@ -324,7 +404,7 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 	reminders := usecase.NewTicketSaleReminderDeliveryUseCase(
 		rdb.NewTicketSaleReminderRepository(db),
 		rdb.NewNotificationRepository(db),
-		rdb.NewPushSubscriptionRepository(db, outbox),
+		rdb.NewPushSubscriptionRepository(db, announcer),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
 		subjects, workflows,
 		infratelemetry.NewBusinessMetrics(), logger,
@@ -339,7 +419,7 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 // change email of each announced Passkey, and removes the accounts whose
 // deletion the APIs accepted; it starts nothing. The passkey use case records each passkey notice, whose
 // removal waits for the run of the same passkey's addition.
-func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, japanTime *time.Location,
+func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, japanTime *time.Location,
 	followPlans entity.FollowPlanSubscriptions, logger *logging.Logger) error {
 	emailVerifier, err := newEmailVerifier(&cfg.AccountEmailConfig, logger)
 	if err != nil {
@@ -350,16 +430,16 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		return err
 	}
 	deletionReads := usecase.DeletionBlockerReads{
-		Tickets:        rdb.NewTicketRepository(db, outbox),
+		Tickets:        rdb.NewTicketRepository(db, announcer),
 		Events:         rdb.NewEventRepository(db),
-		ResaleListings: rdb.NewResaleListingRepository(db, outbox),
-		LotteryEntries: rdb.NewLotteryEntryRepository(db, outbox),
-		ResaleEntries:  rdb.NewResaleEntryRepository(db, outbox),
-		Checkouts:      rdb.NewCheckoutRepository(db, outbox),
+		ResaleListings: rdb.NewResaleListingRepository(db, announcer),
+		LotteryEntries: rdb.NewLotteryEntryRepository(db, announcer),
+		ResaleEntries:  rdb.NewResaleEntryRepository(db, announcer),
+		Checkouts:      rdb.NewCheckoutRepository(db, announcer),
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,
 	}
-	users := usecase.NewUserUseCase(rdb.NewUserRepository(db, outbox), rdb.NewAreaRepository(db), deletionReads, nil, emailVerifier, nil,
+	users := usecase.NewUserUseCase(rdb.NewUserRepository(db, announcer), rdb.NewAreaRepository(db), deletionReads, nil, emailVerifier, nil,
 		newIdentityRemover(&cfg.AccountEmailConfig),
 		usecase.PasskeyMailers{
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
@@ -377,7 +457,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	if err != nil {
 		return err
 	}
-	passkeys := usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, outbox), rdb.NewUserRepository(db, outbox), workflows, time.Now, logger)
+	passkeys := usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, announcer), rdb.NewUserRepository(db, announcer), workflows, time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowRecordPasskeyChange, passkeys.RunRecordChange)
 
 	// The organizer API starts send-sign-in-links; the worker reads the
@@ -386,7 +466,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	if err != nil {
 		return err
 	}
-	organizers := usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, outbox), signInLinks, nil, newEmailUseCase(db, cfg.Postmark, logger),
+	organizers := usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, announcer), signInLinks, nil, newEmailUseCase(db, cfg.Postmark, logger),
 		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowSendSignInLinks, organizers.RunSendSignInLinks)
 	return nil
@@ -395,7 +475,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 // registerCreateFromDiscovered registers CreateFromDiscovered, which resolves
 // venues with Google Maps and reports each batch to product analytics. A local
 // worker without a GCP project leaves the started batches waiting.
-func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, analyticsClient usecase.AnalyticsClient, logger *logging.Logger) error {
+func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, analyticsClient usecase.AnalyticsClient, logger *logging.Logger) error {
 	if cfg.GCP.ProjectID == "" {
 		logger.Warn(ctx, "GCP_PROJECT_ID is not set; create-from-discovered is not run")
 		return nil
@@ -407,8 +487,8 @@ func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg
 	concerts := usecase.NewConcertCreationUseCase(
 		rdb.NewConcertCandidateRepository(db),
 		rdb.NewVenueRepository(db),
-		rdb.NewConcertRepository(db, outbox),
-		rdb.NewSeriesRepository(db, outbox),
+		rdb.NewConcertRepository(db, announcer),
+		rdb.NewSeriesRepository(db, announcer),
 		placeSearcher,
 		analyticsClient, time.Now,
 		logger,
@@ -428,7 +508,7 @@ func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg
 // Checkout's hold. The issue of an entry and every release call the payment
 // provider from the payment queue, what a person waits for from the checkout
 // queue (OpenSpec changes make-lottery-draw-durable, unify-order-issuance).
-func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, outbox rdb.Announcer, logger *logging.Logger) error {
+func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) error {
 	provider := rdb.CardAuthorizationProvider(infrapayment.NewNoopCardAuthorizationProvider(logger))
 	if cfg.StripeSecretKey != "" {
 		provider = infrapayment.NewStripeCardAuthorizationProvider(cfg.StripeSecretKey, infrapayment.LotteryCardAuthorizationPolicy, logger)
@@ -438,12 +518,12 @@ func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	payments := newPaymentProviders(cfg.StripeSecretKey, logger)
 	w := lotteryWorkerRepos{
 		db:                 db,
-		outbox:             outbox,
+		announcer:          announcer,
 		logger:             logger,
 		cardAuthorizations: entity.CardAuthorizationRepository(rdb.NewCardAuthorizationRepository(db, provider)),
-		saleRepo:           rdb.NewTicketSaleRepository(db, outbox),
+		saleRepo:           rdb.NewTicketSaleRepository(db, announcer),
 		stockRepo:          rdb.NewTicketStockRepository(db),
-		entryRepo:          rdb.NewLotteryEntryRepository(db, outbox),
+		entryRepo:          rdb.NewLotteryEntryRepository(db, announcer),
 		orderRepo:          repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders),
 		disputeRepo:        rdb.NewDisputeRepository(db, payments.disputes),
 		settlementRepo:     repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
@@ -460,7 +540,7 @@ func registerLotteryWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 // workflows of the worker share.
 type lotteryWorkerRepos struct {
 	db                 *rdb.Database
-	outbox             rdb.Announcer
+	announcer          rdb.Announcer
 	logger             *logging.Logger
 	cardAuthorizations entity.CardAuthorizationRepository
 	saleRepo           entity.TicketSaleRepository
@@ -483,7 +563,7 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 		EventRepo:                rdb.NewEventRepository(w.db),
 		EventState:               rdb.NewEventPublishStateRepository(w.db),
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(w.db),
-		UserRepo:                 rdb.NewUserRepository(w.db, w.outbox),
+		UserRepo:                 rdb.NewUserRepository(w.db, w.announcer),
 		CardAuthorizations:       w.cardAuthorizations,
 		Clock:                    time.Now,
 		Logger:                   w.logger,
@@ -493,7 +573,7 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 	workflow.Register(rt, usecase.WorkflowConfirmLotteryEntry, lottery.RunConfirm)
 
 	resale := usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
-		EntryRepo:          rdb.NewResaleEntryRepository(w.db, w.outbox),
+		EntryRepo:          rdb.NewResaleEntryRepository(w.db, w.announcer),
 		StockRepo:          w.stockRepo,
 		EventRepo:          rdb.NewEventRepository(w.db),
 		EventState:         rdb.NewEventPublishStateRepository(w.db),
@@ -513,24 +593,24 @@ func (w lotteryWorkerRepos) registerDraws(rt *workflow.Runtime) {
 // captures and releases a Checkout's.
 func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
 	orders := usecase.NewOrderUseCase(usecase.OrderDeps{
-		IssuanceRepo:             rdb.NewIssuanceRepository(w.db, w.outbox),
+		IssuanceRepo:             rdb.NewIssuanceRepository(w.db, w.announcer),
 		OrderRepo:                w.orderRepo,
 		EntryRepo:                w.entryRepo,
-		ResaleEntryRepo:          rdb.NewResaleEntryRepository(w.db, w.outbox),
+		ResaleEntryRepo:          rdb.NewResaleEntryRepository(w.db, w.announcer),
 		EventRepo:                rdb.NewEventRepository(w.db),
 		EventState:               rdb.NewEventPublishStateRepository(w.db),
-		CheckoutRepo:             rdb.NewCheckoutRepository(w.db, w.outbox),
+		CheckoutRepo:             rdb.NewCheckoutRepository(w.db, w.announcer),
 		EventOrganizerRepo:       rdb.NewEventOrganizerRepository(w.db),
-		OrganizerRepo:            rdb.NewOrganizerRepository(w.db, w.outbox),
+		OrganizerRepo:            rdb.NewOrganizerRepository(w.db, w.announcer),
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(w.db),
 		TicketSaleRepo:           w.saleRepo,
 		StockRepo:                w.stockRepo,
-		TicketRepo:               rdb.NewTicketRepository(w.db, w.outbox),
+		TicketRepo:               rdb.NewTicketRepository(w.db, w.announcer),
 		CardAuthorizations:       w.cardAuthorizations,
-		RefundRepo:               rdb.NewRefundRepository(w.db, w.outbox),
+		RefundRepo:               rdb.NewRefundRepository(w.db, w.announcer),
 		DisputeRepo:              w.disputeRepo,
 		SettlementRepo:           w.settlementRepo,
-		ResaleListingRepo:        rdb.NewResaleListingRepository(w.db, w.outbox),
+		ResaleListingRepo:        rdb.NewResaleListingRepository(w.db, w.announcer),
 		Clock:                    time.Now,
 		Logger:                   w.logger,
 	})
@@ -551,7 +631,7 @@ func (w lotteryWorkerRepos) registerOrderWorkflows(rt *workflow.Runtime) error {
 // and the worker's CheckoutUseCase, which only ends holds.
 func (w lotteryWorkerRepos) registerCheckoutAndRefunds(rt *workflow.Runtime) {
 	resaleListings := usecase.NewResaleListingUseCase(usecase.ResaleListingDeps{
-		Listings: rdb.NewResaleListingRepository(w.db, w.outbox),
+		Listings: rdb.NewResaleListingRepository(w.db, w.announcer),
 		Orders:   w.orderRepo,
 		Clock:    time.Now,
 		Logger:   w.logger,
@@ -559,7 +639,7 @@ func (w lotteryWorkerRepos) registerCheckoutAndRefunds(rt *workflow.Runtime) {
 	workflow.Register(rt, usecase.WorkflowRefundSold, resaleListings.RefundSold)
 
 	checkouts := usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
-		CheckoutRepo: rdb.NewCheckoutRepository(w.db, w.outbox),
+		CheckoutRepo: rdb.NewCheckoutRepository(w.db, w.announcer),
 		Clock:        time.Now,
 		Logger:       w.logger,
 	})

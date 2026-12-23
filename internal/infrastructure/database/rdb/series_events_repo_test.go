@@ -37,7 +37,7 @@ func newAuthoredFixture(t *testing.T, db *rdb.Database) *authoredFixture {
 		db:       db,
 		t:        t,
 		ctx:      context.Background(),
-		repo:     rdb.NewSeriesRepository(db, testOutbox),
+		repo:     rdb.NewSeriesRepository(db, testAnnouncer),
 		orgID:    seedOrganizer(t, db),
 		artistID: seedArtist(t, db, "Lifecycle Band", uuid.NewV4().String()),
 		venueID:  seedVenue(t, db, "Lifecycle Hall"),
@@ -450,7 +450,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 		discoveredID, _ := f.discovered(authoredFirstDate, hourAt(18))
 		foundSeries := f.seriesOf(discoveredID)
 
-		sales := rdb.NewTicketSaleRepository(db, testOutbox)
+		sales := rdb.NewTicketSaleRepository(db, testAnnouncer)
 		found := func(name string, method entity.TicketSaleMethod, wide bool, events ...string) entity.TicketSaleID {
 			id, _, err := sales.UpsertDiscovered(f.ctx, &entity.DiscoveredTicketSale{
 				TimeZone: "Asia/Tokyo", SeriesID: foundSeries, Name: name, Method: method, EventIDs: events, SeriesWide: wide,
@@ -857,7 +857,7 @@ func TestSeriesRepository_CancelEvents(t *testing.T) {
 
 // cancelledOf returns the EVENT.cancelled announcements of the events
 // recorded after mark.
-func cancelledOf(t *testing.T, db *rdb.Database, mark int64, eventIDs ...string) []*entityv1.Event {
+func cancelledOf(t *testing.T, db *rdb.Database, mark string, eventIDs ...string) []*entityv1.Event {
 	t.Helper()
 	return announcedSince(t, db, mark, entity.SubjectEventCancelled, func() *entityv1.Event { return &entityv1.Event{} },
 		func(e *entityv1.Event) bool { return slices.Contains(eventIDs, e.GetId().GetValue()) })
@@ -871,7 +871,7 @@ func TestSeriesRepository_CancelEvents_Announces(t *testing.T) {
 		// @spec components/entity/series/cancel-events "Two dates cancelled"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStatePublished)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
@@ -886,7 +886,7 @@ func TestSeriesRepository_CancelEvents_Announces(t *testing.T) {
 		// @spec components/entity/series/cancel-events "Draft removed"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStateDraft)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := f.repo.CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
@@ -900,7 +900,7 @@ func TestSeriesRepository_CancelEvents_Announces(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished, entity.PublishStateDraft)
 
-		_, err := rdb.NewSeriesRepository(db, failingOutbox{}).CancelEvents(f.ctx, seriesID, ids, cancelAt)
+		_, err := rdb.NewSeriesRepository(db, failingAnnouncer{}).CancelEvents(f.ctx, seriesID, ids, cancelAt)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		state, ok := f.state(ids[0])

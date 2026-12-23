@@ -151,7 +151,7 @@ func TestLotteryEntryRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("entry stored", func(t *testing.T) {
@@ -419,7 +419,7 @@ func TestLotteryEntryRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 	f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 
@@ -447,7 +447,7 @@ func TestLotteryEntryRepository_GetByCardAuthorizationID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 	f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 
@@ -474,7 +474,7 @@ func TestLotteryEntryRepository_ListByTicketSaleAndUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("entry of the user", func(t *testing.T) {
@@ -520,7 +520,7 @@ func TestLotteryEntryRepository_ListByUser(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("entries for two ticket types", func(t *testing.T) {
@@ -552,7 +552,7 @@ func TestLotteryEntryRepository_ListEnteredByTicketSaleAndTicketStock(t *testing
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("mixed states", func(t *testing.T) {
@@ -590,7 +590,7 @@ func TestLotteryEntryRepository_GetStatsByTicketSaleAndTicketStock(t *testing.T)
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("after the draw", func(t *testing.T) {
@@ -650,8 +650,8 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
-	sales := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
+	sales := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// get reads an entry back.
@@ -772,7 +772,7 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 		order := []entity.StockDrawOrder{drawOrder(f, first, second, third)}
 		// A first-come checkout of the event commits 2 tickets after the
 		// order was fixed.
-		checkouts := rdb.NewCheckoutRepository(db, testOutbox)
+		checkouts := rdb.NewCheckoutRepository(db, testAnnouncer)
 		firstCome := seedSale(t, db, f.EventID, entity.TicketSaleMethodFirstCome, saleWindowStart, saleWindowStart.Add(24*time.Hour))
 		at := saleWindowStart.Add(time.Hour)
 		held, err := checkouts.GetOrCreateHeld(ctx, f.ID, firstCome, nextFan(t, db), 2, nil)
@@ -800,8 +800,8 @@ func TestLotteryEntryRepository_PersistDrawOutcome(t *testing.T) {
 func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
-	issuance := rdb.NewIssuanceRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
+	issuance := rdb.NewIssuanceRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// drawnWin records a draw of the fixture's stock that the entry wins at
@@ -826,7 +826,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 		require.NoError(t, err)
 		return e
 	}
-	drawnOf := func(t *testing.T, mark int64, id entity.LotteryEntryID) []*entityv1.LotteryEntry {
+	drawnOf := func(t *testing.T, mark string, id entity.LotteryEntryID) []*entityv1.LotteryEntry {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectLotteryEntryLost, func() *entityv1.LotteryEntry { return &entityv1.LotteryEntry{} },
 			func(e *entityv1.LotteryEntry) bool { return e.GetId().GetValue() == string(id) })
@@ -851,7 +851,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 	t.Run("win reverted for a cancelled concert", func(t *testing.T) {
 		// @spec components/entity/lottery-entry/revert-win "Win reverted for a cancelled concert"
 		won, _ := drawnWin(t)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonConcertCancelled))
 
@@ -909,7 +909,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 	t.Run("win reverted and announced", func(t *testing.T) {
 		// @spec components/entity/lottery-entry/revert-win "Win reverted and announced"
 		won, _ := drawnWin(t)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonCardNotCharged))
 
@@ -924,7 +924,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 		// @spec components/entity/lottery-entry/revert-win "Already reverted announces nothing"
 		won, _ := drawnWin(t)
 		require.NoError(t, repo.RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonCardNotCharged))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonCardNotCharged))
 
@@ -935,7 +935,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 		// @spec components/entity/lottery-entry/revert-win "Announcement cannot be recorded"
 		won, _ := drawnWin(t)
 
-		err := rdb.NewLotteryEntryRepository(db, failingOutbox{}).RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonCardNotCharged)
+		err := rdb.NewLotteryEntryRepository(db, failingAnnouncer{}).RevertWin(ctx, won.ID, entity.LotteryEntryLostReasonCardNotCharged)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		got := get(t, won.ID)
@@ -947,7 +947,7 @@ func TestLotteryEntryRepository_RevertWin(t *testing.T) {
 func TestLotteryEntryRepository_EndEnteredByEvent(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	get := func(t *testing.T, id entity.LotteryEntryID) *entity.LotteryEntry {
@@ -958,7 +958,7 @@ func TestLotteryEntryRepository_EndEnteredByEvent(t *testing.T) {
 	}
 	// endedOf returns the LOTTERY_ENTRY.lost announcements since mark of the
 	// given entries.
-	endedOf := func(t *testing.T, mark int64, entries ...*entity.LotteryEntry) []*entityv1.LotteryEntry {
+	endedOf := func(t *testing.T, mark string, entries ...*entity.LotteryEntry) []*entityv1.LotteryEntry {
 		t.Helper()
 		ids := make(map[string]bool, len(entries))
 		for _, e := range entries {
@@ -1035,7 +1035,7 @@ func TestLotteryEntryRepository_EndEnteredByEvent(t *testing.T) {
 		// @spec components/entity/lottery-entry/end-entered-by-event "No entries"
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 		lost := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateLost)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.EndEnteredByEvent(ctx, f.EventID), "an event without Entered entries")
 		require.NoError(t, repo.EndEnteredByEvent(ctx, entity.NewID()), "no event has the id")
@@ -1049,7 +1049,7 @@ func TestLotteryEntryRepository_EndEnteredByEvent(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 		first := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		second := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 1, entity.LotteryEntryStateEntered)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.EndEnteredByEvent(ctx, f.EventID))
 
@@ -1070,7 +1070,7 @@ func TestLotteryEntryRepository_EndEnteredByEvent(t *testing.T) {
 		f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 		e := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		require.NoError(t, repo.EndEnteredByEvent(ctx, f.EventID))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.EndEnteredByEvent(ctx, f.EventID))
 
@@ -1083,7 +1083,7 @@ func TestLotteryEntryRepository_EndEnteredByEvent(t *testing.T) {
 		first := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 2, entity.LotteryEntryStateEntered)
 		second := insertLotteryEntry(t, db, f, f.SaleID, newUserID(t, db), 1, entity.LotteryEntryStateEntered)
 
-		err := rdb.NewLotteryEntryRepository(db, failingOutbox{}).EndEnteredByEvent(ctx, f.EventID)
+		err := rdb.NewLotteryEntryRepository(db, failingAnnouncer{}).EndEnteredByEvent(ctx, f.EventID)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, first, get(t, first.ID))
@@ -1140,7 +1140,7 @@ func failOrderUpdate(t *testing.T, db *rdb.Database, id entity.OrderID) {
 func TestLotteryEntryRepository_StatsParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	saleID, a, b := seedLotteryOfTwoStocks(t, db, 100, 100)
 
 	var ofA []*entity.LotteryEntry

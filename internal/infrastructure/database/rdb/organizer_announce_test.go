@@ -35,8 +35,8 @@ func TestOrganizerRepository_CompareAndSetStatusAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewOrganizerRepository(db, testOutbox)
-	createdOf := func(t *testing.T, mark int64, id string) []*entityv1.Organizer {
+	repo := rdb.NewOrganizerRepository(db, testAnnouncer)
+	createdOf := func(t *testing.T, mark string, id string) []*entityv1.Organizer {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectOrganizerActivated, func() *entityv1.Organizer { return &entityv1.Organizer{} },
 			func(o *entityv1.Organizer) bool { return o.GetId().GetValue() == id })
@@ -45,7 +45,7 @@ func TestOrganizerRepository_CompareAndSetStatusAnnounces(t *testing.T) {
 	t.Run("organizer activated", func(t *testing.T) {
 		// @spec components/entity/organizer/compare-and-set-status "Organizer activated"
 		id := seedOrganizerInStatus(t, db, entity.OrganizerStatusProvisioning)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		changed, err := repo.CompareAndSetStatus(ctx, id, entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive)
 
@@ -59,7 +59,7 @@ func TestOrganizerRepository_CompareAndSetStatusAnnounces(t *testing.T) {
 	t.Run("status changed meanwhile", func(t *testing.T) {
 		// @spec components/entity/organizer/compare-and-set-status "Status changed meanwhile"
 		id := seedOrganizerInStatus(t, db, entity.OrganizerStatusDeactivated)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		changed, err := repo.CompareAndSetStatus(ctx, id, entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive)
 
@@ -72,7 +72,7 @@ func TestOrganizerRepository_CompareAndSetStatusAnnounces(t *testing.T) {
 		// @spec components/entity/organizer/compare-and-set-status "Announcement cannot be recorded"
 		id := seedOrganizerInStatus(t, db, entity.OrganizerStatusProvisioning)
 
-		_, err := rdb.NewOrganizerRepository(db, failingOutbox{}).CompareAndSetStatus(ctx, id, entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive)
+		_, err := rdb.NewOrganizerRepository(db, failingAnnouncer{}).CompareAndSetStatus(ctx, id, entity.OrganizerStatusProvisioning, entity.OrganizerStatusActive)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, entity.OrganizerStatusProvisioning, organizerStatus(t, db, id))
@@ -83,8 +83,8 @@ func TestOrganizerRepository_AssociateArtistAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewOrganizerRepository(db, testOutbox)
-	associatedOf := func(t *testing.T, mark int64, artistID string) []*entityv1.Artist {
+	repo := rdb.NewOrganizerRepository(db, testAnnouncer)
+	associatedOf := func(t *testing.T, mark string, artistID string) []*entityv1.Artist {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectArtistRepresented, func() *entityv1.Artist { return &entityv1.Artist{} },
 			func(a *entityv1.Artist) bool { return a.GetId().GetValue() == artistID })
@@ -104,7 +104,7 @@ func TestOrganizerRepository_AssociateArtistAnnounces(t *testing.T) {
 	t.Run("unrepresented artist linked", func(t *testing.T) {
 		// @spec components/entity/organizer/associate-artist "Unrepresented Artist linked"
 		org, artistID := seedOrganizer(t, db), newArtist(t)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.AssociateArtist(ctx, org, artistID))
 
@@ -117,7 +117,7 @@ func TestOrganizerRepository_AssociateArtistAnnounces(t *testing.T) {
 		// @spec components/entity/organizer/associate-artist "Artist already represented"
 		artistID := newArtist(t)
 		require.NoError(t, repo.AssociateArtist(ctx, seedOrganizer(t, db), artistID))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		err := repo.AssociateArtist(ctx, seedOrganizer(t, db), artistID)
 
@@ -155,7 +155,7 @@ func TestOrganizerRepository_AssociateArtistAnnounces(t *testing.T) {
 		require.Equal(t, entity.OrganizerStatusActive, read.Status)
 		// A Deactivate commits before the link.
 		require.NoError(t, repo.SetStatus(ctx, org, entity.OrganizerStatusDeactivated))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		err = repo.AssociateArtist(ctx, org, artistID)
 
@@ -168,7 +168,7 @@ func TestOrganizerRepository_AssociateArtistAnnounces(t *testing.T) {
 		// @spec components/entity/organizer/associate-artist "Announcement cannot be recorded"
 		org, artistID := seedOrganizer(t, db), newArtist(t)
 
-		err := rdb.NewOrganizerRepository(db, failingOutbox{}).AssociateArtist(ctx, org, artistID)
+		err := rdb.NewOrganizerRepository(db, failingAnnouncer{}).AssociateArtist(ctx, org, artistID)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, representedBy(t, artistID), "the Artist is linked to no Organizer")

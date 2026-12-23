@@ -30,9 +30,9 @@ func TestResaleListingRepository_ListingWhileResoldTicketsAreIssued(t *testing.T
 	t.Parallel()
 	db := newTestDBWithPool(t, 8)
 	ctx := context.Background()
-	entries := rdb.NewResaleEntryRepository(db, testOutbox)
-	issuance := rdb.NewIssuanceRepository(db, testOutbox)
-	listings := rdb.NewResaleListingRepository(db, testOutbox)
+	entries := rdb.NewResaleEntryRepository(db, testAnnouncer)
+	issuance := rdb.NewIssuanceRepository(db, testAnnouncer)
+	listings := rdb.NewResaleListingRepository(db, testAnnouncer)
 
 	for range 50 {
 		f := seedResaleStock(t, db, 4, 4)
@@ -70,8 +70,8 @@ func TestResaleListingRepository_ListingWhileAnotherFanCommits(t *testing.T) {
 	t.Parallel()
 	db := newTestDBWithPool(t, 8)
 	ctx := context.Background()
-	checkouts := rdb.NewCheckoutRepository(db, testOutbox)
-	listings := rdb.NewResaleListingRepository(db, testOutbox)
+	checkouts := rdb.NewCheckoutRepository(db, testAnnouncer)
+	listings := rdb.NewResaleListingRepository(db, testAnnouncer)
 
 	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 150, 4)
 	seller := seedResoldSeller(t, db, f)

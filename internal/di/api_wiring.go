@@ -128,41 +128,41 @@ type apiRepos struct {
 func newAPIRepos(db *rdb.Database, cfg *config.ServerConfig, logger *logging.Logger) apiRepos {
 	payments := newPaymentProviders(cfg.Stripe.SecretKey, logger)
 	return apiRepos{
-		userRepo:                  rdb.NewUserRepository(db, newOutbox(logger)),
+		userRepo:                  rdb.NewUserRepository(db, newAnnouncer()),
 		areaRepo:                  rdb.NewAreaRepository(db),
-		artistRepo:                rdb.NewArtistRepository(db, newOutbox(logger)),
-		followRepo:                rdb.NewFollowRepository(db, newOutbox(logger)),
-		concertRepo:               rdb.NewConcertRepository(db, newOutbox(logger)),
+		artistRepo:                rdb.NewArtistRepository(db, newAnnouncer()),
+		followRepo:                rdb.NewFollowRepository(db, newAnnouncer()),
+		concertRepo:               rdb.NewConcertRepository(db, newAnnouncer()),
 		venueRepo:                 rdb.NewVenueRepository(db),
-		seriesRepo:                rdb.NewSeriesRepository(db, newOutbox(logger)),
+		seriesRepo:                rdb.NewSeriesRepository(db, newAnnouncer()),
 		concertSearchRepo:         rdb.NewConcertSearchRepository(db),
 		concertCandidateRepo:      rdb.NewConcertCandidateRepository(db),
 		rejectedConcertRepo:       rdb.NewRejectedConcertRepository(db),
-		pushSubRepo:               rdb.NewPushSubscriptionRepository(db, newOutbox(logger)),
-		ticketJourneyRepo:         rdb.NewTicketJourneyRepository(db, newOutbox(logger)),
-		organizerRepo:             rdb.NewOrganizerRepository(db, newOutbox(logger)),
+		pushSubRepo:               rdb.NewPushSubscriptionRepository(db, newAnnouncer()),
+		ticketJourneyRepo:         rdb.NewTicketJourneyRepository(db, newAnnouncer()),
+		organizerRepo:             rdb.NewOrganizerRepository(db, newAnnouncer()),
 		identityVerificationRepo:  rdb.NewIdentityVerificationRepository(db),
-		lotteryEntryRepo:          rdb.NewLotteryEntryRepository(db, newOutbox(logger)),
+		lotteryEntryRepo:          rdb.NewLotteryEntryRepository(db, newAnnouncer()),
 		eventPublishState:         rdb.NewEventPublishStateRepository(db),
 		orderRepo:                 repository.NewOrderRepository(rdb.NewOrderRepository(db), payments.orders),
-		ticketRepo:                rdb.NewTicketRepository(db, newOutbox(logger)),
-		issuanceRepo:              rdb.NewIssuanceRepository(db, newOutbox(logger)),
+		ticketRepo:                rdb.NewTicketRepository(db, newAnnouncer()),
+		issuanceRepo:              rdb.NewIssuanceRepository(db, newAnnouncer()),
 		settlementRepo:            repository.NewSettlementRepository(rdb.NewSettlementRepository(db), payments.settlements),
 		payoutAccountRepo:         repository.NewPayoutAccountRepository(rdb.NewPayoutAccountRepository(db), payments.payoutAccounts),
 		eventStartTimeRepo:        rdb.NewEventStartTimeRepository(db),
 		eventOrganizerRepo:        rdb.NewEventOrganizerRepository(db),
-		ticketSaleRepo:            rdb.NewTicketSaleRepository(db, newOutbox(logger)),
+		ticketSaleRepo:            rdb.NewTicketSaleRepository(db, newAnnouncer()),
 		seatTypeRepo:              rdb.NewSeatTypeRepository(db),
 		ticketStockRepo:           rdb.NewTicketStockRepository(db),
-		checkoutRepo:              rdb.NewCheckoutRepository(db, newOutbox(logger)),
+		checkoutRepo:              rdb.NewCheckoutRepository(db, newAnnouncer()),
 		eventRepo:                 rdb.NewEventRepository(db),
-		resaleListingRepo:         rdb.NewResaleListingRepository(db, newOutbox(logger)),
+		resaleListingRepo:         rdb.NewResaleListingRepository(db, newAnnouncer()),
 		walletPublicKeyRepo:       rdb.NewWalletPublicKeyRepository(db),
 		scannerRepo:               rdb.NewScannerRepository(db),
 		admissionRepo:             rdb.NewAdmissionRepository(db),
 		rejectedScanRepo:          rdb.NewRejectedScanRepository(db),
 		processedWebhookEventRepo: rdb.NewProcessedWebhookEventRepository(db),
-		resaleEntryRepo:           rdb.NewResaleEntryRepository(db, newOutbox(logger)),
+		resaleEntryRepo:           rdb.NewResaleEntryRepository(db, newAnnouncer()),
 		notificationRepo:          rdb.NewNotificationRepository(db),
 	}
 }
@@ -264,7 +264,7 @@ func (w *apiWiring) buildCatalogue() error {
 		Orders:         w.orderRepo,
 		Now:            time.Now,
 	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(w.db), time.Now, logger)
-	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newOutbox(logger)), w.userRepo, w.workflows, time.Now, logger)
+	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newAnnouncer()), w.userRepo, w.workflows, time.Now, logger)
 
 	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), time.Now, logger)
 	w.concertUC = concertUC
@@ -300,7 +300,7 @@ func (w *apiWiring) buildOrganizer() error {
 		shutdown.AddExternalPhase(storer)
 	}
 	// The API starts the send-sign-in-links workflow; the workflow worker sends.
-	w.organizerUC = usecase.NewOrganizerUseCase(w.organizerRepo, nil, w.workflows, nil, w.artistRepo, organizationRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.imageStorer,
+	w.organizerUC = usecase.NewOrganizerUseCase(w.organizerRepo, nil, w.workflows, nil, w.artistRepo, organizationRepo, rdb.NewSeriesImageRepository(db, newAnnouncer()), w.imageStorer,
 		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket},
 		w.businessMetrics, rdb.NewTransactor(db), time.Now, logger)
 	// Run the provisioning reconciler only on the workload that provisions
@@ -309,7 +309,7 @@ func (w *apiWiring) buildOrganizer() error {
 	if cfg.ProvisionsOrganizers() {
 		startOrganizerReconciler(ctx, w.organizerUC, logger)
 	}
-	w.seriesUC = usecase.NewSeriesUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.venueRepo, w.mapCatalog, w.organizerRepo, w.ticketSaleRepo,
+	w.seriesUC = usecase.NewSeriesUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newAnnouncer()), w.venueRepo, w.mapCatalog, w.organizerRepo, w.ticketSaleRepo,
 		w.imageStorer, usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, rdb.NewTransactor(db), logger, time.Now)
 
 	// Identity verification — select the real Pocket Sign Stamp client when all four
@@ -347,7 +347,7 @@ func (w *apiWiring) buildOrganizer() error {
 	// SeriesImageUseCase.Process is never called from the RPC server (only the dedicated
 	// series-image-consumer job in series_image_consumer.go invokes it), so no SeriesImageProcessor is
 	// wired here.
-	w.seriesImageUC = usecase.NewSeriesImageUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newOutbox(logger)), w.imageStorer, nil, logger)
+	w.seriesImageUC = usecase.NewSeriesImageUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newAnnouncer()), w.imageStorer, nil, logger)
 	// The series-image URL builder composes the CDN URLs of Series cover
 	// images for the handlers (pb.SeriesImageURLs). The CDN base is sourced
 	// from config (CDN_BASE_URL).
@@ -555,7 +555,7 @@ func (w *apiWiring) buildPayments() error {
 // buildNotifications builds the usecases of ticket journeys and notifications.
 func (w *apiWiring) buildNotifications() error {
 	cfg, logger := w.cfg, w.logger
-	w.ticketJourneyUC = usecase.NewTicketJourneyUseCase(w.ticketJourneyRepo, w.userRepo, w.concertRepo, w.followRepo, w.lotteryEntryRepo, w.orderRepo, w.ticketStockRepo, logger)
+	w.ticketJourneyUC = usecase.NewTicketJourneyUseCase(w.ticketJourneyRepo, w.userRepo, w.concertRepo, w.followRepo, w.lotteryEntryRepo, w.orderRepo, w.ticketStockRepo, rdb.NewTransactor(w.db), logger)
 	webpushSender := infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact)
 	// The API never sends order confirmations (the consumer does), so the
 	// order-confirmation dependencies stay empty here.

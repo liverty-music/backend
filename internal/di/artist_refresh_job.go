@@ -50,7 +50,7 @@ func InitializeArtistRefreshJobApp(ctx context.Context) (*ArtistRefreshJobApp, e
 	}
 
 	// Repositories
-	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
+	artistRepo := rdb.NewArtistRepository(db, newAnnouncer())
 
 	// Infrastructure - the music catalog, read from its copy in the database
 	catalog := rdb.NewCatalogArtistRepository(db)

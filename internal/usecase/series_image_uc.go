@@ -275,12 +275,16 @@ func (uc *seriesImageUseCase) Process(ctx context.Context, seriesImageID, series
 	// new variants.
 	oldSeriesImageID, err := uc.seriesImageRepo.ReplaceCover(ctx, seriesID, seriesImageID)
 	if err != nil {
-		if errors.Is(err, apperr.ErrNotFound) {
-			// Series was deleted; nothing to cut over. Clean up and stop.
-			uc.logger.Warn(ctx, "series not found during cut-over; cleaning up",
+		if errors.Is(err, apperr.ErrNotFound) || errors.Is(err, apperr.ErrFailedPrecondition) {
+			// The Series is gone or has a newer cover: the image goes.
+			uc.logger.Info(ctx, "series is gone or has a newer cover; the processed image is deleted",
 				slog.String("series_id", seriesID),
 				slog.String("series_image_id", seriesImageID),
 			)
+			if err := uc.seriesImageRepo.Delete(ctx, seriesImageID); err != nil {
+				return fmt.Errorf("delete series image %s: %w", seriesImageID, err)
+			}
+			uc.reclaimOldVariants(ctx, servedBucket, seriesImage.OrganizerID, seriesImageID)
 			uc.cleanupOriginal(ctx, internalBucket, seriesImage.OrganizerID, seriesImageID)
 			return nil
 		}

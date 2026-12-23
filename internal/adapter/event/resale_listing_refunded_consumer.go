@@ -1,10 +1,11 @@
 package event
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 
-	"github.com/ThreeDotsLabs/watermill/message"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -27,15 +28,15 @@ func NewResaleListingRefundedConsumer(notificationUC usecase.NotificationUseCase
 }
 
 // Handle sends the listing's sold email.
-func (h *ResaleListingRefundedConsumer) Handle(msg *message.Message) error {
-	data, err := parseResaleListingRefunded(msg)
+func (h *ResaleListingRefundedConsumer) Handle(ctx context.Context, a entity.Announcement) error {
+	data, err := parseResaleListingRefunded(a)
 	if err != nil {
-		h.logger.Error(msg.Context(), "failed to parse RESALE_LISTING.refunded event", err)
+		h.logger.Error(ctx, "failed to parse RESALE_LISTING.refunded event", err)
 		return fmt.Errorf("parse RESALE_LISTING.refunded event: %w", err)
 	}
-	h.logger.Info(msg.Context(), "processing RESALE_LISTING.refunded for the sold email",
+	h.logger.Info(ctx, "processing RESALE_LISTING.refunded for the sold email",
 		slog.String("resale_listing_id", data.ResaleListingID))
-	if err := h.notificationUC.SendResaleSold(msg.Context(), data); err != nil {
+	if err := h.notificationUC.SendResaleSold(ctx, data); err != nil {
 		return fmt.Errorf("send resale sold email for listing %s: %w", data.ResaleListingID, err)
 	}
 	return nil

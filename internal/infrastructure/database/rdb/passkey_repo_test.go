@@ -17,8 +17,8 @@ const googlePasswordManagerAAGUID = "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4"
 func TestPasskeyRepository(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	users := rdb.NewUserRepository(db, testOutbox)
-	repo := rdb.NewPasskeyRepository(db, testOutbox)
+	users := rdb.NewUserRepository(db, testAnnouncer)
+	repo := rdb.NewPasskeyRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	newFan := func(t *testing.T) *entity.User {

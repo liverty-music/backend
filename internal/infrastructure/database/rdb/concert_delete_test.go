@@ -16,7 +16,7 @@ import (
 func TestConcertRepository_Delete(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewConcertRepository(db, testOutbox)
+	repo := rdb.NewConcertRepository(db, testAnnouncer)
 	ctx := context.Background()
 	exec := func(t *testing.T, query string, args ...any) {
 		t.Helper()
@@ -276,7 +276,7 @@ func TestConcertRepository_Delete(t *testing.T) {
 		eventID := seedEvent(t, db, venueID, artistID, "Once", "2026-08-01")
 		require.NoError(t, repo.Delete(ctx, eventID))
 
-		seriesID := seedSeries(t, ctx, rdb.NewSeriesRepository(db, testOutbox), "Once Again")
+		seriesID := seedSeries(t, ctx, rdb.NewSeriesRepository(db, testAnnouncer), "Once Again")
 		newEventID := uuid.NewV7().String()
 		created, err := repo.Create(ctx, &entity.Concert{
 			ID: newEventID, VenueID: venueID, SeriesID: seriesID,
@@ -296,7 +296,7 @@ func TestConcertRepository_Delete(t *testing.T) {
 // mustGetSale reads the sale with the repository.
 func mustGetSale(t *testing.T, db *rdb.Database, id entity.TicketSaleID) *entity.TicketSale {
 	t.Helper()
-	sale, err := rdb.NewTicketSaleRepository(db, testOutbox).Get(context.Background(), id)
+	sale, err := rdb.NewTicketSaleRepository(db, testAnnouncer).Get(context.Background(), id)
 	require.NoError(t, err)
 	return sale
 }

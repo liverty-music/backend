@@ -14,7 +14,7 @@ import (
 )
 
 // Announcer records announcements on the transaction of the change they
-// announce; *messaging.Outbox implements it. Announcing repositories take one
+// announce; *messaging.Announcer implements it. Announcing repositories take one
 // in their constructor.
 type Announcer interface {
 	// Record records one announcement of subject on tx; it is delivered only
@@ -39,7 +39,7 @@ type Announcer interface {
 
 // announced lists every type a repository may announce: the changed entity,
 // or the Concerts of one Series announced together. Announcing any other type
-// does not compile. The Outbox encodes a payload through
+// does not compile. The Announcer encodes a payload through
 // pb.AnnouncementEncoder, which must map every type listed here.
 type announced interface {
 	*entity.Artist |
@@ -70,7 +70,7 @@ type announcement[T announced] struct {
 
 // announce records one announcement of subject on tx, carrying payload. A
 // failure to record it is Unavailable, so the caller rolls back the change
-// and the operation can be repeated; a payload the Outbox cannot encode is
+// and the operation can be repeated; a payload the Announcer cannot encode is
 // Internal.
 func announce[T announced](ctx context.Context, out Announcer, tx pgx.Tx, subject string, payload T) error {
 	return announceAbout(ctx, out, tx, subject, "", payload)

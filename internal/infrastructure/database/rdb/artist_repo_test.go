@@ -16,7 +16,7 @@ import (
 func TestArtistRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// Pre-build reusable inputs so we can reference their generated IDs in want.
@@ -140,7 +140,7 @@ func TestArtistRepository_Create(t *testing.T) {
 func TestArtistRepository_ListByMBIDs(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -245,7 +245,7 @@ func TestArtistRepository_ListByMBIDs(t *testing.T) {
 func TestArtistRepository_UpdateFanart(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("stores and retrieves fanart data", func(t *testing.T) {
@@ -309,7 +309,7 @@ func TestArtistRepository_UpdateFanart(t *testing.T) {
 func TestArtistRepository_ListStaleOrMissingFanart(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 	const age = 7 * 24 * time.Hour
 	daysAgo := func(n int) time.Time { return time.Now().Add(-time.Duration(n) * 24 * time.Hour) }
@@ -427,7 +427,7 @@ func TestArtistRepository_ListStaleOrMissingFanart(t *testing.T) {
 func TestArtistRepository_UpdateName(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/update-name "Known artist"
@@ -474,7 +474,7 @@ func TestArtistRepository_UpdateName(t *testing.T) {
 func TestArtistRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	type args struct {
@@ -529,7 +529,7 @@ func TestArtistRepository_Get(t *testing.T) {
 func TestArtistRepository_GetByMBID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	const knownMBID = "bb000000-0000-0000-0000-0000getmbid1"
@@ -585,7 +585,7 @@ func TestArtistRepository_GetByMBID(t *testing.T) {
 func TestArtistRepository_List(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -641,7 +641,7 @@ func TestArtistRepository_List(t *testing.T) {
 func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	type args struct {
@@ -730,7 +730,7 @@ func TestArtistRepository_CreateOfficialSite(t *testing.T) {
 func TestArtistRepository_GetOfficialSite(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	type args struct {
@@ -793,7 +793,7 @@ func TestArtistRepository_GetOfficialSite(t *testing.T) {
 func TestArtistRepository_UpdateActivityEnded(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/update-activity-ended "Activity ended"
@@ -867,7 +867,7 @@ func TestArtistRepository_UpdateActivityEnded(t *testing.T) {
 func TestArtistRepository_ListRefreshDue(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 	const slots = 30
 
@@ -966,7 +966,7 @@ func TestArtistRepository_ListRefreshDue(t *testing.T) {
 func TestArtistRepository_FanartDueParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
 	threshold := now.Add(-entity.FanartStaleAge)

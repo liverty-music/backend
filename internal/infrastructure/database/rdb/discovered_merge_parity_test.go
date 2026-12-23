@@ -25,8 +25,8 @@ func TestDiscoveredMergeParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	concerts := rdb.NewConcertRepository(db, testOutbox)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	concerts := rdb.NewConcertRepository(db, testAnnouncer)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 	artistID := seedArtist(t, db, "merge-artist", uuid.NewV4().String())
 	venueID := seedVenue(t, db, "merge-venue-"+uuid.NewV7().String())
 

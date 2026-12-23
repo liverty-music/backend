@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 		}).Return(nil).Once()
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", journey(entityv1.TicketJourneyStatus_TICKET_JOURNEY_STATUS_TRACKING))
-		require.NoError(t, handler.Handle(msg))
+		require.NoError(t, handler.Handle(context.Background(), msg))
 	})
 
 	// A failed discovery is returned so the router redelivers it; the journey
@@ -57,7 +58,7 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 		}).Return(fmt.Errorf("gemini unavailable")).Once()
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", journey(entityv1.TicketJourneyStatus_TICKET_JOURNEY_STATUS_TRACKING))
-		err := handler.Handle(msg)
+		err := handler.Handle(context.Background(), msg)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "discover ticket sales on tracking of event event-1")
 	})
@@ -67,7 +68,7 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 
 		handler := event.NewTicketJourneyTrackingConsumer(ucmocks.NewMockTicketSaleDiscoveryUseCase(t), newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "parse TICKET_JOURNEY.status_changed event")
 	})

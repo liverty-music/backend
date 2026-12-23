@@ -40,7 +40,7 @@ func TestResaleDraw_Worker(t *testing.T) {
 	ctx := context.Background()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 
 	// Events on 10 March 2027, so these stocks have a daily draw at 12:00 on
 	// 9 March.

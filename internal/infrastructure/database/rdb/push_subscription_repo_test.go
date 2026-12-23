@@ -14,7 +14,7 @@ import (
 func TestPushSubscriptionRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewPushSubscriptionRepository(db, testOutbox)
+	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// Captured by the setup/check closures of the re-registration cases below,
@@ -179,7 +179,7 @@ func TestPushSubscriptionRepository_Create(t *testing.T) {
 func TestPushSubscriptionRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewPushSubscriptionRepository(db, testOutbox)
+	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -262,7 +262,7 @@ func TestPushSubscriptionRepository_Get(t *testing.T) {
 func TestPushSubscriptionRepository_Delete(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewPushSubscriptionRepository(db, testOutbox)
+	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {
@@ -353,7 +353,7 @@ func TestPushSubscriptionRepository_Delete(t *testing.T) {
 func TestPushSubscriptionRepository_ListByUserIDs(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewPushSubscriptionRepository(db, testOutbox)
+	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tests := []struct {

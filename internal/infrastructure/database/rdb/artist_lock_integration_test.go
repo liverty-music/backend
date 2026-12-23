@@ -58,7 +58,7 @@ func TestArtistChangedDuringALookup(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	sites := usecase.NewOfficialSiteUseCase(repo, rdb.NewTransactor(db))
@@ -124,7 +124,7 @@ func TestArtistChangedDuringALookup(t *testing.T) {
 		// artist is the one under the lock.
 		read := make(chan struct{}, 2)
 		reads := artistReads{ArtistRepository: repo, read: read}
-		follows := usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testOutbox), reads,
+		follows := usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testAnnouncer), reads,
 			answersAfter{func() { assert.NoError(t, repo.UpdateMBID(ctx, id, mbidB, "Penthouse", false, nil)) }, wrong},
 			rdb.NewTransactor(db), storyFollowMetrics{}, logger)
 

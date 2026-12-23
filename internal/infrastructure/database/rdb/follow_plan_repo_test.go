@@ -80,7 +80,7 @@ func TestFollowRepository_Follow_Limits(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	follows := rdb.NewFollowRepository(db, testOutbox)
+	follows := rdb.NewFollowRepository(db, testAnnouncer)
 	plans := rdb.NewFollowPlanRepository(db)
 
 	t.Run("repeat follow at the limit", func(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
@@ -39,7 +38,7 @@ func paidOrder() *entityv1.Order {
 	}
 }
 
-func makeOrderPaidMsg(t *testing.T) *message.Message {
+func makeOrderPaidMsg(t *testing.T) entity.Announcement {
 	t.Helper()
 	return makeAnnouncementMsg(t, "announcement-1", "", paidOrder())
 }
@@ -53,7 +52,7 @@ func TestOrderPaidConsumer(t *testing.T) {
 		notifications.EXPECT().SendOrderConfirmation(anyCtx, orderPaid).Return(nil).Once()
 		consumer := event.NewOrderPaidConsumer(notifications, ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 
-		assert.NoError(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)))
+		assert.NoError(t, consumer.HandleSendOrderConfirmation(context.Background(), makeOrderPaidMsg(t)))
 	})
 
 	t.Run("a failed confirmation is returned for redelivery", func(t *testing.T) {
@@ -62,7 +61,7 @@ func TestOrderPaidConsumer(t *testing.T) {
 		consumer := event.NewOrderPaidConsumer(notifications, ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 		notifications.EXPECT().SendOrderConfirmation(anyCtx, orderPaid).Return(errors.New("postmark down"))
 
-		assert.Error(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)))
+		assert.Error(t, consumer.HandleSendOrderConfirmation(context.Background(), makeOrderPaidMsg(t)))
 	})
 
 	t.Run("marks the fan's journey for the event of its TicketStock paid", func(t *testing.T) {
@@ -71,7 +70,7 @@ func TestOrderPaidConsumer(t *testing.T) {
 		journeys.EXPECT().MarkPaid(anyCtx, orderPaid).Return(nil).Once()
 		consumer := event.NewOrderPaidConsumer(ucmocks.NewMockNotificationUseCase(t), journeys, stubStocks{}, newTestLogger(t))
 
-		assert.NoError(t, consumer.HandleMarkPaid(makeOrderPaidMsg(t)))
+		assert.NoError(t, consumer.HandleMarkPaid(context.Background(), makeOrderPaidMsg(t)))
 	})
 
 	t.Run("an Order without a TicketStock is an error", func(t *testing.T) {
@@ -83,7 +82,7 @@ func TestOrderPaidConsumer(t *testing.T) {
 		order := paidOrder()
 		order.TicketStockId = nil
 
-		assert.Error(t, consumer.HandleMarkPaid(makeAnnouncementMsg(t, "announcement-1", "", order)))
+		assert.Error(t, consumer.HandleMarkPaid(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", order)))
 	})
 
 	t.Run("a malformed message is an error", func(t *testing.T) {
@@ -91,8 +90,8 @@ func TestOrderPaidConsumer(t *testing.T) {
 		// @spec components/infrastructure/backend/process/event-delivery "Announcement that cannot be read"
 		consumer := event.NewOrderPaidConsumer(ucmocks.NewMockNotificationUseCase(t), ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 
-		assert.Error(t, consumer.HandleMarkPaid(malformedMsg()))
-		err := consumer.HandleSendOrderConfirmation(malformedMsg())
+		assert.Error(t, consumer.HandleMarkPaid(context.Background(), malformedMsg()))
+		err := consumer.HandleSendOrderConfirmation(context.Background(), malformedMsg())
 		assert.Error(t, err)
 		assert.NotErrorIs(t, err, apperr.ErrUnavailable, "it is not delivered again but set aside")
 	})
@@ -123,12 +122,12 @@ func TestOrderPaidConsumer_Redelivery(t *testing.T) {
 	// fan-1 has no home (the users mock above), so MarkPaid raises no hype.
 	journeyUC := usecase.NewTicketJourneyUseCase(journeys, users, entitymocks.NewMockConcertRepository(t),
 		entitymocks.NewMockFollowRepository(t), entitymocks.NewMockLotteryEntryRepository(t),
-		entitymocks.NewMockOrderRepository(t), entitymocks.NewMockTicketStockRepository(t), logger)
+		entitymocks.NewMockOrderRepository(t), entitymocks.NewMockTicketStockRepository(t), attempts{}, logger)
 	consumer := event.NewOrderPaidConsumer(notificationUC, journeyUC, stubStocks{}, logger)
 
 	for range 2 {
-		require.NoError(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)))
-		require.NoError(t, consumer.HandleMarkPaid(makeOrderPaidMsg(t)))
+		require.NoError(t, consumer.HandleSendOrderConfirmation(context.Background(), makeOrderPaidMsg(t)))
+		require.NoError(t, consumer.HandleMarkPaid(context.Background(), makeOrderPaidMsg(t)))
 	}
 }
 
@@ -153,11 +152,11 @@ func TestOrderPaidConsumer_DatabaseUnreachable(t *testing.T) {
 	consumer := event.NewOrderPaidConsumer(notificationUC, ucmocks.NewMockTicketJourneyUseCase(t), stubStocks{}, newTestLogger(t))
 
 	for range hourOfDeliveries {
-		err := consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t))
+		err := consumer.HandleSendOrderConfirmation(context.Background(), makeOrderPaidMsg(t))
 		require.ErrorIs(t, err, apperr.ErrUnavailable, "the delivery fails for the moment, so the router delivers it again")
 	}
 
-	assert.NoError(t, consumer.HandleSendOrderConfirmation(makeOrderPaidMsg(t)), "the workflow starts once the database answers")
+	assert.NoError(t, consumer.HandleSendOrderConfirmation(context.Background(), makeOrderPaidMsg(t)), "the workflow starts once the database answers")
 }
 
 // anyPushMetrics returns a PushMetrics mock that accepts every recording.

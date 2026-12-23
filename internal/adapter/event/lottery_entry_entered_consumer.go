@@ -1,16 +1,15 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -36,9 +35,9 @@ func NewLotteryEntryEnteredConsumer(
 
 // decode reads the announcement: the new entry's Pending Order, with the
 // event of its TicketStock read by id.
-func (h *LotteryEntryEnteredConsumer) decode(msg *message.Message) (entity.LotteryEntryEnteredData, error) {
+func (h *LotteryEntryEnteredConsumer) decode(ctx context.Context, a entity.Announcement) (entity.LotteryEntryEnteredData, error) {
 	var order entityv1.Order
-	if err := eventmsg.ParseProtobufData(msg, &order); err != nil {
+	if err := parsePayload(a, &order); err != nil {
 		return entity.LotteryEntryEnteredData{}, err
 	}
 	data := entity.LotteryEntryEnteredData{
@@ -49,7 +48,7 @@ func (h *LotteryEntryEnteredConsumer) decode(msg *message.Message) (entity.Lotte
 	if data.LotteryEntryID == "" || data.UserID == "" || stockID == "" {
 		return entity.LotteryEntryEnteredData{}, errors.New("the Order names no lottery entry, user or TicketStock")
 	}
-	stock, err := h.stocks.Get(msg.Context(), entity.TicketStockID(stockID), time.Now())
+	stock, err := h.stocks.Get(ctx, entity.TicketStockID(stockID), time.Now())
 	if err != nil {
 		return entity.LotteryEntryEnteredData{}, fmt.Errorf("read the TicketStock %s of lottery entry %s: %w", stockID, data.LotteryEntryID, err)
 	}
@@ -58,15 +57,15 @@ func (h *LotteryEntryEnteredConsumer) decode(msg *message.Message) (entity.Lotte
 }
 
 // HandleMarkApplied records the fan's ticket journey for the event as Applied.
-func (h *LotteryEntryEnteredConsumer) HandleMarkApplied(msg *message.Message) error {
-	data, err := h.decode(msg)
+func (h *LotteryEntryEnteredConsumer) HandleMarkApplied(ctx context.Context, a entity.Announcement) error {
+	data, err := h.decode(ctx, a)
 	if err != nil {
-		h.logger.Error(msg.Context(), "failed to parse LOTTERY_ENTRY.entered event", err)
+		h.logger.Error(ctx, "failed to parse LOTTERY_ENTRY.entered event", err)
 		return fmt.Errorf("parse LOTTERY_ENTRY.entered event: %w", err)
 	}
-	h.logger.Info(msg.Context(), "processing LOTTERY_ENTRY.entered for the ticket journey",
+	h.logger.Info(ctx, "processing LOTTERY_ENTRY.entered for the ticket journey",
 		slog.String("lottery_entry_id", string(data.LotteryEntryID)))
-	if err := h.ticketJourneyUC.MarkApplied(msg.Context(), data); err != nil {
+	if err := h.ticketJourneyUC.MarkApplied(ctx, data); err != nil {
 		return fmt.Errorf("mark ticket journey applied for lottery entry %s: %w", data.LotteryEntryID, err)
 	}
 	return nil

@@ -2,11 +2,16 @@ package workflow
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-logging/logging"
 	"go.opentelemetry.io/otel"
@@ -14,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
+	"github.com/liverty-music/backend/internal/usecase"
 )
 
 // LogKeyWorkflowNeedsAdmin is the log message of a workflow that needs an
@@ -23,7 +29,8 @@ import (
 const LogKeyWorkflowNeedsAdmin = "workflow needs an admin"
 
 // LogKeyAnnouncementUndelivered is the message of the error log of an
-// announcement still in the outbox 10 minutes after it was recorded.
+// announcement not handed to its receivers, or of a receiver not started, held
+// up for 10 minutes.
 const LogKeyAnnouncementUndelivered = "announcement not delivered"
 
 // needsAdminStatuses are the ends of a workflow nobody planned for: it ended
@@ -53,13 +60,13 @@ const (
 
 	needsAdminGauge = "workflow.needs_admin"
 
-	// undeliveredAgeGauge is the age in seconds of the oldest announcement
-	// not yet delivered from the outbox, 0 when there is none. The alert
-	// fires above 600 (10 minutes).
+	// undeliveredAgeGauge is for how many seconds the delivery held up the
+	// longest has been so, 0 when none waits to start. The alert
+	// fires above 600 (10 minutes), and when the gauge is absent.
 	undeliveredAgeGauge = "event_delivery.oldest_undelivered_age_seconds"
 
-	// undeliveredReportAge is the age from which the oldest undelivered
-	// announcement is logged for an admin.
+	// undeliveredReportAge is how long an announcement is held up before it is
+	// logged for an admin.
 	undeliveredReportAge = 10 * time.Minute
 )
 
@@ -76,7 +83,8 @@ type gaugeKey struct {
 // logged workflows start empty when the worker does.
 type admin struct {
 	logger *logging.Logger
-	// pool reads the outbox (watermill_events_outbox on the search path).
+	// pool reads the deliveries (schema dbos) and the outbox of the previous
+	// release (watermill_events_outbox on the search path).
 	pool *pgxpool.Pool
 
 	mu     sync.Mutex
@@ -86,9 +94,9 @@ type admin struct {
 	logged map[string]bool
 	// undeliveredAge is the last value of the undelivered-age gauge.
 	undeliveredAge float64
-	// undeliveredLogged is the record time of the last oldest undelivered
-	// announcement logged, so each is logged once.
-	undeliveredLogged time.Time
+	// undeliveredLogged is the last oldest undelivered announcement logged, so
+	// each is logged once.
+	undeliveredLogged undelivered
 }
 
 func newAdmin(logger *logging.Logger, pool *pgxpool.Pool) (*admin, error) {
@@ -117,7 +125,7 @@ func newAdmin(logger *logging.Logger, pool *pgxpool.Pool) (*admin, error) {
 		return nil, toAppErr(err, "register the "+needsAdminGauge+" gauge")
 	}
 	_, err = otel.Meter(tracerName).Float64ObservableGauge(undeliveredAgeGauge,
-		metric.WithDescription("Age of the oldest announcement recorded in the outbox and not yet delivered"),
+		metric.WithDescription("How long the announcement held up the longest has waited for a delivery to start"),
 		metric.WithUnit("s"),
 		metric.WithFloat64Callback(func(_ context.Context, o metric.Float64Observer) error {
 			a.mu.Lock()
@@ -170,30 +178,121 @@ func (a *admin) reportNeedsAdmin(ctx dbos.Context, in dbos.ScheduledWorkflowInpu
 	return n, err
 }
 
-// reportUndelivered sets the undelivered-age gauge from the oldest row of
-// the outbox, and logs that announcement once, with its subject and record
-// time, when it is older than undeliveredReportAge.
+// undelivered is one announcement not yet delivered.
+type undelivered struct {
+	// subject is its event; empty when the record of the announcement is gone.
+	subject string
+	// recordTime is when it was recorded.
+	recordTime time.Time
+	// heldSince is since when nothing has moved it on (see oldestDeliveryQuery).
+	heldSince time.Time
+	// receiver is the receiver that has not started; empty when none was started.
+	receiver string
+}
+
+// oldestDeliveryQuery reads the delivery held up the longest among those that
+// have not started: a deliver-announcement that has not ended, which waits for
+// its turn or for a worker that knows its event, or a receiver that waits for
+// its turn or that a worker took under a name this one ($3) does not have.
+//
+// The queues limit starts, so a draw of 20,000 entries waits for more than an
+// hour while everything works. A delivery that waits for its turn is therefore
+// held up only since its queue last started one, and one a worker took since it
+// was taken; never since before it was recorded.
+//
+// Ids are <workflow name>:<announcement id>, and announcement ids are UUIDv7,
+// which hold the record time; the copy an admin forks has another id and is not
+// a delivery that waits. The event is in the input of the deliver-announcement,
+// which PostgreSQL wrote as plain JSON.
+const oldestDeliveryQuery = `
+	SELECT w.name, w.record_time, w.held_since,
+	       COALESCE(i.inputs::jsonb->'positionalArgs'->0->>'subject', '')
+	FROM (
+	    SELECT s.name, s.announcement_id, s.record_time,
+	           GREATEST(s.record_time, to_timestamp(CASE s.status WHEN 'PENDING' THEN s.started_at_epoch_ms ELSE q.last_start END / 1000.0)) AS held_since
+	    FROM (
+	        SELECT name, status, queue_name, started_at_epoch_ms, right(workflow_uuid, 36) AS announcement_id,
+	               uuid_extract_timestamp(right(workflow_uuid, 36)::uuid) AS record_time
+	        FROM dbos.workflow_status
+	        WHERE status IN ('ENQUEUED', 'DELAYED', 'PENDING')
+	          AND workflow_uuid = name || ':' || right(workflow_uuid, 36)
+	          AND (name = $1
+	               OR starts_with(name, $2) AND (status <> 'PENDING' OR name <> ALL($3)))
+	    ) s
+	    LEFT JOIN (
+	        SELECT queue_name, max(started_at_epoch_ms) AS last_start
+	        FROM dbos.workflow_status
+	        WHERE rate_limited = TRUE
+	        GROUP BY queue_name
+	    ) q ON q.queue_name = s.queue_name
+	) w
+	LEFT JOIN dbos.workflow_input i ON i.workflow_uuid = $1 || ':' || w.announcement_id
+	ORDER BY w.held_since, w.announcement_id, w.name
+	LIMIT 1`
+
+// oldestDelivery returns the delivery held up the longest among those that have
+// not started, or false when there is none. names are the workflows this worker
+// runs.
+func oldestDelivery(ctx context.Context, pool *pgxpool.Pool, names []string) (undelivered, bool, error) {
+	var (
+		name string
+		u    undelivered
+	)
+	err := pool.QueryRow(ctx, oldestDeliveryQuery, usecase.WorkflowDeliverAnnouncement, usecase.ReceiverWorkflowPrefix, names).
+		Scan(&name, &u.recordTime, &u.heldSince, &u.subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return undelivered{}, false, nil
+	}
+	if err != nil {
+		return undelivered{}, false, fmt.Errorf("read the oldest delivery not started: %w", err)
+	}
+	if name != usecase.WorkflowDeliverAnnouncement {
+		u.receiver = strings.TrimPrefix(name, usecase.ReceiverWorkflowPrefix)
+	}
+	return u, true, nil
+}
+
+// reportUndelivered sets the undelivered-age gauge from the announcement held up
+// the longest, as a workflow or in the outbox of the previous release,
+// and logs that announcement once, with its event, its record time and the
+// receiver that has not started, when it is held up for longer than undeliveredReportAge.
 func (a *admin) reportUndelivered(ctx context.Context) error {
-	u, ok, err := messaging.OldestUndelivered(ctx, a.pool)
+	a.mu.Lock()
+	names := slices.Clone(a.names)
+	a.mu.Unlock()
+	oldest, ok, err := oldestDelivery(ctx, a.pool, names)
+	if err != nil {
+		return toAppErr(err, "read the deliveries")
+	}
+	row, inOutbox, err := messaging.OldestUndelivered(ctx, a.pool)
 	if err != nil {
 		return toAppErr(err, "read the outbox")
 	}
+	if inOutbox && (!ok || row.RecordTime.Before(oldest.heldSince)) {
+		oldest, ok = undelivered{subject: row.Subject, recordTime: row.RecordTime, heldSince: row.RecordTime}, true
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !ok {
 		a.undeliveredAge = 0
 		return nil
 	}
-	age := a.now().Sub(u.RecordTime)
+	age := a.now().Sub(oldest.heldSince)
 	a.undeliveredAge = age.Seconds()
-	if age >= undeliveredReportAge && !u.RecordTime.Equal(a.undeliveredLogged) {
-		a.undeliveredLogged = u.RecordTime
-		a.logger.Error(ctx, LogKeyAnnouncementUndelivered, nil,
-			slog.String("subject", u.Subject),
-			slog.Time("record_time", u.RecordTime),
-			slog.Duration("age", age),
-		)
+	if age < undeliveredReportAge || oldest == a.undeliveredLogged {
+		return nil
 	}
+	a.undeliveredLogged = oldest
+	attrs := []slog.Attr{
+		slog.String("subject", oldest.subject),
+		slog.Time("record_time", oldest.recordTime),
+		slog.Duration("held_up_for", age),
+	}
+	if oldest.receiver != "" {
+		attrs = append(attrs, slog.String("receiver", oldest.receiver))
+	}
+	a.logger.Error(ctx, LogKeyAnnouncementUndelivered, nil, attrs...)
 	return nil
 }
 

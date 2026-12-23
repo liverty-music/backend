@@ -14,7 +14,7 @@ import (
 func TestSeriesRepository_Create(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewSeriesRepository(db, testOutbox)
+	repo := rdb.NewSeriesRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	tour := entity.NewSeries("Eras Tour 2026", entity.SeriesTypeTour, "https://example.com/eras")
@@ -120,7 +120,7 @@ func TestSeriesRepository_Create(t *testing.T) {
 func TestSeriesRepository_Get(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewSeriesRepository(db, testOutbox)
+	repo := rdb.NewSeriesRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	seeded := entity.NewSeries("Get Test Tour", entity.SeriesTypeTour, "https://example.com/get-test")
@@ -160,7 +160,7 @@ func TestSeriesRepository_Get(t *testing.T) {
 func TestSeriesRepository_ListByIDs(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewSeriesRepository(db, testOutbox)
+	repo := rdb.NewSeriesRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	a := entity.NewSeries("Series A", entity.SeriesTypeTour, "https://a.example.com")

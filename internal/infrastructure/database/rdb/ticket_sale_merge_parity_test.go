@@ -21,7 +21,7 @@ import (
 func TestDiscoveredTicketSaleMergeParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewTicketSaleRepository(db, testOutbox)
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	jst := time.FixedZone("JST", 9*60*60)

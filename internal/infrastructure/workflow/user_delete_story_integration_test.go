@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill"
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
@@ -67,8 +66,8 @@ func newDeletionStory(t *testing.T, apiClock usecase.Clock) *deletionStory {
 	}, true, logger)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	outbox := messaging.NewOutbox(watermill.NopLogger{}, pb.NewAnnouncementEncoder())
-	users := rdb.NewUserRepository(db, outbox)
+	announcer := messaging.NewAnnouncer(pb.NewAnnouncementEncoder())
+	users := rdb.NewUserRepository(db, announcer)
 
 	fan, err := users.Create(ctx, storyFan("zitadel-fan-1"))
 	require.NoError(t, err)
@@ -82,12 +81,12 @@ func newDeletionStory(t *testing.T, apiClock usecase.Clock) *deletionStory {
 	require.NoError(t, err)
 
 	reads := usecase.DeletionBlockerReads{
-		Tickets:        rdb.NewTicketRepository(db, outbox),
+		Tickets:        rdb.NewTicketRepository(db, announcer),
 		Events:         rdb.NewEventRepository(db),
-		ResaleListings: rdb.NewResaleListingRepository(db, outbox),
-		LotteryEntries: rdb.NewLotteryEntryRepository(db, outbox),
-		ResaleEntries:  rdb.NewResaleEntryRepository(db, outbox),
-		Checkouts:      rdb.NewCheckoutRepository(db, outbox),
+		ResaleListings: rdb.NewResaleListingRepository(db, announcer),
+		LotteryEntries: rdb.NewLotteryEntryRepository(db, announcer),
+		ResaleEntries:  rdb.NewResaleEntryRepository(db, announcer),
+		Checkouts:      rdb.NewCheckoutRepository(db, announcer),
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), payment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,
 	}

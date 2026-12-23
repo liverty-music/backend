@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -25,7 +26,7 @@ func TestFollowSearchConsumer_Handle(t *testing.T) {
 		concertUC.EXPECT().SearchNewConcertsOnFirstFollow(anyCtx, "artist-2").Return(fmt.Errorf("gemini unavailable")).Once()
 
 		follow := &entityv1.Follow{UserId: &entityv1.UserId{Value: "user-2"}, ArtistId: &entityv1.ArtistId{Value: "artist-2"}}
-		err := handler.Handle(makeAnnouncementMsg(t, "announcement-1", "", follow))
+		err := handler.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", follow))
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "search new concerts on first follow")
 	})
@@ -36,7 +37,7 @@ func TestFollowSearchConsumer_Handle(t *testing.T) {
 		concertUC := ucmocks.NewMockConcertUseCase(t)
 		handler := event.NewFollowSearchConsumer(concertUC, newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "parse FOLLOW.created event")
 	})

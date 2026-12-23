@@ -57,8 +57,8 @@ func provideSeriesImageUseCase(ctx context.Context, local bool, db *rdb.Database
 		return nil, err
 	}
 	return usecase.NewSeriesImageUseCase(
-		rdb.NewSeriesRepository(db, newOutbox(logger)),
-		rdb.NewSeriesImageRepository(db, newOutbox(logger)),
+		rdb.NewSeriesRepository(db, newAnnouncer()),
+		rdb.NewSeriesImageRepository(db, newAnnouncer()),
 		imageStorer, event.NewSeriesImageProcessor(logger), logger), nil
 }
 
@@ -103,7 +103,7 @@ func InitializeSeriesImageConsumerApp(ctx context.Context) (*SeriesImageConsumer
 	}
 
 	behaviorTable := []behaviorEntry{
-		{"process-series-image", on(entity.SubjectSeriesImageUploaded), event.NewSeriesImageConsumer(seriesImageUC, logger).Handle},
+		{"process-series-image", on(entity.SubjectSeriesImageUploaded), event.FromMessage(event.NewSeriesImageConsumer(seriesImageUC, logger).Handle)},
 	}
 
 	router, err := provideRouter(ctx, behaviorTable, cfg.NATS, goChannel, wmLogger, publisher, consumerHealth, logger)

@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestTicketSaleAnnouncementConsumer_Handle(t *testing.T) {
 
 		handler := event.NewTicketSaleAnnouncementConsumer(uc, newTestLogger(t))
 
-		err := handler.Handle(makeAnnouncementMsg(t, "announcement-1", "", sale))
+		err := handler.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", sale))
 		assert.Error(t, err)
 	})
 
@@ -47,7 +48,7 @@ func TestTicketSaleAnnouncementConsumer_Handle(t *testing.T) {
 		uc := ucmocks.NewMockTicketSaleAnnouncementUseCase(t)
 		handler := event.NewTicketSaleAnnouncementConsumer(uc, newTestLogger(t))
 
-		err := handler.Handle(malformedMsg())
+		err := handler.Handle(context.Background(), malformedMsg())
 		assert.Error(t, err)
 	})
 }

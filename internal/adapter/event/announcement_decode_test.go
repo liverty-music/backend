@@ -4,6 +4,7 @@ package event_test
 // failure paths are covered by the receiver's own test file.
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -40,8 +41,8 @@ func TestReceivers_Protobuf(t *testing.T) {
 			{Event: &entityv1.Event{Id: &entityv1.EventId{Value: "event-2"}}},
 		}}
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "artist-1", list)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "artist-1", list)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "artist-1", list)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "artist-1", list)))
 	})
 
 	t.Run("CONCERT.created without the Artist is an error", func(t *testing.T) {
@@ -49,7 +50,7 @@ func TestReceivers_Protobuf(t *testing.T) {
 		consumer := event.NewNotificationConsumer(ucmocks.NewMockNotificationUseCase(t), newTestLogger(t))
 		list := &entityv1.ConcertList{Concerts: []*entityv1.Concert{{Event: &entityv1.Event{Id: &entityv1.EventId{Value: "event-1"}}}}}
 
-		assert.Error(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", list)))
+		assert.Error(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", list)))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Artist announced"
@@ -61,8 +62,8 @@ func TestReceivers_Protobuf(t *testing.T) {
 		artists.EXPECT().VerifyMBID(anyCtx, "artist-1").Return(nil).Twice()
 		consumer := event.NewArtistRefreshConsumer(artists, newTestLogger(t))
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
 	})
 
 	t.Run("ARTIST.created syncs the image of the new Artist", func(t *testing.T) {
@@ -71,8 +72,8 @@ func TestReceivers_Protobuf(t *testing.T) {
 		images.EXPECT().SyncArtistImage(anyCtx, "artist-1", "11111111-1111-1111-1111-111111111111").Return(nil).Twice()
 		consumer := event.NewArtistImageConsumer(images, newTestLogger(t))
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
 	})
 
 	// @spec components/usecase/concert/search-new-concerts-on-first-follow "Follow announced"
@@ -85,8 +86,8 @@ func TestReceivers_Protobuf(t *testing.T) {
 		consumer := event.NewFollowSearchConsumer(concerts, newTestLogger(t))
 		follow := &entityv1.Follow{UserId: &entityv1.UserId{Value: "fan-1"}, ArtistId: &entityv1.ArtistId{Value: "artist-1"}}
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", follow)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", follow)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", follow)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", follow)))
 	})
 
 	t.Run("TICKET_SALE.discovered announces the discovered TicketSale", func(t *testing.T) {
@@ -108,8 +109,8 @@ func TestReceivers_Protobuf(t *testing.T) {
 			SaleStartTime: &datetime.DateTime{Year: 2026, Month: 11, Day: 1, Hours: 12, TimeOffset: &datetime.DateTime_TimeZone{TimeZone: &datetime.TimeZone{Id: "Asia/Tokyo"}}},
 		}
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", sale)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", sale)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", sale)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", sale)))
 	})
 
 	t.Run("RESALE_LISTING.refunded sends the sold email of the refunded listing", func(t *testing.T) {
@@ -128,7 +129,7 @@ func TestReceivers_Protobuf(t *testing.T) {
 			EventId: &entityv1.EventId{Value: "event-1"},
 		}
 
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", listing)))
-		require.NoError(t, consumer.Handle(makeAnnouncementMsg(t, "announcement-1", "", listing)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", listing)))
+		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", listing)))
 	})
 }

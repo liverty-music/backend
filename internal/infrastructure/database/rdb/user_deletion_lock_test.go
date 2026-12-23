@@ -33,7 +33,7 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
-	users := rdb.NewUserRepository(db, testOutbox)
+	users := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	cases := []struct {
@@ -48,7 +48,7 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 				f := seedStock(t, db, entity.TicketSaleMethodLottery, 10, 4)
 				stock, err := rdb.NewTicketStockRepository(db).Get(ctx, f.ID, saleWindowStart)
 				require.NoError(t, err)
-				repo := rdb.NewLotteryEntryRepository(db, testOutbox)
+				repo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 				return func() error {
 						order := entity.NewPendingOrder(userID, stock, 1, nil, entity.OrderPaymentProvider)
 						order.CardAuthorizationID = newCardAuthorizationID(db)
@@ -63,7 +63,7 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 			name: "resale entry",
 			create: func(t *testing.T, userID entity.UserID) (func() error, func() int) {
 				f := seedResaleStock(t, db, 10, 4)
-				repo := rdb.NewResaleEntryRepository(db, testOutbox)
+				repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 				return func() error {
 						_, err := repo.Create(ctx, newResaleEntry(db, f, userID, 1))
 						return err
@@ -76,7 +76,7 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 			name: "checkout",
 			create: func(t *testing.T, userID entity.UserID) (func() error, func() int) {
 				f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 10, 4)
-				repo := rdb.NewCheckoutRepository(db, testOutbox)
+				repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 				return func() error {
 						_, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, userID, 1, nil)
 						return err
@@ -105,7 +105,7 @@ func TestUserRepository_SerializeDeletion(t *testing.T) {
 		var orderID string
 		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT order_id FROM tickets WHERE id = $1`, string(ticketID)).Scan(&orderID))
 		ticket := &entity.Ticket{ID: ticketID, OrderID: entity.OrderID(orderID), UserID: entity.UserID(seller), EventID: f.EventID}
-		repo := rdb.NewResaleListingRepository(db, testOutbox)
+		repo := rdb.NewResaleListingRepository(db, testAnnouncer)
 		run := func() error {
 			_, err := repo.Create(ctx, entity.NewResaleListing(ticket, f.ID, f.SeatType, saleWindowStart.Add(24*time.Hour)))
 			return err
@@ -151,7 +151,7 @@ func countUserRows(db *rdb.Database, ctx context.Context, t *testing.T, query st
 func TestUserRepository_SerializeDeletion_OneConnection(t *testing.T) {
 	t.Parallel()
 	db := newTestDBWithPool(t, 1)
-	users := rdb.NewUserRepository(db, testOutbox)
+	users := rdb.NewUserRepository(db, testAnnouncer)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 
@@ -164,16 +164,16 @@ func TestUserRepository_SerializeDeletion_OneConnection(t *testing.T) {
 			}
 			// The reads of the deletion blockers, which iterate rows.
 			uid := entity.UserID(userID)
-			if _, err := rdb.NewTicketRepository(db, testOutbox).ListByUser(ctx, uid); err != nil {
+			if _, err := rdb.NewTicketRepository(db, testAnnouncer).ListByUser(ctx, uid); err != nil {
 				return err
 			}
-			if _, err := rdb.NewResaleListingRepository(db, testOutbox).ListByUser(ctx, uid); err != nil {
+			if _, err := rdb.NewResaleListingRepository(db, testAnnouncer).ListByUser(ctx, uid); err != nil {
 				return err
 			}
-			if _, err := rdb.NewLotteryEntryRepository(db, testOutbox).ListByUser(ctx, uid); err != nil {
+			if _, err := rdb.NewLotteryEntryRepository(db, testAnnouncer).ListByUser(ctx, uid); err != nil {
 				return err
 			}
-			if _, err := rdb.NewCheckoutRepository(db, testOutbox).ListByUser(ctx, uid); err != nil {
+			if _, err := rdb.NewCheckoutRepository(db, testAnnouncer).ListByUser(ctx, uid); err != nil {
 				return err
 			}
 			return users.Delete(ctx, userID)

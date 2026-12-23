@@ -10,7 +10,6 @@ import (
 
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 
 	"uuid"
 
@@ -122,7 +121,7 @@ type lotteryStory struct {
 	client *workflow.Client
 	// drawnMark, paidMark and enteredMark are the outbox offsets up to which
 	// the story handed announcements to their consumers.
-	drawnMark, paidMark, enteredMark, checkoutMark, cancelledMark int64
+	drawnMark, paidMark, enteredMark, checkoutMark, cancelledMark string
 	// followUps are the issue and release workflows started for drawn
 	// entries and not awaited yet.
 	followUps []string
@@ -182,14 +181,14 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 		logger:        logger,
 		cards:         newFakeCards(db),
 		pushes:        &pushStarts{},
-		drawnMark:     outboxMark(t, db),
-		paidMark:      outboxMark(t, db),
-		enteredMark:   outboxMark(t, db),
-		checkoutMark:  outboxMark(t, db),
-		cancelledMark: outboxMark(t, db),
+		drawnMark:     announcementMark(t, db),
+		paidMark:      announcementMark(t, db),
+		enteredMark:   announcementMark(t, db),
+		checkoutMark:  announcementMark(t, db),
+		cancelledMark: announcementMark(t, db),
 		orderRepo:     orderRepository(t, rdb.NewOrderRepository(db)),
-		userRepo:      rdb.NewUserRepository(db, testOutbox),
-		journeyRepo:   rdb.NewTicketJourneyRepository(db, testOutbox),
+		userRepo:      rdb.NewUserRepository(db, testAnnouncer),
+		journeyRepo:   rdb.NewTicketJourneyRepository(db, testAnnouncer),
 	}
 	s.setDatabaseClock()
 	s.seedOrganizerEvent()
@@ -197,18 +196,18 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	cardAuthorizations := rdb.NewCardAuthorizationRepository(db, s.checkoutCards)
 
 	clock := usecase.Clock(func() time.Time { return s.now })
-	saleRepo := rdb.NewTicketSaleRepository(db, testOutbox)
+	saleRepo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	stockRepo := rdb.NewTicketStockRepository(db)
 	seatTypeRepo := rdb.NewSeatTypeRepository(db)
-	entryRepo := rdb.NewLotteryEntryRepository(db, testOutbox)
+	entryRepo := rdb.NewLotteryEntryRepository(db, testAnnouncer)
 	eventRepo := rdb.NewEventRepository(db)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
-	ticketRepo := rdb.NewTicketRepository(db, testOutbox)
-	organizerRepo := rdb.NewOrganizerRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
+	ticketRepo := rdb.NewTicketRepository(db, testAnnouncer)
+	organizerRepo := rdb.NewOrganizerRepository(db, testAnnouncer)
 	eventOrganizerRepo := rdb.NewEventOrganizerRepository(db)
 	eventState := rdb.NewEventPublishStateRepository(db)
-	resaleEntryRepo := rdb.NewResaleEntryRepository(db, testOutbox)
-	resaleListingRepo := rdb.NewResaleListingRepository(db, testOutbox)
+	resaleEntryRepo := rdb.NewResaleEntryRepository(db, testAnnouncer)
+	resaleListingRepo := rdb.NewResaleListingRepository(db, testAnnouncer)
 	s.mailer = &storyMailer{}
 
 	s.seatTypes = usecase.NewSeatTypeUseCase(seatTypeRepo, seriesRepo)
@@ -224,14 +223,14 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	}
 	// The worker's OrderUseCase: issue, release, and the webhook's fulfilment.
 	s.orders = usecase.NewOrderUseCase(usecase.OrderDeps{
-		IssuanceRepo:             rdb.NewIssuanceRepository(db, testOutbox),
+		IssuanceRepo:             rdb.NewIssuanceRepository(db, testAnnouncer),
 		OrderRepo:                refundOrders,
 		EntryRepo:                entryRepo,
 		ResaleEntryRepo:          resaleEntryRepo,
 		EventOrganizerRepo:       eventOrganizerRepo,
 		OrganizerRepo:            organizerRepo,
 		IdentityVerificationRepo: rdb.NewIdentityVerificationRepository(db),
-		CheckoutRepo:             rdb.NewCheckoutRepository(db, testOutbox),
+		CheckoutRepo:             rdb.NewCheckoutRepository(db, testAnnouncer),
 		TicketSaleRepo:           saleRepo,
 		StockRepo:                stockRepo,
 		TicketRepo:               ticketRepo,
@@ -242,22 +241,22 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 		Logger:                   logger,
 	})
 	s.expiry = usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
-		CheckoutRepo: rdb.NewCheckoutRepository(db, testOutbox), Clock: clock, Logger: logger,
+		CheckoutRepo: rdb.NewCheckoutRepository(db, testAnnouncer), Clock: clock, Logger: logger,
 	})
 	s.tickets = usecase.NewTicketUseCase(s.orderRepo, ticketRepo, rdb.NewScannerRepository(db),
 		eventRepo, rdb.NewWalletPublicKeyRepository(db), rdb.NewAdmissionRepository(db),
 		rdb.NewRejectedScanRepository(db), logger)
-	s.journeys = usecase.NewTicketJourneyUseCase(s.journeyRepo, s.userRepo, rdb.NewConcertRepository(db, testOutbox),
-		rdb.NewFollowRepository(db, testOutbox), entryRepo, s.orderRepo, stockRepo, logger)
+	s.journeys = usecase.NewTicketJourneyUseCase(s.journeyRepo, s.userRepo, rdb.NewConcertRepository(db, testAnnouncer),
+		rdb.NewFollowRepository(db, testAnnouncer), entryRepo, s.orderRepo, stockRepo, rdb.NewTransactor(db), logger)
 	japanTime, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	s.notifications = usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db),
-		rdb.NewPushSubscriptionRepository(db, testOutbox), nil, s.pushes, nil, logger,
+		rdb.NewPushSubscriptionRepository(db, testAnnouncer), nil, s.pushes, nil, logger,
 		usecase.OrderConfirmationDeps{
 			Now:               time.Now,
 			Orders:            s.orderRepo,
 			Users:             s.userRepo,
-			Concerts:          rdb.NewConcertRepository(db, testOutbox),
+			Concerts:          rdb.NewConcertRepository(db, testAnnouncer),
 			EventOrganizer:    eventOrganizerRepo,
 			Organizers:        organizerRepo,
 			Mailer:            s.mailer,
@@ -298,7 +297,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	s.checkoutStarter = event.NewCheckoutConsumer(usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
 		Workflows: s.client, Clock: clock, Logger: logger,
 	}), logger)
-	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testOutbox),
+	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer),
 		rdb.NewVenueRepository(db), nil, organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, clock)
 	// The event consumer's LotteryEntryUseCase only ends the entries of a
 	// cancelled Event.
@@ -316,12 +315,12 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 func (s *lotteryStory) cancel(eventID string) {
 	s.t.Helper()
 	require.NoError(s.t, s.series.Cancel(s.ctx, s.organizerID, s.seriesID, []string{eventID}))
-	next := outboxMark(s.t, s.db)
-	msgs := announcedMessages(s.t, s.db, s.cancelledMark, entity.SubjectEventCancelled)
+	next := announcementMark(s.t, s.db)
+	msgs := announcementsSince(s.t, s.db, s.cancelledMark, entity.SubjectEventCancelled)
 	s.cancelledMark = next
 	require.NotEmpty(s.t, msgs, "the cancellation is announced")
 	for _, msg := range msgs {
-		require.NoError(s.t, s.lotteryCancellation.HandleEventCancelled(msg))
+		require.NoError(s.t, s.lotteryCancellation.HandleEventCancelled(context.Background(), msg))
 	}
 	s.startFollowUps()
 	s.awaitFollowUps()
@@ -417,7 +416,7 @@ func (s *lotteryStory) await(id string) {
 func (s *lotteryStory) seedOrganizerEvent() {
 	t := s.t
 	s.organizerID = seedOrganizer(t, s.db)
-	_, err := rdb.NewOrganizerRepository(s.db, testOutbox).SetBusinessDetails(s.ctx, s.organizerID, entity.BusinessDetails{
+	_, err := rdb.NewOrganizerRepository(s.db, testAnnouncer).SetBusinessDetails(s.ctx, s.organizerID, entity.BusinessDetails{
 		LegalName:           "株式会社テスト興行",
 		RepresentativeName:  "代表 太郎",
 		BusinessAddress:     "東京都渋谷区1-1-1",
@@ -543,20 +542,20 @@ func errorsIsNotFound(err error) bool {
 // loss notifier. It remembers the workflows the starter starts.
 func (s *lotteryStory) startFollowUps() int {
 	s.t.Helper()
-	next := outboxMark(s.t, s.db)
-	msgs := announcedMessages(s.t, s.db, s.drawnMark, entity.SubjectLotteryEntryWon, entity.SubjectLotteryEntryLost)
+	next := announcementMark(s.t, s.db)
+	msgs := announcementsSince(s.t, s.db, s.drawnMark, entity.SubjectLotteryEntryWon, entity.SubjectLotteryEntryLost)
 	s.drawnMark = next
 	for _, msg := range msgs {
-		require.NoError(s.t, s.drawn.HandleStartWorkflow(msg))
+		require.NoError(s.t, s.drawn.HandleStartWorkflow(context.Background(), msg))
 		var e entityv1.LotteryEntry
 		require.NoError(s.t, proto.Unmarshal(msg.Payload, &e))
 		orderID := entity.OrderID(e.GetOrderId().GetValue())
-		switch eventmsg.CloudEventType(msg) {
+		switch msg.Subject {
 		case entity.SubjectLotteryEntryWon:
 			s.followUps = append(s.followUps, usecase.IssueWorkflowID(orderID))
 		case entity.SubjectLotteryEntryLost:
-			require.NoError(s.t, s.drawn.HandleSendLotteryLoss(msg))
-			require.NoError(s.t, s.drawn.HandleMarkLost(msg))
+			require.NoError(s.t, s.drawn.HandleSendLotteryLoss(context.Background(), msg))
+			require.NoError(s.t, s.drawn.HandleMarkLost(context.Background(), msg))
 			s.followUps = append(s.followUps, usecase.ReleaseWorkflowID(orderID))
 		}
 	}
@@ -588,11 +587,11 @@ func (s *lotteryStory) startCheckoutFollowUps(subjects ...string) []string {
 	if len(subjects) == 0 {
 		subjects = []string{entity.SubjectCheckoutHeld, entity.SubjectCheckoutExpired, entity.SubjectCheckoutReleased}
 	}
-	next := outboxMark(s.t, s.db)
+	next := announcementMark(s.t, s.db)
 	var ids []string
 	for _, subject := range subjects {
-		for _, msg := range announcedMessages(s.t, s.db, s.checkoutMark, subject) {
-			require.NoError(s.t, s.checkoutStarter.HandleStartWorkflow(msg))
+		for _, msg := range announcementsSince(s.t, s.db, s.checkoutMark, subject) {
+			require.NoError(s.t, s.checkoutStarter.HandleStartWorkflow(context.Background(), msg))
 			var c entityv1.Checkout
 			require.NoError(s.t, proto.Unmarshal(msg.Payload, &c))
 			if subject == entity.SubjectCheckoutHeld {
@@ -662,7 +661,7 @@ func (s *lotteryStory) issueWins(won ...*entity.LotteryEntry) {
 // as the mark-ticket-journey-applied consumer does.
 func (s *lotteryStory) markEnteredApplied() {
 	s.t.Helper()
-	next := outboxMark(s.t, s.db)
+	next := announcementMark(s.t, s.db)
 	orders := announcedSince(s.t, s.db, s.enteredMark, entity.SubjectLotteryEntryEntered, func() *entityv1.Order { return &entityv1.Order{} },
 		func(o *entityv1.Order) bool {
 			var eventID string
@@ -682,7 +681,7 @@ func (s *lotteryStory) markEnteredApplied() {
 // since the previous take, as the order-paid consumers read them.
 func (s *lotteryStory) takePaid() []entity.OrderPaidData {
 	s.t.Helper()
-	next := outboxMark(s.t, s.db)
+	next := announcementMark(s.t, s.db)
 	orders := announcedSince(s.t, s.db, s.paidMark, entity.SubjectOrderPaid, func() *entityv1.Order { return &entityv1.Order{} },
 		func(o *entityv1.Order) bool {
 			var eventID string
@@ -1345,7 +1344,7 @@ func TestLotteryStory_CancelledDuringTheWindow(t *testing.T) {
 		assert.Contains(t, emails[0].body, "カードへの請求はありません")
 		assert.True(t, s.pushedLoss(e.ID), "fan %d is pushed once", i)
 	}
-	saleAfter, err := rdb.NewTicketSaleRepository(db, testOutbox).Get(s.ctx, sale)
+	saleAfter, err := rdb.NewTicketSaleRepository(db, testAnnouncer).Get(s.ctx, sale)
 	require.NoError(t, err)
 	assert.Equal(t, end, saleAfter.SaleEndTime.UTC(), "the window of the sale is unchanged")
 

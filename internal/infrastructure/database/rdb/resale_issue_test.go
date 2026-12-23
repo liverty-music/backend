@@ -56,8 +56,8 @@ func TestIssuanceRepository_IssueResaleEntry(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	entries := rdb.NewResaleEntryRepository(db, testOutbox)
-	issuance := rdb.NewIssuanceRepository(db, testOutbox)
+	entries := rdb.NewResaleEntryRepository(db, testAnnouncer)
+	issuance := rdb.NewIssuanceRepository(db, testAnnouncer)
 	orders := rdb.NewOrderRepository(db)
 
 	t.Run("order issued from a won resale entry", func(t *testing.T) {
@@ -69,7 +69,7 @@ func TestIssuanceRepository_IssueResaleEntry(t *testing.T) {
 			Winners: []entity.ResaleWin{{Entry: entry, Listings: []entity.ResaleListingID{seller.listing}}},
 		}))
 		order, issued, settlement := issuanceOf(t, db, entry.Order, f.EventID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, issuance.Issue(ctx, order, issued, settlement))
 
@@ -99,7 +99,7 @@ func TestIssuanceRepository_IssueResaleEntry(t *testing.T) {
 			Winners: []entity.ResaleWin{{Entry: entry, Listings: []entity.ResaleListingID{seller.listing}}},
 		}))
 		order, issued, settlement := issuanceOf(t, db, entry.Order, f.EventID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, issuance.Issue(ctx, order, issued, settlement))
 
@@ -113,7 +113,7 @@ func TestIssuanceRepository_IssueResaleEntry(t *testing.T) {
 		assert.False(t, paid[0].HasCheckoutId())
 	})
 
-	refunds := rdb.NewRefundRepository(db, testOutbox)
+	refunds := rdb.NewRefundRepository(db, testAnnouncer)
 	listingStatus := func(t *testing.T, id entity.ResaleListingID) entity.ResaleListingStatus {
 		t.Helper()
 		var status int16
@@ -209,7 +209,7 @@ func TestResaleEntryRepository_RevertWin(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 	// wonWithTwo stores a Won entry for 2 tickets allocated two listings.
 	wonWithTwo := func(t *testing.T) (*entity.ResaleEntry, []entity.ResaleListingID) {
 		t.Helper()
@@ -250,7 +250,7 @@ func TestResaleEntryRepository_RevertWin(t *testing.T) {
 		// @spec components/entity/resale-entry/revert-win "Already reverted"
 		e, _ := wonWithTwo(t)
 		require.NoError(t, repo.RevertWin(ctx, e.ID, entity.ResaleEntryLostReasonCardNotCharged))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RevertWin(ctx, e.ID, entity.ResaleEntryLostReasonCardNotCharged))
 
@@ -300,7 +300,7 @@ func TestResaleEntryRepository_RevertWin(t *testing.T) {
 	t.Run("win reverted and announced", func(t *testing.T) {
 		// @spec components/entity/resale-entry/revert-win "Win reverted and announced"
 		e, _ := wonWithTwo(t)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.RevertWin(ctx, e.ID, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow))
 
@@ -315,7 +315,7 @@ func TestResaleEntryRepository_RevertWin(t *testing.T) {
 		// @spec components/entity/resale-entry/revert-win "Announcement cannot be recorded"
 		e, _ := wonWithTwo(t)
 
-		err := rdb.NewResaleEntryRepository(db, failingOutbox{}).RevertWin(ctx, e.ID, entity.ResaleEntryLostReasonCardNotCharged)
+		err := rdb.NewResaleEntryRepository(db, failingAnnouncer{}).RevertWin(ctx, e.ID, entity.ResaleEntryLostReasonCardNotCharged)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		got, err := repo.Get(ctx, e.ID)

@@ -1,18 +1,17 @@
 package event
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/pannpers/go-logging/logging"
 
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 )
 
 // ResaleEntryConsumer handles RESALE_ENTRY.won, RESALE_ENTRY.lapsed,
@@ -48,23 +47,23 @@ var resaleEntryStates = map[string]entity.ResaleEntryState{
 
 // parse reads a RESALE_ENTRY announcement: the entry as it is after the
 // change, in the state its subject names.
-func (h *ResaleEntryConsumer) parse(msg *message.Message) (*entity.ResaleEntry, error) {
-	subject := eventmsg.CloudEventType(msg)
+func (h *ResaleEntryConsumer) parse(ctx context.Context, a entity.Announcement) (*entity.ResaleEntry, error) {
+	subject := a.Subject
 	state, ok := resaleEntryStates[subject]
 	if !ok {
 		err := fmt.Errorf("not a resale entry event: %q", subject)
-		h.logger.Error(msg.Context(), "failed to parse resale entry event", err)
+		h.logger.Error(ctx, "failed to parse resale entry event", err)
 		return nil, err
 	}
 	var e entityv1.ResaleEntry
-	if err := eventmsg.ParseProtobufData(msg, &e); err != nil {
-		h.logger.Error(msg.Context(), "failed to parse "+subject+" event", err)
+	if err := parsePayload(a, &e); err != nil {
+		h.logger.Error(ctx, "failed to parse "+subject+" event", err)
 		return nil, fmt.Errorf("parse %s event: %w", subject, err)
 	}
 	entry := pb.ToResaleEntry(&e)
 	if entry.ID == "" || entry.OrderID == "" {
 		err := errors.New("the ResaleEntry has no id or no Order")
-		h.logger.Error(msg.Context(), "failed to parse "+subject+" event", err)
+		h.logger.Error(ctx, "failed to parse "+subject+" event", err)
 		return nil, err
 	}
 	entry.State = state
@@ -73,15 +72,15 @@ func (h *ResaleEntryConsumer) parse(msg *message.Message) (*entity.ResaleEntry, 
 
 // HandleStartWorkflow starts the issue workflow of a Won entry's Order and
 // the release workflow of an ended entry's Order.
-func (h *ResaleEntryConsumer) HandleStartWorkflow(msg *message.Message) error {
-	entry, err := h.parse(msg)
+func (h *ResaleEntryConsumer) HandleStartWorkflow(ctx context.Context, a entity.Announcement) error {
+	entry, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	h.logger.Info(msg.Context(), "processing resale entry event for its workflow",
+	h.logger.Info(ctx, "processing resale entry event for its workflow",
 		slog.String("resale_entry_id", string(entry.ID)),
 		slog.String("state", entry.State.String()))
-	if err := h.orderUC.StartResaleEntryWorkflow(msg.Context(), entry); err != nil {
+	if err := h.orderUC.StartResaleEntryWorkflow(ctx, entry); err != nil {
 		return fmt.Errorf("start the workflow of resale entry %s: %w", entry.ID, err)
 	}
 	return nil
@@ -92,12 +91,12 @@ func (h *ResaleEntryConsumer) HandleStartWorkflow(msg *message.Message) error {
 // While the mail service is unavailable the router delivers the message again
 // after a minute, as often as it takes: the entry is announced once, so this
 // delivery is the only way the fan is told.
-func (h *ResaleEntryConsumer) HandleSendResaleEntryEnded(msg *message.Message) error {
-	entry, err := h.parse(msg)
+func (h *ResaleEntryConsumer) HandleSendResaleEntryEnded(ctx context.Context, a entity.Announcement) error {
+	entry, err := h.parse(ctx, a)
 	if err != nil {
 		return err
 	}
-	if err := h.notificationUC.SendResaleEntryEnded(msg.Context(), entry.ID); err != nil {
+	if err := h.notificationUC.SendResaleEntryEnded(ctx, entry.ID); err != nil {
 		return fmt.Errorf("send the ended notice of resale entry %s: %w", entry.ID, err)
 	}
 	return nil
@@ -118,19 +117,19 @@ func NewResaleListingSoldConsumer(resaleListingUC usecase.ResaleListingUseCase, 
 }
 
 // HandleStartRefund starts the refund workflow of the sold listing.
-func (h *ResaleListingSoldConsumer) HandleStartRefund(msg *message.Message) error {
+func (h *ResaleListingSoldConsumer) HandleStartRefund(ctx context.Context, a entity.Announcement) error {
 	var l entityv1.ResaleListing
-	if err := eventmsg.ParseProtobufData(msg, &l); err != nil {
-		h.logger.Error(msg.Context(), "failed to parse RESALE_LISTING.sold event", err)
+	if err := parsePayload(a, &l); err != nil {
+		h.logger.Error(ctx, "failed to parse RESALE_LISTING.sold event", err)
 		return fmt.Errorf("parse RESALE_LISTING.sold event: %w", err)
 	}
 	id := entity.ResaleListingID(l.GetId().GetValue())
 	if id == "" {
 		err := errors.New("the ResaleListing has no id")
-		h.logger.Error(msg.Context(), "failed to parse RESALE_LISTING.sold event", err)
+		h.logger.Error(ctx, "failed to parse RESALE_LISTING.sold event", err)
 		return err
 	}
-	if err := h.resaleListingUC.StartRefundSold(msg.Context(), id); err != nil {
+	if err := h.resaleListingUC.StartRefundSold(ctx, id); err != nil {
 		return fmt.Errorf("start the refund of resale listing %s: %w", id, err)
 	}
 	return nil

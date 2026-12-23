@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/ThreeDotsLabs/watermill"
-
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/pkg/config"
@@ -88,8 +86,8 @@ func severityAttr(groups []string, a slog.Attr) slog.Attr {
 	return slog.String("severity", severity)
 }
 
-// newOutbox returns the outbox announcing repositories record their
-// announcements through.
-func newOutbox(logger *logging.Logger) *messaging.Outbox {
-	return messaging.NewOutbox(watermill.NewSlogLogger(logger.Slog()), pb.NewAnnouncementEncoder())
+// newAnnouncer returns the Announcer the repositories record their announcements
+// through: each becomes a deliver-announcement workflow.
+func newAnnouncer() *messaging.Announcer {
+	return messaging.NewAnnouncer(pb.NewAnnouncementEncoder())
 }

@@ -66,7 +66,7 @@ func newConsoleStory(t *testing.T, db *rdb.Database) *consoleStory {
 		placeID:  "ChIJ-console-" + uuid.NewV7().String(),
 		eventDay: time.Date(year, 12, 20, 0, 0, 0, 0, jst),
 	}
-	_, err = rdb.NewOrganizerRepository(db, testOutbox).SetBusinessDetails(s.ctx, s.orgID, entity.BusinessDetails{
+	_, err = rdb.NewOrganizerRepository(db, testAnnouncer).SetBusinessDetails(s.ctx, s.orgID, entity.BusinessDetails{
 		LegalName:           "株式会社テスト興行",
 		RepresentativeName:  "代表 太郎",
 		BusinessAddress:     "東京都渋谷区1-1-1",
@@ -81,25 +81,25 @@ func newConsoleStory(t *testing.T, db *rdb.Database) *consoleStory {
 	require.NoError(t, err)
 
 	clock := usecase.Clock(time.Now)
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
 	eventRepo := rdb.NewEventRepository(db)
 	stockRepo := rdb.NewTicketStockRepository(db)
 	seatTypeRepo := rdb.NewSeatTypeRepository(db)
-	organizerRepo := rdb.NewOrganizerRepository(db, testOutbox)
-	saleRepo := rdb.NewTicketSaleRepository(db, testOutbox)
+	organizerRepo := rdb.NewOrganizerRepository(db, testAnnouncer)
+	saleRepo := rdb.NewTicketSaleRepository(db, testAnnouncer)
 	eventOrganizerRepo := rdb.NewEventOrganizerRepository(db)
 	eventState := rdb.NewEventPublishStateRepository(db)
 	orderRepo := orderRepository(t, rdb.NewOrderRepository(db))
 	scannerRepo := rdb.NewScannerRepository(db)
 
-	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testOutbox), rdb.NewVenueRepository(db), nil,
+	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer), rdb.NewVenueRepository(db), nil,
 		organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	s.seatTypes = usecase.NewSeatTypeUseCase(seatTypeRepo, seriesRepo)
 	s.stocks = usecase.NewTicketStockUseCase(stockRepo, seatTypeRepo, eventRepo, seriesRepo, eventOrganizerRepo, rdb.NewTransactor(db), clock)
-	s.sales = usecase.NewTicketSaleUseCase(saleRepo, stockRepo, rdb.NewLotteryEntryRepository(db, testOutbox), orderRepo, seriesRepo,
+	s.sales = usecase.NewTicketSaleUseCase(saleRepo, stockRepo, rdb.NewLotteryEntryRepository(db, testAnnouncer), orderRepo, seriesRepo,
 		organizerRepo, eventRepo, eventState, rdb.NewEventStartTimeRepository(db), rdb.NewTransactor(db), clock)
 	s.scanners = usecase.NewScannerUseCase(scannerRepo, eventRepo, eventOrganizerRepo, rdb.NewTransactor(db), logger)
-	s.tickets = usecase.NewTicketUseCase(orderRepo, rdb.NewTicketRepository(db, testOutbox), scannerRepo, eventRepo,
+	s.tickets = usecase.NewTicketUseCase(orderRepo, rdb.NewTicketRepository(db, testAnnouncer), scannerRepo, eventRepo,
 		rdb.NewWalletPublicKeyRepository(db), rdb.NewAdmissionRepository(db), rdb.NewRejectedScanRepository(db),
 		logger)
 	return s
@@ -227,7 +227,7 @@ func TestStory_RunAnEventFromTheOrganizerConsole(t *testing.T) {
 		// event then stays draft, nothing is announced, and the steps that
 		// need a published event stay closed.
 		s := newConsoleStory(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		seriesID, eventID := s.draftConcert()
 		seatType, err := s.seatTypes.Create(s.ctx, s.orgID, seriesID, "S席", 8000)
 		require.NoError(t, err)

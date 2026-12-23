@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 )
 
 // SeriesImageRepository implements entity.SeriesImageRepository over the
@@ -93,6 +95,9 @@ func (r *SeriesImageRepository) Get(ctx context.Context, seriesImageID string) (
 // when series_cover_images already points to newSeriesImageID — idempotent on re-delivery).
 // The old series image row is deleted inside the same transaction so the DB stays
 // consistent even when the caller crashes before reclaiming GCS objects.
+//
+// The Series is locked first, so of two images cut over at the same time the
+// second sees the first's result, and the newer one stays.
 func (r *SeriesImageRepository) ReplaceCover(ctx context.Context, seriesID, newSeriesImageID string) (string, error) {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
@@ -100,7 +105,9 @@ func (r *SeriesImageRepository) ReplaceCover(ctx context.Context, seriesID, newS
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	// Read the current series_cover_images row while holding the transaction lock.
+	if err := tx.QueryRow(ctx, recordLocks[usecase.LockedSeries].query, seriesID).Scan(new(int)); err != nil {
+		return "", toAppErr(err, "failed to lock the series", slog.String("series_id", seriesID))
+	}
 	var oldSeriesImageID sql.NullString
 	if err := tx.QueryRow(ctx, selectCoverImageIDQuery, seriesID).Scan(&oldSeriesImageID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", toAppErr(err, "failed to read current cover image", slog.String("series_id", seriesID))
@@ -114,39 +121,52 @@ func (r *SeriesImageRepository) ReplaceCover(ctx context.Context, seriesID, newS
 		return "", nil
 	}
 
-	// Upsert series_cover_images to point to the new series image id.
-	if _, err := tx.Exec(ctx, deleteSeriesCoverImageBySeriesQuery, seriesID); err != nil {
-		return "", toAppErr(err, "failed to delete old series_cover_images row", slog.String("series_id", seriesID))
-	}
-	if _, err := tx.Exec(ctx, insertSeriesCoverImageQuery, seriesID, newSeriesImageID); err != nil {
-		if IsForeignKeyViolation(err) {
-			return "", apperr.New(codes.NotFound, "series not found")
-		}
-		return "", toAppErr(err, "failed to insert new series_cover_images row",
-			slog.String("series_id", seriesID),
-			slog.String("new_series_image_id", newSeriesImageID),
-		)
+	// The ids are UUIDv7 in lower case, so their order is the order in which the
+	// uploads were requested.
+	if oldSeriesImageID.Valid && oldSeriesImageID.String > strings.ToLower(newSeriesImageID) {
+		return "", apperr.New(codes.FailedPrecondition, "the series has a newer cover",
+			slog.String("series_id", seriesID), slog.String("cover_series_image_id", oldSeriesImageID.String),
+			slog.String("new_series_image_id", newSeriesImageID))
 	}
 
-	// Delete the old series image row so the DB does not accumulate orphaned rows.
-	if oldSeriesImageID.Valid && oldSeriesImageID.String != "" {
-		if _, err := tx.Exec(ctx, deleteCoverImageRowQuery, oldSeriesImageID.String); err != nil {
-			return "", toAppErr(err, "failed to delete old series image row",
-				slog.String("series_id", seriesID),
-				slog.String("old_series_image_id", oldSeriesImageID.String),
-			)
-		}
+	if err := switchCover(ctx, tx, seriesID, oldSeriesImageID.String, newSeriesImageID); err != nil {
+		return "", err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return "", toAppErr(err, "failed to commit cut-over transaction")
 	}
 
-	old := ""
-	if oldSeriesImageID.Valid {
-		old = oldSeriesImageID.String
+	return oldSeriesImageID.String, nil
+}
+
+// switchCover makes newID the cover of the Series in tx and deletes the row of
+// oldID, the cover until now; oldID is empty when the Series had none.
+func switchCover(ctx context.Context, tx pgx.Tx, seriesID, oldID, newID string) error {
+	// Upsert series_cover_images to point to the new series image id.
+	if _, err := tx.Exec(ctx, deleteSeriesCoverImageBySeriesQuery, seriesID); err != nil {
+		return toAppErr(err, "failed to delete old series_cover_images row", slog.String("series_id", seriesID))
 	}
-	return old, nil
+	if _, err := tx.Exec(ctx, insertSeriesCoverImageQuery, seriesID, newID); err != nil {
+		if IsForeignKeyViolation(err) {
+			return apperr.New(codes.NotFound, "series image not found")
+		}
+		return toAppErr(err, "failed to insert new series_cover_images row",
+			slog.String("series_id", seriesID),
+			slog.String("new_series_image_id", newID),
+		)
+	}
+
+	// Delete the old series image row so the DB does not accumulate orphaned rows.
+	if oldID != "" {
+		if _, err := tx.Exec(ctx, deleteCoverImageRowQuery, oldID); err != nil {
+			return toAppErr(err, "failed to delete old series image row",
+				slog.String("series_id", seriesID),
+				slog.String("old_series_image_id", oldID),
+			)
+		}
+	}
+	return nil
 }
 
 // Delete removes a series image row by id. Missing rows are silently skipped so

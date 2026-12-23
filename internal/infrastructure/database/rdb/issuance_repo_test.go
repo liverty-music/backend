@@ -58,7 +58,7 @@ func wonEntry(t *testing.T, db *rdb.Database, count int) (*entity.LotteryEntry, 
 func issuanceCheckout(t *testing.T, db *rdb.Database, captured bool) (*entity.Checkout, *stockFixture) {
 	t.Helper()
 	ctx := context.Background()
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 4)
 	start := saleWindowStart.Add(time.Hour)
 	c, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, newUserID(t, db), 2, nil)
@@ -94,11 +94,11 @@ func TestIssuanceRepository_Issue(t *testing.T) {
 	db := newTestDB(t)
 
 	ctx := context.Background()
-	issuance := rdb.NewIssuanceRepository(db, testOutbox)
+	issuance := rdb.NewIssuanceRepository(db, testAnnouncer)
 	orders := rdb.NewOrderRepository(db)
-	tickets := rdb.NewTicketRepository(db, testOutbox)
+	tickets := rdb.NewTicketRepository(db, testAnnouncer)
 	settlements := rdb.NewSettlementRepository(db)
-	checkouts := rdb.NewCheckoutRepository(db, testOutbox)
+	checkouts := rdb.NewCheckoutRepository(db, testAnnouncer)
 
 	// assertUnissued asserts the Order is still Pending with no Ticket and no
 	// Settlement.
@@ -167,7 +167,7 @@ func TestIssuanceRepository_Issue(t *testing.T) {
 		assert.Equal(t, entity.CheckoutStatusCompleted, gotCheckout.Status)
 	})
 
-	paidOf := func(t *testing.T, mark int64, orderID entity.OrderID) []*entityv1.Order {
+	paidOf := func(t *testing.T, mark string, orderID entity.OrderID) []*entityv1.Order {
 		t.Helper()
 		return announcedSince(t, db, mark, entity.SubjectOrderPaid, func() *entityv1.Order { return &entityv1.Order{} },
 			func(o *entityv1.Order) bool { return o.GetId().GetValue() == string(orderID) })
@@ -177,7 +177,7 @@ func TestIssuanceRepository_Issue(t *testing.T) {
 		// @spec components/entity/order/issue "Order paid"
 		c, f := issuanceCheckout(t, db, true)
 		order, issued, settlement := issuanceOf(t, db, c.Order, f.EventID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, issuance.Issue(ctx, order, issued, settlement))
 
@@ -191,7 +191,7 @@ func TestIssuanceRepository_Issue(t *testing.T) {
 		c, f := issuanceCheckout(t, db, true)
 		order, issued, settlement := issuanceOf(t, db, c.Order, f.EventID)
 		require.NoError(t, issuance.Issue(ctx, order, issued, settlement))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		again, againTickets, againSettlement := issuanceOf(t, db, c.Order, f.EventID)
 		err := issuance.Issue(ctx, again, againTickets, againSettlement)
@@ -205,7 +205,7 @@ func TestIssuanceRepository_Issue(t *testing.T) {
 		c, f := issuanceCheckout(t, db, true)
 		order, issued, settlement := issuanceOf(t, db, c.Order, f.EventID)
 
-		err := rdb.NewIssuanceRepository(db, failingOutbox{}).Issue(ctx, order, issued, settlement)
+		err := rdb.NewIssuanceRepository(db, failingAnnouncer{}).Issue(ctx, order, issued, settlement)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assertUnissued(t, c.Order)

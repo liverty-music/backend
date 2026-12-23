@@ -46,7 +46,7 @@ func artistNames(artists []*entity.Artist) []string {
 func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 	const age = 7 * 24 * time.Hour
 
@@ -151,7 +151,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 func TestArtistRepository_UpdateOfficialSiteURL(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/update-official-site-url "Artist with a site"
@@ -210,7 +210,7 @@ func TestArtistRepository_UpdateOfficialSiteURL(t *testing.T) {
 func TestArtistRepository_MarkOfficialSiteChecked(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/mark-official-site-checked "Artist checked"

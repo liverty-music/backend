@@ -60,10 +60,10 @@ func TestResaleEntryRepository_PersistDrawOutcome(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 	// announced returns the given entries announced under subject since mark,
 	// by id.
-	announced := func(t *testing.T, mark int64, subject string, ids ...entity.ResaleEntryID) map[entity.ResaleEntryID]*entityv1.ResaleEntry {
+	announced := func(t *testing.T, mark string, subject string, ids ...entity.ResaleEntryID) map[entity.ResaleEntryID]*entityv1.ResaleEntry {
 		t.Helper()
 		want := map[string]bool{}
 		for _, id := range ids {
@@ -110,7 +110,7 @@ func TestResaleEntryRepository_PersistDrawOutcome(t *testing.T) {
 		f := seedResaleStock(t, db, 4, 4)
 		l1, l2 := seedListing(t, db, f), seedListing(t, db, f)
 		winner := enterResale(t, db, repo, f, 2)
-		require.NoError(t, rdb.NewResaleListingRepository(db, testOutbox).Withdraw(ctx, l2, resaleApplyTime))
+		require.NoError(t, rdb.NewResaleListingRepository(db, testAnnouncer).Withdraw(ctx, l2, resaleApplyTime))
 
 		err := repo.PersistDrawOutcome(ctx, f.ID, resaleDrawTime, entity.ResaleDrawOutcome{
 			Winners: []entity.ResaleWin{{Entry: winner, Listings: []entity.ResaleListingID{l1, l2}}},
@@ -166,7 +166,7 @@ func TestResaleEntryRepository_PersistDrawOutcome(t *testing.T) {
 		f := seedResaleStock(t, db, 4, 4)
 		l := seedListing(t, db, f)
 		won, lapsed, lost := enterResale(t, db, repo, f, 1), enterResale(t, db, repo, f, 1), enterResale(t, db, repo, f, 1)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.PersistDrawOutcome(ctx, f.ID, resaleDrawTime, entity.ResaleDrawOutcome{
 			Winners: []entity.ResaleWin{{Entry: won, Listings: []entity.ResaleListingID{l}}},
@@ -197,7 +197,7 @@ func TestResaleEntryRepository_PersistDrawOutcome(t *testing.T) {
 		l := seedListing(t, db, f)
 		won, lapsed := enterResale(t, db, repo, f, 1), enterResale(t, db, repo, f, 1)
 
-		err := rdb.NewResaleEntryRepository(db, failingOutbox{}).PersistDrawOutcome(ctx, f.ID, resaleDrawTime, entity.ResaleDrawOutcome{
+		err := rdb.NewResaleEntryRepository(db, failingAnnouncer{}).PersistDrawOutcome(ctx, f.ID, resaleDrawTime, entity.ResaleDrawOutcome{
 			Winners: []entity.ResaleWin{{Entry: won, Listings: []entity.ResaleListingID{l}}},
 			Lapsed:  []*entity.ResaleEntry{lapsed},
 		})
@@ -217,8 +217,8 @@ func TestResaleListingRepository_WithdrawFreeOnly(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	entries := rdb.NewResaleEntryRepository(db, testOutbox)
-	listings := rdb.NewResaleListingRepository(db, testOutbox)
+	entries := rdb.NewResaleEntryRepository(db, testAnnouncer)
+	listings := rdb.NewResaleListingRepository(db, testAnnouncer)
 	status := func(t *testing.T, id entity.ResaleListingID) entity.ResaleListingStatus {
 		t.Helper()
 		var s int16
@@ -318,7 +318,7 @@ func TestResaleEntryRepository_Withdraw(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 	at := time.Date(2026, 12, 11, 10, 0, 0, 0, resaleJST)
 
 	t.Run("entry withdrawn", func(t *testing.T) {
@@ -383,7 +383,7 @@ func TestResaleEntryRepository_Withdraw(t *testing.T) {
 		// @spec components/entity/resale-entry/withdraw "Withdrawal announced"
 		f := seedResaleStock(t, db, 4, 4)
 		e := enterResale(t, db, repo, f, 1)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		_, err := repo.Withdraw(ctx, e.ID, at)
 		require.NoError(t, err)
@@ -399,7 +399,7 @@ func TestResaleEntryRepository_Withdraw(t *testing.T) {
 		f := seedResaleStock(t, db, 4, 4)
 		e := enterResale(t, db, repo, f, 1)
 
-		_, err := rdb.NewResaleEntryRepository(db, failingOutbox{}).Withdraw(ctx, e.ID, at)
+		_, err := rdb.NewResaleEntryRepository(db, failingAnnouncer{}).Withdraw(ctx, e.ID, at)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		stored, err := repo.Get(ctx, e.ID)
@@ -458,7 +458,7 @@ func TestResaleEntryRepository_FreeListingsParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewResaleEntryRepository(db, testOutbox)
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
 	f := seedStock(t, db, entity.TicketSaleMethodLottery, 100, 4)
 
 	// Expired is never stored: a Listed listing past its close time reads as

@@ -36,7 +36,7 @@ func NewArtistHeroRenderer(logger *logging.Logger) entity.ArtistHeroRenderer {
 // libvips and returns one WebP image for each hero width, narrowest first.
 // An image is never enlarged: when the original is narrower than a width, that
 // image has the original's own width. Aspect ratio is kept, nothing is
-// cropped, and all metadata is removed.
+// cropped, the image is upright and all metadata is removed.
 func (r *vipsHeroRenderer) Render(_ context.Context, original []byte) ([]entity.ArtistHeroImage, error) {
 	if _, err := checkImageSafety(original); err != nil {
 		return nil, err
@@ -47,6 +47,9 @@ func (r *vipsHeroRenderer) Render(_ context.Context, original []byte) ([]entity.
 	}
 	defer img.Close()
 
+	if err := img.AutoRotate(); err != nil {
+		return nil, apperr.Wrap(err, codes.Internal, "turn upright")
+	}
 	if err := img.RemoveMetadata(); err != nil {
 		return nil, apperr.Wrap(err, codes.Internal, "strip metadata")
 	}

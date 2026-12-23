@@ -103,3 +103,60 @@ func (_c *MockAnalyticsClient_Capture_Call) RunAndReturn(run func(ctx context.Co
 	_c.Call.Return(run)
 	return _c
 }
+
+// CaptureAndWait provides a mock function for the type MockAnalyticsClient
+func (_mock *MockAnalyticsClient) CaptureAndWait(ctx context.Context, event usecase.AnalyticsEvent) error {
+	ret := _mock.Called(ctx, event)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CaptureAndWait")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.AnalyticsEvent) error); ok {
+		r0 = returnFunc(ctx, event)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockAnalyticsClient_CaptureAndWait_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CaptureAndWait'
+type MockAnalyticsClient_CaptureAndWait_Call struct {
+	*mock.Call
+}
+
+// CaptureAndWait is a helper method to define mock.On call
+//   - ctx context.Context
+//   - event usecase.AnalyticsEvent
+func (_e *MockAnalyticsClient_Expecter) CaptureAndWait(ctx any, event any) *MockAnalyticsClient_CaptureAndWait_Call {
+	return &MockAnalyticsClient_CaptureAndWait_Call{Call: _e.mock.On("CaptureAndWait", ctx, event)}
+}
+
+func (_c *MockAnalyticsClient_CaptureAndWait_Call) Run(run func(ctx context.Context, event usecase.AnalyticsEvent)) *MockAnalyticsClient_CaptureAndWait_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.AnalyticsEvent
+		if args[1] != nil {
+			arg1 = args[1].(usecase.AnalyticsEvent)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAnalyticsClient_CaptureAndWait_Call) Return(err error) *MockAnalyticsClient_CaptureAndWait_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockAnalyticsClient_CaptureAndWait_Call) RunAndReturn(run func(ctx context.Context, event usecase.AnalyticsEvent) error) *MockAnalyticsClient_CaptureAndWait_Call {
+	_c.Call.Return(run)
+	return _c
+}

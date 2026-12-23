@@ -27,7 +27,7 @@ func seedFan(t *testing.T, db *rdb.Database) (userID, artistID string) {
 
 // followsOf returns the Follow announcements of subject recorded after mark
 // for the user.
-func followsOf(t *testing.T, db *rdb.Database, mark int64, subject, userID string) []*entityv1.Follow {
+func followsOf(t *testing.T, db *rdb.Database, mark string, subject, userID string) []*entityv1.Follow {
 	t.Helper()
 	return announcedSince(t, db, mark, subject, func() *entityv1.Follow { return &entityv1.Follow{} },
 		func(f *entityv1.Follow) bool { return f.GetUserId().GetValue() == userID })
@@ -49,12 +49,12 @@ func TestFollowRepository_FollowAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewFollowRepository(db, testOutbox)
+	repo := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("first follow announced", func(t *testing.T) {
 		// @spec components/entity/follow/follow "First follow announced"
 		userID, artistID := seedFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 
@@ -70,7 +70,7 @@ func TestFollowRepository_FollowAnnounces(t *testing.T) {
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 		before := storedHype(t, db, userID, artistID)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		assert.ErrorIs(t, repo.Follow(ctx, userID, artistID), apperr.ErrAlreadyExists)
 		assert.Empty(t, followsOf(t, db, mark, entity.SubjectFollowCreated, userID))
@@ -82,7 +82,7 @@ func TestFollowRepository_FollowAnnounces(t *testing.T) {
 		// @spec components/infrastructure/backend/process/event-delivery "Announcement cannot be recorded"
 		userID, artistID := seedFan(t, db)
 
-		err := rdb.NewFollowRepository(db, failingOutbox{}).Follow(ctx, userID, artistID)
+		err := rdb.NewFollowRepository(db, failingAnnouncer{}).Follow(ctx, userID, artistID)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, storedHype(t, db, userID, artistID), "the fan still does not follow the artist")
@@ -93,14 +93,14 @@ func TestFollowRepository_UnfollowAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewFollowRepository(db, testOutbox)
+	repo := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("followed artist unfollowed", func(t *testing.T) {
 		// @spec components/entity/follow/unfollow "Followed artist unfollowed"
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeAway))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Unfollow(ctx, userID, artistID))
 
@@ -113,7 +113,7 @@ func TestFollowRepository_UnfollowAnnounces(t *testing.T) {
 	t.Run("artist not followed", func(t *testing.T) {
 		// @spec components/entity/follow/unfollow "Artist not followed"
 		userID, artistID := seedFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Unfollow(ctx, userID, artistID))
 		assert.Empty(t, followsOf(t, db, mark, entity.SubjectFollowRemoved, userID))
@@ -124,7 +124,7 @@ func TestFollowRepository_UnfollowAnnounces(t *testing.T) {
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 
-		err := rdb.NewFollowRepository(db, failingOutbox{}).Unfollow(ctx, userID, artistID)
+		err := rdb.NewFollowRepository(db, failingAnnouncer{}).Unfollow(ctx, userID, artistID)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, string(entity.DefaultHype), storedHype(t, db, userID, artistID), "the Follow remains")
@@ -135,7 +135,7 @@ func TestFollowRepository_SetHypeAnnounces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewFollowRepository(db, testOutbox)
+	repo := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("change the level", func(t *testing.T) {
 		// @spec components/entity/follow/set-hype "Change the level"
@@ -151,7 +151,7 @@ func TestFollowRepository_SetHypeAnnounces(t *testing.T) {
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeWatch))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeAway))
 
@@ -165,7 +165,7 @@ func TestFollowRepository_SetHypeAnnounces(t *testing.T) {
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeHome))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeHome))
 
@@ -187,7 +187,7 @@ func TestFollowRepository_SetHypeAnnounces(t *testing.T) {
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeWatch))
 
-		err := rdb.NewFollowRepository(db, failingOutbox{}).SetHype(ctx, userID, artistID, entity.HypeAway)
+		err := rdb.NewFollowRepository(db, failingAnnouncer{}).SetHype(ctx, userID, artistID, entity.HypeAway)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, string(entity.HypeWatch), storedHype(t, db, userID, artistID), "the level stays Watch")
@@ -210,13 +210,13 @@ func TestFollowRepository_HypeSetBy(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewFollowRepository(db, testOutbox)
+	repo := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("first follow is set by default", func(t *testing.T) {
 		// @spec components/entity/follow/follow "First follow"
 		// @spec components/entity/follow "Fan follows an artist"
 		userID, artistID := seedFan(t, db)
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 
@@ -243,7 +243,7 @@ func TestFollowRepository_HypeSetBy(t *testing.T) {
 		// @spec components/entity/follow/set-hype "Level changed"
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeAway))
 
@@ -258,7 +258,7 @@ func TestFollowRepository_HypeSetBy(t *testing.T) {
 		// @spec components/entity/follow/set-hype "Fan picks the default level"
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeNearby))
 
@@ -306,14 +306,14 @@ func TestFollowRepository_RaiseHype(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewFollowRepository(db, testOutbox)
+	repo := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("raisable follow", func(t *testing.T) {
 		// @spec components/entity/follow/raise-hype "Raisable Follow"
 		// @spec components/entity/follow/raise-hype "Level raised"
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		raised, err := repo.RaiseHype(ctx, userID, artistID, entity.HypeAway)
 
@@ -332,7 +332,7 @@ func TestFollowRepository_RaiseHype(t *testing.T) {
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 		require.NoError(t, repo.SetHype(ctx, userID, artistID, entity.HypeHome))
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 
 		raised, err := repo.RaiseHype(ctx, userID, artistID, entity.HypeAway)
 
@@ -385,7 +385,7 @@ func TestFollowRepository_RaiseHype(t *testing.T) {
 		userID, artistID := seedFan(t, db)
 		require.NoError(t, repo.Follow(ctx, userID, artistID))
 
-		_, err := rdb.NewFollowRepository(db, failingOutbox{}).RaiseHype(ctx, userID, artistID, entity.HypeAway)
+		_, err := rdb.NewFollowRepository(db, failingAnnouncer{}).RaiseHype(ctx, userID, artistID, entity.HypeAway)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Equal(t, string(entity.HypeNearby), storedHype(t, db, userID, artistID))

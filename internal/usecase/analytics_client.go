@@ -58,6 +58,18 @@ type AnalyticsClient interface {
 	// destination failures are retried internally by the implementation and
 	// never surfaced here.
 	Capture(ctx context.Context, event AnalyticsEvent) error
+
+	// CaptureAndWait is Capture for an event that must not be lost: it returns
+	// nil only after the destination accepted the event. Sending the same event
+	// again after a failure records it once.
+	//
+	// # Possible errors
+	//
+	//   - Unavailable: the destination cannot be reached, asks to try again, or
+	//     did not answer within a minute.
+	//   - Internal: the destination refuses the event or the project's key.
+	//   - InvalidArgument: a mistake of the caller, as for Capture.
+	CaptureAndWait(ctx context.Context, event AnalyticsEvent) error
 }
 
 // AnalyticsEvent is one product-analytics event.

@@ -55,12 +55,12 @@ func newPublishStory(t *testing.T, db *rdb.Database) *publishStory {
 		entity.NewID(), s.placeID)
 	require.NoError(t, err)
 
-	seriesRepo := rdb.NewSeriesRepository(db, testOutbox)
-	concertRepo := rdb.NewConcertRepository(db, testOutbox)
+	seriesRepo := rdb.NewSeriesRepository(db, testAnnouncer)
+	concertRepo := rdb.NewConcertRepository(db, testAnnouncer)
 	venueRepo := rdb.NewVenueRepository(db)
-	organizerRepo := rdb.NewOrganizerRepository(db, testOutbox)
-	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testOutbox), venueRepo, nil, organizerRepo,
-		rdb.NewTicketSaleRepository(db, testOutbox), nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
+	organizerRepo := rdb.NewOrganizerRepository(db, testAnnouncer)
+	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer), venueRepo, nil, organizerRepo,
+		rdb.NewTicketSaleRepository(db, testAnnouncer), nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	s.concerts = usecase.NewConcertUseCase(nil, concertRepo, venueRepo, seriesRepo, organizerRepo,
 		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
 	return s
@@ -112,7 +112,7 @@ func TestStory_PublishAnOrganizerConcert(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, s.listed(), "a draft is on no fan list")
 
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		_, _, err = s.series.Publish(s.ctx, s.orgID, seriesID, nil)
 		require.NoError(t, err)
 
@@ -148,7 +148,7 @@ func TestStory_PublishAnOrganizerConcert(t *testing.T) {
 		_, err = db.Pool.Exec(s.ctx, `INSERT INTO concerts (event_id) VALUES ($1)`, discoveredID)
 		require.NoError(t, err)
 
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		_, _, err = s.series.Publish(s.ctx, s.orgID, seriesID, nil)
 		require.NoError(t, err)
 
@@ -187,7 +187,7 @@ func TestStory_PublishAnOrganizerConcert(t *testing.T) {
 		addedID := events[1].ID
 		assert.Equal(t, []string{firstID}, concertIDs(s.listed()), "the new date is not listed before its publish")
 
-		mark := outboxMark(t, db)
+		mark := announcementMark(t, db)
 		_, _, err = s.series.Publish(s.ctx, s.orgID, seriesID, []string{addedID})
 		require.NoError(t, err)
 

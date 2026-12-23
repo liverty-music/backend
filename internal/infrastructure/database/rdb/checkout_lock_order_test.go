@@ -63,7 +63,7 @@ func holdingAtDatabaseNow(t *testing.T, db *rdb.Database, id entity.CheckoutID) 
 func TestCheckoutRepository_HoldLapsesWhileAnotherFanStarts(t *testing.T) {
 	t.Parallel()
 	db := newTestDBWithPool(t, 8)
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 2, 4)
@@ -110,7 +110,7 @@ func TestCheckoutRepository_HoldLapsesWhileAnotherFanStarts(t *testing.T) {
 func TestCheckoutRepository_StartJudgedAfterACommitItWaitedFor(t *testing.T) {
 	t.Parallel()
 	db := newTestDBWithPool(t, 8)
-	repo := rdb.NewCheckoutRepository(db, testOutbox)
+	repo := rdb.NewCheckoutRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 2, 4)

@@ -33,12 +33,20 @@ func traceAttributes(ctx context.Context) map[string]any {
 // The first run is a child of the trace context its starter stored; a run
 // resumed after a stop starts a new trace linked to it, as a job item does
 // (pkg/telemetry StartJobItem), because the starter's trace ended long ago.
-func startRunSpan(ctx context.Context, status dbos.WorkflowStatus) (context.Context, trace.Span) {
+//
+// announced is the trace an announcement carries in the run's input, nil when
+// the input is none. Every run that handles the announcement, a resumed one
+// included, belongs to that trace: it is where the work that announced and what
+// followed from it are read together.
+func startRunSpan(ctx context.Context, status dbos.WorkflowStatus, announced map[string]string) (context.Context, trace.Span) {
 	carrier := propagation.MapCarrier{}
 	for k, v := range status.Attributes {
 		if s, ok := v.(string); ok {
 			carrier[k] = s
 		}
+	}
+	if len(announced) > 0 {
+		carrier = announced
 	}
 	stored := otel.GetTextMapPropagator().Extract(context.Background(), carrier)
 
@@ -51,7 +59,7 @@ func startRunSpan(ctx context.Context, status dbos.WorkflowStatus) (context.Cont
 	}
 	parent := ctx
 	switch storedSpan := trace.SpanContextFromContext(stored); {
-	case status.Attempts > 1:
+	case status.Attempts > 1 && len(announced) == 0:
 		opts = append(opts, trace.WithNewRoot(), trace.WithLinks(trace.LinkFromContext(stored)))
 	case storedSpan.IsValid():
 		parent = trace.ContextWithRemoteSpanContext(ctx, storedSpan)

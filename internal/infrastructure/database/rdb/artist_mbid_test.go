@@ -30,14 +30,6 @@ func countHolders(t *testing.T, db *rdb.Database, mbid string) int {
 	return n
 }
 
-// countAnnouncements returns the number of announcements in the outbox.
-func countAnnouncements(t *testing.T, db *rdb.Database) int {
-	t.Helper()
-	var n int
-	require.NoError(t, db.Pool.QueryRow(context.Background(), `SELECT count(*) FROM watermill_events_outbox`).Scan(&n))
-	return n
-}
-
 // setMBIDStatus sets an artist's MBID status directly, as the setup of a test.
 func setMBIDStatus(t *testing.T, db *rdb.Database, id string, status entity.MBIDStatus) {
 	t.Helper()
@@ -69,7 +61,7 @@ func giveDetails(t *testing.T, db *rdb.Database, repo *rdb.ArtistRepository, id 
 func TestArtistRepository_UpdateMBID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/update-mbid "New MBID"
@@ -307,7 +299,7 @@ func candidatesOf() []*entity.CatalogArtist {
 func TestArtistRepository_MarkMBIDAmbiguous(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/mark-mbid-ambiguous "Unverified artist"
@@ -376,7 +368,7 @@ func TestArtistRepository_MarkMBIDAmbiguous(t *testing.T) {
 func TestArtistRepository_ListByMBIDStatus(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/list-by-mbid-status "Ambiguous artists"
@@ -413,7 +405,7 @@ func TestArtistRepository_ListByMBIDStatus(t *testing.T) {
 func TestArtistRepository_ListByMBIDs_ListeningMBID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/list-by-mbids "Replaced MBID"
@@ -507,7 +499,7 @@ func TestArtistRepository_ListByMBIDs_ListeningMBID(t *testing.T) {
 func TestArtistRepository_Create_ListeningMBID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/create "Replaced MBID"
@@ -643,7 +635,7 @@ func TestArtistRepository_Create_ListeningMBID(t *testing.T) {
 func TestArtistRepository_Create_WaitsForMBIDUpdate(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 	cleanTables(t, db)
 
@@ -678,7 +670,7 @@ func TestArtistRepository_Create_WaitsForMBIDUpdate(t *testing.T) {
 func TestArtistRepository_VerifyMBID(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testOutbox)
+	repo := rdb.NewArtistRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	// @spec components/entity/artist/verify-mbid "Unverified artist"

@@ -52,11 +52,11 @@ func provideTicketSaleSearcher(ctx context.Context, cfg config.GCPConfig, report
 // the Gemini searcher, without which the job cannot run.
 func provideTicketSaleDiscoveryUseCase(ctx context.Context, cfg *config.JobConfig, db *rdb.Database, logger *logging.Logger) (usecase.TicketSaleDiscoveryUseCase, error) {
 	// Repositories
-	concertRepo := rdb.NewConcertRepository(db, newOutbox(logger))
-	artistRepo := rdb.NewArtistRepository(db, newOutbox(logger))
-	ticketSaleRepo := rdb.NewTicketSaleRepository(db, newOutbox(logger))
+	concertRepo := rdb.NewConcertRepository(db, newAnnouncer())
+	artistRepo := rdb.NewArtistRepository(db, newAnnouncer())
+	ticketSaleRepo := rdb.NewTicketSaleRepository(db, newAnnouncer())
 	ticketSaleSearchRepo := rdb.NewTicketSaleSearchRepository(db)
-	journeyRepo := rdb.NewTicketJourneyRepository(db, newOutbox(logger))
+	journeyRepo := rdb.NewTicketJourneyRepository(db, newAnnouncer())
 
 	// PostHog analytics client for the search signals (optional: nil without
 	// POSTHOG_PROJECT_API_KEY).
@@ -112,7 +112,7 @@ func InitializeTicketSaleDiscoveryJobApp(ctx context.Context) (*TicketSaleDiscov
 		return nil, err
 	}
 
-	followRepo := rdb.NewFollowRepository(db, newOutbox(logger))
+	followRepo := rdb.NewFollowRepository(db, newAnnouncer())
 	ticketSaleDiscUC, err := provideTicketSaleDiscoveryUseCase(ctx, cfg, db, logger)
 	if err != nil {
 		return nil, err

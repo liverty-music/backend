@@ -78,4 +78,16 @@ type Transactor interface {
 	//   - Internal: database failure.
 	//   - whatever fn returns, unchanged; the transaction rolls back.
 	Run(ctx context.Context, lock Lock, fn func(ctx context.Context) error) error
+
+	// Attempt runs fn, whose failure the caller does not pass on, in one
+	// transaction, or in a savepoint of the transaction ctx is already in. What
+	// a failing fn wrote is undone and the surrounding transaction can go on; a
+	// failed query would otherwise end it too. fn must not call another service.
+	//
+	// # Possible errors
+	//
+	//   - fn's error, unchanged.
+	//   - Unavailable: the store cannot be reached.
+	//   - Internal: database failure.
+	Attempt(ctx context.Context, fn func(ctx context.Context) error) error
 }

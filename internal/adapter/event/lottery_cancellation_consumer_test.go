@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -22,15 +23,15 @@ func TestLotteryCancellationConsumer(t *testing.T) {
 		lottery.EXPECT().EndForCancelledEvent(anyCtx, "event-1").Return(nil).Once()
 		consumer := event.NewLotteryCancellationConsumer(lottery, newTestLogger(t))
 
-		require.NoError(t, consumer.HandleEventCancelled(makeAnnouncementMsg(t, "announcement-1", "", cancelled("event-1"))))
+		require.NoError(t, consumer.HandleEventCancelled(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", cancelled("event-1"))))
 	})
 
 	t.Run("a payload with no id is refused", func(t *testing.T) {
 		t.Parallel()
 		consumer := event.NewLotteryCancellationConsumer(ucmocks.NewMockLotteryEntryUseCase(t), newTestLogger(t))
 
-		assert.Error(t, consumer.HandleEventCancelled(makeAnnouncementMsg(t, "announcement-2", "", &entityv1.Event{})))
-		assert.Error(t, consumer.HandleEventCancelled(malformedMsg()))
+		assert.Error(t, consumer.HandleEventCancelled(context.Background(), makeAnnouncementMsg(t, "announcement-2", "", &entityv1.Event{})))
+		assert.Error(t, consumer.HandleEventCancelled(context.Background(), malformedMsg()))
 	})
 
 	t.Run("a usecase failure is returned for redelivery", func(t *testing.T) {
@@ -39,7 +40,7 @@ func TestLotteryCancellationConsumer(t *testing.T) {
 		lottery.EXPECT().EndForCancelledEvent(anyCtx, "event-1").Return(errors.New("database down")).Once()
 		consumer := event.NewLotteryCancellationConsumer(lottery, newTestLogger(t))
 
-		err := consumer.HandleEventCancelled(makeAnnouncementMsg(t, "announcement-3", "", cancelled("event-1")))
+		err := consumer.HandleEventCancelled(context.Background(), makeAnnouncementMsg(t, "announcement-3", "", cancelled("event-1")))
 
 		assert.Error(t, err)
 	})

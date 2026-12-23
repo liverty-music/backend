@@ -49,6 +49,8 @@ func (f *fakeEnqueuer) Enqueue(msg posthogsdk.Message) error {
 	return nil
 }
 
+func (f *fakeEnqueuer) FlushWithContext(context.Context) error { return nil }
+
 func (f *fakeEnqueuer) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

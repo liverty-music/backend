@@ -148,7 +148,7 @@ func storyFan(t *testing.T, db *rdb.Database, name, lang, tz string) string {
 	id := seedUser(t, db, name, name+"@test.com", "ext-"+name)
 	_, err := db.Pool.Exec(ctx, `UPDATE users SET preferred_language = $2, time_zone = $3 WHERE id = $1`, id, lang, tz)
 	require.NoError(t, err)
-	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testOutbox).Create(ctx, &entity.PushSubscription{
+	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer).Create(ctx, &entity.PushSubscription{
 		UserID: id, Endpoint: "https://push.example/" + name, P256dh: "p256dh", Auth: "auth",
 	}))
 	return id
@@ -165,7 +165,7 @@ func storyFanWithoutBrowser(t *testing.T, db *rdb.Database, name, lang, tz strin
 
 func storyJourney(t *testing.T, db *rdb.Database, userID, eventID string, status entity.TicketJourneyStatus) {
 	t.Helper()
-	require.NoError(t, rdb.NewTicketJourneyRepository(db, testOutbox).Upsert(context.Background(),
+	require.NoError(t, rdb.NewTicketJourneyRepository(db, testAnnouncer).Upsert(context.Background(),
 		&entity.TicketJourney{UserID: userID, EventID: eventID, Status: status, StatusSetBy: entity.TicketJourneySetByFan}))
 }
 
@@ -223,24 +223,24 @@ func newStoryDeps(t *testing.T, db *rdb.Database) *storyDeps {
 		wf:     &storyWorkflows{},
 		push:   &storyPush{},
 		notifs: rdb.NewNotificationRepository(db),
-		users:  rdb.NewUserRepository(db, testOutbox),
+		users:  rdb.NewUserRepository(db, testAnnouncer),
 		logger: logger,
 	}
-	pushSubs := rdb.NewPushSubscriptionRepository(db, testOutbox)
+	pushSubs := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
 	subjects := usecase.SubjectDeps{
 		Now:           time.Now,
 		Users:         d.users,
-		Follows:       rdb.NewFollowRepository(db, testOutbox),
-		Artists:       rdb.NewArtistRepository(db, testOutbox),
-		Concerts:      rdb.NewConcertRepository(db, testOutbox),
+		Follows:       rdb.NewFollowRepository(db, testAnnouncer),
+		Artists:       rdb.NewArtistRepository(db, testAnnouncer),
+		Concerts:      rdb.NewConcertRepository(db, testAnnouncer),
 		Orders:        orderRepository(t, rdb.NewOrderRepository(db)),
-		TicketSales:   rdb.NewTicketSaleRepository(db, testOutbox),
-		Entries:       rdb.NewLotteryEntryRepository(db, testOutbox),
-		ResaleEntries: rdb.NewResaleEntryRepository(db, testOutbox),
+		TicketSales:   rdb.NewTicketSaleRepository(db, testAnnouncer),
+		Entries:       rdb.NewLotteryEntryRepository(db, testAnnouncer),
+		ResaleEntries: rdb.NewResaleEntryRepository(db, testAnnouncer),
 	}
 	d.deliver = usecase.NewNotificationUseCase(d.notifs, pushSubs, d.push, d.wf, storyMetrics{}, logger, usecase.OrderConfirmationDeps{Now: time.Now}, usecase.NewConcertsDeps{
 		ArtistRepo:  subjects.Artists,
-		ConcertRepo: rdb.NewConcertRepository(db, testOutbox),
+		ConcertRepo: rdb.NewConcertRepository(db, testAnnouncer),
 		FollowRepo:  subjects.Follows,
 	}, subjects)
 	d.reminder = usecase.NewTicketSaleReminderDeliveryUseCase(
@@ -300,7 +300,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 
 	artistID := seedArtist(t, db, "tuki.", "11112222-3333-4444-5555-666677778899")
 	venueID := seedVenue(t, db, "story-venue")
-	require.NoError(t, rdb.NewArtistRepository(db, testOutbox).CreateOfficialSite(ctx,
+	require.NoError(t, rdb.NewArtistRepository(db, testAnnouncer).CreateOfficialSite(ctx,
 		entity.NewOfficialSite(artistID, "https://tuki-official.net/", entity.OfficialSiteDecidedByCatalog)))
 
 	// 星降る晩餐会 is tracked; the other tour is followed but tracked by nobody.
@@ -328,13 +328,13 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 		SaleEndTime:   storyAtJST(time.Now().AddDate(0, 0, 17), 23, 59),
 	}}}
 	discover := usecase.NewTicketSaleDiscoveryUseCase(
-		rdb.NewConcertRepository(db, testOutbox), rdb.NewArtistRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
-		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
+		rdb.NewConcertRepository(db, testAnnouncer), rdb.NewArtistRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer),
+		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testAnnouncer),
 		searcher, nil, time.Now, d.logger)
 	announce := usecase.NewTicketSaleAnnouncementUseCase(
-		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox), d.wf, d.logger)
+		rdb.NewUserRepository(db, testAnnouncer), rdb.NewTicketJourneyRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer), d.wf, d.logger)
 
-	mark := outboxMark(t, db)
+	mark := announcementMark(t, db)
 	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
@@ -387,7 +387,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	// so the series is searched): it is not announced again.
 	_, err = db.Pool.Exec(ctx, `DELETE FROM ticket_sale_searches`)
 	require.NoError(t, err)
-	again := outboxMark(t, db)
+	again := announcementMark(t, db)
 	n, err = discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
 	require.NoError(t, err)
 	assert.Zero(t, n)
@@ -409,7 +409,7 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 
 	ctx := context.Background()
 	d := newStoryDeps(t, db)
-	sales := rdb.NewTicketSaleRepository(db, testOutbox)
+	sales := rdb.NewTicketSaleRepository(db, testAnnouncer)
 
 	artistID := seedArtist(t, db, "story-artist", "11112222-3333-4444-5555-666677778800")
 	venueID := seedVenue(t, db, "story-venue")
@@ -446,8 +446,8 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 	require.NoError(t, err)
 
 	scan := usecase.NewTicketSaleReminderUseCase(
-		sales, rdb.NewTicketSaleReminderRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
-		rdb.NewUserRepository(db, testOutbox), d.wf, 7*24*time.Hour, time.Now, d.logger)
+		sales, rdb.NewTicketSaleReminderRepository(db), rdb.NewTicketJourneyRepository(db, testAnnouncer),
+		rdb.NewUserRepository(db, testAnnouncer), d.wf, 7*24*time.Hour, time.Now, d.logger)
 
 	requested, err := scan.ScanDueReminders(ctx)
 	require.NoError(t, err)
@@ -477,7 +477,7 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 
 	// The next scan sends nothing again, including to the fan without a
 	// browser who registers one later.
-	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testOutbox).Create(ctx, &entity.PushSubscription{
+	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer).Create(ctx, &entity.PushSubscription{
 		UserID: noBrowser, Endpoint: "https://push.example/nobrowser", P256dh: "p256dh", Auth: "auth",
 	}))
 	requested, err = scan.ScanDueReminders(ctx)
@@ -502,7 +502,7 @@ func TestStory_LotteryClosingSoon(t *testing.T) {
 
 	ctx := context.Background()
 	d := newStoryDeps(t, db)
-	sales := rdb.NewTicketSaleRepository(db, testOutbox)
+	sales := rdb.NewTicketSaleRepository(db, testAnnouncer)
 
 	artistID := seedArtist(t, db, "story-artist", "11112222-3333-4444-5555-666677778800")
 	venueID := seedVenue(t, db, "story-venue")
@@ -541,8 +541,8 @@ func TestStory_LotteryClosingSoon(t *testing.T) {
 	require.NoError(t, err)
 
 	scan := usecase.NewTicketSaleReminderUseCase(
-		sales, rdb.NewTicketSaleReminderRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
-		rdb.NewUserRepository(db, testOutbox), d.wf, 7*24*time.Hour, time.Now, d.logger)
+		sales, rdb.NewTicketSaleReminderRepository(db), rdb.NewTicketJourneyRepository(db, testAnnouncer),
+		rdb.NewUserRepository(db, testAnnouncer), d.wf, 7*24*time.Hour, time.Now, d.logger)
 
 	requested, err := scan.ScanDueReminders(ctx)
 	require.NoError(t, err)
@@ -613,8 +613,8 @@ func TestStory_OrganizerSalesAreReminded(t *testing.T) {
 	createSale(t, db, newSaleFor(t, db, entity.TicketSaleMethodLottery, now.Add(-10*time.Minute), now.AddDate(0, 0, 5), cancelled))
 
 	scan := usecase.NewTicketSaleReminderUseCase(
-		rdb.NewTicketSaleRepository(db, testOutbox), rdb.NewTicketSaleReminderRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
-		rdb.NewUserRepository(db, testOutbox), d.wf, 7*24*time.Hour, time.Now, d.logger)
+		rdb.NewTicketSaleRepository(db, testAnnouncer), rdb.NewTicketSaleReminderRepository(db), rdb.NewTicketJourneyRepository(db, testAnnouncer),
+		rdb.NewUserRepository(db, testAnnouncer), d.wf, 7*24*time.Hour, time.Now, d.logger)
 
 	requested, err := scan.ScanDueReminders(ctx)
 	require.NoError(t, err)
@@ -661,7 +661,7 @@ func seedStoryTour(t *testing.T, db *rdb.Database, artistName, mbid, tourTitle s
 	ctx := context.Background()
 	artistID := seedArtist(t, db, artistName, mbid)
 	venueID := seedVenue(t, db, "story-venue-"+artistName)
-	require.NoError(t, rdb.NewArtistRepository(db, testOutbox).CreateOfficialSite(ctx,
+	require.NoError(t, rdb.NewArtistRepository(db, testAnnouncer).CreateOfficialSite(ctx,
 		entity.NewOfficialSite(artistID, "https://"+artistName+".example/", entity.OfficialSiteDecidedByCatalog)))
 	series := seedSeriesOnly(t, db, tourTitle)
 	event := seedEventForSeries(t, db, series, venueID, artistID, storyDay(75))
@@ -681,7 +681,7 @@ func storyDiscoveredData(sale *entityv1.TicketSale, start time.Time) entity.Tick
 
 // announceSince runs the receiver of every TICKET_SALE.discovered announced
 // since mark for series, then the notification deliveries it started.
-func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce usecase.TicketSaleAnnouncementUseCase, mark int64, seriesID string) {
+func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce usecase.TicketSaleAnnouncementUseCase, mark string, seriesID string) {
 	t.Helper()
 	discovered := announcedSince(t, db, mark, entity.SubjectTicketSaleDiscovered, func() *entityv1.TicketSale { return &entityv1.TicketSale{} },
 		func(s *entityv1.TicketSale) bool { return s.GetSeriesId().GetValue() == seriesID })
@@ -695,11 +695,11 @@ func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce useca
 
 func newStoryDiscovery(db *rdb.Database, searcher entity.TicketSaleSearcher, d *storyDeps) (usecase.TicketSaleDiscoveryUseCase, usecase.TicketSaleAnnouncementUseCase) {
 	discover := usecase.NewTicketSaleDiscoveryUseCase(
-		rdb.NewConcertRepository(db, testOutbox), rdb.NewArtistRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox),
-		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testOutbox),
+		rdb.NewConcertRepository(db, testAnnouncer), rdb.NewArtistRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer),
+		rdb.NewTicketSaleSearchRepository(db), rdb.NewTicketJourneyRepository(db, testAnnouncer),
 		searcher, nil, time.Now, d.logger)
 	announce := usecase.NewTicketSaleAnnouncementUseCase(
-		rdb.NewUserRepository(db, testOutbox), rdb.NewTicketJourneyRepository(db, testOutbox), rdb.NewTicketSaleRepository(db, testOutbox), d.wf, d.logger)
+		rdb.NewUserRepository(db, testAnnouncer), rdb.NewTicketJourneyRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer), d.wf, d.logger)
 	return discover, announce
 }
 
@@ -724,7 +724,7 @@ func TestStory_LotteryOpenedBeforeTheDailyRun(t *testing.T) {
 	}}}
 	discover, announce := newStoryDiscovery(db, searcher, d)
 
-	mark := outboxMark(t, db)
+	mark := announcementMark(t, db)
 	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-open"}, usecase.DiscoveryTriggerDaily)
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
@@ -756,9 +756,9 @@ func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
 
 	// The fan sets Tracking; the consumer of the announced status change runs
 	// DiscoverOnTracking with the journey.
-	mark := outboxMark(t, db)
+	mark := announcementMark(t, db)
 	journey := &entity.TicketJourney{UserID: fan, EventID: tour.eventID, Status: entity.TicketJourneyStatusTracking, StatusSetBy: entity.TicketJourneySetByFan}
-	require.NoError(t, rdb.NewTicketJourneyRepository(db, testOutbox).Upsert(ctx, journey))
+	require.NoError(t, rdb.NewTicketJourneyRepository(db, testAnnouncer).Upsert(ctx, journey))
 	require.NoError(t, discover.DiscoverOnTracking(ctx, journey))
 	assert.Equal(t, [][]string{{tour.seriesID}}, searcher.searched, "the tour is searched at once, not at the daily run")
 	d.announceSince(t, db, announce, mark, tour.seriesID)
@@ -805,7 +805,7 @@ func TestStory_AnnouncementFollowsTheNamedEvents(t *testing.T) {
 	}}
 	discover, announce := newStoryDiscovery(db, searcher, d)
 
-	mark := outboxMark(t, db)
+	mark := announcementMark(t, db)
 	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-dates"}, usecase.DiscoveryTriggerDaily)
 	require.NoError(t, err)
 	require.Equal(t, 2, n)

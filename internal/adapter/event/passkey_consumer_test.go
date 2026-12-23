@@ -1,17 +1,16 @@
 package event_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -24,15 +23,11 @@ var (
 )
 
 // makePasskeyMsg builds a Passkey announcement as the outbox records it.
-func makePasskeyMsg(t *testing.T, id string, passkey *entityv1.Passkey, announced time.Time) *message.Message {
+func makePasskeyMsg(t *testing.T, id string, passkey *entityv1.Passkey, announced time.Time) entity.Announcement {
 	t.Helper()
 	payload, err := proto.Marshal(passkey)
 	require.NoError(t, err)
-	msg := message.NewMessage(id, payload)
-	msg.Metadata.Set("ce_id", id)
-	msg.Metadata.Set("ce_time", announced.Format(time.RFC3339Nano))
-	msg.Metadata.Set("ce_datacontenttype", eventmsg.ContentTypeProtobuf)
-	return msg
+	return entity.Announcement{ID: id, Time: announced, Payload: payload}
 }
 
 func fanPasskey() *entityv1.Passkey {
@@ -57,7 +52,7 @@ func TestPasskeyConsumer(t *testing.T) {
 
 		consumer := event.NewPasskeyConsumer(users, newTestLogger(t))
 
-		assert.NoError(t, consumer.HandlePasskeyAdded(makePasskeyMsg(t, "announcement-1", fanPasskey(), passkeyCreateTime.Add(time.Second))))
+		assert.NoError(t, consumer.HandlePasskeyAdded(context.Background(), makePasskeyMsg(t, "announcement-1", fanPasskey(), passkeyCreateTime.Add(time.Second))))
 	})
 
 	t.Run("starts the removed email with the time the removal was announced", func(t *testing.T) {
@@ -70,7 +65,7 @@ func TestPasskeyConsumer(t *testing.T) {
 
 		consumer := event.NewPasskeyConsumer(users, newTestLogger(t))
 
-		assert.NoError(t, consumer.HandlePasskeyRemoved(makePasskeyMsg(t, "announcement-2", fanPasskey(), passkeyRemoveTime)))
+		assert.NoError(t, consumer.HandlePasskeyRemoved(context.Background(), makePasskeyMsg(t, "announcement-2", fanPasskey(), passkeyRemoveTime)))
 	})
 
 	t.Run("returns a failed start for a retry", func(t *testing.T) {
@@ -80,7 +75,7 @@ func TestPasskeyConsumer(t *testing.T) {
 
 		consumer := event.NewPasskeyConsumer(users, newTestLogger(t))
 
-		assert.Error(t, consumer.HandlePasskeyAdded(makePasskeyMsg(t, "announcement-1", fanPasskey(), passkeyCreateTime)))
+		assert.Error(t, consumer.HandlePasskeyAdded(context.Background(), makePasskeyMsg(t, "announcement-1", fanPasskey(), passkeyCreateTime)))
 	})
 
 	t.Run("rejects a Passkey without a User", func(t *testing.T) {
@@ -89,6 +84,6 @@ func TestPasskeyConsumer(t *testing.T) {
 		passkey := fanPasskey()
 		passkey.UserId = nil
 
-		assert.Error(t, consumer.HandlePasskeyAdded(makePasskeyMsg(t, "announcement-1", passkey, passkeyCreateTime)))
+		assert.Error(t, consumer.HandlePasskeyAdded(context.Background(), makePasskeyMsg(t, "announcement-1", passkey, passkeyCreateTime)))
 	})
 }

@@ -24,7 +24,7 @@ func businessDetails() entity.BusinessDetails {
 func TestOrganizerRepository_BusinessDetailsAndFeeRate(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
-	repo := rdb.NewOrganizerRepository(db, testOutbox)
+	repo := rdb.NewOrganizerRepository(db, testAnnouncer)
 	ctx := context.Background()
 
 	t.Run("new organizer has the default rate and no business details", func(t *testing.T) {

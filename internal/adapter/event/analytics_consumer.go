@@ -2,16 +2,15 @@ package event
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
-	"github.com/ThreeDotsLabs/watermill/message"
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
-	"github.com/liverty-music/backend/pkg/eventmsg"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -27,6 +26,7 @@ const (
 	statusSkippedEmptyUserID = "skipped_empty_user_id"
 	statusSkippedParseError  = "skipped_parse_error"
 	statusEnqueueError       = "enqueue_error"
+	statusReadError          = "read_error"
 )
 
 // AnalyticsConsumer forwards backend-published domain events to the
@@ -84,13 +84,13 @@ func NewAnalyticsConsumer(
 // catalogue event usecase.EventUserCreated. Properties: signup_month (the
 // UTC month of the creation, YYYY-MM) — locale and home_region are absent at
 // user-creation time and added by later catalogue events.
-func (c *AnalyticsConsumer) HandleUserCreated(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectUserCreated, usecase.EventUserCreated, func() (fact, error) {
+func (c *AnalyticsConsumer) HandleUserCreated(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectUserCreated, usecase.EventUserCreated, func() (fact, error) {
 		signup := func(userID string, at time.Time) fact {
 			return fact{distinctID: userID, at: at, props: usecase.AnalyticsProperties{"signup_month": at.UTC().Format("2006-01")}}
 		}
-		return decodeFact(msg, func(u *entityv1.User) (fact, error) {
-			return signup(u.GetId().GetValue(), announcedAt(msg)), nil
+		return decodeFact(a, func(u *entityv1.User) (fact, error) {
+			return signup(u.GetId().GetValue(), a.Time), nil
 		})
 	})
 }
@@ -102,9 +102,9 @@ func (c *AnalyticsConsumer) HandleUserCreated(msg *message.Message) error {
 // returning/active-user signal. No properties are attached: the distinct_id
 // (platform UserID) is the whole payload, and no PII (email, sub) is ever
 // forwarded.
-func (c *AnalyticsConsumer) HandleUserSignedIn(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectUserSignedIn, usecase.EventUserSignedIn, func() (fact, error) {
-		return decodeFact(msg, func(u *entityv1.User) (fact, error) {
+func (c *AnalyticsConsumer) HandleUserSignedIn(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectUserSignedIn, usecase.EventUserSignedIn, func() (fact, error) {
+		return decodeFact(a, func(u *entityv1.User) (fact, error) {
 			return fact{distinctID: u.GetId().GetValue(), at: u.GetLastLoginTime().AsTime(), props: usecase.AnalyticsProperties{}}, nil
 		})
 	})
@@ -113,20 +113,20 @@ func (c *AnalyticsConsumer) HandleUserSignedIn(msg *message.Message) error {
 // HandleFollowCreated forwards the FOLLOW.created NATS subject as the
 // catalogue event usecase.EventFollowCreated. Properties:
 // artist_id (the optional `source` property is FE-only).
-func (c *AnalyticsConsumer) HandleFollowCreated(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectFollowCreated, usecase.EventFollowCreated, func() (fact, error) {
-		return decodeFact(msg, func(f *entityv1.Follow) (fact, error) {
-			return followFact(f.GetUserId().GetValue(), f.GetArtistId().GetValue(), announcedAt(msg)), nil
+func (c *AnalyticsConsumer) HandleFollowCreated(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectFollowCreated, usecase.EventFollowCreated, func() (fact, error) {
+		return decodeFact(a, func(f *entityv1.Follow) (fact, error) {
+			return followFact(f.GetUserId().GetValue(), f.GetArtistId().GetValue(), a.Time), nil
 		})
 	})
 }
 
 // HandleFollowRemoved forwards the FOLLOW.removed NATS subject as the
 // catalogue event usecase.EventFollowRemoved. Properties: artist_id.
-func (c *AnalyticsConsumer) HandleFollowRemoved(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectFollowRemoved, usecase.EventFollowRemoved, func() (fact, error) {
-		return decodeFact(msg, func(f *entityv1.Follow) (fact, error) {
-			return followFact(f.GetUserId().GetValue(), f.GetArtistId().GetValue(), announcedAt(msg)), nil
+func (c *AnalyticsConsumer) HandleFollowRemoved(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectFollowRemoved, usecase.EventFollowRemoved, func() (fact, error) {
+		return decodeFact(a, func(f *entityv1.Follow) (fact, error) {
+			return followFact(f.GetUserId().GetValue(), f.GetArtistId().GetValue(), a.Time), nil
 		})
 	})
 }
@@ -139,10 +139,10 @@ func followFact(userID, artistID string, at time.Time) fact {
 // NATS subject as the catalogue event usecase.EventPushSubscriptionSubscribed.
 // Properties: device_type (the device family of the push endpoint; the
 // endpoint itself is never forwarded).
-func (c *AnalyticsConsumer) HandlePushSubscriptionSubscribed(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectPushSubscriptionSubscribed, usecase.EventPushSubscriptionSubscribed, func() (fact, error) {
-		return decodeFact(msg, func(p *entityv1.PushSubscription) (fact, error) {
-			return deviceFact(p.GetUserId().GetValue(), pb.DeviceFamilyFromProto(p.GetDeviceFamily()), announcedAt(msg)), nil
+func (c *AnalyticsConsumer) HandlePushSubscriptionSubscribed(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectPushSubscriptionSubscribed, usecase.EventPushSubscriptionSubscribed, func() (fact, error) {
+		return decodeFact(a, func(p *entityv1.PushSubscription) (fact, error) {
+			return deviceFact(p.GetUserId().GetValue(), pb.DeviceFamilyFromProto(p.GetDeviceFamily()), a.Time), nil
 		})
 	})
 }
@@ -152,10 +152,10 @@ func (c *AnalyticsConsumer) HandlePushSubscriptionSubscribed(msg *message.Messag
 // usecase.EventPushSubscriptionUnsubscribed.
 // Properties: device_type. Only user-initiated unsubscriptions emit this
 // event; the auto-cleanup path on 410 Gone does not.
-func (c *AnalyticsConsumer) HandlePushSubscriptionUnsubscribed(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectPushSubscriptionUnsubscribed, usecase.EventPushSubscriptionUnsubscribed, func() (fact, error) {
-		return decodeFact(msg, func(p *entityv1.PushSubscription) (fact, error) {
-			return deviceFact(p.GetUserId().GetValue(), pb.DeviceFamilyFromProto(p.GetDeviceFamily()), announcedAt(msg)), nil
+func (c *AnalyticsConsumer) HandlePushSubscriptionUnsubscribed(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectPushSubscriptionUnsubscribed, usecase.EventPushSubscriptionUnsubscribed, func() (fact, error) {
+		return decodeFact(a, func(p *entityv1.PushSubscription) (fact, error) {
+			return deviceFact(p.GetUserId().GetValue(), pb.DeviceFamilyFromProto(p.GetDeviceFamily()), a.Time), nil
 		})
 	})
 }
@@ -169,15 +169,15 @@ func deviceFact(userID, deviceType string, at time.Time) fact {
 // Properties: event_id, to_status, set_by (fan, platform or inference). The
 // status before the change is the to_status of the fan's previous signal for
 // the event.
-func (c *AnalyticsConsumer) HandleTicketJourneyStatusChanged(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectTicketJourneyStatusChanged, usecase.EventTicketJourneyStatusChanged, func() (fact, error) {
-		return decodeFact(msg, func(j *entityv1.TicketJourney) (fact, error) {
+func (c *AnalyticsConsumer) HandleTicketJourneyStatusChanged(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectTicketJourneyStatusChanged, usecase.EventTicketJourneyStatusChanged, func() (fact, error) {
+		return decodeFact(a, func(j *entityv1.TicketJourney) (fact, error) {
 			props := usecase.AnalyticsProperties{
 				"event_id":  j.GetEventId().GetValue(),
 				"to_status": pb.TicketJourneyStatusFromProto[j.GetStatus()].String(),
 			}
 			withSetBy(props, string(pb.TicketJourneySetByFromProto[j.GetStatusSetBy()]))
-			return fact{distinctID: j.GetUserId().GetValue(), at: announcedAt(msg), props: props}, nil
+			return fact{distinctID: j.GetUserId().GetValue(), at: a.Time, props: props}, nil
 		})
 	})
 }
@@ -194,13 +194,13 @@ func withSetBy(props usecase.AnalyticsProperties, setBy string) {
 // the catalogue event usecase.EventOrganizerActivated. It is an admin-actor / group
 // event keyed on organizer_id in PostHog; the organizer_id UUID is used as
 // the PostHog distinct id. Properties: organizer_id.
-func (c *AnalyticsConsumer) HandleOrganizerActivated(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectOrganizerActivated, usecase.EventOrganizerActivated, func() (fact, error) {
+func (c *AnalyticsConsumer) HandleOrganizerActivated(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectOrganizerActivated, usecase.EventOrganizerActivated, func() (fact, error) {
 		created := func(organizerID string, at time.Time) fact {
 			return fact{distinctID: organizerID, at: at, props: usecase.AnalyticsProperties{"organizer_id": organizerID}}
 		}
-		return decodeFact(msg, func(o *entityv1.Organizer) (fact, error) {
-			return created(o.GetId().GetValue(), announcedAt(msg)), nil
+		return decodeFact(a, func(o *entityv1.Organizer) (fact, error) {
+			return created(o.GetId().GetValue(), a.Time), nil
 		})
 	})
 }
@@ -209,13 +209,13 @@ func (c *AnalyticsConsumer) HandleOrganizerActivated(msg *message.Message) error
 // the catalogue event usecase.EventArtistRepresented,
 // keyed on organizer_id as the distinct id. Properties: organizer_id,
 // artist_id.
-func (c *AnalyticsConsumer) HandleArtistRepresented(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectArtistRepresented, usecase.EventArtistRepresented, func() (fact, error) {
+func (c *AnalyticsConsumer) HandleArtistRepresented(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectArtistRepresented, usecase.EventArtistRepresented, func() (fact, error) {
 		associated := func(organizerID, artistID string, at time.Time) fact {
 			return fact{distinctID: organizerID, at: at, props: usecase.AnalyticsProperties{"organizer_id": organizerID, "artist_id": artistID}}
 		}
-		return decodeFact(msg, func(a *entityv1.Artist) (fact, error) {
-			return associated(a.GetOrganizerId().GetValue(), a.GetId().GetValue(), announcedAt(msg)), nil
+		return decodeFact(a, func(artist *entityv1.Artist) (fact, error) {
+			return associated(artist.GetOrganizerId().GetValue(), artist.GetId().GetValue(), a.Time), nil
 		})
 	})
 }
@@ -223,12 +223,12 @@ func (c *AnalyticsConsumer) HandleArtistRepresented(msg *message.Message) error 
 // HandleFollowHypeChanged forwards the FOLLOW.hype_changed NATS subject as
 // the catalogue event usecase.EventFollowHypeChanged. Properties: artist_id,
 // hype (the level set), set_by (fan or inference).
-func (c *AnalyticsConsumer) HandleFollowHypeChanged(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectFollowHypeChanged, usecase.EventFollowHypeChanged, func() (fact, error) {
-		return decodeFact(msg, func(f *entityv1.Follow) (fact, error) {
+func (c *AnalyticsConsumer) HandleFollowHypeChanged(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectFollowHypeChanged, usecase.EventFollowHypeChanged, func() (fact, error) {
+		return decodeFact(a, func(f *entityv1.Follow) (fact, error) {
 			props := usecase.AnalyticsProperties{"artist_id": f.GetArtistId().GetValue(), "hype": string(pb.HypeFromProto[f.GetHype()])}
 			withSetBy(props, string(pb.HypeSetByFromProto[f.GetHypeSetBy()]))
-			return fact{distinctID: f.GetUserId().GetValue(), at: announcedAt(msg), props: props}, nil
+			return fact{distinctID: f.GetUserId().GetValue(), at: a.Time, props: props}, nil
 		})
 	})
 }
@@ -238,10 +238,10 @@ func (c *AnalyticsConsumer) HandleFollowHypeChanged(msg *message.Message) error 
 // event_id (of the Order's TicketStock), ticket_count, amount, currency,
 // source ("lottery_entry", "checkout" or "resale_entry"), and exactly the
 // source's id as lottery_entry_id, checkout_id or resale_entry_id.
-func (c *AnalyticsConsumer) HandleOrderPaid(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectOrderPaid, usecase.EventOrderPaid, func() (fact, error) {
-		return decodeFact(msg, func(o *entityv1.Order) (fact, error) {
-			stock, err := c.stocks.Get(msg.Context(), entity.TicketStockID(o.GetTicketStockId().GetValue()), time.Now())
+func (c *AnalyticsConsumer) HandleOrderPaid(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectOrderPaid, usecase.EventOrderPaid, func() (fact, error) {
+		return decodeFact(a, func(o *entityv1.Order) (fact, error) {
+			stock, err := c.stocks.Get(ctx, entity.TicketStockID(o.GetTicketStockId().GetValue()), time.Now())
 			if err != nil {
 				return fact{}, fmt.Errorf("read the TicketStock of order %s: %w", o.GetId().GetValue(), err)
 			}
@@ -286,21 +286,21 @@ func orderPaidFact(data entity.OrderPaidData) fact {
 // lottery_entry_id, ticket_sale_id, ticket_stock_id, result, capture_failed.
 // The fan and the TicketStock are the entry's Order's. A message under
 // another subject is not a result and fails as unparsable.
-func (c *AnalyticsConsumer) HandleLotteryEntryResult(msg *message.Message) error {
-	subject := eventmsg.CloudEventType(msg)
+func (c *AnalyticsConsumer) HandleLotteryEntryResult(ctx context.Context, a entity.Announcement) error {
+	subject := a.Subject
 	event, result := usecase.EventLotteryEntryWon, "won"
 	switch subject {
 	case entity.SubjectLotteryEntryWon:
 	case entity.SubjectLotteryEntryLost:
 		event, result = usecase.EventLotteryEntryLost, "lost"
 	default:
-		return c.forward(msg, subject, event, func() (fact, error) {
+		return c.forward(ctx, a, subject, event, func() (fact, error) {
 			return fact{}, fmt.Errorf("not a lottery entry result: %q", subject)
 		})
 	}
-	return c.forward(msg, subject, event, func() (fact, error) {
-		return decodeFact(msg, func(e *entityv1.LotteryEntry) (fact, error) {
-			order, err := c.orders.Get(msg.Context(), entity.OrderID(e.GetOrderId().GetValue()))
+	return c.forward(ctx, a, subject, event, func() (fact, error) {
+		return decodeFact(a, func(e *entityv1.LotteryEntry) (fact, error) {
+			order, err := c.orders.Get(ctx, entity.OrderID(e.GetOrderId().GetValue()))
 			if err != nil {
 				return fact{}, fmt.Errorf("read the Order of lottery entry %s: %w", e.GetId().GetValue(), err)
 			}
@@ -308,7 +308,7 @@ func (c *AnalyticsConsumer) HandleLotteryEntryResult(msg *message.Message) error
 				LotteryEntryID: e.GetId().GetValue(), UserID: string(order.UserID), TicketSaleID: e.GetTicketSaleId().GetValue(),
 				TicketStockID: string(order.TicketStockID), Result: result,
 				CaptureFailed: e.GetLostReason() == entityv1.LotteryEntryLostReason_LOTTERY_ENTRY_LOST_REASON_CARD_NOT_CHARGED,
-				DrawTime:      announcedAt(msg),
+				DrawTime:      a.Time,
 			}), nil
 		})
 	})
@@ -328,10 +328,10 @@ func drawnFact(d lotteryEntryDrawn) fact {
 // the catalogue event usecase.EventCheckoutExpired at the hold's expiry.
 // Properties: checkout_id, ticket_stock_id, ticket_count. The fan, the
 // TicketStock and the count are the Checkout's Order's.
-func (c *AnalyticsConsumer) HandleCheckoutExpired(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectCheckoutExpired, usecase.EventCheckoutExpired, func() (fact, error) {
-		return decodeFact(msg, func(co *entityv1.Checkout) (fact, error) {
-			order, err := c.orders.Get(msg.Context(), entity.OrderID(co.GetOrderId().GetValue()))
+func (c *AnalyticsConsumer) HandleCheckoutExpired(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectCheckoutExpired, usecase.EventCheckoutExpired, func() (fact, error) {
+		return decodeFact(a, func(co *entityv1.Checkout) (fact, error) {
+			order, err := c.orders.Get(ctx, entity.OrderID(co.GetOrderId().GetValue()))
 			if err != nil {
 				return fact{}, fmt.Errorf("read the Order of checkout %s: %w", co.GetId().GetValue(), err)
 			}
@@ -354,12 +354,12 @@ func expiredFact(d checkoutExpired) fact {
 // HandleTicketAdmitted forwards the TICKET.admitted NATS subject as the
 // catalogue event usecase.EventTicketAdmitted at the admit time. Properties:
 // ticket_id, event_id.
-func (c *AnalyticsConsumer) HandleTicketAdmitted(msg *message.Message) error {
-	return c.forward(msg, entity.SubjectTicketAdmitted, usecase.EventTicketAdmitted, func() (fact, error) {
+func (c *AnalyticsConsumer) HandleTicketAdmitted(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectTicketAdmitted, usecase.EventTicketAdmitted, func() (fact, error) {
 		admitted := func(userID, ticketID, eventID string, at time.Time) fact {
 			return fact{distinctID: userID, at: at, props: usecase.AnalyticsProperties{"ticket_id": ticketID, "event_id": eventID}}
 		}
-		return decodeFact(msg, func(tk *entityv1.Ticket) (fact, error) {
+		return decodeFact(a, func(tk *entityv1.Ticket) (fact, error) {
 			return admitted(tk.GetUserId().GetValue(), tk.GetId().GetValue(), tk.GetEventId().GetValue(), tk.GetAdmitTime().AsTime()), nil
 		})
 	})
@@ -373,26 +373,16 @@ type fact struct {
 	props      usecase.AnalyticsProperties
 }
 
-// decodeFact reads the fact of msg from its protobuf entity P.
+// decodeFact reads the fact of a from its protobuf entity P.
 func decodeFact[P any, PP interface {
 	*P
 	proto.Message
-}](msg *message.Message, fromProto func(PP) (fact, error)) (fact, error) {
+}](a entity.Announcement, fromProto func(PP) (fact, error)) (fact, error) {
 	payload := PP(new(P))
-	if err := eventmsg.ParseProtobufData(msg, payload); err != nil {
+	if err := parsePayload(a, payload); err != nil {
 		return fact{}, err
 	}
 	return fromProto(payload)
-}
-
-// announcedAt is the time the announcement was recorded, in the transaction
-// of the change it announces (ce_time); zero when it is missing.
-func announcedAt(msg *message.Message) time.Time {
-	at, err := time.Parse(time.RFC3339Nano, msg.Metadata.Get("ce_time"))
-	if err != nil {
-		return time.Time{}
-	}
-	return at
 }
 
 // forward is the shared body of every handler: it reads the fact of the
@@ -401,20 +391,26 @@ func announcedAt(msg *message.Message) time.Time {
 //
 // A message without a distinct id is skipped (statusSkippedEmptyUserID). A
 // message that carries no fact time (an entity without its own time, or an
-// announcement without ce_time) is skipped and acknowledged
+// announcement without a time) is skipped and acknowledged
 // (statusSkippedParseError): redelivering it would never add the time, and
 // the delivery time is not when the fact happened.
 func (c *AnalyticsConsumer) forward(
-	msg *message.Message,
+	ctx context.Context,
+	a entity.Announcement,
 	subject string,
 	event usecase.AnalyticsEventName,
 	read func() (fact, error),
 ) error {
-	ctx := msg.Context()
-	defer c.recordLag(ctx, msg)
+	defer c.recordLag(ctx, a)
 
 	f, err := read()
 	if err != nil {
+		if isTransient(err) {
+			// The record the fact needs could not be read now.
+			c.logger.Warn(ctx, "failed to read the facts of "+subject, slog.Any("error", err))
+			c.metrics.RecordMessage(ctx, statusReadError)
+			return err
+		}
 		c.logger.Error(ctx, "failed to parse "+subject+" event", err)
 		c.metrics.RecordMessage(ctx, statusSkippedParseError)
 		return apperr.Wrap(err, codes.Internal, "parse "+subject+" event")
@@ -443,36 +439,47 @@ func (c *AnalyticsConsumer) forward(
 		return nil
 	}
 
-	if err := c.client.Capture(ctx, usecase.AnalyticsEvent{
+	return c.send(ctx, usecase.AnalyticsEvent{
 		Name:       event,
-		UUID:       announcementID(msg),
+		UUID:       a.ID,
 		Time:       f.at.UTC().Truncate(time.Millisecond),
 		DistinctID: f.distinctID,
 		Properties: f.props,
-	}); err != nil {
-		c.logger.Error(ctx, "failed to enqueue analytics event", err,
-			slog.String("event", string(event)),
-			slog.String("distinct_id", f.distinctID),
-		)
+	})
+}
+
+// send waits until product analytics has accepted event. A failure that can
+// pass is returned as it is, to be tried again; a refusal becomes Internal.
+func (c *AnalyticsConsumer) send(ctx context.Context, event usecase.AnalyticsEvent) error {
+	if err := c.client.CaptureAndWait(ctx, event); err != nil {
+		attrs := []slog.Attr{slog.String("event", string(event.Name)), slog.String("distinct_id", event.DistinctID)}
 		c.metrics.RecordMessage(ctx, statusEnqueueError)
-		return apperr.Wrap(err, codes.Internal, "enqueue analytics event")
+		if isTransient(err) {
+			c.logger.Warn(ctx, "analytics event not accepted yet", append(attrs, slog.Any("error", err))...)
+			return err
+		}
+		c.logger.Error(ctx, "analytics event refused", err, attrs...)
+		return apperr.Wrap(err, codes.Internal, "send analytics event")
 	}
 
 	c.metrics.RecordMessage(ctx, statusForwarded)
 	return nil
 }
 
+// isTransient reports whether the same call can succeed later.
+func isTransient(err error) bool {
+	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
+}
+
 // recordLag emits analytics_consumer_lag_seconds derived from the
-// CloudEvent's `ce_time` metadata. Missing or unparseable timestamps
-// are silently skipped — the metric is best-effort and downstream
+// announcement's time. A missing time is silently skipped — the metric is best-effort and downstream
 // dashboards should distinguish "no samples" from "high lag" via
 // the sample-count rather than the value.
-func (c *AnalyticsConsumer) recordLag(ctx context.Context, msg *message.Message) {
-	publishedAt, err := time.Parse(time.RFC3339, msg.Metadata.Get("ce_time"))
-	if err != nil {
+func (c *AnalyticsConsumer) recordLag(ctx context.Context, a entity.Announcement) {
+	if a.Time.IsZero() {
 		return
 	}
-	c.metrics.RecordLag(ctx, time.Since(publishedAt).Seconds())
+	c.metrics.RecordLag(ctx, time.Since(a.Time).Seconds())
 }
 
 // lotteryEntryDrawn is what the analytics consumer reads from a
