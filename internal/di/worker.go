@@ -157,17 +157,13 @@ func registerDeliveries(ctx context.Context, rt *workflow.Runtime, cfg *config.W
 // RegisterReceivers registers deliver-announcement for the table receivers, the
 // workflow of each of them, and the queues they run on.
 func RegisterReceivers(rt *workflow.Runtime, receivers []usecase.Receiver) error {
-	if err := rt.RegisterWaitedQueue(usecase.AnnouncementQueue, usecase.AnnouncementQueueStarts); err != nil {
-		return err
-	}
-	if err := rt.RegisterWaitedQueue(usecase.DeliveryQueue, usecase.DeliveryQueueStarts); err != nil {
-		return err
-	}
 	for _, q := range []struct {
 		name   string
 		starts int
 		period time.Duration
 	}{
+		{usecase.AnnouncementQueue, usecase.AnnouncementQueueStarts, usecase.DeliveryQueuePeriod},
+		{usecase.DeliveryQueue, usecase.DeliveryQueueStarts, usecase.DeliveryQueuePeriod},
 		{usecase.AnalyticsQueue, usecase.AnalyticsQueueStarts, time.Second},
 		{usecase.ArtistLookupQueue, usecase.ArtistLookupQueueStarts, time.Second},
 		{usecase.TicketSaleSearchQueue, usecase.TicketSaleSearchQueueStarts, usecase.TicketSaleSearchQueuePeriod},
