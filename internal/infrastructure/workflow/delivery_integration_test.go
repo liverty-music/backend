@@ -543,3 +543,45 @@ func TestDelivery_ImageProcessStoppedPastTheDeadline(t *testing.T) {
 	require.NoError(t, client.Resume(context.Background(), id), "an admin runs it again")
 	ended(t, pool, id, "SUCCESS")
 }
+
+// Every read of a queue is a transaction on the smallest Cloud SQL tier, also
+// when nothing waits. Nobody waits for a delivery, so its queues are read once a
+// second. They still start as many runs a second as their limits say: a limit
+// counted over the whole second between two reads would leave every other read
+// without a start.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "No announcement waits"
+func TestDelivery_QueuesAreReadOnceASecond(t *testing.T) {
+	dsn, pool := deliveryDatabase(t)
+	startDeliveries(t, dsn)
+
+	rows, err := pool.Query(context.Background(), `SELECT name, polling_interval_sec, rate_limit_max, rate_limit_period_sec FROM dbos.queues`)
+	require.NoError(t, err)
+	type queue struct {
+		Interval float64
+		Limit    *int
+		Period   *float64
+	}
+	queues := map[string]queue{}
+	var (
+		name string
+		q    queue
+	)
+	_, err = pgx.ForEachRow(rows, []any{&name, &q.Interval, &q.Limit, &q.Period}, func() error {
+		queues[name] = q
+		return nil
+	})
+	require.NoError(t, err)
+
+	for name, starts := range map[string]int{
+		usecase.AnnouncementQueue: usecase.AnnouncementQueueStarts,
+		usecase.DeliveryQueue:     usecase.DeliveryQueueStarts,
+	} {
+		q := queues[name]
+		assert.InDelta(t, 1, q.Interval, 0, name)
+		require.NotNil(t, q.Limit, name)
+		assert.Equal(t, starts, *q.Limit, name)
+		require.NotNil(t, q.Period, name)
+		assert.Less(t, *q.Period, 0.95*q.Interval, "%s: DBOS shortens an interval by up to 5%%", name)
+	}
+}

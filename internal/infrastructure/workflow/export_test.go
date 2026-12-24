@@ -61,6 +61,9 @@ func ReportUndelivered(ctx context.Context, logger *logging.Logger, pool *pgxpoo
 	return a.undeliveredAge, nil
 }
 
+// OldestDeliveryQuery is oldestDeliveryQuery, for a test of its plan.
+const OldestDeliveryQuery = oldestDeliveryQuery
+
 // ReadOwnStatusAsBefore makes runs read their status as they did before it
 // stopped being a step.
 func ReadOwnStatusAsBefore() (restore func()) {

@@ -201,3 +201,35 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 		assert.Contains(t, logs, "ORDER.paid")
 	})
 }
+
+// The report runs every 5 minutes beside 30 days of ended workflows, so what it
+// reads must not grow with them: on the production database reading them all
+// took 2 to 7 seconds, in which other queries waited too.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "Report beside 30 days of ended workflows"
+func TestAdmin_ReportDoesNotReadTheEndedWorkflows(t *testing.T) {
+	ctx := context.Background()
+	pool := outboxPool(t)
+	// Half of them ended a draw's deliveries, which their queue counted.
+	_, err := pool.Exec(ctx, `
+		INSERT INTO dbos.workflow_status (workflow_uuid, status, name, queue_name, created_at, updated_at, started_at_epoch_ms, rate_limited)
+		SELECT 'ended:' || n, 'SUCCESS', 'ended', CASE n % 2 WHEN 0 THEN 'default' ELSE 'announcements' END, n, n, n, n % 2 = 1
+		FROM generate_series(1, 20000) n`)
+	require.NoError(t, err)
+	announceAt(t, pool, time.Now(), time.Minute, "FOLLOW.created")
+	// VACUUM too, as autovacuum does after so many rows.
+	_, err = pool.Exec(ctx, `VACUUM ANALYZE dbos.workflow_status`)
+	require.NoError(t, err)
+
+	var plans []struct {
+		Plan struct {
+			Hit  int `json:"Shared Hit Blocks"`
+			Read int `json:"Shared Read Blocks"`
+		}
+	}
+	require.NoError(t, pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+workflow.OldestDeliveryQuery,
+		usecase.WorkflowDeliverAnnouncement, usecase.ReceiverWorkflowPrefix, []string{usecase.WorkflowDeliverAnnouncement}).Scan(&plans))
+
+	require.Len(t, plans, 1)
+	assert.Less(t, plans[0].Plan.Hit+plans[0].Plan.Read, 30, "pages read, of the several hundred the ended workflows fill")
+}
