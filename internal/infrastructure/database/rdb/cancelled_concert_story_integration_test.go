@@ -213,7 +213,7 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.client.Close() })
 
-	// The event consumer only starts the notices.
+	// The receiver only starts the notices.
 	s.consumer = event.NewCancellationNoticeConsumer(notifications(s.client), logger)
 	require.NoError(t, rdb.NewPayoutAccountRepository(db).Upsert(s.ctx, &entity.PayoutAccount{
 		OrganizerID:       s.organizerID,

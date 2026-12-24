@@ -37,8 +37,8 @@ type resaleStory struct {
 	changed  *event.ResaleEntryConsumer
 	sold     *event.ResaleListingSoldConsumer
 	refunded *event.ResaleListingRefundedConsumer
-	// mark is the outbox offset up to which the story handed resale
-	// announcements to their consumers.
+	// mark is the id of the last resale announcement the story handed to its
+	// receivers.
 	mark string
 }
 

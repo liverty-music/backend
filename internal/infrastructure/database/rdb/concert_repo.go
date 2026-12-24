@@ -15,8 +15,8 @@ import (
 
 // ConcertRepository implements entity.ConcertRepository interface for PostgreSQL.
 type ConcertRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 const (
@@ -371,8 +371,8 @@ const (
 )
 
 // NewConcertRepository creates a new concert repository instance.
-func NewConcertRepository(db *Database, outbox Announcer) *ConcertRepository {
-	return &ConcertRepository{db: db, outbox: outbox}
+func NewConcertRepository(db *Database, announcer Announcer) *ConcertRepository {
+	return &ConcertRepository{db: db, announcer: announcer}
 }
 
 // scanConcertRow scans a row from the standard JOIN (events + series + cover
@@ -942,7 +942,7 @@ func (r *ConcertRepository) Create(ctx context.Context, concerts ...*entity.Conc
 		return nil, err
 	}
 
-	if err := announceNewConcerts(ctx, r.outbox, tx, newlyListed); err != nil {
+	if err := announceNewConcerts(ctx, r.announcer, tx, newlyListed); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

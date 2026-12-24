@@ -8,14 +8,12 @@ import (
 	"os"
 	"time"
 
-	"github.com/ThreeDotsLabs/watermill"
-	"github.com/ThreeDotsLabs/watermill/components/forwarder"
-
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
-	"github.com/liverty-music/backend/internal/infrastructure/messaging"
+	gcsstorage "github.com/liverty-music/backend/internal/infrastructure/gcp/storage"
+	"github.com/liverty-music/backend/internal/infrastructure/mail"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/infrastructure/seriesimage"
@@ -35,11 +33,7 @@ import (
 // WorkerApp is the workflow worker: the only process that runs workflows,
 // their queues and their schedules (OpenSpec change introduce-durable-workflows).
 type WorkerApp struct {
-	Runtime *workflow.Runtime
-	// Forwarder delivers to NATS the announcements that a process of the previous
-	// release still records in the outbox.
-	// Nil in a local run without NATS: announcements then stay recorded.
-	Forwarder       *forwarder.Forwarder
+	Runtime         *workflow.Runtime
 	Logger          *logging.Logger
 	ShutdownTimeout time.Duration
 }
@@ -89,17 +83,12 @@ func InitializeWorkerApp(ctx context.Context) (*WorkerApp, error) {
 	shutdown.AddDrainPhase(runtime)
 	shutdown.AddDatastorePhase(db)
 
-	fwd, err := newOutboxForwarder(ctx, cfg, db, logger)
-	if err != nil {
-		return nil, err
-	}
 	if err := registerWorkflows(ctx, runtime, cfg, db, logger); err != nil {
 		return nil, err
 	}
 
 	return &WorkerApp{
 		Runtime:         runtime,
-		Forwarder:       fwd,
 		Logger:          logger,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 	}, nil
@@ -646,27 +635,48 @@ func (w lotteryWorkerRepos) registerCheckoutAndRefunds(rt *workflow.Runtime) {
 	workflow.Register(rt, usecase.WorkflowExpireCheckout, checkouts.Expire)
 }
 
-// newOutboxForwarder builds the forwarder from the outbox to the NATS
-// publisher, or returns nil in a local run without a NATS URL. It stops in
-// the drain phase, and the publisher after it.
-func newOutboxForwarder(ctx context.Context, cfg *config.WorkerConfig, db *rdb.Database, logger *logging.Logger) (*forwarder.Forwarder, error) {
-	if cfg.NATS.URL == "" {
-		logger.Warn(ctx, "NATS_URL is not set; recorded announcements stay in the outbox")
+// notificationMailers are the senders of the emails the notification
+// workflows send.
+type notificationMailers struct {
+	confirmation     entity.OrderMailer
+	resaleSold       entity.ResaleListingSoldEmailSender
+	lotteryLoss      entity.LotteryLossEmailSender
+	resaleEntryEnded entity.ResaleEntryEndedEmailSender
+}
+
+// provideNotificationMailers builds the senders of the purchase confirmation
+// and of the sold, loss and ended emails. Each goes through Postmark when its
+// server token is configured; otherwise a no-op sender reports Unavailable.
+func provideNotificationMailers(pm config.PostmarkConfig, logger *logging.Logger) notificationMailers {
+	m := notificationMailers{
+		confirmation:     mail.NewNoopOrderMailer(logger),
+		resaleSold:       mail.NewNoopResaleSoldSender(logger),
+		lotteryLoss:      mail.NewNoopLotteryLossSender(logger),
+		resaleEntryEnded: mail.NewNoopResaleEntryEndedSender(logger),
+	}
+	if pm.ServerToken == "" {
+		return m
+	}
+	m.confirmation = mail.NewPostmarkOrderMailer(pm, logger)
+	m.resaleSold = mail.NewPostmarkResaleSoldSender(pm, logger)
+	m.lotteryLoss = mail.NewPostmarkLotteryLossSender(pm, logger)
+	m.resaleEntryEnded = mail.NewPostmarkResaleEntryEndedSender(pm, logger)
+	return m
+}
+
+// provideImageStorer builds the GCS image storer, which reads originals and
+// writes variants: nil in local development, required in production. It stops
+// in the external phase of the shutdown.
+func provideImageStorer(ctx context.Context, local bool, logger *logging.Logger) (*gcsstorage.GCSStorer, error) {
+	if local {
 		return nil, nil
 	}
-	wmLogger := watermill.NewSlogLogger(logger.Slog())
-	pub, err := messaging.NewPublisher(cfg.NATS, wmLogger, nil, logger)
+	storer, err := gcsstorage.NewGCSStorer(ctx, logger)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create GCS storer: %w", err)
 	}
-	fwd, err := messaging.NewForwarder(db.Pool.Raw(), pub, wmLogger)
-	if err != nil {
-		_ = pub.Close()
-		return nil, err
-	}
-	shutdown.AddDrainPhase(fwd)
-	shutdown.AddExternalPhase(pub)
-	return fwd, nil
+	shutdown.AddExternalPhase(storer)
+	return storer, nil
 }
 
 // InitializeWorkflowAdmin builds the workflow client the `workflow`

@@ -238,12 +238,6 @@ func (uc *artistUseCase) logAmbiguous(ctx context.Context, artistID, name, mbid 
 	uc.logger.Info(ctx, "artist MBID is ambiguous; a fan chooses among its namesakes", attrs...)
 }
 
-// VerifyMBID implements [ArtistUseCase].
-func (uc *artistUseCase) VerifyMBID(ctx context.Context, artistID string) error {
-	_, err := uc.verifyMBID(ctx, artistID)
-	return err
-}
-
 // verifyMBID verifies an Unverified artist's MBID and returns the status it
 // left the artist in (the artist's own status when it was not Unverified).
 func (uc *artistUseCase) verifyMBID(ctx context.Context, artistID string) (entity.MBIDStatus, error) {

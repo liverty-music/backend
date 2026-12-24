@@ -22,7 +22,7 @@ type ConcertsByIDsReader interface {
 
 // OrderConfirmationDeps are what NotificationUseCase.SendOrderConfirmation
 // and SendResaleSold read and send with. All are required in the process that
-// sends them (the event consumer).
+// sends them (the workflow worker).
 type OrderConfirmationDeps struct {
 	Orders         entity.OrderRepository
 	Users          entity.UserRepository

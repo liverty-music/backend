@@ -26,14 +26,13 @@ import (
 // The properties in this file: for a generated announcement and any state its
 // records are already in, delivering the announcement several times leaves
 // the same state as delivering it once, and no delivery returns an error,
-// which would send the message to a retry and, after the redelivery limit, to
-// the poison queue. Before #684 a redelivered USER.created whose address had
-// been verified since ended in the poison queue.
+// which would be tried again and in the end need an admin. Before #684 a
+// redelivered USER.created whose address had been verified since failed.
 
 // workflowRun runs the workflow started under id with input.
 type workflowRun func(ctx context.Context, workflow, id string, input any) error
 
-// onceWorkflows is the workflow engine as the consumers see it: Start runs a
+// onceWorkflows is the workflow engine as the receivers see it: Start runs a
 // workflow once per id, at once and to its end, and starting an id that
 // exists starts nothing, as DBOS does.
 type onceWorkflows struct {
@@ -120,7 +119,7 @@ type userState struct {
 	Workflows map[string]bool
 }
 
-// userScenario is one generated run of the USER.created consumer.
+// userScenario is one generated run of the USER.created receiver.
 type userScenario struct {
 	userID, announcementID string
 	prior                  userPrior
@@ -226,7 +225,7 @@ func TestUserConsumer_RedeliveryIsIdempotent(t *testing.T) {
 	})
 }
 
-// orderPaidHandler is one of the two durables that receive ORDER.paid.
+// orderPaidHandler is one of two receivers of ORDER.paid.
 type orderPaidHandler int
 
 const (
@@ -234,7 +233,7 @@ const (
 	markPaid
 )
 
-// orderState is what the two ORDER.paid durables read and change.
+// orderState is what the two ORDER.paid receivers read and change.
 type orderState struct {
 	Journeys  map[string]entity.TicketJourney
 	Workflows map[string]bool
@@ -324,7 +323,7 @@ func newOrderPaidWorld(t *testing.T, sc orderScenario) (*event.OrderPaidConsumer
 	}
 }
 
-// runOrderPaid delivers sc's announcement to the durables in the order of
+// runOrderPaid delivers sc's announcement to the receivers in the order of
 // handlers and returns the final state. It fails rt when a delivery returns
 // an error.
 func runOrderPaid(t *testing.T, rt *rapid.T, sc orderScenario, handlers []orderPaidHandler) orderState {
@@ -338,13 +337,13 @@ func runOrderPaid(t *testing.T, rt *rapid.T, sc orderScenario, handlers []orderP
 		case markPaid:
 			err = consumer.HandleMarkPaid(context.Background(), msg)
 		}
-		require.NoError(rt, err, "delivery %d to durable %d", i+1, h)
+		require.NoError(rt, err, "delivery %d to receiver %d", i+1, h)
 	}
 	return final()
 }
 
 // TestOrderPaidConsumer_RedeliveryIsIdempotent checks the property of this
-// file for ORDER.paid: each durable receives the announcement one to three
+// file for ORDER.paid: each receiver gets the announcement one to three
 // times, in any order, whatever the Order's source, whether its confirmation
 // was sent before, and whatever journey the fan had for the event.
 func TestOrderPaidConsumer_RedeliveryIsIdempotent(t *testing.T) {

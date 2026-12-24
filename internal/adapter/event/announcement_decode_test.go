@@ -1,6 +1,6 @@
 package event_test
 
-// Each receiver reads the protobuf announcement the outbox records; its
+// Each receiver reads the protobuf payload of the announcement; its
 // failure paths are covered by the receiver's own test file.
 
 import (
@@ -57,23 +57,23 @@ func TestReceivers_Protobuf(t *testing.T) {
 	t.Run("ARTIST.created verifies the new Artist's MBID", func(t *testing.T) {
 		t.Parallel()
 		artists := ucmocks.NewMockArtistUseCase(t)
-		// A repeated delivery runs VerifyMBID again, which leaves an artist
+		// A repeated delivery runs RunVerifyMBID again, which leaves an artist
 		// that is no longer Unverified unchanged.
-		artists.EXPECT().VerifyMBID(anyCtx, "artist-1").Return(nil).Twice()
+		artists.EXPECT().RunVerifyMBID(anyCtx, inlineFlow{}, "artist-1").Return(nil).Twice()
 		consumer := event.NewArtistRefreshConsumer(artists, newTestLogger(t))
 
-		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
-		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Receive(context.Background(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Receive(context.Background(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
 	})
 
 	t.Run("ARTIST.created syncs the image of the new Artist", func(t *testing.T) {
 		t.Parallel()
 		images := ucmocks.NewMockArtistImageSyncUseCase(t)
-		images.EXPECT().SyncArtistImage(anyCtx, "artist-1", "11111111-1111-1111-1111-111111111111").Return(nil).Twice()
+		images.EXPECT().RunSyncArtistImage(anyCtx, inlineFlow{}, "artist-1", "11111111-1111-1111-1111-111111111111").Return(nil).Twice()
 		consumer := event.NewArtistImageConsumer(images, newTestLogger(t))
 
-		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
-		require.NoError(t, consumer.Handle(context.Background(), makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Receive(context.Background(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
+		require.NoError(t, consumer.Receive(context.Background(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
 	})
 
 	// @spec components/usecase/concert/search-new-concerts-on-first-follow "Follow announced"

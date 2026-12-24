@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/entity/mocks"
@@ -130,23 +129,6 @@ func TestFollowUseCase_Follow(t *testing.T) {
 		// no background work starts.
 		assert.NoError(t, d.uc.Follow(ctx, "user-1", "artist-1"))
 	})
-}
-
-// Follow no longer talks to the message broker: the announcement is recorded
-// with the Follow, so a follow returns as soon as it is stored.
-//
-// @spec components/infrastructure/backend/process/startup-dependencies "Follow while the broker is down"
-func TestFollowUseCase_Follow_BrokerDown(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	d := newFollowTestDeps(t)
-	d.followRepo.EXPECT().Follow(ctx, "user-1", "artist-1").Return(nil).Once()
-	looked := d.expectSiteAlreadyRecorded("artist-1")
-
-	start := time.Now()
-	assert.NoError(t, d.uc.Follow(ctx, "user-1", "artist-1"))
-	assert.Less(t, time.Since(start), 10*time.Second)
-	<-looked
 }
 
 // TestFollowUseCase_Follow_OfficialSite covers the lookup of the artist's

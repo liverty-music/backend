@@ -48,7 +48,7 @@ func TestPasskeyRecoveryWiring(t *testing.T) {
 	t.Run("only the identity service configuration reads an identity-provider key", func(t *testing.T) {
 		t.Parallel()
 
-		for _, typ := range []reflect.Type{reflect.TypeFor[config.ServerConfig](), reflect.TypeFor[config.ConsumerConfig](), reflect.TypeFor[config.WorkerConfig]()} {
+		for _, typ := range []reflect.Type{reflect.TypeFor[config.ServerConfig](), reflect.TypeFor[config.WorkerConfig]()} {
 			for _, name := range envNames(typ) {
 				assert.False(t, strings.HasPrefix(name, "ZITADEL_MACHINE_KEY"), "%s declares %s", typ.Name(), name)
 			}

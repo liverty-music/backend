@@ -18,11 +18,11 @@ import (
 
 // Story test for stories/get-notified-of-new-concerts. Concerts are added by
 // CreateFromDiscovered (the batch the daily search hands over; the search itself
-// is not run) or by an Organizer's SeriesUseCase.Publish. Each CONCERT.created
-// recorded in the outbox then goes to the consumer that handles it in
+// is not run) or by an Organizer's SeriesUseCase.Publish. Each recorded
+// CONCERT.created then goes to the receiver that handles it in
 // production, whose NotifyNewConcerts starts the deliver-notification workflows,
 // and those run Deliver over the real repositories. A fake sender stands in for
-// the browser. The outbox forwarder and NATS are not run.
+// the browser. The deliver-announcement workflow is not run.
 
 // newConcertsStory carries announced concerts through to the browsers.
 type newConcertsStory struct {

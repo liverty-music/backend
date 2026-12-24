@@ -13,10 +13,9 @@ import (
 // ResaleListingRefundedConsumer handles RESALE_LISTING.refunded events:
 // the sold email to the listing's user. It is idempotent by the listing id,
 // so a redelivery sends no second email. While the mail service is
-// unavailable the router delivers the message again after a minute, as often
-// as it takes: RecordRefund announces the refund once, so this delivery is
-// the only way the user is told. Any other error makes the router retry, and
-// after the retry limit the message goes to the poison queue.
+// unavailable the step is tried again: RecordRefund announces the refund once,
+// so this delivery is the only way the user is told. Any other error needs an
+// admin.
 type ResaleListingRefundedConsumer struct {
 	notificationUC usecase.NotificationUseCase
 	logger         *logging.Logger

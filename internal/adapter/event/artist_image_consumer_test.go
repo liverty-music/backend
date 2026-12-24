@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestArtistImageConsumer_Handle(t *testing.T) {
+func TestArtistImageConsumer_Receive(t *testing.T) {
 	t.Parallel()
 
 	t.Run("returns error when use case fails", func(t *testing.T) {
@@ -19,11 +19,11 @@ func TestArtistImageConsumer_Handle(t *testing.T) {
 		imageSyncUC := ucmocks.NewMockArtistImageSyncUseCase(t)
 		handler := event.NewArtistImageConsumer(imageSyncUC, newTestLogger(t))
 
-		imageSyncUC.EXPECT().SyncArtistImage(anyCtx, "artist-2", "mbid-fail").Return(fmt.Errorf("fanarttv unavailable")).Once()
+		imageSyncUC.EXPECT().RunSyncArtistImage(anyCtx, inlineFlow{}, "artist-2", "mbid-fail").Return(fmt.Errorf("fanarttv unavailable")).Once()
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", newArtistAnnouncement("artist-2", "Failing Artist", "mbid-fail"))
 
-		err := handler.Handle(context.Background(), msg)
+		err := handler.Receive(context.Background(), inlineFlow{}, msg)
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "handle ARTIST.created event for image sync")
 	})
@@ -34,7 +34,7 @@ func TestArtistImageConsumer_Handle(t *testing.T) {
 		imageSyncUC := ucmocks.NewMockArtistImageSyncUseCase(t)
 		handler := event.NewArtistImageConsumer(imageSyncUC, newTestLogger(t))
 
-		err := handler.Handle(context.Background(), malformedMsg())
+		err := handler.Receive(context.Background(), inlineFlow{}, malformedMsg())
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "parse artist.created event")
 	})

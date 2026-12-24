@@ -16,7 +16,7 @@ COPY . .
 # Zitadel Go SDK (github.com/zitadel/zitadel-go/v3/.../protoc/v2) BOTH register a
 # custom extension at field number 50001 on google.protobuf.MethodOptions — a
 # vendor-range collision neither side owns. Any binary that links both (every
-# server/consumer/job here goes through the shared DI) otherwise panics at
+# server/worker/job here goes through the shared DI) otherwise panics at
 # package-init before main() runs. These are server-side annotation options that
 # neither SDK nor our code reflects on at runtime, so the collision is harmless
 # (note: lookups by number resolve to the LAST registration, not the first).
@@ -45,7 +45,6 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -pgo=auto \
     -o /out/ \
     ./cmd/api \
-    ./cmd/consumer \
     ./cmd/identity \
     ./cmd/worker \
     ./cmd/job/concert-discovery \
@@ -114,12 +113,6 @@ ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-static /out/sales-reminders /sales-reminders
 ENTRYPOINT ["/sales-reminders"]
 
-# --- Consumer target ---
-FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS consumer
-ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
-COPY --from=build-static /out/consumer /consumer
-ENTRYPOINT ["/consumer"]
-
 # --- Identity service target ---
 # The only image that holds identity-provider credentials; it has no database.
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS identity
@@ -136,35 +129,18 @@ ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-static /out/worker /worker
 ENTRYPOINT ["/worker"]
 
-# --- Series Image Consumer target (libvips / CGO) ---
-# Unlike every other target, the series-image-consumer links libvips (a C library),
-# so it builds with CGO enabled and the `vips` build tag, and it runs on a base
-# that ships the libvips shared objects — distroless/static (no libc/libvips)
-# cannot run it. The build- and run-time Alpine releases MUST provide the same
-# libvips major so the soname matches; keep both pinned to the same Alpine as
-# the golang builder image.
+# --- libvips builder (CGO) ---
+# Unlike the static binaries, the images that make or decode pictures link
+# libvips (a C library), so they build with CGO enabled and the `vips` build tag,
+# and they run on a base that ships the libvips shared objects:
+# distroless/static (no libc/libvips) cannot run them. The build- and run-time
+# Alpine releases MUST provide the same libvips major so the soname matches; keep
+# both pinned to the same Alpine as the golang builder image.
 FROM builder AS vips-builder
 RUN apk add --no-cache vips-dev gcc musl-dev pkgconfig
 
-FROM vips-builder AS build-series-image-consumer
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
-    -tags vips \
-    -ldflags='-w -s' \
-    -o /out ./cmd/consumer/series-image-consumer
-
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS series-image-consumer
-RUN apk add --no-cache vips ca-certificates \
-    && addgroup -S nonroot && adduser -S -G nonroot nonroot
-USER nonroot:nonroot
-ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
-COPY --from=build-series-image-consumer /out /series-image-consumer
-ENTRYPOINT ["/series-image-consumer"]
-
 # --- Series Image Processor target (libvips / CGO) ---
-# The only process that decodes an image a person uploaded. It links libvips
-# like the series-image-consumer, so it builds from the same vips-builder and
-# runs on the same Alpine release.
+# The only process that decodes an image a person uploaded.
 FROM vips-builder AS build-series-image-processor
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
@@ -182,9 +158,7 @@ ENTRYPOINT ["/series-image-processor"]
 
 # --- Artist Hero Mirror Job target (libvips / CGO) ---
 # The daily job that copies each artist's background image into the served
-# bucket links libvips like the series-image-consumer, so it builds from the
-# same vips-builder and runs on the same Alpine release (the libvips major, and
-# so the soname, must match between the two).
+# bucket.
 FROM vips-builder AS build-artist-hero-mirror
 RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build \
@@ -200,22 +174,21 @@ ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-artist-hero-mirror /out /artist-hero-mirror
 ENTRYPOINT ["/artist-hero-mirror"]
 
-# --- Series Image Consumer test target (libvips / CGO) ---
+# --- libvips test target (CGO) ---
 # CI runs `go vet`/`go test` for the vips-tagged series-image processing code
 # (internal/adapter/event/*_vips*.go, and the running series image process in
 # cmd/series-image-processor) through THIS stage rather than on a
 # bare GitHub-hosted runner, so the tests exercise the exact same libvips
 # build (same builder base image + same `apk add vips-dev ...` line) that
-# ships in the series-image-consumer, series-image-processor and
-# artist-hero-mirror runtime images
+# ships in the series-image-processor and artist-hero-mirror runtime images
 # (the stage also tests the hero renderer). Building from
-# vips-builder, the stage build-series-image-consumer also starts from, shares
+# vips-builder, the stage their builds also start from, shares
 # the installed vips-dev/gcc/musl-dev/pkgconfig layer without running the
 # production `go build`, which the tests do not use (it took 84 s of a 331 s
 # job: its cache mount is not visible to this stage's RUN).
-# `docker build --target test-series-image-consumer` fails the build (and so the
+# `docker build --target test-vips` fails the build (and so the
 # CI job) if either command exits non-zero.
-FROM vips-builder AS test-series-image-consumer
+FROM vips-builder AS test-vips
 ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 RUN CGO_ENABLED=1 go vet -tags vips ./internal/adapter/event/... ./cmd/series-image-processor/... \
     && CGO_ENABLED=1 go test -tags vips -v ./internal/adapter/event/... ./cmd/series-image-processor/...

@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -190,6 +191,7 @@ func TestSeriesImageProcessingUseCase_RunProcess(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
+	// @spec components/usecase/series-image/process "Decompression bomb"
 	t.Run("an original that is no usable image is deleted and the cover stays", func(t *testing.T) {
 		t.Parallel()
 		d := newImageDeps(t)
@@ -201,12 +203,44 @@ func TestSeriesImageProcessingUseCase_RunProcess(t *testing.T) {
 		assert.NoError(t, d.uc.RunProcess(ctx, newReplayFlow(), "new", "series"))
 	})
 
+	// @spec components/usecase/series-image/process "SeriesImage gone"
 	t.Run("an image that no longer exists ends the run", func(t *testing.T) {
 		t.Parallel()
 		d := newImageDeps(t)
 		d.images.EXPECT().Get(anyCtx, "new").Return(nil, apperr.New(codes.NotFound, "no image")).Once()
 
 		assert.NoError(t, d.uc.RunProcess(ctx, newReplayFlow(), "new", "series"))
+	})
+
+	// @spec components/usecase/series-image/process "Delivered twice"
+	t.Run("a second request for a processed image changes nothing", func(t *testing.T) {
+		t.Parallel()
+		d := newImageDeps(t)
+		w := &imageWorld{cover: "old", imageRow: true, original: true, served: map[string]bool{"old/thumb": true, "old/large": true}}
+		d.in(w)
+
+		require.NoError(t, d.uc.RunProcess(ctx, newReplayFlow(), "new", "series"))
+		want := *w
+		want.served = maps.Clone(w.served)
+		require.NoError(t, d.uc.RunProcess(ctx, newReplayFlow(), "new", "series"))
+
+		assert.Equal(t, "new", w.cover)
+		assert.Equal(t, want, *w)
+	})
+
+	// @spec components/usecase/series-image/process "Storage briefly unavailable"
+	t.Run("an original that cannot be read now is processed later", func(t *testing.T) {
+		t.Parallel()
+		d := newImageDeps(t)
+		w := &imageWorld{imageRow: true, original: true, served: map[string]bool{}}
+		d.storer.EXPECT().ReadOriginal(anyCtx, "originals", "org", "new").Return(nil, apperr.New(codes.Unavailable, "no storage")).Once()
+		d.in(w)
+		flow := newReplayFlow()
+
+		require.ErrorIs(t, d.uc.RunProcess(ctx, flow, "new", "series"), apperr.ErrUnavailable, "the step is tried again")
+		assert.Empty(t, w.cover)
+		require.NoError(t, d.uc.RunProcess(ctx, flow, "new", "series"))
+		assert.Equal(t, "new", w.cover)
 	})
 
 	// @spec components/usecase/series-image/process "Old variants cannot be deleted"

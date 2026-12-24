@@ -16,8 +16,8 @@ import (
 // LotteryEntryEnteredConsumer handles LOTTERY_ENTRY.entered: it records
 // the entering fan's ticket journey for the event as Applied, set by the
 // platform. MarkApplied stores nothing the second time, so a redelivery
-// changes nothing. A returned error makes the router redeliver, and after the
-// redelivery limit the message goes to the poison queue.
+// changes nothing. A returned error fails the step, which is tried again
+// when its code says so and else needs an admin (receivers.go in internal/di).
 type LotteryEntryEnteredConsumer struct {
 	ticketJourneyUC usecase.TicketJourneyUseCase
 	stocks          ticketStockReader

@@ -1,3 +1,6 @@
+// Package messaging records the announcements of domain events: each in the
+// transaction of the change it announces, as a deliver-announcement workflow the
+// workflow worker runs (AGENTS.md, "Announcements").
 package messaging
 
 import (

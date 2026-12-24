@@ -28,7 +28,6 @@ func TestCallersRequireIdentityServiceURLOutsideLocal(t *testing.T) {
 		"DATABASE_NAME":                     "liverty-music",
 		"DATABASE_USER":                     "backend-app@liverty-music-prod.iam",
 		"TELEMETRY_OTLP_ENDPOINT":           "otel-collector:4318",
-		"NATS_URL":                          "nats://nats:4222",
 		"OIDC_ISSUER_URL":                   "https://auth.liverty-music.app",
 		"GCP_GEMINI_SEARCH_API_KEY":         "gemini-key",
 		"VAPID_PUBLIC_KEY":                  "vapid-pub",

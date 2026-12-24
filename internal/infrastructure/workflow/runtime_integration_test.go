@@ -42,8 +42,7 @@ func setupSystemDB(t *testing.T) string {
 
 	// DBOS creates its tables with the SQL TestDBOSMigrationsMatchModule keeps
 	// equal to the Atlas migration, so the copy's own dbos schema is replaced
-	// by the one DBOS builds. The copy already has the outbox the report
-	// schedule reads (20261030130000_create_events_outbox.sql), empty.
+	// by the one DBOS builds.
 	require.NoError(t, dbos.Migrate(ctx, dsn, dbos.WithMigrateSchema(workflow.Schema)))
 	return dsn
 }

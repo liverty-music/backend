@@ -799,7 +799,7 @@ func TestLotteryEntryUseCase_EndForCancelledEvent(t *testing.T) {
 		// The failure is returned, so the announcement is delivered again and
 		// the entries end on the next run; the cancellation is not touched.
 		f := newLotteryFixture(t, duringWindow, 1)
-		f.entries.EXPECT().EndEnteredByEvent(mock.Anything, "event-1").Return(apperr.New(codes.Unavailable, "outbox down")).Once()
+		f.entries.EXPECT().EndEnteredByEvent(mock.Anything, "event-1").Return(apperr.New(codes.Unavailable, "announcement not recorded")).Once()
 		f.entries.EXPECT().EndEnteredByEvent(mock.Anything, "event-1").Return(nil).Once()
 
 		err := f.uc.EndForCancelledEvent(ctx, "event-1")

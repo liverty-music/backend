@@ -460,7 +460,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 	})
 
 	// fan-api and workflow-worker run and start workflows; backend-app (the
-	// event consumer and the jobs) and admin-console-api start them
+	// jobs) and admin-console-api start them
 	// (20261031090000_grant_dbos_to_backend_app_and_admin_console_api.sql), and
 	// so does organizer-console-api, for the sign-in links email
 	// (the migration grant_dbos_to_organizer_console_api).

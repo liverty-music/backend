@@ -18,8 +18,8 @@ import (
 // A sale is read in two statements: its ticket_sales row, then the events it
 // names in ticket_sale_events.
 type TicketSaleRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -168,8 +168,8 @@ const (
 )
 
 // NewTicketSaleRepository creates a new ticket sale repository instance.
-func NewTicketSaleRepository(db *Database, outbox Announcer) *TicketSaleRepository {
-	return &TicketSaleRepository{db: db, outbox: outbox}
+func NewTicketSaleRepository(db *Database, announcer Announcer) *TicketSaleRepository {
+	return &TicketSaleRepository{db: db, announcer: announcer}
 }
 
 // Create stores the Organizer's sale and the events it names in one
@@ -407,7 +407,7 @@ func (r *TicketSaleRepository) storeAndAnnounceNew(ctx context.Context, tx pgx.T
 	if err != nil {
 		return toAppErr(err, "failed to read the discovered sale", attrs...)
 	}
-	return announce(ctx, r.outbox, tx, entity.SubjectTicketSaleDiscovered, sale)
+	return announce(ctx, r.announcer, tx, entity.SubjectTicketSaleDiscovered, sale)
 }
 
 // lockDiscoveredEvents returns the events the found sale names that still

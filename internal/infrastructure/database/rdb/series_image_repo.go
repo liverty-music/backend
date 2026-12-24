@@ -20,15 +20,15 @@ import (
 // SeriesImageRepository implements entity.SeriesImageRepository over the
 // series_images and series_cover_images tables.
 type SeriesImageRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 var _ entity.SeriesImageRepository = (*SeriesImageRepository)(nil)
 
 // NewSeriesImageRepository creates a SeriesImageRepository.
-func NewSeriesImageRepository(db *Database, outbox Announcer) *SeriesImageRepository {
-	return &SeriesImageRepository{db: db, outbox: outbox}
+func NewSeriesImageRepository(db *Database, announcer Announcer) *SeriesImageRepository {
+	return &SeriesImageRepository{db: db, announcer: announcer}
 }
 
 // Create stores the series image for the Series it is attached to,
@@ -60,7 +60,7 @@ func (r *SeriesImageRepository) Create(ctx context.Context, seriesImage *entity.
 	if err != nil {
 		return toAppErr(err, "failed to insert series image row", attrs...)
 	}
-	if err := announceAbout(ctx, r.outbox, tx, entity.SubjectSeriesImageUploaded, seriesID, seriesImage); err != nil {
+	if err := announceAbout(ctx, r.announcer, tx, entity.SubjectSeriesImageUploaded, seriesID, seriesImage); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

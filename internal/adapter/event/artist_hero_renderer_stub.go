@@ -11,8 +11,7 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// StubArtistHeroRenderer is the non-vips fallback that always fails. Unlike
-// [StubSeriesImageProcessor], which reports an unusable upload, it fails with
+// StubArtistHeroRenderer is the non-vips fallback that always fails, with
 // Internal: the artist-hero-mirror job must not read a binary built without
 // libvips as "every original is unsafe" and skip every artist silently; the
 // failures stop the run after three artists and are logged as errors.

@@ -63,7 +63,6 @@ packages:
       ResaleListingSoldEmailSender: {}
       ScannerRepository: {}
       SeatTypeRepository: {}
-      SeriesImageProcessor: {}
       SeriesImageRenderer: {}
       SeriesImageRepository: {}
       SeriesRepository: {}

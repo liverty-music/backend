@@ -3,14 +3,13 @@
 //
 // When a Pod is terminated, Kubernetes sends SIGTERM and expects the
 // process to exit within terminationGracePeriodSeconds.
-// The package orchestrates resource cleanup in a fixed five-phase
+// The package orchestrates resource cleanup in a fixed four-phase
 // sequence that respects reverse dependency order:
 //
 //  1. Drain  - stop background goroutines so they no longer produce work.
-//  2. Flush  - flush async producers to ensure buffered messages are delivered.
-//  3. External - close outbound API clients that are no longer needed.
-//  4. Observe - flush observability pipelines so final spans and metrics are exported.
-//  5. Datastore - close data stores last, because earlier phases may still reference them.
+//  2. External - close outbound API clients that are no longer needed.
+//  3. Observe - flush observability pipelines so final spans and metrics are exported.
+//  4. Datastore - close data stores last, because earlier phases may still reference them.
 //
 // Phases execute sequentially, but closers within the same phase run
 // concurrently for faster teardown.
@@ -26,7 +25,6 @@
 //	// During initialization:
 //	shutdown.Init(logger)
 //	shutdown.AddDrainPhase(cache)
-//	shutdown.AddFlushPhase(publisher)
 //	shutdown.AddExternalPhase(listenbrainzClient, musicbrainzClient)
 //	shutdown.AddObservePhase(telemetryCloser)
 //	shutdown.AddDatastorePhase(db)
@@ -58,17 +56,15 @@ import (
 
 const (
 	phaseDrain     = "drain"
-	phaseFlush     = "flush"
 	phaseExternal  = "external"
 	phaseObserve   = "observe"
 	phaseDatastore = "datastore"
 
-	numPhases = 5
+	numPhases = 4
 )
 
 var phaseOrder = [numPhases]string{
 	phaseDrain,
-	phaseFlush,
 	phaseExternal,
 	phaseObserve,
 	phaseDatastore,
@@ -99,15 +95,6 @@ func AddDrainPhase(c ...io.Closer) {
 	mu.Lock()
 	defer mu.Unlock()
 	closers[phaseDrain] = append(closers[phaseDrain], c...)
-}
-
-// AddFlushPhase registers closers that flush async producers.
-// Typical closers: message publishers (NATS, Kafka), buffered writers,
-// or any component that holds unsent data in memory.
-func AddFlushPhase(c ...io.Closer) {
-	mu.Lock()
-	defer mu.Unlock()
-	closers[phaseFlush] = append(closers[phaseFlush], c...)
 }
 
 // AddExternalPhase registers closers for outbound API clients.

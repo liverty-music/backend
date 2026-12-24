@@ -12,8 +12,8 @@ import (
 
 // PushSubscriptionRepository implements entity.PushSubscriptionRepository for PostgreSQL.
 type PushSubscriptionRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -54,8 +54,8 @@ const (
 )
 
 // NewPushSubscriptionRepository creates a new push subscription repository instance.
-func NewPushSubscriptionRepository(db *Database, outbox Announcer) *PushSubscriptionRepository {
-	return &PushSubscriptionRepository{db: db, outbox: outbox}
+func NewPushSubscriptionRepository(db *Database, announcer Announcer) *PushSubscriptionRepository {
+	return &PushSubscriptionRepository{db: db, announcer: announcer}
 }
 
 // Create stores the subscription, or updates the one with the same endpoint
@@ -89,7 +89,7 @@ func (r *PushSubscriptionRepository) Create(ctx context.Context, sub *entity.Pus
 	if err != nil {
 		return toAppErr(err, "failed to upsert push subscription", attrs...)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectPushSubscriptionSubscribed, sub); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectPushSubscriptionSubscribed, sub); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -137,7 +137,7 @@ func (r *PushSubscriptionRepository) Delete(ctx context.Context, userID, endpoin
 	if err != nil {
 		return toAppErr(err, "failed to delete push subscription", attrs...)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectPushSubscriptionUnsubscribed, &s); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectPushSubscriptionUnsubscribed, &s); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

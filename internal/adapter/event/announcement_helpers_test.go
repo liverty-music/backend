@@ -11,9 +11,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// makeAnnouncementMsg builds an announcement as the outbox records it: the
-// binary protobuf payload, the announcement id as its message UUID and
-// ce_id, and about as ce_subject when it is not empty.
+// makeAnnouncementMsg builds an announcement as a receiver gets it: the
+// binary protobuf payload, the announcement id, and what it is about.
 func makeAnnouncementMsg(t *testing.T, id, about string, payload proto.Message) entity.Announcement {
 	t.Helper()
 	raw, err := proto.Marshal(payload)

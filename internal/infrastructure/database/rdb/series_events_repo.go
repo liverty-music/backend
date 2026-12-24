@@ -591,7 +591,7 @@ func (r *SeriesRepository) announcePublished(ctx context.Context, tx pgx.Tx, ser
 	if err := rows.Err(); err != nil {
 		return toAppErr(err, "failed to read the performers of the published events")
 	}
-	return announceNewConcerts(ctx, r.outbox, tx, byArtist)
+	return announceNewConcerts(ctx, r.announcer, tx, byArtist)
 }
 
 // CancelEvents cancels the given events of a first-party series in a single
@@ -636,7 +636,7 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 			e.Venue = nil
 			announcements = append(announcements, &e)
 		}
-		if err := announceAll(ctx, r.outbox, tx, entity.SubjectEventCancelled, announcements); err != nil {
+		if err := announceAll(ctx, r.announcer, tx, entity.SubjectEventCancelled, announcements); err != nil {
 			return nil, err
 		}
 	}

@@ -6,13 +6,12 @@ name: Deploy Backend
 #                         One job (`build-dev-images`) decides "build vs
 #                         inherit" over the pushed range (event.before..sha):
 #                           * build:   one Bake run (docker-bake.hcl) builds
-#                                      all 15 images (api, consumer, identity,
+#                                      all 13 images (api, identity,
 #                                      worker, concert-discovery, artist-image-sync,
 #                                      official-site-refresh, artist-refresh,
 #                                      sales-phase-discovery, sales-reminders,
 #                                      venue-coordinates-refresh,
 #                                      musicbrainz-import,
-#                                      series-image-consumer,
 #                                      series-image-processor,
 #                                      artist-hero-mirror), pushing
 #                                      :latest, :main, :<sha>.
@@ -80,7 +79,7 @@ jobs:
       SERVICE_ACCOUNT: ${{ vars.SERVICE_ACCOUNT }}
       # The images of docker-bake.hcl, and of the release matrix below. The
       # inherit path copies exactly these.
-      IMAGES: api consumer identity worker concert-discovery artist-image-sync official-site-refresh artist-refresh sales-phase-discovery sales-reminders venue-coordinates-refresh musicbrainz-import series-image-consumer series-image-processor artist-hero-mirror
+      IMAGES: api identity worker concert-discovery artist-image-sync official-site-refresh artist-refresh sales-phase-discovery sales-reminders venue-coordinates-refresh musicbrainz-import series-image-processor artist-hero-mirror
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -296,13 +295,10 @@ jobs:
           # Built from the `server` Docker target. Named audience-NEUTRAL (`api`,
           # tier only) because the SAME binary backs multiple workloads —
           # `fan-api` and `admin-console-api` — differentiated by runtime config,
-          # not code. Both pull this one image (no version drift), mirroring how
-          # `consumer` backs the `event-consumer` workload. Successor to the
-          # retired `server`/`fan-api` image names.
+          # not code. Both pull this one image (no version drift). Successor to
+          # the retired `server`/`fan-api` image names.
           - name: api
             target: server
-          - name: consumer
-            target: consumer
           # identity: the identity service, the only workload that holds the
           # identity-provider credentials.
           - name: identity
@@ -327,19 +323,14 @@ jobs:
             target: venue-coordinates-refresh
           - name: musicbrainz-import
             target: musicbrainz-import
-          # series-image-consumer: the KEDA scale-to-zero JetStream worker. Its Dockerfile
-          # target links libvips (CGO, `-tags vips`) and runs on Alpine, unlike the
-          # CGO-off distroless targets, but the build/push/retag path is
-          # identical — one more image in the shared `backend` AR repo.
-          - name: series-image-consumer
-            target: series-image-consumer
           # series-image-processor: the only process that decodes an uploaded
-          # image, called by the workflow worker. Links libvips like
-          # series-image-consumer (Alpine, CGO, `-tags vips`).
+          # image, called by the workflow worker. Its Dockerfile target links
+          # libvips (CGO, `-tags vips`) and runs on Alpine, unlike the CGO-off
+          # distroless targets, but the build/push/retag path is identical.
           - name: series-image-processor
             target: series-image-processor
           # artist-hero-mirror: the daily CronJob that copies artist background
-          # images into the served bucket. Links libvips like series-image-consumer
+          # images into the served bucket. Links libvips like series-image-processor
           # (Alpine, CGO, `-tags vips`); same build, push and retag path.
           - name: artist-hero-mirror
             target: artist-hero-mirror

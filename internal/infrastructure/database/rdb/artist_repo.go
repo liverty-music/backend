@@ -17,8 +17,8 @@ import (
 
 // ArtistRepository implements entity.ArtistRepository interface for PostgreSQL.
 type ArtistRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 const (
@@ -200,8 +200,8 @@ const (
 )
 
 // NewArtistRepository creates a new artist repository instance.
-func NewArtistRepository(db *Database, outbox Announcer) *ArtistRepository {
-	return &ArtistRepository{db: db, outbox: outbox}
+func NewArtistRepository(db *Database, announcer Announcer) *ArtistRepository {
+	return &ArtistRepository{db: db, announcer: announcer}
 }
 
 // artistOrganizerColumn selects, for an artist aliased a, the Organizer that
@@ -294,7 +294,7 @@ func (r *ArtistRepository) Create(ctx context.Context, artists ...*entity.Artist
 	if err != nil {
 		return nil, err
 	}
-	if err := announceAll(ctx, r.outbox, tx, entity.SubjectArtistCreated, created); err != nil {
+	if err := announceAll(ctx, r.announcer, tx, entity.SubjectArtistCreated, created); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

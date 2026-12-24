@@ -32,7 +32,7 @@ const (
 // AnalyticsConsumer forwards backend-published domain events to the
 // product-analytics destination via usecase.AnalyticsClient.
 //
-// Each NATS subject the consumer subscribes to has a dedicated Handle*
+// Each event it receives has a dedicated Handle*
 // method that decodes the announcement (the entity it carries), derives the
 // catalogue AnalyticsEventName, sanitises properties per the PII policy
 // documented in specification/docs/analytics/event-catalog.md, and
@@ -41,7 +41,7 @@ const (
 // the event time. That time is the entity's own (an Order's pay time, a
 // Ticket's admit time, a User's last login time, a Notification's deliver
 // time) or, for an entity that has none, the time the announcement was
-// recorded, in the transaction of the change. A redelivered message is
+// recorded, in the transaction of the change. A repeated delivery is
 // therefore handed off with the same UUID and time, which PostHog stores
 // once. Values not on the entity are read by id: the event of an Order's
 // TicketStock, and the Order of a LotteryEntry or a Checkout. A previous
@@ -80,7 +80,7 @@ func NewAnalyticsConsumer(
 	return &AnalyticsConsumer{client: client, metrics: metrics, orders: orders, stocks: stocks, logger: logger}
 }
 
-// HandleUserCreated forwards the USER.created NATS subject as the
+// HandleUserCreated forwards the USER.created subject as the
 // catalogue event usecase.EventUserCreated. Properties: signup_month (the
 // UTC month of the creation, YYYY-MM) — locale and home_region are absent at
 // user-creation time and added by later catalogue events.
@@ -95,7 +95,7 @@ func (c *AnalyticsConsumer) HandleUserCreated(ctx context.Context, a entity.Anno
 	})
 }
 
-// HandleUserSignedIn forwards the USER.signed_in NATS subject as the
+// HandleUserSignedIn forwards the USER.signed_in subject as the
 // catalogue event usecase.EventUserSignedIn at the User's last login time.
 // The subject is announced once per user-initiated sign-in (Zitadel
 // session.user.checked), never on a token refresh, so this event is a
@@ -110,7 +110,7 @@ func (c *AnalyticsConsumer) HandleUserSignedIn(ctx context.Context, a entity.Ann
 	})
 }
 
-// HandleFollowCreated forwards the FOLLOW.created NATS subject as the
+// HandleFollowCreated forwards the FOLLOW.created subject as the
 // catalogue event usecase.EventFollowCreated. Properties:
 // artist_id (the optional `source` property is FE-only).
 func (c *AnalyticsConsumer) HandleFollowCreated(ctx context.Context, a entity.Announcement) error {
@@ -121,7 +121,7 @@ func (c *AnalyticsConsumer) HandleFollowCreated(ctx context.Context, a entity.An
 	})
 }
 
-// HandleFollowRemoved forwards the FOLLOW.removed NATS subject as the
+// HandleFollowRemoved forwards the FOLLOW.removed subject as the
 // catalogue event usecase.EventFollowRemoved. Properties: artist_id.
 func (c *AnalyticsConsumer) HandleFollowRemoved(ctx context.Context, a entity.Announcement) error {
 	return c.forward(ctx, a, entity.SubjectFollowRemoved, usecase.EventFollowRemoved, func() (fact, error) {
@@ -136,7 +136,7 @@ func followFact(userID, artistID string, at time.Time) fact {
 }
 
 // HandlePushSubscriptionSubscribed forwards the PUSH_SUBSCRIPTION.subscribed
-// NATS subject as the catalogue event usecase.EventPushSubscriptionSubscribed.
+// subject as the catalogue event usecase.EventPushSubscriptionSubscribed.
 // Properties: device_type (the device family of the push endpoint; the
 // endpoint itself is never forwarded).
 func (c *AnalyticsConsumer) HandlePushSubscriptionSubscribed(ctx context.Context, a entity.Announcement) error {
@@ -148,7 +148,7 @@ func (c *AnalyticsConsumer) HandlePushSubscriptionSubscribed(ctx context.Context
 }
 
 // HandlePushSubscriptionUnsubscribed forwards the
-// PUSH_SUBSCRIPTION.unsubscribed NATS subject as the catalogue event
+// PUSH_SUBSCRIPTION.unsubscribed subject as the catalogue event
 // usecase.EventPushSubscriptionUnsubscribed.
 // Properties: device_type. Only user-initiated unsubscriptions emit this
 // event; the auto-cleanup path on 410 Gone does not.
@@ -165,7 +165,7 @@ func deviceFact(userID, deviceType string, at time.Time) fact {
 }
 
 // HandleTicketJourneyStatusChanged forwards the TICKET_JOURNEY.status_changed
-// NATS subject as the catalogue event usecase.EventTicketJourneyStatusChanged.
+// subject as the catalogue event usecase.EventTicketJourneyStatusChanged.
 // Properties: event_id, to_status, set_by (fan, platform or inference). The
 // status before the change is the to_status of the fan's previous signal for
 // the event.
@@ -190,7 +190,7 @@ func withSetBy(props usecase.AnalyticsProperties, setBy string) {
 	}
 }
 
-// HandleOrganizerActivated forwards the ORGANIZER.activated NATS subject as
+// HandleOrganizerActivated forwards the ORGANIZER.activated subject as
 // the catalogue event usecase.EventOrganizerActivated. It is an admin-actor / group
 // event keyed on organizer_id in PostHog; the organizer_id UUID is used as
 // the PostHog distinct id. Properties: organizer_id.
@@ -205,7 +205,7 @@ func (c *AnalyticsConsumer) HandleOrganizerActivated(ctx context.Context, a enti
 	})
 }
 
-// HandleArtistRepresented forwards the ARTIST.represented NATS subject as
+// HandleArtistRepresented forwards the ARTIST.represented subject as
 // the catalogue event usecase.EventArtistRepresented,
 // keyed on organizer_id as the distinct id. Properties: organizer_id,
 // artist_id.
@@ -220,7 +220,7 @@ func (c *AnalyticsConsumer) HandleArtistRepresented(ctx context.Context, a entit
 	})
 }
 
-// HandleFollowHypeChanged forwards the FOLLOW.hype_changed NATS subject as
+// HandleFollowHypeChanged forwards the FOLLOW.hype_changed subject as
 // the catalogue event usecase.EventFollowHypeChanged. Properties: artist_id,
 // hype (the level set), set_by (fan or inference).
 func (c *AnalyticsConsumer) HandleFollowHypeChanged(ctx context.Context, a entity.Announcement) error {
@@ -233,7 +233,7 @@ func (c *AnalyticsConsumer) HandleFollowHypeChanged(ctx context.Context, a entit
 	})
 }
 
-// HandleOrderPaid forwards the ORDER.paid NATS subject as the catalogue event
+// HandleOrderPaid forwards the ORDER.paid subject as the catalogue event
 // usecase.EventOrderPaid at the Order's pay time. Properties: order_id,
 // event_id (of the Order's TicketStock), ticket_count, amount, currency,
 // source ("lottery_entry", "checkout" or "resale_entry"), and exactly the
@@ -280,7 +280,7 @@ func orderPaidFact(data entity.OrderPaidData) fact {
 }
 
 // HandleLotteryEntryResult forwards the LOTTERY_ENTRY.won and
-// LOTTERY_ENTRY.lost NATS subjects as the catalogue events
+// LOTTERY_ENTRY.lost subjects as the catalogue events
 // usecase.EventLotteryEntryWon and usecase.EventLotteryEntryLost, told apart
 // by the subject, at the time the result was announced. Properties:
 // lottery_entry_id, ticket_sale_id, ticket_stock_id, result, capture_failed.
@@ -324,7 +324,7 @@ func drawnFact(d lotteryEntryDrawn) fact {
 	}}
 }
 
-// HandleCheckoutExpired forwards the CHECKOUT.expired NATS subject as
+// HandleCheckoutExpired forwards the CHECKOUT.expired subject as
 // the catalogue event usecase.EventCheckoutExpired at the hold's expiry.
 // Properties: checkout_id, ticket_stock_id, ticket_count. The fan, the
 // TicketStock and the count are the Checkout's Order's.
@@ -351,7 +351,7 @@ func expiredFact(d checkoutExpired) fact {
 	}}
 }
 
-// HandleTicketAdmitted forwards the TICKET.admitted NATS subject as the
+// HandleTicketAdmitted forwards the TICKET.admitted subject as the
 // catalogue event usecase.EventTicketAdmitted at the admit time. Properties:
 // ticket_id, event_id.
 func (c *AnalyticsConsumer) HandleTicketAdmitted(ctx context.Context, a entity.Announcement) error {

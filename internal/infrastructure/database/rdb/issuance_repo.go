@@ -17,8 +17,8 @@ import (
 // makes a Pending Order Paid and stores its N tickets and its Held settlement
 // atomically in one transaction, and completes a source checkout.
 type IssuanceRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -130,8 +130,8 @@ const (
 )
 
 // NewIssuanceRepository creates a new issuance repository instance.
-func NewIssuanceRepository(db *Database, outbox Announcer) *IssuanceRepository {
-	return &IssuanceRepository{db: db, outbox: outbox}
+func NewIssuanceRepository(db *Database, announcer Announcer) *IssuanceRepository {
+	return &IssuanceRepository{db: db, announcer: announcer}
 }
 
 // Issue makes the Pending Order Paid and stores its N tickets and its Held
@@ -189,11 +189,11 @@ func (r *IssuanceRepository) Issue(ctx context.Context, order *entity.Order, tic
 
 	paid := *order
 	paid.Status = entity.OrderStatusPaid
-	if err := announce(ctx, r.outbox, tx, entity.SubjectOrderPaid, &paid); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectOrderPaid, &paid); err != nil {
 		return err
 	}
 	for _, l := range sold {
-		if err := announce(ctx, r.outbox, tx, entity.SubjectResaleListingSold, l); err != nil {
+		if err := announce(ctx, r.announcer, tx, entity.SubjectResaleListingSold, l); err != nil {
 			return err
 		}
 	}

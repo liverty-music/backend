@@ -17,8 +17,8 @@ import (
 
 // FollowRepository implements entity.FollowRepository interface for PostgreSQL.
 type FollowRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 const (
@@ -104,9 +104,9 @@ const (
 )
 
 // NewFollowRepository creates a new follow repository instance that records
-// its announcements through outbox.
-func NewFollowRepository(db *Database, outbox Announcer) *FollowRepository {
-	return &FollowRepository{db: db, outbox: outbox}
+// its announcements through announcer.
+func NewFollowRepository(db *Database, announcer Announcer) *FollowRepository {
+	return &FollowRepository{db: db, announcer: announcer}
 }
 
 // Follow establishes a follow relationship between a user and an artist at
@@ -148,7 +148,7 @@ func (r *FollowRepository) Follow(ctx context.Context, userID, artistID string) 
 			return toAppErr(err, "failed to prune old new-follow records", attrs...)
 		}
 		follow := &entity.Follow{UserID: userID, ArtistID: artistID, Hype: entity.DefaultHype, HypeSetBy: entity.HypeSetByDefault}
-		return announce(ctx, r.outbox, tx, entity.SubjectFollowCreated, follow)
+		return announce(ctx, r.announcer, tx, entity.SubjectFollowCreated, follow)
 	})
 }
 
@@ -209,7 +209,7 @@ func (r *FollowRepository) Unfollow(ctx context.Context, userID, artistID string
 			return toAppErr(err, "failed to unfollow artist", attrs...)
 		}
 		follow := &entity.Follow{UserID: userID, ArtistID: artistID, Hype: entity.Hype(hype), HypeSetBy: entity.HypeSetBy(setBy)}
-		return announce(ctx, r.outbox, tx, entity.SubjectFollowRemoved, follow)
+		return announce(ctx, r.announcer, tx, entity.SubjectFollowRemoved, follow)
 	})
 }
 
@@ -240,7 +240,7 @@ func (r *FollowRepository) SetHype(ctx context.Context, userID, artistID string,
 			return nil
 		}
 		follow := &entity.Follow{UserID: userID, ArtistID: artistID, Hype: hype, HypeSetBy: entity.HypeSetByFan}
-		return announce(ctx, r.outbox, tx, entity.SubjectFollowHypeChanged, follow)
+		return announce(ctx, r.announcer, tx, entity.SubjectFollowHypeChanged, follow)
 	})
 }
 
@@ -274,7 +274,7 @@ func (r *FollowRepository) RaiseHype(ctx context.Context, userID, artistID strin
 			return toAppErr(err, "failed to raise hype", attrs...)
 		}
 		follow.Hype, follow.HypeSetBy = hype, entity.HypeSetByInference
-		if err := announce(ctx, r.outbox, tx, entity.SubjectFollowHypeChanged, follow); err != nil {
+		if err := announce(ctx, r.announcer, tx, entity.SubjectFollowHypeChanged, follow); err != nil {
 			return err
 		}
 		raised = true

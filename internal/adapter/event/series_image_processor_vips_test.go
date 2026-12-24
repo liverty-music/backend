@@ -4,7 +4,6 @@ package event_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"hash/crc32"
 	"image"
@@ -12,86 +11,54 @@ import (
 	"testing"
 
 	"github.com/liverty-music/backend/internal/adapter/event"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestVipsProcessor_ProcessImage exercises the real libvips-backed
-// SeriesImageProcessor. It only runs when built with `-tags vips` (see
-// series_image_processor_vips.go), since it links libvips via CGO.
-func TestVipsProcessor_ProcessImage(t *testing.T) {
-	// Not parallel: vips.Startup(nil) in NewSeriesImageProcessor mutates
-	// process-global libvips state.
-
+// TestSeriesImageRenderer_RenderVariant exercises the real libvips-backed
+// renderer. It only runs when built with `-tags vips`, since it links libvips
+// via CGO, and not in parallel: starting libvips changes process-global state.
+func TestSeriesImageRenderer_RenderVariant(t *testing.T) {
 	jpegOriginal, err := os.ReadFile("testdata/valid_photo_4000x3000.jpg")
 	require.NoError(t, err)
 	webpOriginal, err := os.ReadFile("testdata/valid_photo_4000x3000.webp")
 	require.NoError(t, err)
 
-	type args struct {
-		data []byte
-	}
 	tests := []struct {
 		name    string
-		args    args
+		data    []byte
 		wantErr error
-		check   func(t *testing.T, thumb, large []byte)
 	}{
 		// @spec components/usecase/series-image/process "Valid photo"
-		{
-			name:    "produces an 800px thumb and 1920px large WebP without EXIF from a 4000x3000 JPEG",
-			args:    args{data: jpegOriginal},
-			wantErr: nil,
-			check: func(t *testing.T, thumb, large []byte) {
-				t.Helper()
-				assertValidWebPVariant(t, thumb, 800)
-				assertValidWebPVariant(t, large, 1920)
-				assertNoEXIF(t, thumb)
-				assertNoEXIF(t, large)
-			},
-		},
+		{name: "a 4000x3000 JPEG", data: jpegOriginal},
 		// @spec components/usecase/series-image/process "WebP original"
-		{
-			name:    "produces an 800px thumb and 1920px large WebP from a 4000x3000 WebP, same as JPEG or PNG",
-			args:    args{data: webpOriginal},
-			wantErr: nil,
-			check: func(t *testing.T, thumb, large []byte) {
-				t.Helper()
-				assertValidWebPVariant(t, thumb, 800)
-				assertValidWebPVariant(t, large, 1920)
-			},
-		},
+		{name: "a 4000x3000 WebP, the same as a JPEG or PNG", data: webpOriginal},
 		// @spec components/usecase/series-image/process "Decompression bomb"
-		{
-			name:    "rejects a declared 10000x10000 image before full decode",
-			args:    args{data: fakePNGHeader(10000, 10000)},
-			wantErr: apperr.ErrInvalidArgument,
-		},
-		{
-			name:    "rejects corrupt data",
-			args:    args{data: []byte("not an image")},
-			wantErr: apperr.ErrInvalidArgument,
-		},
+		{name: "a declared 10000x10000 image is rejected before full decode", data: fakePNGHeader(10000, 10000), wantErr: apperr.ErrInvalidArgument},
+		{name: "corrupt data is rejected", data: []byte("not an image"), wantErr: apperr.ErrInvalidArgument},
 	}
+	widths := map[entity.SeriesImageVariant]int{entity.SeriesImageVariantThumb: 800, entity.SeriesImageVariantLarge: 1920}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			logger := newTestLogger(t)
-			processor := event.NewSeriesImageProcessor(logger)
+		for variant, width := range widths {
+			t.Run(tt.name+", "+string(variant), func(t *testing.T) {
+				renderer, err := event.NewSeriesImageRenderer(newTestLogger(t))
+				require.NoError(t, err)
 
-			thumb, large, err := processor.ProcessImage(context.Background(), tt.args.data)
+				got, err := renderer.RenderVariant(t.Context(), tt.data, variant)
 
-			if tt.wantErr != nil {
-				assert.ErrorIs(t, err, tt.wantErr)
-				assert.Nil(t, thumb)
-				assert.Nil(t, large)
-				return
-			}
-
-			require.NoError(t, err)
-			tt.check(t, thumb, large)
-		})
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+					assert.Nil(t, got)
+					return
+				}
+				require.NoError(t, err)
+				assertValidWebPVariant(t, got, width)
+				assertNoEXIF(t, got)
+			})
+		}
 	}
 }
 

@@ -133,7 +133,7 @@ type ConcertUseCase interface {
 	// SearchNewConcertsOnFirstFollow triggers concert discovery for an artist
 	// the very first time it is followed by anyone, and is a no-op on every
 	// later follow. It is the discovery trigger for the FOLLOW.created event:
-	// the event consumer decodes the message and calls this method so the
+	// the receiver decodes the announcement and calls this method so the
 	// Follow use case never depends on concert discovery.
 	//
 	// "First follow" is determined by the absence of a ConcertSearch row

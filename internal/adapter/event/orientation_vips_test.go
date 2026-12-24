@@ -74,13 +74,6 @@ func TestTurnedPhoto_IsStoredUpright(t *testing.T) {
 		assertNoEXIF(t, large)
 	})
 
-	t.Run("both variants of the previous release's consumer", func(t *testing.T) {
-		thumb, large, err := event.NewSeriesImageProcessor(logger).ProcessImage(t.Context(), photo)
-		require.NoError(t, err)
-		requireUpright(t, thumb, 800)
-		requireUpright(t, large, 1000)
-	})
-
 	t.Run("an artist hero image", func(t *testing.T) {
 		images, err := event.NewArtistHeroRenderer(logger).Render(t.Context(), photo)
 		require.NoError(t, err)

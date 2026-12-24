@@ -52,6 +52,7 @@ func TestFollowRepository_FollowAnnounces(t *testing.T) {
 	repo := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("first follow announced", func(t *testing.T) {
+		// @spec components/infrastructure/backend/process/event-delivery "Change and announcement together"
 		// @spec components/entity/follow/follow "First follow announced"
 		userID, artistID := seedFan(t, db)
 		mark := announcementMark(t, db)
@@ -265,7 +266,7 @@ func TestFollowRepository_HypeSetBy(t *testing.T) {
 		assert.Equal(t, string(entity.HypeNearby), storedHype(t, db, userID, artistID))
 		assert.Equal(t, entity.HypeSetByFan, storedSetBy(t, db, userID, artistID))
 		got := followsOf(t, db, mark, entity.SubjectFollowHypeChanged, userID)
-		require.Len(t, got, 1, "one outbox row")
+		require.Len(t, got, 1, "one announcement")
 		assert.Equal(t, entityv1.HypeType_HYPE_TYPE_NEARBY, got[0].GetHype())
 		assert.Equal(t, entityv1.HypeSetBy_HYPE_SET_BY_FAN, got[0].GetHypeSetBy())
 	})

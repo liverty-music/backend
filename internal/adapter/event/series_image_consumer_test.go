@@ -1,81 +1,45 @@
 package event_test
 
 import (
-	"context"
-	"fmt"
-	"github.com/liverty-music/backend/internal/entity"
 	"testing"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	"github.com/liverty-music/backend/internal/adapter/event"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
-// makeSeriesImageRequestMsg builds a SERIES_IMAGE.uploaded request as
-// SeriesImage.Create records it: the SeriesImage in protobuf and the Series in
-// ce_subject.
-func makeSeriesImageRequestMsg(t *testing.T, seriesImageID, seriesID string) entity.Announcement {
-	t.Helper()
-	payload, err := proto.Marshal(&entityv1.SeriesImage{
-		Id:          &entityv1.SeriesImageId{Value: seriesImageID},
-		OrganizerId: &entityv1.OrganizerId{Value: "org-1"},
-	})
-	require.NoError(t, err)
-	return entity.Announcement{ID: "test-uuid", About: seriesID, Payload: payload}
-}
-
-// TestSeriesImageConsumer_Handle verifies that SeriesImageConsumer only decodes the
-// message and delegates orchestration to SeriesImageUseCase.Process — the
-// orchestration itself (read/transcode/cut-over/cleanup) is covered by the
-// SeriesImageUseCase tests in internal/usecase/series_image_uc_test.go now that the logic
-// lives there.
-func TestSeriesImageConsumer_Handle(t *testing.T) {
+func TestSeriesImageReceiver_Receive(t *testing.T) {
 	t.Parallel()
+	image := &entityv1.SeriesImage{Id: &entityv1.SeriesImageId{Value: "image-1"}, OrganizerId: &entityv1.OrganizerId{Value: "org-1"}}
 
 	// @spec components/usecase/series-image/process "SeriesImage uploaded"
 	t.Run("processes the SeriesImage for the Series the request names", func(t *testing.T) {
 		t.Parallel()
+		processing := ucmocks.NewMockSeriesImageProcessingUseCase(t)
+		processing.EXPECT().RunProcess(anyCtx, inlineFlow{}, "image-1", "series-1").Return(nil).Once()
 
-		seriesImageUC := ucmocks.NewMockSeriesImageUseCase(t)
-		handler := event.NewSeriesImageConsumer(seriesImageUC, newTestLogger(t))
-
-		seriesImageUC.EXPECT().Process(anyCtx, "image-1", "series-1").Return(nil).Once()
-
-		assert.NoError(t, handler.Handle(context.Background(), makeSeriesImageRequestMsg(t, "image-1", "series-1")))
+		require.NoError(t, event.NewSeriesImageReceiver(processing).Receive(t.Context(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "series-1", image)))
 	})
 
-	t.Run("rejects a request that names no Series", func(t *testing.T) {
+	t.Run("returns the error of the usecase", func(t *testing.T) {
 		t.Parallel()
+		processing := ucmocks.NewMockSeriesImageProcessingUseCase(t)
+		processing.EXPECT().RunProcess(anyCtx, inlineFlow{}, "image-1", "series-1").Return(apperr.New(codes.Unavailable, "no storage")).Once()
 
-		handler := event.NewSeriesImageConsumer(ucmocks.NewMockSeriesImageUseCase(t), newTestLogger(t))
+		err := event.NewSeriesImageReceiver(processing).Receive(t.Context(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "series-1", image))
 
-		assert.Error(t, handler.Handle(context.Background(), makeSeriesImageRequestMsg(t, "image-1", "")))
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
-	t.Run("returns error when use case fails", func(t *testing.T) {
+	t.Run("refuses a request that names no Series or cannot be read", func(t *testing.T) {
 		t.Parallel()
+		receiver := event.NewSeriesImageReceiver(ucmocks.NewMockSeriesImageProcessingUseCase(t))
 
-		seriesImageUC := ucmocks.NewMockSeriesImageUseCase(t)
-		handler := event.NewSeriesImageConsumer(seriesImageUC, newTestLogger(t))
-
-		seriesImageUC.EXPECT().Process(anyCtx, "image-2", "series-2").Return(fmt.Errorf("gcs unavailable")).Once()
-
-		err := handler.Handle(context.Background(), makeSeriesImageRequestMsg(t, "image-2", "series-2"))
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "process series image image-2")
-	})
-
-	t.Run("returns error on invalid payload", func(t *testing.T) {
-		t.Parallel()
-
-		seriesImageUC := ucmocks.NewMockSeriesImageUseCase(t)
-		handler := event.NewSeriesImageConsumer(seriesImageUC, newTestLogger(t))
-
-		err := handler.Handle(context.Background(), malformedMsg())
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "parse SERIES_IMAGE.uploaded")
+		assert.Error(t, receiver.Receive(t.Context(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "", image)))
+		assert.Error(t, receiver.Receive(t.Context(), inlineFlow{}, malformedMsg()))
 	})
 }

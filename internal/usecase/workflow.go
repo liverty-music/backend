@@ -55,7 +55,7 @@ type Flow interface {
 var ErrWorkflowFailed = errors.New("workflow run failed")
 
 // Workflows starts, signals and waits for workflows from outside a workflow
-// (API handlers, event consumers, jobs). These callers never run a workflow
+// (API handlers, jobs). These callers never run a workflow
 // themselves; the workflow worker does.
 type Workflows interface {
 	// Start starts the named workflow with input, once per id: starting an id

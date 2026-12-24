@@ -28,21 +28,9 @@ func NewArtistImageConsumer(
 	}
 }
 
-// Handle processes an artist.created event by fetching and persisting
-// fanart.tv image data for the newly created artist.
-func (h *ArtistImageConsumer) Handle(ctx context.Context, a entity.Announcement) error {
-	return h.handle(ctx, a, h.imageSyncUC.SyncArtistImage)
-}
-
-// Receive handles an ARTIST.created announcement as the workflow f, with the
-// result of Handle.
+// Receive fetches and stores the fanart.tv image data of the announced artist,
+// as the workflow f.
 func (h *ArtistImageConsumer) Receive(ctx context.Context, f usecase.Flow, a entity.Announcement) error {
-	return h.handle(ctx, a, func(ctx context.Context, artistID, mbid string) error {
-		return h.imageSyncUC.RunSyncArtistImage(ctx, f, artistID, mbid)
-	})
-}
-
-func (h *ArtistImageConsumer) handle(ctx context.Context, a entity.Announcement, sync func(ctx context.Context, artistID, mbid string) error) error {
 	data, err := parseArtistCreated(a)
 	if err != nil {
 		return fmt.Errorf("parse artist.created event: %w", err)
@@ -54,7 +42,7 @@ func (h *ArtistImageConsumer) handle(ctx context.Context, a entity.Announcement,
 		slog.String("mbid", data.MBID),
 	)
 
-	if err := sync(ctx, data.ArtistID, data.MBID); err != nil {
+	if err := h.imageSyncUC.RunSyncArtistImage(ctx, f, data.ArtistID, data.MBID); err != nil {
 		return fmt.Errorf("handle ARTIST.created event for image sync: %w", err)
 	}
 

@@ -77,7 +77,7 @@ const (
 	EventArtistRepresented AnalyticsEventName = "artist.represented"
 
 	// EventOrderPaid is recorded for each ORDER.paid announcement, with the
-	// CloudEvent id (a UUIDv7) as the event id: a redelivery of the same
+	// announcement id (a UUIDv7) as the event id: a redelivery of the same
 	// message is stored once, but a charge reported again announces a new
 	// message and records a second event.
 	// Properties: order_id, event_id, ticket_count, amount, currency, source

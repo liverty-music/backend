@@ -16,8 +16,8 @@ import (
 
 // UserRepository implements entity.UserRepository interface.
 type UserRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 const (
@@ -143,8 +143,8 @@ const (
 )
 
 // NewUserRepository creates a new user repository instance.
-func NewUserRepository(db *Database, outbox Announcer) *UserRepository {
-	return &UserRepository{db: db, outbox: outbox}
+func NewUserRepository(db *Database, announcer Announcer) *UserRepository {
+	return &UserRepository{db: db, announcer: announcer}
 }
 
 // nullStringFromEmpty maps Go's zero value (empty string) to a NULL
@@ -302,7 +302,7 @@ func (r *UserRepository) Create(ctx context.Context, params *entity.NewUser) (*e
 	}
 
 	user.Home = home
-	if err := announce(ctx, r.outbox, tx, entity.SubjectUserCreated, user); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectUserCreated, user); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -353,7 +353,7 @@ func (r *UserRepository) RecordLogin(ctx context.Context, id string, at time.Tim
 	if err != nil {
 		return toAppErr(err, "failed to read the signed-in user", attrs...)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectUserSignedIn, user); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectUserSignedIn, user); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

@@ -98,7 +98,7 @@ func TestOrderPaidConsumer(t *testing.T) {
 }
 
 // TestOrderPaidConsumer_Redelivery delivers the same ORDER.paid twice through
-// both durables with the real use cases. The confirmation durable starts the
+// both receivers with the real use cases. The confirmation receiver starts the
 // send-order-confirmation workflow under the Order's name both times, so the
 // runtime runs it once and one email goes out; the journey upsert is
 // idempotent and stays Paid.

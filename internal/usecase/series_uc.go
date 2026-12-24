@@ -147,9 +147,9 @@ type SeriesUseCase interface {
 	List(ctx context.Context, callerOrgID string) ([]*entity.Series, []*entity.Concert, error)
 
 	// SetCoverImage verifies that the caller owns the target series and uploaded
-	// the series image, inserts the series image row idempotently, and publishes
+	// the series image, inserts the series image row idempotently, and announces
 	// SERIES_IMAGE.uploaded{series_image_id, series_id}. It does NOT re-point
-	// series_cover_images — the series-image-consumer does that after generating
+	// series_cover_images — the workflow worker does that after generating
 	// variants. Repeating it announces again while the original is still
 	// uploaded, and succeeds without announcing once the original was processed.
 	//

@@ -14,7 +14,7 @@ import (
 )
 
 // AnnouncementEncoder turns an announced entity into its entity/v1 message,
-// the payload every announcement carries. The outbox
+// the payload every announcement carries. The Announcer
 // (internal/infrastructure/messaging) calls it for each announcement a
 // repository records; internal/di wires the two.
 type AnnouncementEncoder struct{}

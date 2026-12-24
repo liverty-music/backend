@@ -2,7 +2,7 @@
 // library that keeps workflow state in the platform's own Postgres (schema
 // `dbos`). The workflow worker (cmd/worker) is the only process that runs
 // them: it builds a Runtime, registers every workflow and calls Launch. API
-// servers, event consumers and jobs only start, signal and await workflows
+// servers and jobs only start, signal and await workflows
 // through a Client. Usecases see neither; they depend on usecase.Flow and
 // usecase.Workflows (OpenSpec change introduce-durable-workflows).
 package workflow

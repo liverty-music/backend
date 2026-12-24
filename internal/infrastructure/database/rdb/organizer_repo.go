@@ -14,13 +14,13 @@ import (
 
 // OrganizerRepository implements entity.OrganizerRepository for PostgreSQL.
 type OrganizerRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // NewOrganizerRepository creates a new PostgreSQL-backed OrganizerRepository.
-func NewOrganizerRepository(db *Database, outbox Announcer) *OrganizerRepository {
-	return &OrganizerRepository{db: db, outbox: outbox}
+func NewOrganizerRepository(db *Database, announcer Announcer) *OrganizerRepository {
+	return &OrganizerRepository{db: db, announcer: announcer}
 }
 
 const (
@@ -316,7 +316,7 @@ func (r *OrganizerRepository) CompareAndSetStatus(ctx context.Context, id string
 		if err != nil {
 			return false, toAppErr(err, "failed to read the activated organizer", attrs...)
 		}
-		if err := announce(ctx, r.outbox, tx, entity.SubjectOrganizerActivated, o); err != nil {
+		if err := announce(ctx, r.announcer, tx, entity.SubjectOrganizerActivated, o); err != nil {
 			return false, err
 		}
 	}
@@ -368,7 +368,7 @@ func (r *OrganizerRepository) AssociateArtist(ctx context.Context, organizerID, 
 	if err != nil {
 		return toAppErr(err, "failed to read the associated artist", attrs...)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectArtistRepresented, artist); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectArtistRepresented, artist); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

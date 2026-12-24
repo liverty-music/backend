@@ -16,34 +16,14 @@ import (
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
-// outboxPool returns a pool on a database of the test's own with no
+// emptyPool returns a pool on a database of the test's own with no
 // announcement, so the report reads only the rows this test writes.
-func outboxPool(t *testing.T) *pgxpool.Pool {
+func emptyPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool, err := pgxpool.New(context.Background(), testutil.NewDatabase(t).URL("app"))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	return pool
-}
-
-func TestAdmin_ReportsTheOutboxOfThePreviousRelease(t *testing.T) {
-	ctx := context.Background()
-	pool := outboxPool(t)
-	logger, logs := newLogger(t)
-	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
-
-	age, err := workflow.ReportUndelivered(ctx, logger, pool, now)
-	require.NoError(t, err)
-	assert.Zero(t, age, "an empty outbox reports 0")
-
-	_, err = pool.Exec(ctx, `INSERT INTO watermill_events_outbox (uuid, payload, create_time) VALUES ('a', '{"destination_topic":"FOLLOW.created"}', $1)`, now.Add(-11*time.Minute))
-	require.NoError(t, err)
-
-	age, err = workflow.ReportUndelivered(ctx, logger, pool, now)
-	require.NoError(t, err)
-	assert.Greater(t, age, 600.0)
-	assert.Contains(t, logs.String(), workflow.LogKeyAnnouncementUndelivered)
-	assert.Contains(t, logs.String(), "FOLLOW.created")
 }
 
 // announceAt records an announcement of subject as a repository does, made age
@@ -102,7 +82,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 
 	// @spec components/infrastructure/backend/process/event-delivery "Event unknown for 10 minutes"
 	t.Run("an announcement whose event the worker does not know", func(t *testing.T) {
-		pool := outboxPool(t)
+		pool := emptyPool(t)
 		id := announceAt(t, pool, now, 11*time.Minute, "NEW.event")
 		announceAt(t, pool, now, time.Minute, "FOLLOW.created")
 		setStatus(t, pool, usecase.WorkflowDeliverAnnouncement+":"+id, "PENDING")
@@ -118,7 +98,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 
 	// @spec components/infrastructure/backend/process/event-delivery "Large draw that is being delivered"
 	t.Run("a long list whose queue goes on starting is not held up", func(t *testing.T) {
-		pool := outboxPool(t)
+		pool := emptyPool(t)
 		started := announceAt(t, pool, now, time.Hour, "LOTTERY_ENTRY.lost")
 		announceAt(t, pool, now, time.Hour, "LOTTERY_ENTRY.lost")
 		setStartedAt(t, pool, usecase.WorkflowDeliverAnnouncement+":"+started, now.Add(-time.Minute))
@@ -134,7 +114,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 	})
 
 	t.Run("another queue that starts does not hide one that does not", func(t *testing.T) {
-		pool := outboxPool(t)
+		pool := emptyPool(t)
 		id := announceAt(t, pool, now, time.Hour, "FOLLOW.created")
 		setStatus(t, pool, usecase.WorkflowDeliverAnnouncement+":"+id, "SUCCESS")
 		startReceiver(t, pool, "send-push", id, "ENQUEUED")
@@ -148,7 +128,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 	})
 
 	t.Run("a receiver that waits for its turn", func(t *testing.T) {
-		pool := outboxPool(t)
+		pool := emptyPool(t)
 		id := announceAt(t, pool, now, 11*time.Minute, "FOLLOW.created")
 		setStatus(t, pool, usecase.WorkflowDeliverAnnouncement+":"+id, "SUCCESS")
 		startReceiver(t, pool, "send-push", id, "ENQUEUED")
@@ -161,7 +141,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 	})
 
 	t.Run("a receiver that an old worker took under a name this one does not have", func(t *testing.T) {
-		pool := outboxPool(t)
+		pool := emptyPool(t)
 		id := announceAt(t, pool, now, 11*time.Minute, "FOLLOW.created")
 		setStatus(t, pool, usecase.WorkflowDeliverAnnouncement+":"+id, "SUCCESS")
 		startReceiver(t, pool, "removed", id, "PENDING")
@@ -173,7 +153,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 	})
 
 	t.Run("a receiver that started, one that ended and a young announcement are not reported", func(t *testing.T) {
-		pool := outboxPool(t)
+		pool := emptyPool(t)
 		id := announceAt(t, pool, now, time.Hour, "FOLLOW.created")
 		setStatus(t, pool, usecase.WorkflowDeliverAnnouncement+":"+id, "SUCCESS")
 		startReceiver(t, pool, "send-push", id, "PENDING")
@@ -187,17 +167,5 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 		age, logs = report(t, pool)
 		assert.InDelta(t, 60, age, 1)
 		assert.Empty(t, logs)
-	})
-
-	t.Run("the older of a delivery and an outbox row", func(t *testing.T) {
-		pool := outboxPool(t)
-		announceAt(t, pool, now, 11*time.Minute, "FOLLOW.created")
-		_, err := pool.Exec(ctx, `INSERT INTO watermill_events_outbox (uuid, payload, create_time) VALUES ('a', '{"destination_topic":"ORDER.paid"}', $1)`, now.Add(-12*time.Minute))
-		require.NoError(t, err)
-
-		age, logs := report(t, pool)
-
-		assert.InDelta(t, 720, age, 1)
-		assert.Contains(t, logs, "ORDER.paid")
 	})
 }

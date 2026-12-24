@@ -63,35 +63,33 @@ func TestShutdown(t *testing.T) {
 		wantClosed []bool
 	}{
 		{
-			name: "all five phases execute and close all resources",
+			name: "all four phases execute and close all resources",
 			args: args{
 				setupFunc: func() []*stubCloser {
 					drain := newStub("drain", nil)
-					flush := newStub("flush", nil)
 					ext := newStub("external", nil)
 					obs := newStub("observe", nil)
 					ds := newStub("datastore", nil)
 					shutdown.AddDrainPhase(drain)
-					shutdown.AddFlushPhase(flush)
 					shutdown.AddExternalPhase(ext)
 					shutdown.AddObservePhase(obs)
 					shutdown.AddDatastorePhase(ds)
-					return []*stubCloser{drain, flush, ext, obs, ds}
+					return []*stubCloser{drain, ext, obs, ds}
 				},
 				ctx: func() context.Context { return context.Background() },
 			},
 			wantErr:    nil,
-			wantClosed: []bool{true, true, true, true, true},
+			wantClosed: []bool{true, true, true, true},
 		},
 		{
 			name: "empty phases are skipped",
 			args: args{
 				setupFunc: func() []*stubCloser {
-					flush := newStub("flush", nil)
+					drain := newStub("drain", nil)
 					ds := newStub("datastore", nil)
-					shutdown.AddFlushPhase(flush)
+					shutdown.AddDrainPhase(drain)
 					shutdown.AddDatastorePhase(ds)
-					return []*stubCloser{flush, ds}
+					return []*stubCloser{drain, ds}
 				},
 				ctx: func() context.Context { return context.Background() },
 			},
@@ -102,11 +100,11 @@ func TestShutdown(t *testing.T) {
 			name: "errors are aggregated across phases",
 			args: args{
 				setupFunc: func() []*stubCloser {
-					flush := newStub("flush", errors.New("flush failed"))
+					drain := newStub("drain", errors.New("drain failed"))
 					ds := newStub("datastore", errors.New("db failed"))
-					shutdown.AddFlushPhase(flush)
+					shutdown.AddDrainPhase(drain)
 					shutdown.AddDatastorePhase(ds)
-					return []*stubCloser{flush, ds}
+					return []*stubCloser{drain, ds}
 				},
 				ctx: func() context.Context { return context.Background() },
 			},
@@ -131,11 +129,11 @@ func TestShutdown(t *testing.T) {
 			name: "cancelled context skips all phases",
 			args: args{
 				setupFunc: func() []*stubCloser {
-					flush := newStub("flush", nil)
+					drain := newStub("drain", nil)
 					ds := newStub("datastore", nil)
-					shutdown.AddFlushPhase(flush)
+					shutdown.AddDrainPhase(drain)
 					shutdown.AddDatastorePhase(ds)
-					return []*stubCloser{flush, ds}
+					return []*stubCloser{drain, ds}
 				},
 				ctx: func() context.Context {
 					ctx, cancel := context.WithCancel(context.Background())
@@ -188,13 +186,12 @@ func TestShutdown_PhaseOrder(t *testing.T) {
 	shutdown.AddDatastorePhase(newOrderedStub("datastore", order, mu))
 	shutdown.AddObservePhase(newOrderedStub("observe", order, mu))
 	shutdown.AddExternalPhase(newOrderedStub("external", order, mu))
-	shutdown.AddFlushPhase(newOrderedStub("flush", order, mu))
 	shutdown.AddDrainPhase(newOrderedStub("drain", order, mu))
 
 	err := shutdown.Shutdown(context.Background())
 
 	assert.NoError(t, err)
-	assert.Equal(t, []string{"drain", "flush", "external", "observe", "datastore"}, *order)
+	assert.Equal(t, []string{"drain", "external", "observe", "datastore"}, *order)
 }
 
 func TestShutdown_ConcurrentClosersInSamePhase(t *testing.T) {
@@ -220,7 +217,7 @@ func TestShutdown_OnlyExecutesOnce(t *testing.T) {
 
 	var count atomic.Int32
 	c := &countCloser{count: &count}
-	shutdown.AddFlushPhase(c)
+	shutdown.AddDrainPhase(c)
 
 	err1 := shutdown.Shutdown(context.Background())
 	err2 := shutdown.Shutdown(context.Background())
@@ -234,7 +231,7 @@ func TestShutdown_EmptyPhaseRegistration(t *testing.T) {
 	initShutdown(t)
 
 	var nilClosers []io.Closer
-	shutdown.AddFlushPhase(nilClosers...)
+	shutdown.AddDrainPhase(nilClosers...)
 
 	err := shutdown.Shutdown(context.Background())
 	assert.NoError(t, err)

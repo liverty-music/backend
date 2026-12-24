@@ -14,8 +14,8 @@ import (
 
 // CancellationNoticeConsumer handles EVENT.cancelled, which
 // Series.CancelEvents records once per cancelled Event, and ORDER.refunded,
-// which Order.CommitRefund records once per refunded Order, each with its own
-// durable. Each only decodes the announcement and starts the notices; the
+// which Order.CommitRefund records once per refunded Order, each in a
+// receiver of its own. Each only decodes the announcement and starts the notices; the
 // notice workflows are named after the Order, so a redelivery starts nothing
 // new, and the workflow worker sends them.
 type CancellationNoticeConsumer struct {

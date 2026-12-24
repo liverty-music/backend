@@ -15,7 +15,7 @@ name: CI
 # last 80 merged pull requests skipped Test, and that one was #852.
 #
 # Only jobs with a narrow, known set of inputs keep a path filter: Schema Lint,
-# Atlas CI, Vulnerability Check and the vips Series Image Consumer Test.
+# Atlas CI, Vulnerability Check and the libvips Test.
 # Benchmark runs only in the daily run. Skipped jobs are not replaced by
 # placeholder `*-skip` jobs: only `CI Success` is required, and `alls-green`
 # treats the jobs listed in `allowed-skips` as passing when skipped. The daily
@@ -74,7 +74,6 @@ jobs:
               - 'internal/di/series_image_processor.go'
               - 'internal/infrastructure/server/backend.go'
               - 'internal/usecase/series_image_variant_uc.go'
-              - 'cmd/consumer/series-image-consumer/**'
               - 'cmd/series-image-processor/**'
               - 'cmd/job/artist-hero-mirror/**'
               - 'go.mod'
@@ -303,19 +302,19 @@ jobs:
   # Compiles and tests the libvips-tagged series image processor
   # (internal/adapter/event/*_vips*.go, `//go:build vips`), and the running
   # series image process (cmd/series-image-processor), through the
-  # Dockerfile's `test-series-image-consumer` stage instead of on the bare runner.
+  # Dockerfile's `test-vips` stage instead of on the bare runner.
   # That stage builds FROM vips-builder, the stage the production build also starts
   # from, so it uses the identical
   # golang builder base + `apk add vips-dev gcc musl-dev pkgconfig` line as
-  # the production series-image-consumer image (see Dockerfile) — this guarantees
+  # the production series-image-processor image (see Dockerfile) — this guarantees
   # the libvips version under test matches the libvips version that ships
   # in the runtime alpine image. Without this job, series_image_processor_vips.go
   # is compiled and tested by nothing in CI, since it is excluded from the
   # default (non-`vips`-tagged) build everywhere else.
-  series-image-consumer-test:
+  vips-test:
     needs: changes
     if: needs.changes.outputs.series_image == 'true'
-    name: Series Image Consumer Test (vips)
+    name: Test (vips)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -328,19 +327,19 @@ jobs:
       # nothing is exported. BUILDKIT_PROGRESS=plain forces `go test -v`
       # output to stream into the step log instead of being buffered
       # behind BuildKit's default terminal UI.
-      - name: Build and test series-image-consumer (vips)
+      - name: Vet and test the libvips code
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         env:
           BUILDKIT_PROGRESS: plain
         with:
           context: .
-          target: test-series-image-consumer
+          target: test-vips
           push: false
-          cache-from: type=gha,scope=series-image-consumer-test
+          cache-from: type=gha,scope=vips-test
           # Written by the daily run on main only. A pull request's cache is
           # readable by no other pull request, and exporting it took 60 s of
           # every run of this job.
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=series-image-consumer-test' || '' }}
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=vips-test' || '' }}
 
       # The runtime stage of the series image process, for the same reason as
       # artist-hero-mirror below.
@@ -350,7 +349,7 @@ jobs:
           context: .
           target: series-image-processor
           push: false
-          cache-from: type=gha,scope=series-image-consumer-test
+          cache-from: type=gha,scope=vips-test
 
       # The artist-hero-mirror image is a second libvips binary built from the
       # same vips-builder; building its target here compiles the production
@@ -362,7 +361,7 @@ jobs:
           context: .
           target: artist-hero-mirror
           push: false
-          cache-from: type=gha,scope=series-image-consumer-test
+          cache-from: type=gha,scope=vips-test
 
   benchmark:
     needs: changes
@@ -474,7 +473,7 @@ jobs:
         schema-lint,
         test,
         vulnerability-check,
-        series-image-consumer-test,
+        vips-test,
         benchmark,
         atlas-ci,
       ]
@@ -482,7 +481,7 @@ jobs:
     steps:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # release/v1
         with:
-          allowed-skips: schema-lint, vulnerability-check, series-image-consumer-test, benchmark, atlas-ci
+          allowed-skips: schema-lint, vulnerability-check, vips-test, benchmark, atlas-ci
           jobs: ${{ toJSON(needs) }}
 
   # Keeps the Issue "CI failing on main" in step with this nightly run: a

@@ -13,6 +13,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
+	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
 // The receivers that ask another service about an artist record its answer as a
@@ -76,8 +77,16 @@ func newDiscoverRun(t *testing.T) *discoverRun {
 	t.Helper()
 	m := newDiscoveryMocks(t)
 	now := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
-	return &discoverRun{discoveryMocks: m, now: now, uc: usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo,
-		m.searchRepo, m.journeyRepo, m.searcher, nil, func() time.Time { return now }, newTestLogger(t))}
+	r := &discoverRun{discoveryMocks: m, now: now}
+	r.uc = r.useCase(t, nil)
+	return r
+}
+
+// useCase returns the usecase over the mocks of r, reporting to analytics when
+// it is given.
+func (r *discoverRun) useCase(t *testing.T, analytics usecase.AnalyticsClient) usecase.TicketSaleDiscoveryUseCase {
+	return usecase.NewTicketSaleDiscoveryUseCase(r.concertRepo, r.artistRepo, r.salesRepo,
+		r.searchRepo, r.journeyRepo, r.searcher, analytics, func() time.Time { return r.now }, newTestLogger(t))
 }
 
 // asks makes the performer need a search, times times.
@@ -119,26 +128,54 @@ func (r *discoverRun) sale(artistID string) *entity.DiscoveredTicketSale {
 func TestTicketSaleDiscoveryUseCase_RunDiscoverOnTracking(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
+	tracking := func(setBy entity.TicketJourneySetBy) *entity.TicketJourney {
+		return &entity.TicketJourney{EventID: "event-1", Status: entity.TicketJourneyStatusTracking, StatusSetBy: setBy}
+	}
 
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Fan starts tracking"
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Tracking inferred from the calendar"
 	t.Run("the run for the performers starts, in order of the first artist", func(t *testing.T) {
 		t.Parallel()
 		r := newDiscoverRun(t)
 		r.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{"event-1"}).Return([]*entity.Concert{{
 			ID: "event-1", Artists: []*entity.Artist{{ID: "first"}, {ID: "second"}},
-		}}, nil).Once()
-		flow := &inlineFlow{}
+		}}, nil).Twice()
+		for _, setBy := range []entity.TicketJourneySetBy{entity.TicketJourneySetByFan, entity.TicketJourneySetByInference} {
+			flow := &inlineFlow{}
 
-		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", &entity.TicketJourney{EventID: "event-1", Status: entity.TicketJourneyStatusTracking}))
+			require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", tracking(setBy)))
 
-		require.Len(t, flow.starts, 1)
-		s := flow.starts[0]
-		assert.Equal(t, usecase.WorkflowDiscoverTicketSales, s.workflow)
-		assert.Equal(t, "discover-ticket-sales:announcement-1:first", s.id)
-		assert.Equal(t, usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"first", "second"}}, s.input)
-		assert.Equal(t, usecase.TicketSaleSearchQueue, s.options.Queue)
-		assert.Equal(t, "first", s.options.PartitionKey)
+			require.Len(t, flow.starts, 1)
+			s := flow.starts[0]
+			assert.Equal(t, usecase.WorkflowDiscoverTicketSales, s.workflow)
+			assert.Equal(t, "discover-ticket-sales:announcement-1:first", s.id)
+			assert.Equal(t, usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"first", "second"}}, s.input)
+			assert.Equal(t, usecase.TicketSaleSearchQueue, s.options.Queue)
+			assert.Equal(t, "first", s.options.PartitionKey)
+		}
 	})
 
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Event that is not a concert"
+	t.Run("an event that is not a concert starts nothing", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{"event-1"}).Return(nil, nil).Once()
+		flow := &inlineFlow{}
+		require.NoError(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", tracking(entity.TicketJourneySetByFan)))
+		assert.Empty(t, flow.starts)
+	})
+
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Concert cannot be read"
+	t.Run("a concert that cannot be read fails with Unavailable", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.concertRepo.EXPECT().ListByIDs(mock.Anything, []string{"event-1"}).Return(nil, apperr.New(codes.Unavailable, "no database")).Once()
+		flow := &inlineFlow{}
+		require.ErrorIs(t, r.uc.RunDiscoverOnTracking(ctx, flow, "announcement-1", tracking(entity.TicketJourneySetByFan)), apperr.ErrUnavailable)
+		assert.Empty(t, flow.starts)
+	})
+
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Other status"
 	t.Run("a journey that is not Tracking starts nothing", func(t *testing.T) {
 		t.Parallel()
 		r := newDiscoverRun(t)
@@ -152,6 +189,58 @@ func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	in := usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"first"}}
+
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Series never searched"
+	// @spec components/usecase/ticket-sale/discover-for-artist "Run started by tracking"
+	t.Run("a series never searched is searched at once and reported", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		analytics := ucmocks.NewMockAnalyticsClient(t)
+		signals := captureAnalytics(analytics, nil)
+		r.uc = r.useCase(t, analytics)
+		r.asks("first", 1)
+		r.answers("first", r.sale("first"), nil)
+		r.stores("first", r.sale("first"))
+
+		_, err := r.uc.RunDiscover(ctx, newReplayFlow(), in)
+
+		require.NoError(t, err)
+		assert.Equal(t, []usecase.AnalyticsProperties{{
+			"artist_id":      "first",
+			"trigger":        "tracking",
+			"outcome":        "completed",
+			"series_count":   1,
+			"returned_count": 1,
+			"new_count":      1,
+		}}, signals.sent(usecase.EventTicketSaleSearchCompleted))
+	})
+
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Series searched three days ago"
+	// @spec components/usecase/ticket-sale/discover-on-tracking "Retry after a recorded search"
+	t.Run("a series searched recently is not searched again", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.artistRepo.EXPECT().Get(mock.Anything, "first").Return(&entity.Artist{ID: "first", Name: "first"}, nil).Once()
+		r.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, "first", mock.Anything).
+			Return([]*entity.Concert{upcomingConcert("series-first", "Tour", r.now.AddDate(0, 1, 0))}, nil).Once()
+		r.tracked("series-first", true)
+		r.sales("series-first")
+		r.searches([]string{"series-first"}, &entity.TicketSaleSearch{SeriesID: "series-first", SearchTime: r.now.AddDate(0, 0, -3)})
+
+		_, err := r.uc.RunDiscover(ctx, newReplayFlow(), in)
+
+		require.NoError(t, err)
+	})
+
+	t.Run("an artist whose activity has ended is not searched", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.artistRepo.EXPECT().Get(mock.Anything, "first").Return(&entity.Artist{ID: "first", Name: "first", ActivityEnded: true}, nil).Once()
+
+		_, err := r.uc.RunDiscover(ctx, newReplayFlow(), in)
+
+		require.NoError(t, err)
+	})
 
 	t.Run("a worker stopped after the answer searches once", func(t *testing.T) {
 		t.Parallel()

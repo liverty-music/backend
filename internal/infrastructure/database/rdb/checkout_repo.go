@@ -19,8 +19,8 @@ import (
 // stock's row lock before the checkout and order rows, so the writes of one
 // stock never deadlock (design D4, D5).
 type CheckoutRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -99,8 +99,8 @@ const (
 )
 
 // NewCheckoutRepository creates a new checkout repository instance.
-func NewCheckoutRepository(db *Database, outbox Announcer) *CheckoutRepository {
-	return &CheckoutRepository{db: db, outbox: outbox}
+func NewCheckoutRepository(db *Database, announcer Announcer) *CheckoutRepository {
+	return &CheckoutRepository{db: db, announcer: announcer}
 }
 
 // lockUserForOrder takes the user's deletion lock shared and the user's row
@@ -229,7 +229,7 @@ func (r *CheckoutRepository) insertHeld(ctx context.Context, tx pgx.Tx, checkout
 	if _, err := tx.Exec(ctx, checkoutInsertQuery, string(checkout.ID), string(order.ID), string(checkout.TicketSaleID), checkout.HoldExpireTime); err != nil {
 		return toAppErr(err, "failed to insert checkout", attrs...)
 	}
-	return announce(ctx, r.outbox, tx, entity.SubjectCheckoutHeld, checkout)
+	return announce(ctx, r.announcer, tx, entity.SubjectCheckoutHeld, checkout)
 }
 
 // checkApplicationFits fails with FailedPrecondition when count tickets of the
@@ -263,7 +263,7 @@ func (r *CheckoutRepository) endReplaced(ctx context.Context, tx pgx.Tx, ends []
 		}
 		ended := *c
 		ended.Status = end.Transition.To
-		if err := announce(ctx, r.outbox, tx, end.Subject(), &ended); err != nil {
+		if err := announce(ctx, r.announcer, tx, end.Subject(), &ended); err != nil {
 			return err
 		}
 	}
@@ -395,7 +395,7 @@ func (r *CheckoutRepository) Release(ctx context.Context, id entity.CheckoutID, 
 	if err != nil {
 		return false, toAppErr(err, "failed to read the released checkout", attrs)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectCheckoutExpired, released); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectCheckoutExpired, released); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -451,7 +451,7 @@ func (r *CheckoutRepository) RevertCommit(ctx context.Context, id entity.Checkou
 	if err != nil {
 		return toAppErr(err, "failed to read the reverted checkout", attrs)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectCheckoutReleased, reverted); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectCheckoutReleased, reverted); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

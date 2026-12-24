@@ -108,7 +108,6 @@ func TestLoad_ServerConfig(t *testing.T) {
 				VAPID: VAPIDConfig{
 					Contact: "mailto:support@liverty-music.app",
 				},
-				NATS:          NATSConfig{},
 				FanWebBaseURL: "http://localhost:9000",
 				Stripe:        StripeConfig{},
 			},
@@ -205,7 +204,6 @@ func TestLoad_ServerConfig(t *testing.T) {
 				VAPID: VAPIDConfig{
 					Contact: "mailto:support@liverty-music.app",
 				},
-				NATS:          NATSConfig{},
 				FanWebBaseURL: "https://liverty-music.app",
 				Stripe:        StripeConfig{},
 			},
@@ -278,19 +276,6 @@ func TestLoad_WorkerConfig_SettlementDisputeBufferDays(t *testing.T) {
 	})
 }
 
-func TestLoad_ConsumerConfig(t *testing.T) {
-	t.Run("loads without OIDC_ISSUER_URL", func(t *testing.T) {
-		t.Setenv("ENVIRONMENT", "local")
-		t.Setenv("DATABASE_NAME", "testdb")
-		t.Setenv("DATABASE_USER", "testuser")
-		t.Setenv("NATS_URL", "nats://localhost:4222")
-
-		got, err := Load[ConsumerConfig]()
-		require.NoError(t, err)
-		assert.Equal(t, "nats://localhost:4222", got.NATS.URL)
-	})
-}
-
 func TestServerConfig_Validate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -331,24 +316,6 @@ func TestServerConfig_Validate(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "missing NATS URL in development",
-			config: &ServerConfig{
-				Environment: "development",
-				Database: DatabaseConfig{
-					Port:                   5432,
-					InstanceConnectionName: "project:region:instance",
-				},
-				Logging: LoggingConfig{Level: "info", Format: "json"},
-				Server:  ServerSettings{Port: 8080, AllowedOrigins: []string{"http://localhost:9000"}},
-				JWT: JWTConfig{
-					Issuer:              "https://test-issuer.com",
-					JWKSRefreshInterval: 15 * time.Minute,
-				},
-				FanWebBaseURL: "https://liverty-music.app",
-			},
-			wantErr: true,
-		},
-		{
 			name: "valid local config without connection name",
 			config: &ServerConfig{
 				Environment: "local",
@@ -379,7 +346,7 @@ func TestServerConfig_Validate(t *testing.T) {
 }
 
 func TestJobConfig_Validate(t *testing.T) {
-	t.Run("valid local without NATS", func(t *testing.T) {
+	t.Run("valid local", func(t *testing.T) {
 		cfg := &JobConfig{
 			Environment: "local",
 			Database:    DatabaseConfig{Port: 5432},
@@ -388,7 +355,7 @@ func TestJobConfig_Validate(t *testing.T) {
 		assert.NoError(t, cfg.Validate())
 	})
 
-	t.Run("valid development without NATS", func(t *testing.T) {
+	t.Run("valid development", func(t *testing.T) {
 		cfg := &JobConfig{
 			Environment: "development",
 			Database: DatabaseConfig{
@@ -413,29 +380,6 @@ func TestJobConfig_Validate(t *testing.T) {
 		err := cfg.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "TELEMETRY_OTLP_ENDPOINT")
-	})
-}
-
-func TestConsumerConfig_Validate(t *testing.T) {
-	t.Run("valid local without NATS", func(t *testing.T) {
-		cfg := &ConsumerConfig{
-			Environment: "local",
-			Database:    DatabaseConfig{Port: 5432},
-			Logging:     LoggingConfig{Level: "info", Format: "json"},
-		}
-		assert.NoError(t, cfg.Validate())
-	})
-
-	t.Run("missing NATS URL in development", func(t *testing.T) {
-		cfg := &ConsumerConfig{
-			Environment: "development",
-			Database: DatabaseConfig{
-				Port:                   5432,
-				InstanceConnectionName: "project:region:instance",
-			},
-			Logging: LoggingConfig{Level: "info", Format: "json"},
-		}
-		assert.Error(t, cfg.Validate())
 	})
 }
 
@@ -929,7 +873,6 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 			PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
 			LoginEventSigningKey:   "login-key",
 		},
-		NATS: NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
 		JWT: JWTConfig{
 			Issuer:              "https://test-issuer.com",
 			JWKSRefreshInterval: 15 * time.Minute,
@@ -1151,7 +1094,7 @@ func TestServerConfig_Validate_SignInCheckPerWorkload(t *testing.T) {
 func TestOtherProcessesReadNoIntrospectionKey(t *testing.T) {
 	t.Parallel()
 
-	for _, cfg := range []any{ConsumerConfig{}, WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageProcessorConfig{}, SeriesImageConsumerConfig{}, ArtistHeroMirrorConfig{}} {
+	for _, cfg := range []any{WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageProcessorConfig{}, ArtistHeroMirrorConfig{}} {
 		for _, name := range envconfigNames(reflect.TypeOf(cfg)) {
 			assert.NotContains(t, name, "INTROSPECTION_KEY", "%T reads %s", cfg, name)
 		}
@@ -1214,32 +1157,6 @@ func TestServerConfig_WorkloadDuties(t *testing.T) {
 	}
 }
 
-func TestConsumerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
-	t.Parallel()
-
-	cfg := &ConsumerConfig{
-		Environment: "development",
-		Database: DatabaseConfig{
-			Port:                   5432,
-			InstanceConnectionName: "project:region:instance",
-		},
-		Logging:   LoggingConfig{Level: "info", Format: "json"},
-		Telemetry: TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
-		NATS:      NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
-	}
-
-	err := cfg.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "FANARTTV_API_KEY, GCP_GEMINI_SEARCH_API_KEY, GCP_PROJECT_ID, "+
-		"POSTHOG_PROJECT_API_KEY, VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY")
-
-	cfg.FanartTVAPIKey = "fanart-key"
-	cfg.GCP = GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"}
-	cfg.PostHog.ProjectAPIKey = "phc_x"
-	cfg.VAPID = VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"}
-	assert.NoError(t, cfg.Validate())
-}
-
 // setReceiverSettings sets what the receivers of the workflow worker need: the
 // keys of fanart.tv and PostHog, the buckets of the series images and the
 // server that decodes them.
@@ -1263,7 +1180,6 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 		},
 		Logging:   LoggingConfig{Level: "info", Format: "json"},
 		Telemetry: TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
-		NATS:      NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
 	}
 
 	err := cfg.Validate()
@@ -1381,36 +1297,6 @@ func TestIdentityConfig_Validate(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
-}
-
-func TestSeriesImageConsumerConfig_Validate_RequiresBucketsOutsideLocal(t *testing.T) {
-	t.Parallel()
-
-	cfg := &SeriesImageConsumerConfig{
-		Environment: "development",
-		Database: DatabaseConfig{
-			Port:                   5432,
-			InstanceConnectionName: "project:region:instance",
-		},
-		Logging:   LoggingConfig{Level: "info", Format: "json"},
-		Telemetry: TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
-	}
-
-	err := cfg.Validate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "NATS_URL, STORAGE_INTERNAL_BUCKET, STORAGE_BUCKET")
-
-	cfg.NATS.URL = "nats://nats.nats.svc.cluster.local:4222"
-	cfg.StorageInternalBucket = "storage-internal"
-	cfg.StorageBucket = "storage"
-	assert.NoError(t, cfg.Validate())
-
-	local := &SeriesImageConsumerConfig{
-		Environment: "local",
-		Database:    DatabaseConfig{Port: 5432},
-		Logging:     LoggingConfig{Level: "info", Format: "json"},
-	}
-	assert.NoError(t, local.Validate())
 }
 
 func TestArtistHeroMirrorConfig_Validate_RequiresBucketOutsideLocal(t *testing.T) {
@@ -1547,7 +1433,6 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 				},
 				Logging:            LoggingConfig{Level: "info", Format: "json"},
 				Telemetry:          TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
-				NATS:               NATSConfig{URL: "nats://nats.nats.svc.cluster.local:4222"},
 				GCP:                GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"},
 				IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app", ServerToken: "server-token"},
 				VAPID:           VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},

@@ -2,14 +2,13 @@ package entity
 
 import "time"
 
-// Event subject constants for the domain events announced through the outbox.
+// Event subject constants for the domain events (AGENTS.md, "Announcements").
 //
 // Name a new event by the rule in the "Announcements" section of AGENTS.md:
 // the event <Entity>.<What> of the specs (LotteryEntry.Won) has the subject
-// <ENTITY>.<what> (LOTTERY_ENTRY.won) in the stream <ENTITY>, the constant
-// Subject<Entity><What>, and the PostHog name of its subject in lower case.
-// That section also lists what a new entity's first event needs besides this
-// constant (its stream here and in cloud-provisioning).
+// <ENTITY>.<what> (LOTTERY_ENTRY.won), the constant Subject<Entity><What>, and
+// the PostHog name of its subject in lower case. That section also lists what a
+// new event needs besides this constant.
 const (
 	// SubjectConcertCreated announces new concerts as created
 	// (Concert.Created): Concert.Create once per Series and newly listed
@@ -134,48 +133,6 @@ const (
 	// Ticket.Admit, carrying it with its admit time.
 	SubjectTicketAdmitted = "TICKET.admitted"
 )
-
-// AllSubjects is the canonical catalogue of every domain-event NATS subject
-// the system publishes and consumes. It is the single source of truth for
-// coverage checks: a subject added above MUST be added here too, and the
-// stream-coverage test then guarantees each one is captured by a configured
-// JetStream stream (see messaging.SubjectCoveredByStream). This closes the
-// recurring "added a publisher/subscription without its paired stream" gap
-// that fails a consumer at startup with "no stream matches subject".
-var AllSubjects = []string{
-	SubjectConcertCreated,
-	SubjectEventCancelled,
-	SubjectArtistCreated,
-	SubjectArtistRepresented,
-	SubjectFollowCreated,
-	SubjectFollowRemoved,
-	SubjectFollowHypeChanged,
-	SubjectUserCreated,
-	SubjectUserSignedIn,
-	SubjectPasskeyAdded,
-	SubjectPasskeyRemoved,
-	SubjectPushSubscriptionSubscribed,
-	SubjectPushSubscriptionUnsubscribed,
-	SubjectTicketSaleDiscovered,
-	SubjectTicketJourneyStatusChanged,
-	SubjectOrganizerActivated,
-	SubjectSeriesImageUploaded,
-	SubjectOrderPaid,
-	SubjectOrderRefunded,
-	SubjectResaleListingSold,
-	SubjectResaleListingRefunded,
-	SubjectLotteryEntryEntered,
-	SubjectLotteryEntryWon,
-	SubjectLotteryEntryLost,
-	SubjectResaleEntryWon,
-	SubjectResaleEntryLapsed,
-	SubjectResaleEntryLost,
-	SubjectResaleEntryWithdrawn,
-	SubjectCheckoutHeld,
-	SubjectCheckoutExpired,
-	SubjectCheckoutReleased,
-	SubjectTicketAdmitted,
-}
 
 // LotteryEntryEnteredData is what the receiver of an
 // LOTTERY_ENTRY.entered announcement reads from the new entry's Pending

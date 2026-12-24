@@ -43,29 +43,29 @@ func TestNewBootstrapLogger(t *testing.T) {
 			// @spec components/infrastructure/backend/process/structured-logging "Startup message"
 			name: "startup message is recorded at INFO",
 			log: func(l *logging.Logger) {
-				l.Info(context.Background(), "starting event consumer")
+				l.Info(context.Background(), "starting workflow worker")
 			},
-			want: []map[string]any{{"severity": "INFO", "msg": "starting event consumer"}},
+			want: []map[string]any{{"severity": "INFO", "msg": "starting workflow worker"}},
 		},
 		{
 			// @spec components/infrastructure/backend/process/structured-logging "Process gives up at startup"
 			name: "startup failure is one ERROR entry naming the dependency",
 			log: func(l *logging.Logger) {
-				err := fmt.Errorf("connect NATS: %w", errors.New("nats: no servers available for connection"))
-				l.Error(context.Background(), "consumer failed", err)
+				err := fmt.Errorf("connect to the database: %w", errors.New("connection refused"))
+				l.Error(context.Background(), "workflow worker failed", err)
 			},
 			want: []map[string]any{{
 				"severity": "ERROR",
-				"msg":      "consumer failed",
-				"error":    "connect NATS: nats: no servers available for connection",
+				"msg":      "workflow worker failed",
+				"error":    "connect to the database: connection refused",
 			}},
 		},
 		{
 			name: "warning uses the Cloud Logging name",
 			log: func(l *logging.Logger) {
-				l.Warn(context.Background(), "NATS connection failed, retrying")
+				l.Warn(context.Background(), "database connection failed, retrying")
 			},
-			want: []map[string]any{{"severity": "WARNING", "msg": "NATS connection failed, retrying"}},
+			want: []map[string]any{{"severity": "WARNING", "msg": "database connection failed, retrying"}},
 		},
 		{
 			name: "falls back to JSON when the logging config cannot be loaded",
