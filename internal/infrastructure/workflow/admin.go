@@ -205,35 +205,37 @@ type undelivered struct {
 // a delivery that waits. The event is in the input of the deliver-announcement,
 // which PostgreSQL wrote as plain JSON.
 //
-// DBOS indexes the workflows that have not ended in two partial indexes, one
-// for ENQUEUED and PENDING and one for DELAYED. The condition on the status has
-// the same two parts, because PostgreSQL uses a partial index only for a
-// condition that implies the index's own; with the three states in one list it
-// reads every ended workflow of the last 30 days.
+// What it reads does not grow with the ended workflows, of which 30 days are
+// kept. DBOS indexes the others in two partial indexes, one for ENQUEUED and
+// PENDING and one for DELAYED, and PostgreSQL uses a partial index only for a
+// condition that implies the index's own, so the condition on the status has the
+// same two parts. The last start is looked up once for each queue in which
+// something waits, at the end of the index on the starts.
 const oldestDeliveryQuery = `
-	SELECT w.name, w.record_time, w.held_since,
+	WITH waiting AS MATERIALIZED (
+	    SELECT name, status, queue_name, started_at_epoch_ms, right(workflow_uuid, 36) AS announcement_id,
+	           uuid_extract_timestamp(right(workflow_uuid, 36)::uuid) AS record_time
+	    FROM dbos.workflow_status
+	    WHERE (status IN ('ENQUEUED', 'PENDING') OR status = 'DELAYED')
+	      AND workflow_uuid = name || ':' || right(workflow_uuid, 36)
+	      AND (name = $1
+	           OR starts_with(name, $2) AND (status <> 'PENDING' OR name <> ALL($3)))
+	), queues AS (
+	    SELECT queue_name,
+	           (SELECT max(s.started_at_epoch_ms) FROM dbos.workflow_status s
+	            WHERE s.rate_limited = TRUE AND s.queue_name = d.queue_name) AS last_start
+	    FROM (SELECT DISTINCT queue_name FROM waiting) d
+	), held AS (
+	    SELECT w.name, w.announcement_id, w.record_time,
+	           GREATEST(w.record_time, to_timestamp(CASE w.status WHEN 'PENDING' THEN w.started_at_epoch_ms ELSE q.last_start END / 1000.0)) AS held_since
+	    FROM waiting w
+	    LEFT JOIN queues q ON q.queue_name = w.queue_name
+	)
+	SELECT h.name, h.record_time, h.held_since,
 	       COALESCE(i.inputs::jsonb->'positionalArgs'->0->>'subject', '')
-	FROM (
-	    SELECT s.name, s.announcement_id, s.record_time,
-	           GREATEST(s.record_time, to_timestamp(CASE s.status WHEN 'PENDING' THEN s.started_at_epoch_ms ELSE q.last_start END / 1000.0)) AS held_since
-	    FROM (
-	        SELECT name, status, queue_name, started_at_epoch_ms, right(workflow_uuid, 36) AS announcement_id,
-	               uuid_extract_timestamp(right(workflow_uuid, 36)::uuid) AS record_time
-	        FROM dbos.workflow_status
-	        WHERE (status IN ('ENQUEUED', 'PENDING') OR status = 'DELAYED')
-	          AND workflow_uuid = name || ':' || right(workflow_uuid, 36)
-	          AND (name = $1
-	               OR starts_with(name, $2) AND (status <> 'PENDING' OR name <> ALL($3)))
-	    ) s
-	    LEFT JOIN (
-	        SELECT queue_name, max(started_at_epoch_ms) AS last_start
-	        FROM dbos.workflow_status
-	        WHERE rate_limited = TRUE
-	        GROUP BY queue_name
-	    ) q ON q.queue_name = s.queue_name
-	) w
-	LEFT JOIN dbos.workflow_input i ON i.workflow_uuid = $1 || ':' || w.announcement_id
-	ORDER BY w.held_since, w.announcement_id, w.name
+	FROM held h
+	LEFT JOIN dbos.workflow_input i ON i.workflow_uuid = $1 || ':' || h.announcement_id
+	ORDER BY h.held_since, h.announcement_id, h.name
 	LIMIT 1`
 
 // oldestDelivery returns the delivery held up the longest among those that have

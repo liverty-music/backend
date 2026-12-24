@@ -3,12 +3,10 @@ package workflow_test
 import (
 	"context"
 	"encoding/binary"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -204,27 +202,34 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 	})
 }
 
-// The report runs every 5 minutes beside 30 days of ended workflows, so it must
-// not read them all: on the production database that took 2 to 7 seconds, in
-// which other queries waited too.
+// The report runs every 5 minutes beside 30 days of ended workflows, so what it
+// reads must not grow with them: on the production database reading them all
+// took 2 to 7 seconds, in which other queries waited too.
 //
 // @spec components/infrastructure/backend/process/durable-workflows "Report beside 30 days of ended workflows"
-func TestAdmin_ReportReadsNoEndedWorkflow(t *testing.T) {
+func TestAdmin_ReportDoesNotReadTheEndedWorkflows(t *testing.T) {
 	ctx := context.Background()
 	pool := outboxPool(t)
+	// Half of them ended a draw's deliveries, which their queue counted.
 	_, err := pool.Exec(ctx, `
-		INSERT INTO dbos.workflow_status (workflow_uuid, status, name, queue_name, created_at, updated_at)
-		SELECT 'scheduled:' || n, 'SUCCESS', 'scheduled', 'default', n, n FROM generate_series(1, 20000) n`)
+		INSERT INTO dbos.workflow_status (workflow_uuid, status, name, queue_name, created_at, updated_at, started_at_epoch_ms, rate_limited)
+		SELECT 'ended:' || n, 'SUCCESS', 'ended', CASE n % 2 WHEN 0 THEN 'default' ELSE 'announcements' END, n, n, n, n % 2 = 1
+		FROM generate_series(1, 20000) n`)
 	require.NoError(t, err)
 	announceAt(t, pool, time.Now(), time.Minute, "FOLLOW.created")
-	_, err = pool.Exec(ctx, `ANALYZE dbos.workflow_status`)
+	// VACUUM too, as autovacuum does after so many rows.
+	_, err = pool.Exec(ctx, `VACUUM ANALYZE dbos.workflow_status`)
 	require.NoError(t, err)
 
-	rows, err := pool.Query(ctx, "EXPLAIN "+workflow.OldestDeliveryQuery,
-		usecase.WorkflowDeliverAnnouncement, usecase.ReceiverWorkflowPrefix, []string{usecase.WorkflowDeliverAnnouncement})
-	require.NoError(t, err)
-	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
+	var plans []struct {
+		Plan struct {
+			Hit  int `json:"Shared Hit Blocks"`
+			Read int `json:"Shared Read Blocks"`
+		}
+	}
+	require.NoError(t, pool.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+workflow.OldestDeliveryQuery,
+		usecase.WorkflowDeliverAnnouncement, usecase.ReceiverWorkflowPrefix, []string{usecase.WorkflowDeliverAnnouncement}).Scan(&plans))
 
-	assert.NotContains(t, strings.Join(lines, "\n"), "Seq Scan on workflow_status")
+	require.Len(t, plans, 1)
+	assert.Less(t, plans[0].Plan.Hit+plans[0].Plan.Read, 30, "pages read, of the several hundred the ended workflows fill")
 }
