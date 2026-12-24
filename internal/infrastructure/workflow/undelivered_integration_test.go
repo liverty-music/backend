@@ -3,10 +3,12 @@ package workflow_test
 import (
 	"context"
 	"encoding/binary"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,4 +202,29 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 		assert.InDelta(t, 720, age, 1)
 		assert.Contains(t, logs, "ORDER.paid")
 	})
+}
+
+// The report runs every 5 minutes beside 30 days of ended workflows, so it must
+// not read them all: on the production database that took 2 to 7 seconds, in
+// which other queries waited too.
+//
+// @spec components/infrastructure/backend/process/durable-workflows "Report beside 30 days of ended workflows"
+func TestAdmin_ReportReadsNoEndedWorkflow(t *testing.T) {
+	ctx := context.Background()
+	pool := outboxPool(t)
+	_, err := pool.Exec(ctx, `
+		INSERT INTO dbos.workflow_status (workflow_uuid, status, name, queue_name, created_at, updated_at)
+		SELECT 'scheduled:' || n, 'SUCCESS', 'scheduled', 'default', n, n FROM generate_series(1, 20000) n`)
+	require.NoError(t, err)
+	announceAt(t, pool, time.Now(), time.Minute, "FOLLOW.created")
+	_, err = pool.Exec(ctx, `ANALYZE dbos.workflow_status`)
+	require.NoError(t, err)
+
+	rows, err := pool.Query(ctx, "EXPLAIN "+workflow.OldestDeliveryQuery,
+		usecase.WorkflowDeliverAnnouncement, usecase.ReceiverWorkflowPrefix, []string{usecase.WorkflowDeliverAnnouncement})
+	require.NoError(t, err)
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+
+	assert.NotContains(t, strings.Join(lines, "\n"), "Seq Scan on workflow_status")
 }

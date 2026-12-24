@@ -204,6 +204,12 @@ type undelivered struct {
 // which hold the record time; the copy an admin forks has another id and is not
 // a delivery that waits. The event is in the input of the deliver-announcement,
 // which PostgreSQL wrote as plain JSON.
+//
+// DBOS indexes the workflows that have not ended in two partial indexes, one
+// for ENQUEUED and PENDING and one for DELAYED. The condition on the status has
+// the same two parts, because PostgreSQL uses a partial index only for a
+// condition that implies the index's own; with the three states in one list it
+// reads every ended workflow of the last 30 days.
 const oldestDeliveryQuery = `
 	SELECT w.name, w.record_time, w.held_since,
 	       COALESCE(i.inputs::jsonb->'positionalArgs'->0->>'subject', '')
@@ -214,7 +220,7 @@ const oldestDeliveryQuery = `
 	        SELECT name, status, queue_name, started_at_epoch_ms, right(workflow_uuid, 36) AS announcement_id,
 	               uuid_extract_timestamp(right(workflow_uuid, 36)::uuid) AS record_time
 	        FROM dbos.workflow_status
-	        WHERE status IN ('ENQUEUED', 'DELAYED', 'PENDING')
+	        WHERE (status IN ('ENQUEUED', 'PENDING') OR status = 'DELAYED')
 	          AND workflow_uuid = name || ':' || right(workflow_uuid, 36)
 	          AND (name = $1
 	               OR starts_with(name, $2) AND (status <> 'PENDING' OR name <> ALL($3)))

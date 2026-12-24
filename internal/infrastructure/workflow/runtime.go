@@ -180,6 +180,11 @@ func (r *Runtime) RegisterQueue(name string, concurrency int) error {
 // of its workflows in each period across workers, however many are still
 // running. Its settings live only here, as for [Runtime.RegisterQueue].
 //
+// The queue is read about once a second, DBOS's default. With a period of one
+// second about every other read still counts the starts of the read before it
+// and starts nothing, so the queue starts about 70% of limit; a slightly
+// shorter period reaches it ([usecase.DeliveryQueuePeriod]).
+//
 // On a queue that [usecase.RunsInOrder] names, the workflows of one key also run
 // one after the other; the limit is over all keys.
 func (r *Runtime) RegisterRateLimitedQueue(name string, limit int, period time.Duration) error {
@@ -192,7 +197,10 @@ func (r *Runtime) RegisterRateLimitedQueue(name string, limit int, period time.D
 }
 
 // waitedQueuePollingInterval is how often a queue whose workflows a person
-// waits for is read; DBOS's default is 1 s.
+// waits for is read; DBOS's default is 1 s. Each read is a transaction, also
+// when the queue is empty, and production's database, the smallest Cloud SQL
+// tier, has little processor time to spare. A queue nobody waits for keeps the
+// default.
 const waitedQueuePollingInterval = 200 * time.Millisecond
 
 // RegisterWaitedQueue registers the named queue of workflows a person waits

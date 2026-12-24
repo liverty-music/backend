@@ -37,6 +37,13 @@ const (
 	// with [AnnouncementQueueStarts].
 	DeliveryQueueStarts = 5
 
+	// DeliveryQueuePeriod is the time in which [AnnouncementQueue] and
+	// [DeliveryQueue] each start at most their number of runs. The two are read
+	// once a second, and DBOS varies that by 5%, so a period just below it lets
+	// every read start the full number: 4.9 a second measured, against 3.5 with a
+	// period of one second.
+	DeliveryQueuePeriod = 900 * time.Millisecond
+
 	// AnalyticsQueue is the queue of the receivers that record in product
 	// analytics.
 	AnalyticsQueue = "analytics"
