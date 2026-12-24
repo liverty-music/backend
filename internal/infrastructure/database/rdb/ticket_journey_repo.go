@@ -14,8 +14,8 @@ import (
 
 // TicketJourneyRepository implements entity.TicketJourneyRepository for PostgreSQL.
 type TicketJourneyRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -97,8 +97,8 @@ const (
 )
 
 // NewTicketJourneyRepository creates a new ticket journey repository instance.
-func NewTicketJourneyRepository(db *Database, outbox Announcer) *TicketJourneyRepository {
-	return &TicketJourneyRepository{db: db, outbox: outbox}
+func NewTicketJourneyRepository(db *Database, announcer Announcer) *TicketJourneyRepository {
+	return &TicketJourneyRepository{db: db, announcer: announcer}
 }
 
 // Get retrieves a single ticket journey by user and event IDs.
@@ -145,7 +145,7 @@ func (r *TicketJourneyRepository) Upsert(ctx context.Context, journey *entity.Ti
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectTicketJourneyStatusChanged, journey); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectTicketJourneyStatusChanged, journey); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -191,7 +191,7 @@ func (r *TicketJourneyRepository) UpsertIfReplaceable(ctx context.Context, journ
 	if err != nil || !stored {
 		return false, err
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectTicketJourneyStatusChanged, journey); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectTicketJourneyStatusChanged, journey); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {

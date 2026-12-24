@@ -17,16 +17,16 @@ import (
 // ResaleEntryRepository implements [entity.ResaleEntryRepository] for
 // PostgreSQL.
 type ResaleEntryRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
 var _ entity.ResaleEntryRepository = (*ResaleEntryRepository)(nil)
 
 // NewResaleEntryRepository creates a new ResaleEntryRepository.
-func NewResaleEntryRepository(db *Database, outbox Announcer) *ResaleEntryRepository {
-	return &ResaleEntryRepository{db: db, outbox: outbox}
+func NewResaleEntryRepository(db *Database, announcer Announcer) *ResaleEntryRepository {
+	return &ResaleEntryRepository{db: db, announcer: announcer}
 }
 
 // resaleEntrySelect reads resale entries (aliased re) with their orders
@@ -392,7 +392,7 @@ func (r *ResaleEntryRepository) recordDrawOutcome(ctx context.Context, tx pgx.Tx
 	changed = append(changed, lapsed...)
 	changed = append(changed, lost...)
 	for _, e := range changed {
-		if err := announce(ctx, r.outbox, tx, resaleEntryDrawnSubject(e.State), e); err != nil {
+		if err := announce(ctx, r.announcer, tx, resaleEntryDrawnSubject(e.State), e); err != nil {
 			return err
 		}
 	}
@@ -531,7 +531,7 @@ func (r *ResaleEntryRepository) Withdraw(ctx context.Context, id entity.ResaleEn
 		return nil, toAppErr(err, "failed to void the resale entry's order", attrs)
 	}
 	entry.Order.Status = entity.OrderStatusVoid
-	if err := announce(ctx, r.outbox, tx, entity.SubjectResaleEntryWithdrawn, entry); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectResaleEntryWithdrawn, entry); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -580,7 +580,7 @@ func (r *ResaleEntryRepository) RevertWin(ctx context.Context, id entity.ResaleE
 	if _, err := tx.Exec(ctx, resaleEntryVoidOrderQuery, string(entry.OrderID)); err != nil {
 		return toAppErr(err, "failed to void the resale entry's order", attrs)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectResaleEntryLost, entry); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectResaleEntryLost, entry); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

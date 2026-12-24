@@ -17,8 +17,8 @@ import (
 // PostgreSQL. A withdrawal takes the ticket stock's row lock before the
 // listing's, as every change of the stock's counts does (design D5).
 type ResaleListingRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -87,8 +87,8 @@ const (
 
 // NewResaleListingRepository creates a new resale listing repository
 // instance.
-func NewResaleListingRepository(db *Database, outbox Announcer) *ResaleListingRepository {
-	return &ResaleListingRepository{db: db, outbox: outbox}
+func NewResaleListingRepository(db *Database, announcer Announcer) *ResaleListingRepository {
+	return &ResaleListingRepository{db: db, announcer: announcer}
 }
 
 // Create stores a Listed listing. It locks, in this order, the user's shared
@@ -242,7 +242,7 @@ func (r *ResaleListingRepository) RecordRefund(ctx context.Context, id entity.Re
 	if err != nil {
 		return toAppErr(err, "failed to read the refunded resale listing", attrs)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectResaleListingRefunded, refunded); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectResaleListingRefunded, refunded); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

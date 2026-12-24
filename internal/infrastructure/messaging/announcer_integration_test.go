@@ -149,6 +149,7 @@ func TestAnnouncer_Record(t *testing.T) {
 		assert.Empty(t, recorded(t, tx, subject))
 	})
 
+	// @spec components/infrastructure/backend/process/event-delivery "Change undone"
 	t.Run("nothing is recorded when the transaction rolls back", func(t *testing.T) {
 		subject := "TEST." + uuid.NewString()
 		conn := connectTestDB(t, nil)

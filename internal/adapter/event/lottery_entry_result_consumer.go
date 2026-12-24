@@ -16,7 +16,7 @@ import (
 // LotteryEntryResultConsumer handles LOTTERY_ENTRY.won and
 // LOTTERY_ENTRY.lost events, which LotteryEntry.PersistDrawOutcome,
 // LotteryEntry.RevertWin and LotteryEntry.EndEnteredByEvent record, with
-// three independent durables: the start of the workflow that charges a Won
+// three independent receivers: the start of the workflow that charges a Won
 // entry or releases a Lost one (both subjects), and, for LOTTERY_ENTRY.lost
 // only, the loss email and push of a Lost entry and the Lost on the fan's
 // ticket journey. The subject tells the entry's state.
@@ -25,8 +25,8 @@ import (
 // named after the entry, so a redelivery starts and sends nothing twice;
 // MarkLost stores nothing the second time while the fan's entries and
 // journey are unchanged (see [usecase.TicketJourneyUseCase]). A mail outage
-// never delays the start of a release or the journey: each durable has its
-// own cursor.
+// never delays the start of a release or the journey: each receiver runs in a
+// workflow of its own.
 type LotteryEntryResultConsumer struct {
 	orderUC         usecase.OrderUseCase
 	notificationUC  usecase.NotificationUseCase
@@ -92,9 +92,8 @@ func (h *LotteryEntryResultConsumer) HandleStartWorkflow(ctx context.Context, a 
 }
 
 // HandleSendLotteryLoss sends a Lost entry's loss email and push; its
-// durable receives LOTTERY_ENTRY.lost only. While the mail service is
-// unavailable the router delivers the message again after a minute, as often
-// as it takes: the entry is announced Lost once, so this delivery is the only
+// receiver gets LOTTERY_ENTRY.lost only. While the mail service is
+// unavailable the step is tried again: the entry is announced Lost once, so this delivery is the only
 // way the fan is told.
 func (h *LotteryEntryResultConsumer) HandleSendLotteryLoss(ctx context.Context, a entity.Announcement) error {
 	entry, err := h.parse(ctx, a)
@@ -108,7 +107,7 @@ func (h *LotteryEntryResultConsumer) HandleSendLotteryLoss(ctx context.Context, 
 }
 
 // HandleMarkLost records Lost on the fan's ticket journey for the event of a
-// Lost entry; its durable receives LOTTERY_ENTRY.lost only.
+// Lost entry; its receiver gets LOTTERY_ENTRY.lost only.
 func (h *LotteryEntryResultConsumer) HandleMarkLost(ctx context.Context, a entity.Announcement) error {
 	entry, err := h.parse(ctx, a)
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 // artist to the fan app and the admin console. It reads nothing from the
 // catalog, so it answers at once.
 type CatalogArtistUseCase interface {
-	// ListByArtist returns the well-known namesakes ArtistUseCase.VerifyMBID
+	// ListByArtist returns the well-known namesakes ArtistUseCase.RunVerifyMBID
 	// recorded for the artist when it marked the artist Ambiguous, in the
 	// recorded order (the artist's own MBID first when it is well known), each
 	// with the knowledge base's Japanese name and description, so a fan can

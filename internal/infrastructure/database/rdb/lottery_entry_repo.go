@@ -18,16 +18,16 @@ import (
 // LotteryEntryRepository implements [entity.LotteryEntryRepository] for
 // PostgreSQL.
 type LotteryEntryRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
 var _ entity.LotteryEntryRepository = (*LotteryEntryRepository)(nil)
 
 // NewLotteryEntryRepository creates a new LotteryEntryRepository.
-func NewLotteryEntryRepository(db *Database, outbox Announcer) *LotteryEntryRepository {
-	return &LotteryEntryRepository{db: db, outbox: outbox}
+func NewLotteryEntryRepository(db *Database, announcer Announcer) *LotteryEntryRepository {
+	return &LotteryEntryRepository{db: db, announcer: announcer}
 }
 
 // lotteryEntrySelect reads lottery entries (aliased le) with their orders
@@ -230,7 +230,7 @@ func (r *LotteryEntryRepository) insertEntered(ctx context.Context, tx pgx.Tx, e
 	pending := *order
 	pending.Status = entity.OrderStatusPending
 	pending.LotteryEntryID = entry.ID
-	return announce(ctx, r.outbox, tx, entity.SubjectLotteryEntryEntered, &pending)
+	return announce(ctx, r.announcer, tx, entity.SubjectLotteryEntryEntered, &pending)
 }
 
 // Get returns the entry by its ID, in any state.
@@ -318,7 +318,7 @@ func (r *LotteryEntryRepository) announceDrawn(ctx context.Context, tx pgx.Tx, s
 			set(e)
 			chunk = append(chunk, e)
 		}
-		if err := announceAll(ctx, r.outbox, tx, subject, chunk); err != nil {
+		if err := announceAll(ctx, r.announcer, tx, subject, chunk); err != nil {
 			return err
 		}
 	}
@@ -598,7 +598,7 @@ func (r *LotteryEntryRepository) RevertWin(ctx context.Context, id entity.Lotter
 	if err := applyTransition(ctx, tx, "orders", "status", string(entry.OrderID), orderChange, ""); err != nil {
 		return err
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectLotteryEntryLost, entry); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectLotteryEntryLost, entry); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -697,7 +697,7 @@ func (r *LotteryEntryRepository) announceEnded(ctx context.Context, tx pgx.Tx, e
 				LostReason:   outcome.LostReason,
 			})
 		}
-		if err := announceAll(ctx, r.outbox, tx, entity.SubjectLotteryEntryLost, chunk); err != nil {
+		if err := announceAll(ctx, r.announcer, tx, entity.SubjectLotteryEntryLost, chunk); err != nil {
 			return err
 		}
 	}

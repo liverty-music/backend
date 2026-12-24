@@ -32,10 +32,10 @@ func NewFollowSearchConsumer(
 
 // Handle processes a FOLLOW.created event by triggering
 // SearchNewConcertsOnFirstFollow for the followed artist. A search failure is
-// returned so the router retries (and, if retries are exhausted, poison-queues
-// and logs it) rather than being swallowed here — the Follow use case has
-// already succeeded and persisted by the time this runs, so retry/poison
-// semantics here never affect the fan-facing Follow call.
+// returned so the step is tried again (and, if it goes on failing, needs an
+// admin) rather than being swallowed here. The Follow use case has already
+// succeeded and persisted by the time this runs, so a retry here never affects
+// the fan-facing Follow call.
 func (h *FollowSearchConsumer) Handle(ctx context.Context, a entity.Announcement) error {
 	data, err := parseFollowCreated(a)
 	if err != nil {

@@ -18,7 +18,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -83,8 +82,7 @@ type gaugeKey struct {
 // logged workflows start empty when the worker does.
 type admin struct {
 	logger *logging.Logger
-	// pool reads the deliveries (schema dbos) and the outbox of the previous
-	// release (watermill_events_outbox on the search path).
+	// pool reads the deliveries (schema dbos).
 	pool *pgxpool.Pool
 
 	mu     sync.Mutex
@@ -261,8 +259,7 @@ func oldestDelivery(ctx context.Context, pool *pgxpool.Pool, names []string) (un
 }
 
 // reportUndelivered sets the undelivered-age gauge from the announcement held up
-// the longest, as a workflow or in the outbox of the previous release,
-// and logs that announcement once, with its event, its record time and the
+// the longest, and logs that announcement once, with its event, its record time and the
 // receiver that has not started, when it is held up for longer than undeliveredReportAge.
 func (a *admin) reportUndelivered(ctx context.Context) error {
 	a.mu.Lock()
@@ -271,13 +268,6 @@ func (a *admin) reportUndelivered(ctx context.Context) error {
 	oldest, ok, err := oldestDelivery(ctx, a.pool, names)
 	if err != nil {
 		return toAppErr(err, "read the deliveries")
-	}
-	row, inOutbox, err := messaging.OldestUndelivered(ctx, a.pool)
-	if err != nil {
-		return toAppErr(err, "read the outbox")
-	}
-	if inOutbox && (!ok || row.RecordTime.Before(oldest.heldSince)) {
-		oldest, ok = undelivered{subject: row.Subject, recordTime: row.RecordTime, heldSince: row.RecordTime}, true
 	}
 
 	a.mu.Lock()

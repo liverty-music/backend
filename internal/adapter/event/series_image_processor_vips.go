@@ -13,23 +13,14 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// vipsProcessor implements entity.SeriesImageProcessor using libvips via govips.
+// vipsProcessor implements entity.SeriesImageRenderer using libvips via govips.
 // Build with: CGO_ENABLED=1 go build -tags vips
 type vipsProcessor struct {
 	logger *logging.Logger
 }
 
-// Compile-time interface checks.
-var (
-	_ entity.SeriesImageProcessor = (*vipsProcessor)(nil)
-	_ entity.SeriesImageRenderer  = (*vipsProcessor)(nil)
-)
-
-// NewSeriesImageProcessor returns the production vips-backed processor.
-func NewSeriesImageProcessor(logger *logging.Logger) entity.SeriesImageProcessor {
-	startVips(logger)
-	return &vipsProcessor{logger: logger}
-}
+// Compile-time interface check.
+var _ entity.SeriesImageRenderer = (*vipsProcessor)(nil)
 
 // NewSeriesImageRenderer returns the vips-backed renderer of the series image
 // process. It never fails in a build with libvips.
@@ -99,47 +90,6 @@ func checkPixels(data []byte) error {
 		return apperr.Wrap(err, codes.InvalidArgument, "unsupported or unsafe image: corrupt pixels")
 	}
 	return nil
-}
-
-// ProcessImage decodes raw image bytes using libvips, applies safety limits,
-// strips EXIF, and encodes WebP thumb (≤800 w) and large (≤1920 w) variants
-// with aspect ratio preserved and no cropping.
-func (p *vipsProcessor) ProcessImage(ctx context.Context, data []byte) (thumb []byte, large []byte, err error) {
-	// Magic-byte + header-first safety check (see checkImageSafety).
-	if _, err := checkImageSafety(data); err != nil {
-		return nil, nil, err
-	}
-
-	// Load via libvips.
-	img, err := vips.NewImageFromBuffer(data)
-	if err != nil {
-		return nil, nil, apperr.Wrap(err, codes.InvalidArgument, "unsupported or unsafe image: vips load")
-	}
-	defer img.Close()
-
-	// Turn the pixels as the camera's orientation tag says, before the tag goes.
-	if err := img.AutoRotate(); err != nil {
-		return nil, nil, apperr.Wrap(err, codes.Internal, "turn upright")
-	}
-
-	// Strip EXIF / ICC profile metadata.
-	if err := img.RemoveMetadata(); err != nil {
-		return nil, nil, apperr.Wrap(err, codes.Internal, "strip metadata")
-	}
-
-	// Encode thumb (max 800 w, aspect-preserved, no crop).
-	thumb, err = resizeAndEncodeWebP(img, 800, seriesImageWebPQuality)
-	if err != nil {
-		return nil, nil, apperr.Wrap(err, codes.Internal, "encode thumb")
-	}
-
-	// Encode large (max 1920 w, aspect-preserved, no crop).
-	large, err = resizeAndEncodeWebP(img, 1920, seriesImageWebPQuality)
-	if err != nil {
-		return nil, nil, apperr.Wrap(err, codes.Internal, "encode large")
-	}
-
-	return thumb, large, nil
 }
 
 // seriesImageWebPQuality is the WebP quality of the series image variants.

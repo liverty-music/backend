@@ -411,7 +411,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 				m.searcher, nil, func() time.Time { return now }, logger,
 			)
-			got, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+			got, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 
 			switch {
 			case tt.wantErr != nil:
@@ -464,7 +464,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 		require.NoError(t, err)
 		require.Equal(t, 1, n)
 
@@ -478,67 +478,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		}}, signals.sent(usecase.EventTicketSaleSearchCompleted))
 	})
 
-	t.Run("run started by tracking", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/ticket-sale/discover-for-artist "Run started by tracking"
-		m := newDiscoveryMocks(t)
-		m.concerts(upcomingConcert("series-a", "Tour A", nextMonth))
-		m.tracked("series-a", true)
-		m.sales("series-a")
-		m.searches([]string{"series-a"})
-		m.officialSite()
-		m.search([]string{"series-a"}, nil, nil)
-		m.record([]string{"series-a"}, nil)
-		analytics := ucmocks.NewMockAnalyticsClient(t)
-		signals := captureAnalytics(analytics, nil)
-		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
-			m.searcher, analytics, time.Now, newTestLogger(t))
-
-		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerTracking)
-		require.NoError(t, err)
-		require.Equal(t, 0, n)
-
-		assert.Equal(t, []usecase.AnalyticsProperties{{
-			"artist_id":      discoveryArtistID,
-			"trigger":        "tracking",
-			"outcome":        "completed",
-			"series_count":   1,
-			"returned_count": 0,
-			"new_count":      0,
-		}}, signals.sent(usecase.EventTicketSaleSearchCompleted))
-	})
-
-	// A search that always times out would be paid every minute if the router
-	// delivered the message of a tracking again after each failure.
-	t.Run("a search of a tracking that is unavailable or too slow is not redelivered", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
-		for name, failure := range map[string]error{
-			"unavailable":       apperr.New(codes.Unavailable, "gemini unavailable"),
-			"deadline exceeded": apperr.New(codes.DeadlineExceeded, "gemini timed out"),
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				m := newDiscoveryMocks(t)
-				setup(m)
-				m.search(series, nil, failure)
-				analytics := ucmocks.NewMockAnalyticsClient(t)
-				captureAnalytics(analytics, nil)
-				uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
-					m.searcher, analytics, time.Now, newTestLogger(t))
-
-				_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerTracking)
-
-				require.Error(t, err)
-				assert.NotErrorIs(t, err, apperr.ErrUnavailable)
-				assert.NotErrorIs(t, err, apperr.ErrDeadlineExceeded)
-				assert.ErrorIs(t, err, apperr.ErrInternal)
-				assert.ErrorContains(t, err, failure.Error())
-			})
-		}
-	})
-
-	t.Run("a search of the daily run that is unavailable stays unavailable", func(t *testing.T) {
+	t.Run("a search that is unavailable fails with Unavailable", func(t *testing.T) {
 		t.Parallel()
 		m := newDiscoveryMocks(t)
 		setup(m)
@@ -548,7 +488,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 
 		require.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -564,7 +504,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 		require.ErrorIs(t, err, apperr.ErrPermissionDenied)
 
 		sent := signals.sent(usecase.EventTicketSaleSearchCompleted)
@@ -586,7 +526,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 			m.searcher, analytics, time.Now, newTestLogger(t))
 
-		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+		n, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 		require.NoError(t, err)
 		assert.Zero(t, n)
 	})
@@ -609,7 +549,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_EndedArtist(t *testing.T) 
 	ended := *discoveryArtist
 	ended.ActivityEnded = true
 
-	got, err := uc.DiscoverForArtist(context.Background(), &ended, usecase.DiscoveryTriggerDaily)
+	got, err := uc.DiscoverForArtist(context.Background(), &ended)
 
 	require.NoError(t, err)
 	assert.Equal(t, 0, got)
@@ -662,7 +602,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_TimeZones(t *testing.T) {
 			uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 				m.searcher, nil, func() time.Time { return now }, newTestLogger(t))
 
-			_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+			_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 
 			require.NoError(t, err)
 			require.Len(t, given, 1)
@@ -702,7 +642,7 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_GivesTheSeriesItsEvents(t 
 	uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
 		m.searcher, nil, func() time.Time { return now }, newTestLogger(t))
 
-	_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist, usecase.DiscoveryTriggerDaily)
+	_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
 	require.NoError(t, err)
 
 	require.NotNil(t, got)

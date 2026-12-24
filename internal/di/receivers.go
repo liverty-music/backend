@@ -23,9 +23,7 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// receiverSettings are the settings of the receivers. The workflow worker runs
-// the receivers; the event consumer still runs the same handlers for the
-// announcements recorded in the outbox, until it is removed.
+// receiverSettings are the settings of the receivers.
 type receiverSettings struct {
 	local          bool
 	fanartTVAPIKey string
@@ -52,7 +50,7 @@ type receiverBuilder struct {
 	ticketStockRepo   *rdb.TicketStockRepository
 	lotteryEntryRepo  *rdb.LotteryEntryRepository
 	resaleEntryRepo   *rdb.ResaleEntryRepository
-	// orderRepo: the consumer never refunds an Order or reads its charge, so
+	// orderRepo: no receiver refunds an Order or reads its charge, so
 	// the Order's payment provider part is the no-op.
 	orderRepo *repository.OrderRepository
 }
@@ -76,14 +74,14 @@ func newReceiverBuilder(ctx context.Context, cfg receiverSettings, db *rdb.Datab
 	}
 }
 
-// musicCatalog is what the consumer reads from the music catalog: an artist
+// musicCatalog is what the receivers read from the music catalog: an artist
 // and its namesakes (the copy of the catalog in the database).
 type musicCatalog interface {
 	entity.ArtistIdentityManager
 	entity.NamesakeCatalog
 }
 
-// receiverUseCases are the usecases the event consumers call.
+// receiverUseCases are the usecases the receivers call.
 type receiverUseCases struct {
 	notification       usecase.NotificationUseCase
 	ticketJourney      usecase.TicketJourneyUseCase
@@ -116,12 +114,12 @@ func (b *receiverBuilder) handlers() (*receiverHandlers, []io.Closer, error) {
 	return b.handlersOf(uc), []io.Closer{fanarttvClient}, nil
 }
 
-// useCases builds the usecases of the consumer.
+// useCases builds the usecases of the receivers.
 func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.NamesakeDescriber, fanart entity.ArtistImageResolver) (receiverUseCases, error) {
 	logger := b.logger
 	ticketJourneyUC := usecase.NewTicketJourneyUseCase(b.ticketJourneyRepo, b.userRepo, b.concertRepo, b.followRepo, b.lotteryEntryRepo, b.orderRepo, b.ticketStockRepo, rdb.NewTransactor(b.db), logger)
 
-	// The consumer calls only ArtistUseCase.VerifyMBID, which needs the
+	// The receivers call only ArtistUseCase.RunVerifyMBID, which needs the
 	// repository, the catalog and the knowledge base; the chart lookups and
 	// their cache belong to the API server.
 	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, nil, catalog, catalog, describer, nil, time.Now, logger)
@@ -142,22 +140,21 @@ func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 		artist:          artistUC,
 		artistImageSync: artistImageSyncUC,
 		concert:         concertUC,
-		// The TICKET_SALE.discovered consumer's use case. AnnounceDiscoveredSale
+		// The TICKET_SALE.discovered receiver's use case. AnnounceDiscoveredSale
 		// starts a deliver-notification workflow per recipient, so it depends on
 		// Workflows, not NotificationUseCase.
 		ticketSaleAnnounce: usecase.NewTicketSaleAnnouncementUseCase(b.userRepo, b.ticketJourneyRepo, rdb.NewTicketSaleRepository(b.db, newAnnouncer()), b.workflows, logger),
 		ticketSaleDiscover: discoveryUC,
-		// The consumer's UserUseCase starts the verification and passkey change
-		// emails, which the workflow worker sends; it never deletes users.
+		// The receivers' UserUseCase starts the workflows that send the
+		// verification and passkey change emails; it never deletes users.
 		user: usecase.NewUserUseCase(b.userRepo, b.areaRepo, usecase.DeletionBlockerReads{}, b.workflows, nil, nil, nil,
 			usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(b.db), time.Now, logger),
 	}, nil
 }
 
-// notificationUseCase builds the notification usecase of the consumer: push
+// notificationUseCase builds the notification usecase of the receivers: push
 // requests for new concerts, and the starts of the workflows that send the
-// emails of purchases, sold listings, lost entries and ended entries, which
-// the workflow worker runs.
+// emails of purchases, sold listings, lost entries and ended entries.
 func (b *receiverBuilder) notificationUseCase() (usecase.NotificationUseCase, error) {
 	cfg, db, logger := b.cfg, b.db, b.logger
 	return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db), rdb.NewPushSubscriptionRepository(db, newAnnouncer()),
@@ -180,7 +177,7 @@ func (b *receiverBuilder) notificationUseCase() (usecase.NotificationUseCase, er
 }
 
 // concertUseCase builds the ConcertUseCase: needed here (not just by the RPC
-// server) so the search-first-followed-artist consumer can call
+// server) so the search-first-followed-artist receiver can call
 // SearchNewConcertsOnFirstFollow when FOLLOW.created fires. It starts the
 // search as a workflow, so it needs no external searcher.
 func (b *receiverBuilder) concertUseCase() usecase.ConcertUseCase {
@@ -205,16 +202,16 @@ func (b *receiverBuilder) concertUseCase() usecase.ConcertUseCase {
 }
 
 // ticketSaleDiscoveryUseCase builds the TicketSaleDiscoveryUseCase of the
-// TICKET_JOURNEY.status_changed consumer, which searches for the published
+// TICKET_JOURNEY.status_changed receiver, which searches for the published
 // sales of the artists of an event a fan starts tracking. It runs the same
 // pipeline as the sales-phase discovery job, so it needs the Gemini searcher
 // and fails to build without GCP_GEMINI_SEARCH_API_KEY, which only local
-// development may run without: it then returns nil, and the consumer leaves
-// the discover-ticket-sales-on-tracking behavior out of its table.
+// development may run without: it then returns nil, and the
+// table leaves the discover-ticket-sales-on-tracking receiver out.
 func (b *receiverBuilder) ticketSaleDiscoveryUseCase() (usecase.TicketSaleDiscoveryUseCase, error) {
 	logger, db := b.logger, b.db
 	if b.cfg.gcp.GeminiSearchAPIKey == "" && b.cfg.local {
-		logger.Warn(b.ctx, "GCP_GEMINI_SEARCH_API_KEY is not set: the consumer does not search for ticket sales when a fan starts tracking")
+		logger.Warn(b.ctx, "GCP_GEMINI_SEARCH_API_KEY is not set; the worker does not search for ticket sales when a fan starts tracking")
 		return nil, nil
 	}
 	searcher, err := provideTicketSaleSearcher(b.ctx, b.cfg.gcp, posthog.NewGenerationReporter(b.analyticsClient, logger), logger)
@@ -275,10 +272,10 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 	h.orderPaid = event.NewOrderPaidConsumer(notificationUC, uc.ticketJourney, b.ticketStockRepo, logger)
 	h.lotteryEntryEntered = event.NewLotteryEntryEnteredConsumer(uc.ticketJourney, b.ticketStockRepo, logger)
 	h.resaleListingRefunded = event.NewResaleListingRefundedConsumer(notificationUC, logger)
-	// The cancellation and refund notices: the consumer only starts their
-	// workflows, which the workflow worker runs.
+	// The cancellation and refund notices: the receiver only starts their
+	// workflows.
 	h.cancellationNotice = event.NewCancellationNoticeConsumer(notificationUC, logger)
-	// The consumer's LotteryEntryUseCase only ends the Entered entries of a
+	// The receiver's LotteryEntryUseCase only ends the Entered entries of a
 	// cancelled Event (EndForCancelledEvent), which needs the entries alone;
 	// the release and the notice follow from the announcement of each.
 	h.lotteryCancellation = event.NewLotteryCancellationConsumer(usecase.NewLotteryEntryUseCase(usecase.LotteryEntryDeps{
@@ -286,15 +283,15 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 		Clock:     time.Now,
 		Logger:    logger,
 	}), logger)
-	// The consumer's OrderUseCase only starts the workflow that follows each
-	// Won or Lost entry; the workflow worker runs it.
+	// The receiver's OrderUseCase only starts the workflow that follows each
+	// Won or Lost entry.
 	h.lotteryEntryResult = event.NewLotteryEntryResultConsumer(usecase.NewOrderUseCase(usecase.OrderDeps{
 		Workflows: workflows,
 		Clock:     time.Now,
 		Logger:    logger,
 	}), notificationUC, uc.ticketJourney, logger)
 	// The resale entry's workflow starter and ended notice, and the start of a
-	// sold listing's refund; the workflow worker runs the workflows.
+	// sold listing's refund.
 	h.resaleEntry = event.NewResaleEntryConsumer(usecase.NewOrderUseCase(usecase.OrderDeps{
 		Workflows: workflows,
 		Clock:     time.Now,
@@ -305,8 +302,8 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 		Clock:     time.Now,
 		Logger:    logger,
 	}), logger)
-	// The consumer's CheckoutUseCase only starts the workflow that follows
-	// each announced Checkout; the workflow worker runs it.
+	// The receiver's CheckoutUseCase only starts the workflow that follows
+	// each announced Checkout.
 	h.checkout = event.NewCheckoutConsumer(usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
 		Workflows: workflows,
 		Clock:     time.Now,
@@ -318,6 +315,9 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 	}
 	return h
 }
+
+// on lists the subjects of a receiver.
+func on(subjects ...string) []string { return subjects }
 
 // receivers is the table of receivers: which reaction gets which event. Every
 // row becomes the workflow receive:<Name>, and the worker starts one run of it

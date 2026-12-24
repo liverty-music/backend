@@ -18,11 +18,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// testOriginalsBucket is the internal bucket SetCoverImage checks uploads in;
-// the Process tests set STORAGE_INTERNAL_BUCKET to the same name.
+// testOriginalsBucket is the internal bucket SetCoverImage checks uploads in.
 const testOriginalsBucket = "originals"
 
-// testVariantsBucket is the bucket the Process tests set STORAGE_BUCKET to.
+// testVariantsBucket is the bucket the variants are served from.
 const testVariantsBucket = "served"
 
 // seriesImageDeps wires up a SeriesImageUseCase with mocks for every dependency.
@@ -30,7 +29,6 @@ type seriesImageDeps struct {
 	seriesRepo      *entitymocks.MockSeriesRepository
 	seriesImageRepo *entitymocks.MockSeriesImageRepository
 	storer          *ucmocks.MockImageStorer
-	processor       *entitymocks.MockSeriesImageProcessor
 	uc              usecase.SeriesImageUseCase
 	series          usecase.SeriesUseCase
 }
@@ -42,11 +40,8 @@ func newSeriesImageDeps(t *testing.T) *seriesImageDeps {
 		seriesRepo:      entitymocks.NewMockSeriesRepository(t),
 		seriesImageRepo: entitymocks.NewMockSeriesImageRepository(t),
 		storer:          ucmocks.NewMockImageStorer(t),
-		processor:       entitymocks.NewMockSeriesImageProcessor(t),
 	}
-	d.uc = usecase.NewSeriesImageUseCase(
-		d.seriesRepo, d.seriesImageRepo, d.storer, d.processor, logger,
-	)
+	d.uc = usecase.NewSeriesImageUseCase(d.storer, logger)
 	d.series = usecase.NewSeriesUseCase(d.seriesRepo, d.seriesImageRepo, nil, nil, nil, nil,
 		d.storer, usecase.StorageBuckets{Internal: testOriginalsBucket, Served: testVariantsBucket}, runsAnyLock(t), logger, time.Now)
 	return d
@@ -56,31 +51,6 @@ func newSeriesImageDeps(t *testing.T) *seriesImageDeps {
 // original for seriesImageID.
 func (d *seriesImageDeps) uploaded(orgID, seriesImageID string, exists bool) {
 	d.storer.EXPECT().OriginalExists(mock.Anything, testOriginalsBucket, orgID, seriesImageID).Return(exists, nil).Once()
-}
-
-// readsOriginal makes the storer return data as the original of seriesImageID
-// once.
-func (d *seriesImageDeps) readsOriginal(orgID, seriesImageID string, data []byte) *mock.Call {
-	return d.storer.EXPECT().ReadOriginal(mock.Anything, testOriginalsBucket, orgID, seriesImageID).Return(data, nil).Once()
-}
-
-// writesVariants makes the storer expect the thumb and the large variant of
-// seriesImageID once each.
-func (d *seriesImageDeps) writesVariants(orgID, seriesImageID string, thumb, large any) {
-	d.storer.EXPECT().PutVariant(mock.Anything, testVariantsBucket, orgID, seriesImageID, "thumb", "image/webp", thumb).Return(nil).Once()
-	d.storer.EXPECT().PutVariant(mock.Anything, testVariantsBucket, orgID, seriesImageID, "large", "image/webp", large).Return(nil).Once()
-}
-
-// deletesOriginal makes the storer expect the original of seriesImageID to
-// be deleted once.
-func (d *seriesImageDeps) deletesOriginal(orgID, seriesImageID string) *mock.Call {
-	return d.storer.EXPECT().DeleteOriginal(mock.Anything, testOriginalsBucket, orgID, seriesImageID).Return(nil).Once()
-}
-
-// deletesVariants makes the storer expect the variants of seriesImageID to be
-// deleted once.
-func (d *seriesImageDeps) deletesVariants(orgID, seriesImageID string) {
-	d.storer.EXPECT().DeleteVariants(mock.Anything, testVariantsBucket, orgID, seriesImageID).Return(nil).Once()
 }
 
 // --- CreateUploadURL / SetCoverImage tests ---
@@ -181,7 +151,7 @@ func TestSeriesUseCase_SetCoverImage(t *testing.T) {
 				d.seriesImageRepo.EXPECT().Create(mock.Anything, mock.MatchedBy(func(m *entity.SeriesImage) bool {
 					return m.ID == seriesImageID && m.OrganizerID == orgID
 				}), seriesID).Return(nil)
-				// ReplaceCover is not expected: the cover switches only in Process.
+				// ReplaceCover is not expected: the cover switches only in RunProcess.
 			},
 		},
 		{
@@ -284,228 +254,4 @@ func TestSeriesUseCase_SetCoverImage_AnnouncementFails(t *testing.T) {
 
 	// The repeat after the failure records the image and its request.
 	require.NoError(t, d.series.SetCoverImage(ctx, orgID, seriesID, seriesImageID))
-}
-
-// --- SeriesImageUseCase.Process tests ---
-// None of these use t.Parallel() because they all use t.Setenv, which
-// requires sequential execution.
-
-// @spec components/usecase/series-image/process "Replacing a published cover"
-func TestSeriesImageUseCase_Process_HappyPath(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	const (
-		seriesImageID = "image-new"
-		seriesID      = "series-1"
-		orgID         = "org-1"
-	)
-	d := newSeriesImageDeps(t)
-
-	d.readsOriginal(orgID, seriesImageID, []byte("raw-image-bytes"))
-
-	seriesImage := &entity.SeriesImage{ID: seriesImageID, OrganizerID: orgID}
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil)
-	d.processor.EXPECT().ProcessImage(mock.Anything, []byte("raw-image-bytes")).
-		Return([]byte("thumb-webp"), []byte("large-webp"), nil)
-	// Both variants must be written to the served bucket.
-	d.writesVariants(orgID, seriesImageID, []byte("thumb-webp"), []byte("large-webp"))
-	d.seriesImageRepo.EXPECT().ReplaceCover(mock.Anything, seriesID, seriesImageID).Return("", nil)
-	// The original must be deleted.
-	d.deletesOriginal(orgID, seriesImageID)
-
-	require.NoError(t, d.uc.Process(context.Background(), seriesImageID, seriesID))
-}
-
-// TestSeriesImageUseCase_Process_ReplacesOldImage verifies that when cut-over
-// returns an old series image id, the old variant prefix is deleted from the served
-// bucket.
-func TestSeriesImageUseCase_Process_ReplacesOldImage(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	const (
-		seriesImageID    = "image-new"
-		oldSeriesImageID = "image-old"
-		seriesID         = "series-1"
-		orgID            = "org-1"
-	)
-	d := newSeriesImageDeps(t)
-
-	d.readsOriginal(orgID, seriesImageID, []byte("raw"))
-
-	seriesImage := &entity.SeriesImage{ID: seriesImageID, OrganizerID: orgID}
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil)
-	d.processor.EXPECT().ProcessImage(mock.Anything, mock.Anything).
-		Return([]byte("thumb"), []byte("large"), nil)
-	d.writesVariants(orgID, seriesImageID, []byte("thumb"), []byte("large"))
-	d.seriesImageRepo.EXPECT().ReplaceCover(mock.Anything, seriesID, seriesImageID).Return(oldSeriesImageID, nil)
-	// The old variants must be deleted from the served bucket.
-	d.storer.EXPECT().DeleteVariants(mock.Anything, testVariantsBucket, orgID, oldSeriesImageID).Return(nil).Once()
-	d.deletesOriginal(orgID, seriesImageID)
-
-	require.NoError(t, d.uc.Process(context.Background(), seriesImageID, seriesID))
-}
-
-// @spec components/usecase/series-image/process "Decompression bomb"
-// TestSeriesImageUseCase_Process_UnsupportedImage verifies that a
-// permanently-invalid image ends processing without an error (so the event is
-// not retried) and deletes the original.
-func TestSeriesImageUseCase_Process_UnsupportedImage(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	const (
-		seriesImageID = "image-bad"
-		seriesID      = "series-1"
-		orgID         = "org-1"
-	)
-	d := newSeriesImageDeps(t)
-
-	d.readsOriginal(orgID, seriesImageID, []byte("corrupt"))
-
-	seriesImage := &entity.SeriesImage{ID: seriesImageID, OrganizerID: orgID}
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil)
-	d.processor.EXPECT().ProcessImage(mock.Anything, mock.Anything).
-		Return(nil, nil, apperr.New(codes.InvalidArgument, "unsupported image"))
-	// The original must be cleaned up.
-	d.deletesOriginal(orgID, seriesImageID)
-
-	err := d.uc.Process(context.Background(), seriesImageID, seriesID)
-	assert.NoError(t, err, "permanent failure must not be retried")
-}
-
-// TestSeriesImageUseCase_Process_TransientError verifies that a transient
-// processor error causes SeriesImageUseCase.Process to return a non-nil error so the
-// consumer naks (retries) the message.
-func TestSeriesImageUseCase_Process_TransientError(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	const (
-		seriesImageID = "image-transient"
-		seriesID      = "series-1"
-		orgID         = "org-1"
-	)
-	d := newSeriesImageDeps(t)
-
-	d.readsOriginal(orgID, seriesImageID, []byte("raw"))
-
-	seriesImage := &entity.SeriesImage{ID: seriesImageID, OrganizerID: orgID}
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil)
-	d.processor.EXPECT().ProcessImage(mock.Anything, mock.Anything).
-		Return(nil, nil, errors.New("vips OOM"))
-
-	err := d.uc.Process(context.Background(), seriesImageID, seriesID)
-	require.Error(t, err, "transient error must propagate for retry")
-}
-
-// TestSeriesImageUseCase_Process_Idempotent verifies that a repeated
-// SERIES_IMAGE.uploaded request is a safe no-op: when it arrives while the
-// first run has not deleted the original, cut-over returns "" (already
-// applied), variants are re-written (idempotent PUT) and the original is
-// cleaned up again; once the original is deleted it ends without processing.
-//
-// @spec components/usecase/series-image/process "Delivered twice"
-func TestSeriesImageUseCase_Process_Idempotent(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	const (
-		seriesImageID = "image-idem"
-		seriesID      = "series-1"
-		orgID         = "org-1"
-	)
-	d := newSeriesImageDeps(t)
-
-	// The first two deliveries find the original (the second arrives before
-	// the first deleted it); the third finds it deleted.
-	d.readsOriginal(orgID, seriesImageID, []byte("raw")).Times(2)
-	d.storer.EXPECT().ReadOriginal(mock.Anything, testOriginalsBucket, orgID, seriesImageID).
-		Return(nil, apperr.New(codes.NotFound, "original not found")).Once()
-
-	seriesImage := &entity.SeriesImage{ID: seriesImageID, OrganizerID: orgID}
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil).Times(2)
-	d.processor.EXPECT().ProcessImage(mock.Anything, mock.Anything).
-		Return([]byte("thumb"), []byte("large"), nil).Times(2)
-	// Variants are re-written on the second run (idempotent PUT).
-	d.storer.EXPECT().PutVariant(mock.Anything, testVariantsBucket, orgID, seriesImageID, "thumb", "image/webp", []byte("thumb")).Return(nil).Times(2)
-	d.storer.EXPECT().PutVariant(mock.Anything, testVariantsBucket, orgID, seriesImageID, "large", "image/webp", []byte("large")).Return(nil).Times(2)
-	// ReplaceCover returns "" on both calls: already applied on first, idempotent on second.
-	d.seriesImageRepo.EXPECT().ReplaceCover(mock.Anything, seriesID, seriesImageID).Return("", nil).Times(2)
-	d.deletesOriginal(orgID, seriesImageID).Times(2)
-
-	require.NoError(t, d.uc.Process(context.Background(), seriesImageID, seriesID))
-	require.NoError(t, d.uc.Process(context.Background(), seriesImageID, seriesID))
-
-	// A third delivery finds the original deleted and processes nothing (the
-	// strict mocks allow two runs).
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil).Once()
-	require.NoError(t, d.uc.Process(context.Background(), seriesImageID, seriesID))
-}
-
-// TestSeriesImageUseCase_Process_StorageUnavailable verifies that a failed
-// read of the original fails Process, so the request is processed again.
-//
-// @spec components/usecase/series-image/process "Storage briefly unavailable"
-func TestSeriesImageUseCase_Process_StorageUnavailable(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	d := newSeriesImageDeps(t)
-	d.storer.EXPECT().ReadOriginal(mock.Anything, testOriginalsBucket, "org-1", "image-1").
-		Return(nil, apperr.New(codes.Unavailable, "gcs unavailable")).Once()
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, "image-1").
-		Return(&entity.SeriesImage{ID: "image-1", OrganizerID: "org-1"}, nil).Once()
-
-	err := d.uc.Process(context.Background(), "image-1", "series-1")
-
-	assert.ErrorIs(t, err, apperr.ErrUnavailable)
-}
-
-// @spec components/usecase/series-image/process "SeriesImage gone"
-// TestSeriesImageUseCase_Process_MissingSeriesImageRow verifies that a missing series image
-// row (cancelled upload) ends processing without error.
-func TestSeriesImageUseCase_Process_MissingSeriesImageRow(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	d := newSeriesImageDeps(t)
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, "image-gone").
-		Return(nil, apperr.New(codes.NotFound, "not found"))
-
-	err := d.uc.Process(context.Background(), "image-gone", "series-1")
-	assert.NoError(t, err, "missing series image row must not be retried")
-}
-
-// @spec components/usecase/series-image/process "Series deleted meanwhile"
-// TestSeriesImageUseCase_Process_MissingSeries verifies that a series deleted
-// before the cut-over ends processing without error and leaves nothing of the
-// image.
-func TestSeriesImageUseCase_Process_MissingSeries(t *testing.T) {
-	t.Setenv("STORAGE_INTERNAL_BUCKET", "originals")
-	t.Setenv("STORAGE_BUCKET", "served")
-
-	const (
-		seriesImageID = "image-1"
-		seriesID      = "series-gone"
-		orgID         = "org-1"
-	)
-	d := newSeriesImageDeps(t)
-
-	d.readsOriginal(orgID, seriesImageID, []byte("raw"))
-
-	seriesImage := &entity.SeriesImage{ID: seriesImageID, OrganizerID: orgID}
-	d.seriesImageRepo.EXPECT().Get(mock.Anything, seriesImageID).Return(seriesImage, nil)
-	d.processor.EXPECT().ProcessImage(mock.Anything, mock.Anything).
-		Return([]byte("thumb"), []byte("large"), nil)
-	d.writesVariants(orgID, seriesImageID, []byte("thumb"), []byte("large"))
-	d.seriesImageRepo.EXPECT().ReplaceCover(mock.Anything, seriesID, seriesImageID).
-		Return("", apperr.New(codes.NotFound, "series not found"))
-	d.seriesImageRepo.EXPECT().Delete(mock.Anything, seriesImageID).Return(nil)
-	d.deletesVariants(orgID, seriesImageID)
-	d.deletesOriginal(orgID, seriesImageID)
-
-	err := d.uc.Process(context.Background(), seriesImageID, seriesID)
-	assert.NoError(t, err, "missing series must not be retried")
 }

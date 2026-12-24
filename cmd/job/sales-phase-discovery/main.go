@@ -18,7 +18,6 @@ import (
 
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/entity"
-	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/analyticslog"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
@@ -80,7 +79,7 @@ func run(bootLogger *logging.Logger) error {
 	)
 
 	result := discoverArtists(ctx, app.Logger, artists, func(ctx context.Context, artist *entity.Artist) error {
-		_, err := app.TicketSaleDiscUC.DiscoverForArtist(ctx, artist, usecase.DiscoveryTriggerDaily)
+		_, err := app.TicketSaleDiscUC.DiscoverForArtist(ctx, artist)
 		return err
 	})
 

@@ -22,7 +22,7 @@ var (
 	passkeyRemoveTime = time.Date(2026, 10, 23, 8, 0, 0, 0, time.UTC)
 )
 
-// makePasskeyMsg builds a Passkey announcement as the outbox records it.
+// makePasskeyMsg builds a Passkey announcement as a receiver gets it.
 func makePasskeyMsg(t *testing.T, id string, passkey *entityv1.Passkey, announced time.Time) entity.Announcement {
 	t.Helper()
 	payload, err := proto.Marshal(passkey)

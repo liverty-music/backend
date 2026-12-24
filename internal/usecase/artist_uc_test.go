@@ -184,7 +184,7 @@ func TestArtistUseCase_CreateArtist(t *testing.T) {
 		got, err := d.uc.Create(ctx, &entity.Artist{Name: "E2E Test Artist", MBID: testMBID})
 
 		require.NoError(t, err)
-		// Registered Verified, so its announcement's VerifyMBID changes nothing.
+		// Registered Verified, so its announcement's RunVerifyMBID changes nothing.
 		assert.Equal(t, entity.MBIDStatusVerified, got.MBIDStatus)
 	})
 

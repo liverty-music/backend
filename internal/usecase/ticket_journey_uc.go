@@ -190,7 +190,7 @@ func (uc *ticketJourneyUseCase) MarkPaid(ctx context.Context, paid entity.OrderP
 }
 
 // MarkApplied implements [TicketJourneyUseCase]. It reads the entry first, so
-// an announcement the forwarder delivered after the draw records nothing.
+// an announcement delivered after the draw records nothing.
 func (uc *ticketJourneyUseCase) MarkApplied(ctx context.Context, entered entity.LotteryEntryEnteredData) error {
 	entry, err := uc.entries.Get(ctx, entered.LotteryEntryID)
 	if err != nil {

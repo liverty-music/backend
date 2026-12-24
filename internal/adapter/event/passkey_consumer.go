@@ -15,8 +15,8 @@ import (
 // PasskeyConsumer handles the Passkeys Passkey.Create announces as added
 // (PASSKEY.added) and Passkey.Delete as removed (PASSKEY.removed):
 // it starts the change email of each, in a workflow named after the
-// announcement id. A returned error makes the router retry, and after the
-// retry limit the message goes to the poison queue.
+// announcement id. A returned error fails the step, which is tried again when
+// its code says so and else needs an admin.
 type PasskeyConsumer struct {
 	userUC usecase.UserUseCase
 	logger *logging.Logger

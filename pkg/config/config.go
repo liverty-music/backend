@@ -9,11 +9,11 @@
 //	// API server — loads all fields including JWT and VAPID
 //	cfg, err := config.Load[config.ServerConfig]()
 //
-//	// CronJob — loads base fields plus GCP and NATS
+//	// CronJob — loads base fields plus GCP and PostHog
 //	cfg, err := config.Load[config.JobConfig]()
 //
-//	// Event consumer — loads base fields plus NATS, VAPID, Google Maps
-//	cfg, err := config.Load[config.ConsumerConfig]()
+//	// Workflow worker — loads base fields plus the settings of its workflows
+//	cfg, err := config.Load[config.WorkerConfig]()
 //
 //	// Identity service — no database; the identity-provider keys
 //	cfg, err := config.Load[config.IdentityConfig]()
@@ -78,15 +78,9 @@ type BaseConfig struct {
 
 // WorkerConfig is the configuration of the workflow worker (cmd/worker). It
 // reads the fan workload's ConfigMap and Secrets, so it runs as the same
-// database identity as the code its workflows take over, and the NATS URL the
-// fan workload publishes to.
+// database identity as the code its workflows take over.
 type WorkerConfig struct {
 	BaseConfig
-
-	// NATS is the broker the outbox forwarder delivers announcements to.
-	// Required outside local; a local worker without it leaves them in the
-	// outbox.
-	NATS NATSConfig `envconfig:""`
 
 	// VAPID signs the Web Push messages of the deliver-notification workflow.
 	VAPID VAPIDConfig `envconfig:""`
@@ -146,7 +140,7 @@ type WorkerConfig struct {
 }
 
 // Validate checks the worker configuration: the base and GCP settings, and
-// outside local the NATS URL, the VAPID keys, the settings of the receivers
+// outside local the VAPID keys, the settings of the receivers
 // (fanart.tv, PostHog, the series image process and its two buckets), the identity service, the
 // issuer, the GCP project, the Gemini key, the Stripe secret key, and the
 // emails' Reply-To address and mail service token, without which no
@@ -168,9 +162,6 @@ func (c *WorkerConfig) Validate() error {
 	}
 	if c.IsLocal() {
 		return nil
-	}
-	if c.NATS.URL == "" {
-		return fmt.Errorf("NATS URL is required for non-local environments")
 	}
 	return requireSet(
 		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
@@ -216,9 +207,6 @@ type ServerConfig struct {
 	// GCP configuration
 	GCP GCPConfig `envconfig:""`
 
-	// NATS configuration for event messaging
-	NATS NATSConfig `envconfig:""`
-
 	// VAPID configuration for Web Push notifications
 	VAPID VAPIDConfig `envconfig:""`
 
@@ -247,8 +235,8 @@ type ServerConfig struct {
 	SignInCheck SignInCheckConfig `envconfig:""`
 
 	// StorageInternalBucket is the GCS bucket that holds raw originals
-	// uploaded by organizers (write-only for the API, consumed by the
-	// series-image-consumer). Signed PUT URLs point here.
+	// uploaded by organizers (write-only for the API, read by the workflow
+	// worker). Signed PUT URLs point here.
 	StorageInternalBucket string `envconfig:"STORAGE_INTERNAL_BUCKET"`
 
 	// StorageBucket is the CDN-served GCS bucket that holds the
@@ -295,9 +283,6 @@ type JobConfig struct {
 	// GCP configuration
 	GCP GCPConfig `envconfig:""`
 
-	// NATS configuration for event messaging
-	NATS NATSConfig `envconfig:""`
-
 	// FanartTV API Key for artist image sync job
 	FanartTVAPIKey string `envconfig:"FANARTTV_API_KEY"`
 
@@ -305,27 +290,6 @@ type JobConfig struct {
 	// sales-phase-discovery job (search outcomes and external model usage).
 	// Optional: with no project API key the jobs report nothing.
 	PostHog PostHogConfig `envconfig:""`
-}
-
-// ConsumerConfig is the configuration for the event consumer workload.
-type ConsumerConfig struct {
-	BaseConfig
-
-	// GCP configuration
-	GCP GCPConfig `envconfig:""`
-
-	// NATS configuration for event messaging
-	NATS NATSConfig `envconfig:""`
-
-	// VAPID configuration for Web Push notifications
-	VAPID VAPIDConfig `envconfig:""`
-
-	// PostHog configuration for product-analytics forwarding by the
-	// analytics-consumer.
-	PostHog PostHogConfig `envconfig:""`
-
-	// FanartTV API Key for artist image resolution
-	FanartTVAPIKey string `envconfig:"FANARTTV_API_KEY"`
 }
 
 // AccountEmailConfig is what a workload needs to email a fan about their
@@ -395,7 +359,7 @@ type ServerSettings struct {
 
 	// AdminPort is the port for the dedicated admin Connect server (admin-scoped
 	// RPCs only). It runs as a second listener in the same backend binary on its
-	// own ingress host, governed independently of the consumer API.
+	// own ingress host, governed independently of the fan API.
 	AdminPort int `envconfig:"ADMIN_SERVER_PORT" default:"8090"`
 
 	// AdminAllowedOrigins is the CORS allowlist for the admin server (admin
@@ -736,13 +700,6 @@ type VAPIDConfig struct {
 	Contact string `envconfig:"VAPID_CONTACT" default:"mailto:support@liverty-music.app"`
 }
 
-// NATSConfig holds configuration for NATS JetStream event messaging.
-type NATSConfig struct {
-	// URL is the NATS server connection URL.
-	// For local development, leave empty to use Watermill GoChannel instead.
-	URL string `envconfig:"NATS_URL"`
-}
-
 // JWTConfig represents JWT authentication configuration.
 type JWTConfig struct {
 	// OIDC Issuer URL (e.g., https://your-zitadel-instance.com)
@@ -802,7 +759,7 @@ type SignInCheckConfig struct {
 //     the `backend_goroutine_leak_count` OTel gauge for alerting.
 //
 // Disabled by default so local/dev runs and short-lived jobs opt in explicitly;
-// long-lived workloads (api, consumer) enable it via env in their overlays.
+// long-lived workloads (api, worker) enable it via env in their overlays.
 type GoroutineLeakConfig struct {
 	// Enabled turns on the pprof listener and the periodic sampler.
 	Enabled bool `envconfig:"GOROUTINE_LEAK_DETECTION_ENABLED" default:"false"`
@@ -881,46 +838,6 @@ type WebhookSettings struct {
 	// notices about identities of this organization; without it the handler
 	// answers 503 and announces nothing.
 	ProductOrgID string `envconfig:"ZITADEL_PRODUCT_ORG_ID"`
-}
-
-// SeriesImageConsumerConfig is the configuration for the series-image-consumer workload.
-// It embeds BaseConfig and adds NATS and the two image bucket names.
-type SeriesImageConsumerConfig struct {
-	BaseConfig
-
-	// GCP configuration (project id for IAM SignBlob, etc.)
-	GCP GCPConfig `envconfig:""`
-
-	// NATS configuration for event messaging
-	NATS NATSConfig `envconfig:""`
-
-	// StorageInternalBucket is the GCS bucket that holds the raw originals
-	// uploaded by organizers. The processor reads originals from here and deletes
-	// them on success.
-	StorageInternalBucket string `envconfig:"STORAGE_INTERNAL_BUCKET"`
-
-	// StorageBucket is the GCS bucket that serves CDN-cached WebP variants.
-	// The processor writes cdn/{org}/{seriesImageID}/{variant}.webp objects here.
-	StorageBucket string `envconfig:"STORAGE_BUCKET"`
-}
-
-// Validate validates SeriesImageConsumerConfig including base checks. Outside local
-// the NATS URL and both image buckets are required.
-func (c *SeriesImageConsumerConfig) Validate() error {
-	if err := c.BaseConfig.Validate(); err != nil {
-		return err
-	}
-	if err := c.GCP.Validate(); err != nil {
-		return err
-	}
-	if c.IsLocal() {
-		return nil
-	}
-	return requireSet(
-		envVar{"NATS_URL", c.NATS.URL},
-		envVar{"STORAGE_INTERNAL_BUCKET", c.StorageInternalBucket},
-		envVar{"STORAGE_BUCKET", c.StorageBucket},
-	)
 }
 
 // ArtistHeroMirrorConfig is the configuration for the artist-hero-mirror job.
@@ -1190,7 +1107,7 @@ func requireSet(vars ...envVar) error {
 // LoggingConfig is loadable on its own so a process can build its logger
 // before, and independently of, its workload config.
 type Loadable interface {
-	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | ConsumerConfig | SeriesImageConsumerConfig | IdentityConfig | SeriesImageProcessorConfig | WorkerConfig | LoggingConfig
+	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | IdentityConfig | SeriesImageProcessorConfig | WorkerConfig | LoggingConfig
 }
 
 // Load loads configuration from environment variables into the specified workload config type.
@@ -1271,7 +1188,6 @@ func (c *BaseConfig) Validate() error {
 // Validate validates ServerConfig including base checks plus server-specific rules:
 //   - Server port: 1-65535 range
 //   - CORS allowed origins: required for non-local environments
-//   - NATS URL: required for non-local environments
 //   - JWT issuer: required
 //   - JWKS refresh interval: must be positive
 //   - API_WORKLOAD and every credential, bucket and URL the servers use:
@@ -1325,16 +1241,13 @@ func (c *ServerConfig) Validate() error {
 }
 
 // validateOrigins requires, outside local, the CORS allowed origins of the fan
-// and the organizer servers and the NATS URL.
+// and the organizer servers.
 func (c *ServerConfig) validateOrigins() error {
 	if c.IsLocal() {
 		return nil
 	}
 	if len(c.Server.AllowedOrigins) == 0 {
 		return fmt.Errorf("CORS allowed origins are required for non-local environments")
-	}
-	if c.NATS.URL == "" {
-		return fmt.Errorf("NATS URL is required for non-local environments")
 	}
 	if len(c.Server.OrganizerAllowedOrigins) == 0 {
 		return fmt.Errorf("organizer CORS allowed origins are required for non-local environments")
@@ -1539,42 +1452,11 @@ func (c *ServerConfig) VerifiesEmails() bool {
 }
 
 // Validate validates JobConfig including base checks.
-// NATS URL is optional because not all jobs require event messaging
-// (e.g., artist-image-sync only needs database access).
 func (c *JobConfig) Validate() error {
 	if err := c.BaseConfig.Validate(); err != nil {
 		return err
 	}
 	return c.GCP.Validate()
-}
-
-// Validate validates ConsumerConfig including base checks. Outside local the
-// NATS URL, every credential the consumers use and the emails' Reply-To address
-// are required.
-func (c *ConsumerConfig) Validate() error {
-	if err := c.BaseConfig.Validate(); err != nil {
-		return err
-	}
-
-	if err := c.GCP.Validate(); err != nil {
-		return err
-	}
-
-	if !c.IsLocal() && c.NATS.URL == "" {
-		return fmt.Errorf("NATS URL is required for non-local environments")
-	}
-
-	if c.IsLocal() {
-		return nil
-	}
-	return requireSet(
-		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
-		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},
-		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
-		envVar{"POSTHOG_PROJECT_API_KEY", c.PostHog.ProjectAPIKey},
-		envVar{"VAPID_PRIVATE_KEY", c.VAPID.PrivateKey},
-		envVar{"VAPID_PUBLIC_KEY", c.VAPID.PublicKey},
-	)
 }
 
 // GetDSN returns the database connection string.

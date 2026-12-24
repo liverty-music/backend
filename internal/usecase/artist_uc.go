@@ -62,7 +62,7 @@ type ArtistUseCase interface {
 	// (Verified with an activity that has not ended, or Ambiguous with
 	// recorded namesakes, among which the fan chooses with ChooseNamesake). A
 	// match not registered yet is registered Unverified and not returned; its
-	// announcement runs VerifyMBID, and a later search returns it once it is
+	// announcement runs RunVerifyMBID, and a later search returns it once it is
 	// decided.
 	//
 	// # Possible errors:
@@ -142,7 +142,7 @@ type ArtistUseCase interface {
 	//   - Internal: unexpected failure.
 	CorrectMBID(ctx context.Context, artistID, mbid string) (*entity.Artist, error)
 
-	// VerifyMBID checks an Unverified artist's MBID against the music
+	// RunVerifyMBID checks an Unverified artist's MBID against the music
 	// catalog's artists of the same name or alias and the knowledge base's
 	// entries for them (components/usecase/artist/verify-mbid): with no
 	// well-known namesake it marks the artist Verified with the catalog's name
@@ -151,7 +151,9 @@ type ArtistUseCase interface {
 	// among which a fan chooses. Only an Ambiguous artist with no namesake to
 	// choose is logged as an error, which alerts an admin. An artist that is
 	// not Unverified is left unchanged. A failed read leaves the artist
-	// Unverified and unchanged.
+	// Unverified and unchanged. One step of the workflow f asks the catalog and
+	// the knowledge base, the next stores the decision, so a run that is taken
+	// up again after a stop does not ask twice.
 	//
 	// # Possible errors:
 	//
@@ -160,12 +162,6 @@ type ArtistUseCase interface {
 	//     rate-limited.
 	//   - DeadlineExceeded: the knowledge base did not answer in time.
 	//   - Internal: unexpected failure.
-	VerifyMBID(ctx context.Context, artistID string) error
-
-	// RunVerifyMBID is VerifyMBID as a workflow: one step asks the music catalog
-	// and the knowledge base, the next stores the decision, so a run that is
-	// taken up again after a stop does not ask twice. It fails as VerifyMBID
-	// does.
 	RunVerifyMBID(ctx context.Context, f Flow, artistID string) error
 
 	// ChooseNamesake returns the artist a fan means among the recorded
@@ -277,7 +273,7 @@ var _ ArtistUseCase = (*artistUseCase)(nil)
 // artistSearcher (the music catalog's name search) serves Search and
 // similarLister (the listening service) ListSimilar; ListTop reads artistRepo.
 // namesakes (the music catalog's artists of a name) and describer (the
-// knowledge base's entries for them) are what VerifyMBID decides MBIDs with;
+// knowledge base's entries for them) are what RunVerifyMBID decides MBIDs with;
 // clock gives the day RefreshDue refreshes.
 func NewArtistUseCase(
 	artistRepo entity.ArtistRepository,

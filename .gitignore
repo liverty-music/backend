@@ -9,7 +9,7 @@
 # new file there from being committed — which is why pkg/api had no tests.
 /main
 /api
-/series-image-consumer
+/series-image-processor
 # Pinned developer tools installed by the Makefile (golangci-lint).
 /bin/
 

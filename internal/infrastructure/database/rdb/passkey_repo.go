@@ -16,8 +16,8 @@ import (
 
 // PasskeyRepository implements [entity.PasskeyRepository].
 type PasskeyRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -47,8 +47,8 @@ const (
 )
 
 // NewPasskeyRepository creates a new passkey repository instance.
-func NewPasskeyRepository(db *Database, outbox Announcer) *PasskeyRepository {
-	return &PasskeyRepository{db: db, outbox: outbox}
+func NewPasskeyRepository(db *Database, announcer Announcer) *PasskeyRepository {
+	return &PasskeyRepository{db: db, announcer: announcer}
 }
 
 // Create stores the passkey, or does nothing when its provider passkey id is
@@ -85,7 +85,7 @@ func (r *PasskeyRepository) Create(ctx context.Context, passkey *entity.Passkey)
 		}
 		return toAppErr(err, "failed to create passkey", attrs...)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectPasskeyAdded, passkey); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectPasskeyAdded, passkey); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -127,7 +127,7 @@ func (r *PasskeyRepository) Delete(ctx context.Context, providerPasskeyID string
 	if name.Valid {
 		p.Name = &name.String
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectPasskeyRemoved, &p); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectPasskeyRemoved, &p); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

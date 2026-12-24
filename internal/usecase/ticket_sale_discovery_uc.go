@@ -10,7 +10,6 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -23,41 +22,36 @@ type TicketSaleDiscoveryUseCase interface {
 	// DiscoverForArtist runs the discovery pipeline for one artist and
 	// returns the number of new discovered sales. It returns 0 without
 	// searching, storing or recording anything for an artist whose activity
-	// has ended. trigger names what started the run and is reported on the
-	// ticket_sale.search.completed signal.
-	DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (int, error)
-	// DiscoverOnTracking runs DiscoverForArtist, with the trigger tracking,
-	// for each artist performing the concert of the journey's event, one at a
-	// time, when the journey's status is Tracking. It succeeds without doing
-	// anything for any other status and for an event that is not a concert.
+	// has ended.
+	DiscoverForArtist(ctx context.Context, artist *entity.Artist) (int, error)
+	// RunDiscoverOnTracking starts [WorkflowDiscoverTicketSales] for the artists
+	// performing the concert of the journey's event, when the journey's status
+	// is Tracking, and does not wait for it. It succeeds without doing anything
+	// for any other status and for an event that is not a concert. It runs in
+	// the workflow f that handles the status change. requestID names the status
+	// change; the same one starts the discovery once.
 	//
 	// # Possible errors
 	//
-	//   - the error of the concert read or of the first artist whose
-	//     discovery fails, so the caller can run it again; a series whose
-	//     search was already recorded is not searched again.
-	DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error
-	// RunDiscoverOnTracking is DiscoverOnTracking for the workflow that handles
-	// the status change: it starts [WorkflowDiscoverTicketSales] for the
-	// performers and does not wait for it. requestID names the status change;
-	// the same one starts it once.
+	//   - Unavailable: the concert cannot be read, or the discovery cannot be
+	//     started, because the database is unavailable.
 	RunDiscoverOnTracking(ctx context.Context, f Flow, requestID string, journey *entity.TicketJourney) error
-	// RunDiscover is the workflow [WorkflowDiscoverTicketSales]: DiscoverForArtist
-	// with the trigger tracking for the first of in's artists, then the start of a
-	// run for the rest, whether or not the search failed.
+	// RunDiscover is the workflow [WorkflowDiscoverTicketSales]: the discovery
+	// of DiscoverForArtist for the first of in's artists, then the start of a run
+	// for the rest, whether or not the search failed.
 	// A failed search is a result, not an error: the daily run searches the
 	// artist again, and an admin could do nothing about it.
 	RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (TicketSaleDiscoveryResult, error)
 }
 
-// DiscoveryTrigger names what started a DiscoverForArtist run, reported as the
-// `trigger` of ticket_sale.search.completed.
+// DiscoveryTrigger names what started a discovery, reported as the `trigger` of
+// ticket_sale.search.completed.
 type DiscoveryTrigger string
 
 const (
 	// DiscoveryTriggerDaily is the 21:00 job over followed artists.
 	DiscoveryTriggerDaily DiscoveryTrigger = "daily"
-	// DiscoveryTriggerTracking is DiscoverOnTracking: a fan set Tracking on a
+	// DiscoveryTriggerTracking is RunDiscoverOnTracking: a fan set Tracking on a
 	// concert of the artist.
 	DiscoveryTriggerTracking DiscoveryTrigger = "tracking"
 )
@@ -103,32 +97,6 @@ func NewTicketSaleDiscoveryUseCase(
 	}
 }
 
-// DiscoverOnTracking implements [TicketSaleDiscoveryUseCase].
-func (uc *ticketSaleDiscoveryUseCase) DiscoverOnTracking(ctx context.Context, journey *entity.TicketJourney) error {
-	if journey.Status != entity.TicketJourneyStatusTracking {
-		return nil
-	}
-	concerts, err := uc.concertRepo.ListByIDs(ctx, []string{journey.EventID})
-	if err != nil {
-		return err
-	}
-	for _, performer := range entity.Performers(concerts) {
-		// The concert read does not say whether the artist's activity has
-		// ended, which DiscoverForArtist checks, so read the artist itself.
-		artist, err := uc.artistRepo.Get(ctx, performer.ID)
-		if errors.Is(err, apperr.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := uc.DiscoverForArtist(ctx, artist, DiscoveryTriggerTracking); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // DiscoverForArtist implements [TicketSaleDiscoveryUseCase].
 //
 // Pipeline (at most ONE grounded search per artist):
@@ -142,19 +110,19 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverOnTracking(ctx context.Context, jo
 //  4. Call TicketSaleSearcher.SearchPublishedSales ONCE for the kept series.
 //  5. Store each returned sale (TicketSale.UpsertDiscovered announces the
 //     newly created ones), then record the search of every kept series.
-func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist, trigger DiscoveryTrigger) (int, error) {
+func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, artist *entity.Artist) (int, error) {
 	input, err := uc.whatToSearch(ctx, artist)
 	if err != nil || input == nil {
 		return 0, err
 	}
 	search, err := uc.search(ctx, input)
 	if err != nil {
-		uc.reportSearch(ctx, artist.ID, trigger, errorCode(err), len(input.Series), 0, 0)
-		return 0, searchFailure(trigger, err)
+		uc.reportSearch(ctx, artist.ID, DiscoveryTriggerDaily, errorCode(err), len(input.Series), 0, 0)
+		return 0, err
 	}
 	// A sale that cannot be stored now is left to a later search.
 	totalNew, _ := uc.storeFound(ctx, search.Found, artistAttrs(artist))
-	uc.reportSearch(ctx, artist.ID, trigger, "", len(search.SeriesIDs), len(search.Found), totalNew)
+	uc.reportSearch(ctx, artist.ID, DiscoveryTriggerDaily, "", len(search.SeriesIDs), len(search.Found), totalNew)
 	if err := uc.recordSearch(ctx, search, totalNew); err != nil {
 		return totalNew, err
 	}
@@ -239,20 +207,6 @@ func (uc *ticketSaleDiscoveryUseCase) recordSearch(ctx context.Context, search a
 		slog.String("artist_id", search.ArtistID), slog.String("artist_name", search.ArtistName),
 		slog.Int("series_count", len(search.SeriesIDs)), slog.Int("new_sales", totalNew))
 	return nil
-}
-
-// searchFailure is the error with which a discovery that a fan's tracking
-// started through NATS ends when its search fails. Gemini bills a search whether or not its
-// answer arrives in time, so a search that always times out must not be tried
-// for as long as its caller tries: a failure with Unavailable or
-// DeadlineExceeded becomes Internal with its text, and the daily run searches
-// the series again. A failure of the database stays Unavailable.
-func searchFailure(trigger DiscoveryTrigger, err error) error {
-	if trigger != DiscoveryTriggerTracking ||
-		(!errors.Is(err, apperr.ErrUnavailable) && !errors.Is(err, apperr.ErrDeadlineExceeded)) {
-		return err
-	}
-	return apperr.New(codes.Internal, "search the published ticket sales: "+err.Error())
 }
 
 // salesEventRef describes a concert as one event the searcher may name for a

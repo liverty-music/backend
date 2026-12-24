@@ -335,7 +335,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 		rdb.NewUserRepository(db, testAnnouncer), rdb.NewTicketJourneyRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer), d.wf, d.logger)
 
 	mark := announcementMark(t, db)
-	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
+	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."})
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	// Only the tracked tour is searched.
@@ -388,7 +388,7 @@ func TestStory_HearAboutANewTicketSale(t *testing.T) {
 	_, err = db.Pool.Exec(ctx, `DELETE FROM ticket_sale_searches`)
 	require.NoError(t, err)
 	again := announcementMark(t, db)
-	n, err = discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."}, usecase.DiscoveryTriggerDaily)
+	n, err = discover.DiscoverForArtist(ctx, &entity.Artist{ID: artistID, Name: "tuki."})
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	assert.Empty(t, announcedSince(t, db, again, entity.SubjectTicketSaleDiscovered, func() *entityv1.TicketSale { return &entityv1.TicketSale{} },
@@ -693,6 +693,18 @@ func (d *storyDeps) announceSince(t *testing.T, db *rdb.Database, announce useca
 	d.deliverRequested(t)
 }
 
+// discoveryFlow is an inlineFlow that runs the discoveries it starts, one after
+// the other.
+type discoveryFlow struct {
+	inlineFlow
+	discover usecase.TicketSaleDiscoveryUseCase
+}
+
+func (f discoveryFlow) Start(ctx context.Context, _, _ string, input any, _ ...usecase.StartOption) error {
+	_, err := f.discover.RunDiscover(ctx, f, input.(usecase.TicketSaleDiscovery))
+	return err
+}
+
 func newStoryDiscovery(db *rdb.Database, searcher entity.TicketSaleSearcher, d *storyDeps) (usecase.TicketSaleDiscoveryUseCase, usecase.TicketSaleAnnouncementUseCase) {
 	discover := usecase.NewTicketSaleDiscoveryUseCase(
 		rdb.NewConcertRepository(db, testAnnouncer), rdb.NewArtistRepository(db, testAnnouncer), rdb.NewTicketSaleRepository(db, testAnnouncer),
@@ -725,7 +737,7 @@ func TestStory_LotteryOpenedBeforeTheDailyRun(t *testing.T) {
 	discover, announce := newStoryDiscovery(db, searcher, d)
 
 	mark := announcementMark(t, db)
-	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-open"}, usecase.DiscoveryTriggerDaily)
+	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-open"})
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	d.announceSince(t, db, announce, mark, tour.seriesID)
@@ -754,12 +766,12 @@ func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
 	}}}
 	discover, announce := newStoryDiscovery(db, searcher, d)
 
-	// The fan sets Tracking; the consumer of the announced status change runs
-	// DiscoverOnTracking with the journey.
+	// The fan sets Tracking; the receiver of the announced status change runs
+	// RunDiscoverOnTracking with the journey.
 	mark := announcementMark(t, db)
 	journey := &entity.TicketJourney{UserID: fan, EventID: tour.eventID, Status: entity.TicketJourneyStatusTracking, StatusSetBy: entity.TicketJourneySetByFan}
 	require.NoError(t, rdb.NewTicketJourneyRepository(db, testAnnouncer).Upsert(ctx, journey))
-	require.NoError(t, discover.DiscoverOnTracking(ctx, journey))
+	require.NoError(t, discover.RunDiscoverOnTracking(ctx, discoveryFlow{discover: discover}, "status-change-1", journey))
 	assert.Equal(t, [][]string{{tour.seriesID}}, searcher.searched, "the tour is searched at once, not at the daily run")
 	d.announceSince(t, db, announce, mark, tour.seriesID)
 
@@ -769,7 +781,7 @@ func TestStory_TrackingStartsDiscoveryAtOnce(t *testing.T) {
 
 	// Tracking the same tour again the same day searches nothing: it was
 	// searched within the last 10 days.
-	require.NoError(t, discover.DiscoverOnTracking(ctx, journey))
+	require.NoError(t, discover.RunDiscoverOnTracking(ctx, discoveryFlow{discover: discover}, "status-change-2", journey))
 	assert.Len(t, searcher.searched, 1)
 }
 
@@ -806,7 +818,7 @@ func TestStory_AnnouncementFollowsTheNamedEvents(t *testing.T) {
 	discover, announce := newStoryDiscovery(db, searcher, d)
 
 	mark := announcementMark(t, db)
-	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-dates"}, usecase.DiscoveryTriggerDaily)
+	n, err := discover.DiscoverForArtist(ctx, &entity.Artist{ID: tour.artistID, Name: "story-dates"})
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 	d.announceSince(t, db, announce, mark, tour.seriesID)

@@ -122,7 +122,7 @@ func (uc *ticketSaleReminderDeliveryUseCase) DeliverReminder(ctx context.Context
 
 	// A request without a linked event is a defensive skip — the scan always
 	// names one. Not a terminal delivery outcome because no send was attempted,
-	// and not an error (returning one would poison-loop the request).
+	// and not an error (returning one would only page an admin).
 	if !entity.ReminderCanBeSent(data.LinkEventID) {
 		uc.logger.Warn(ctx, "ticket_sale_reminder_delivery: no linked event, skipping", attrs...)
 		return nil

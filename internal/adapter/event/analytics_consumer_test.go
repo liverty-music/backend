@@ -40,7 +40,7 @@ func (stubOrders) Get(_ context.Context, id entity.OrderID) (*entity.Order, erro
 	return &entity.Order{ID: id, UserID: fanID, TicketStockID: "stock-1", TicketCount: 2}, nil
 }
 
-// announcedMsg builds an outbox announcement of payload under subject,
+// announcedMsg builds an announcement of payload under subject,
 // recorded at recordTime.
 func announcedMsg(t *testing.T, subject string, payload proto.Message, recordTime time.Time) entity.Announcement {
 	t.Helper()
@@ -228,7 +228,7 @@ func forwardCases() []forwardCase {
 }
 
 // TestAnalyticsConsumer_Forwards verifies, for every forwarded subject, that
-// an outbox announcement is captured under its announcement id with the time
+// an announcement is captured under its announcement id with the time
 // of the fact: the entity's own time when it has one, else the time the
 // announcement was recorded.
 func TestAnalyticsConsumer_Forwards(t *testing.T) {
@@ -463,7 +463,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_Source(t *testing.T) {
 	}
 }
 
-// The same announcement delivered twice (a JetStream redelivery) is handed
+// The same announcement delivered twice is handed
 // off with the same UUID (its announcement id) and the same time (the
 // Order's pay time), whatever the time of the delivery. PostHog treats events
 // with the same uuid, event name, timestamp and distinct_id as duplicates and

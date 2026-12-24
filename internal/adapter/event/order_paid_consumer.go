@@ -13,11 +13,11 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// OrderPaidConsumer handles ORDER.paid events with two independent durables:
+// OrderPaidConsumer handles ORDER.paid events with two independent receivers:
 // the purchase confirmation (email then push) and the ticket journey update.
 // Each is idempotent by the Order id, so a redelivery sends no second email
-// and leaves the journey Paid. A returned error makes the router redeliver,
-// and after the redelivery limit the message goes to the poison queue.
+// and leaves the journey Paid. A returned error fails the step of that
+// receiver, which is tried again when its code says so and else needs an admin.
 type OrderPaidConsumer struct {
 	notificationUC  usecase.NotificationUseCase
 	ticketJourneyUC usecase.TicketJourneyUseCase

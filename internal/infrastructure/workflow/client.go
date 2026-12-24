@@ -18,7 +18,7 @@ import (
 var _ usecase.Workflows = (*Client)(nil)
 
 // Client starts, signals and awaits workflows without running them. API
-// servers, event consumers and jobs use it; it never calls Launch, so no
+// servers and jobs use it; it never calls Launch, so no
 // process but the worker recovers or runs a workflow, and cancelling a request
 // context can never cancel a workflow.
 type Client struct {

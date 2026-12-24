@@ -16,16 +16,16 @@ import (
 // transaction so a crash between Stripe and the DB is recoverable without
 // leaving the system in a split state.
 type RefundRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
 var _ entity.RefundRepository = (*RefundRepository)(nil)
 
 // NewRefundRepository creates a new RefundRepository.
-func NewRefundRepository(db *Database, outbox Announcer) *RefundRepository {
-	return &RefundRepository{db: db, outbox: outbox}
+func NewRefundRepository(db *Database, announcer Announcer) *RefundRepository {
+	return &RefundRepository{db: db, announcer: announcer}
 }
 
 // markReversedTxQuery makes the settlement Reversed from the status $2 the
@@ -199,7 +199,7 @@ func (r *RefundRepository) refundOrder(ctx context.Context, tx pgx.Tx, commit en
 	if err != nil {
 		return toAppErr(err, "failed to read the refunded order in refund tx", attrs)
 	}
-	return announce(ctx, r.outbox, tx, entity.SubjectOrderRefunded, refunded)
+	return announce(ctx, r.announcer, tx, entity.SubjectOrderRefunded, refunded)
 }
 
 // CommitRefund implements [entity.RefundRepository].

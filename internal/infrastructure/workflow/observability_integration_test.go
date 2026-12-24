@@ -19,6 +19,8 @@ import (
 
 // A run continues the trace of the caller that started it (design "Trace
 // context").
+//
+// @spec components/infrastructure/backend/process/trace-propagation "Job that publishes events"
 func TestRuntime_StepSpanContinuesTheStartersTrace(t *testing.T) {
 	recorder := tracetest.NewSpanRecorder()
 	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()

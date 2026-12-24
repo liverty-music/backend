@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
+func TestTicketJourneyTrackingConsumer_Receive(t *testing.T) {
 	t.Parallel()
 
 	journey := func(status entityv1.TicketJourneyStatus) *entityv1.TicketJourney {
@@ -31,7 +31,7 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 		discoveryUC := ucmocks.NewMockTicketSaleDiscoveryUseCase(t)
 		handler := event.NewTicketJourneyTrackingConsumer(discoveryUC, newTestLogger(t))
 
-		discoveryUC.EXPECT().DiscoverOnTracking(anyCtx, &entity.TicketJourney{
+		discoveryUC.EXPECT().RunDiscoverOnTracking(anyCtx, inlineFlow{}, "announcement-1", &entity.TicketJourney{
 			UserID:      "user-1",
 			EventID:     "event-1",
 			Status:      entity.TicketJourneyStatusTracking,
@@ -39,18 +39,18 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 		}).Return(nil).Once()
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", journey(entityv1.TicketJourneyStatus_TICKET_JOURNEY_STATUS_TRACKING))
-		require.NoError(t, handler.Handle(context.Background(), msg))
+		require.NoError(t, handler.Receive(context.Background(), inlineFlow{}, msg))
 	})
 
-	// A failed discovery is returned so the router redelivers it; the journey
-	// is already stored and answered.
+	// A failure is returned, so the step is tried again; the journey is already
+	// stored and answered.
 	t.Run("returns the error of the usecase", func(t *testing.T) {
 		t.Parallel()
 
 		discoveryUC := ucmocks.NewMockTicketSaleDiscoveryUseCase(t)
 		handler := event.NewTicketJourneyTrackingConsumer(discoveryUC, newTestLogger(t))
 
-		discoveryUC.EXPECT().DiscoverOnTracking(anyCtx, &entity.TicketJourney{
+		discoveryUC.EXPECT().RunDiscoverOnTracking(anyCtx, inlineFlow{}, "announcement-1", &entity.TicketJourney{
 			UserID:      "user-1",
 			EventID:     "event-1",
 			Status:      entity.TicketJourneyStatusTracking,
@@ -58,7 +58,7 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 		}).Return(fmt.Errorf("gemini unavailable")).Once()
 
 		msg := makeAnnouncementMsg(t, "announcement-1", "", journey(entityv1.TicketJourneyStatus_TICKET_JOURNEY_STATUS_TRACKING))
-		err := handler.Handle(context.Background(), msg)
+		err := handler.Receive(context.Background(), inlineFlow{}, msg)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "discover ticket sales on tracking of event event-1")
 	})
@@ -68,7 +68,7 @@ func TestTicketJourneyTrackingConsumer_Handle(t *testing.T) {
 
 		handler := event.NewTicketJourneyTrackingConsumer(ucmocks.NewMockTicketSaleDiscoveryUseCase(t), newTestLogger(t))
 
-		err := handler.Handle(context.Background(), malformedMsg())
+		err := handler.Receive(context.Background(), inlineFlow{}, malformedMsg())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "parse TICKET_JOURNEY.status_changed event")
 	})

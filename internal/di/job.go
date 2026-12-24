@@ -18,7 +18,7 @@ import (
 // JobApp represents a lightweight application for batch jobs without an HTTP server.
 // The CronJob starts a search-concerts workflow for each followed artist that
 // is due; the searches and the concert persistence run in the workflow
-// worker, and notifications and venue enrichment in the event consumers.
+// worker, as do the notifications and the venue enrichment that follow.
 type JobApp struct {
 	FollowRepo      entity.FollowRepository
 	ConcertUC       usecase.ConcertUseCase

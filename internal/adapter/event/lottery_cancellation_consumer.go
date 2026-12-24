@@ -13,7 +13,7 @@ import (
 )
 
 // LotteryCancellationConsumer handles EVENT.cancelled, which
-// Series.CancelEvents records once per cancelled Event, with a durable of its
+// Series.CancelEvents records once per cancelled Event, in a receiver of its
 // own, apart from the cancellation notice, so a failure in one is retried
 // without running the other. It only decodes the Event and ends its lottery
 // entries; ending them again changes nothing, so a redelivery is harmless.

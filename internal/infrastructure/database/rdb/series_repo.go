@@ -17,16 +17,16 @@ import (
 
 // SeriesRepository implements [entity.SeriesRepository] for PostgreSQL.
 type SeriesRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
 var _ entity.SeriesRepository = (*SeriesRepository)(nil)
 
 // NewSeriesRepository creates a new series repository instance.
-func NewSeriesRepository(db *Database, outbox Announcer) *SeriesRepository {
-	return &SeriesRepository{db: db, outbox: outbox}
+func NewSeriesRepository(db *Database, announcer Announcer) *SeriesRepository {
+	return &SeriesRepository{db: db, announcer: announcer}
 }
 
 const (

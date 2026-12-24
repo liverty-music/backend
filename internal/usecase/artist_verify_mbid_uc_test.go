@@ -47,7 +47,7 @@ func (d *artistTestDeps) expectWellKnown(asked []string, known ...string) {
 	d.describer.EXPECT().DescribeNamesakes(anyCtx, asked).Return(described, nil).Once()
 }
 
-func TestArtistUseCase_VerifyMBID(t *testing.T) {
+func TestArtistUseCase_RunVerifyMBID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
@@ -62,7 +62,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(&entity.Artist{Name: "Ado", MBID: jpBand, ActivityEnded: true}, nil).Once()
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", jpBand, jpBand, "Ado", true, []string(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Its own MBID is the only well-known one"
@@ -75,7 +75,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.expectWellKnown([]string{ukBand, jpBand}, ukBand)
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", ukBand, ukBand, "Penthouse", false, []string(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "A namesake is the only well-known one"
@@ -94,7 +94,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		// Japanese band's name and status go in one write.
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", ukBand, jpBand, "PENTHOUSE", false, []string{"penthouse", "ペントハウス"}).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "A well-known namesake found by its alias"
@@ -110,7 +110,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.idManager.EXPECT().GetArtist(anyCtx, sid).Return(&entity.Artist{Name: "シド", MBID: sid}, nil).Once()
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", frenchDJ, sid, "シド", false, []string(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "No well-known candidate"
@@ -123,7 +123,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.expectWellKnown([]string{ukBand, jpBand, plBand})
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", ukBand, ukBand, "Penthouse", false, []string(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Several well-known candidates"
@@ -149,7 +149,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 			{MBID: lisaBP, Name: "LISA", Country: &kr, LocalName: new("リサ"), Description: new("BLACKPINKのメンバー")},
 		}).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 
 		assert.NotContains(t, d.logs.String(), `"level":"ERROR"`, "a fan chooses among the namesakes")
 	})
@@ -173,7 +173,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 			{MBID: jpBand, Name: "Penthouse"},
 		}).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Merged MBID"
@@ -188,7 +188,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.expectWellKnown([]string{jpBand})
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", merged, jpBand, "Penthouse", false, []string(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Merged MBID with a namesake"
@@ -203,7 +203,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.expectWellKnown([]string{jpBand, ukBand}, jpBand)
 		d.repo.EXPECT().VerifyMBID(anyCtx, "artist-1", merged, jpBand, "Penthouse", false, []string(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Already verified"
@@ -218,7 +218,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 				d.repo.EXPECT().Get(anyCtx, "artist-1").Return(artist, nil).Once()
 				// No catalog read and no write: the mocks fail the test on one.
 
-				require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+				require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 			})
 		}
 	})
@@ -231,7 +231,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.idManager.EXPECT().GetArtist(anyCtx, ukBand).Return(&entity.Artist{Name: "Penthouse", MBID: ukBand}, nil).Once()
 		d.namesakes.EXPECT().ListNamesakes(anyCtx, "Penthouse").Return(nil, apperr.New(codes.Unavailable, "catalog down")).Once()
 
-		err := d.uc.VerifyMBID(ctx, "artist-1")
+		err := d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -246,7 +246,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.describer.EXPECT().DescribeNamesakes(anyCtx, []string{ukBand, jpBand}).Return(nil, apperr.New(codes.Unavailable, "wikidata down")).Once()
 		// Nothing is stored: the mocks fail the test on a write.
 
-		err := d.uc.VerifyMBID(ctx, "artist-1")
+		err := d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -261,7 +261,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.expectWellKnown([]string{ukBand})
 		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", ukBand, []*entity.CatalogArtist(nil)).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 
 		logs := d.logs.String()
 		assert.Contains(t, logs, `"level":"ERROR"`, "no fan can choose, so an admin is alerted")
@@ -280,7 +280,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.expectWellKnown([]string{ukBand, jpBand}, jpBand)
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(nil, apperr.New(codes.Unavailable, "catalog down")).Once()
 
-		err := d.uc.VerifyMBID(ctx, "artist-1")
+		err := d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -291,7 +291,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "missing").Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
 
-		err := d.uc.VerifyMBID(ctx, "missing")
+		err := d.uc.RunVerifyMBID(ctx, newReplayFlow(), "missing")
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
@@ -312,7 +312,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 			{MBID: jpBand, Name: "Penthouse", LocalName: new("ペントハウス")},
 		}).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 		assert.NotContains(t, d.logs.String(), `"level":"ERROR"`)
 	})
 
@@ -326,7 +326,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		d.idManager.EXPECT().GetArtist(anyCtx, jpBand).Return(nil, apperr.New(codes.NotFound, "no such artist")).Once()
 		d.repo.EXPECT().MarkMBIDAmbiguous(anyCtx, "artist-1", ukBand, []*entity.CatalogArtist{{MBID: jpBand, Name: "Penthouse"}}).Return(true, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 	})
 
 	// @spec components/usecase/artist/verify-mbid "MBID corrected during the lookups"
@@ -341,7 +341,7 @@ func TestArtistUseCase_VerifyMBID(t *testing.T) {
 		corrected := &entity.Artist{ID: "artist-1", Name: "Penthouse", MBID: plBand, MBIDStatus: entity.MBIDStatusVerified}
 		d.repo.EXPECT().Get(anyCtx, "artist-1").Return(corrected, nil).Once()
 
-		require.NoError(t, d.uc.VerifyMBID(ctx, "artist-1"))
+		require.NoError(t, d.uc.RunVerifyMBID(ctx, newReplayFlow(), "artist-1"))
 		assert.NotContains(t, d.logs.String(), "is ambiguous", "the dropped decision is not logged as made")
 	})
 }

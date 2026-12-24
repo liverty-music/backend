@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/di"
-	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -41,12 +40,12 @@ func eventSubjects(t *testing.T) []string {
 
 func TestReceivers_CoverEveryEvent(t *testing.T) {
 	t.Parallel()
-	receivers, behaviors := di.ReceiverTables()
+	receivers := di.Receivers()
 
-	bySubject, byName := map[string]bool{}, map[string][]string{}
+	bySubject, names := map[string]bool{}, map[string]bool{}
 	for _, r := range receivers {
-		assert.NotContains(t, byName, r.Name, "a name is one receiver's")
-		byName[r.Name] = r.Subjects
+		assert.NotContains(t, names, r.Name, "a name is one receiver's")
+		names[r.Name] = true
 		assert.NotNil(t, r.Receive, r.Name)
 		for _, s := range r.Subjects {
 			bySubject[s] = true
@@ -55,19 +54,13 @@ func TestReceivers_CoverEveryEvent(t *testing.T) {
 	assert.Equal(t, eventSubjects(t), slices.Sorted(maps.Keys(bySubject)))
 	assert.Len(t, bySubject, 32)
 	assert.Len(t, receivers, 40)
-
-	// The same reactions to the same events as the consumers they replace: the
-	// event consumer's, and the image consumer's one.
-	delete(behaviors, "log-poison")
-	behaviors["process-series-image"] = []string{entity.SubjectSeriesImageUploaded}
-	assert.Equal(t, behaviors, byName)
 }
 
 // A receiver that calls a service with a limit waits on that service's queue,
 // where it holds up no other receiver.
 func TestReceivers_Queues(t *testing.T) {
 	t.Parallel()
-	receivers, _ := di.ReceiverTables()
+	receivers := di.Receivers()
 	own := map[string]string{
 		"refresh-artist":       usecase.ArtistLookupQueue,
 		"resolve-artist-image": usecase.ArtistLookupQueue,

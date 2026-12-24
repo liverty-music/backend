@@ -13,8 +13,8 @@ import (
 
 // TicketRepository implements entity.TicketRepository for PostgreSQL.
 type TicketRepository struct {
-	db     *Database
-	outbox Announcer
+	db        *Database
+	announcer Announcer
 }
 
 // Compile-time interface compliance check.
@@ -62,8 +62,8 @@ const (
 )
 
 // NewTicketRepository creates a new ticket repository instance.
-func NewTicketRepository(db *Database, outbox Announcer) *TicketRepository {
-	return &TicketRepository{db: db, outbox: outbox}
+func NewTicketRepository(db *Database, announcer Announcer) *TicketRepository {
+	return &TicketRepository{db: db, announcer: announcer}
 }
 
 // ListByUser returns every ticket bound to the given user, Issued and Voided
@@ -160,7 +160,7 @@ func (r *TicketRepository) admitAndAnnounce(ctx context.Context, ticketID entity
 	if len(tickets) != 1 {
 		return false, apperr.New(codes.Internal, "admitted ticket not found", attrs...)
 	}
-	if err := announce(ctx, r.outbox, tx, entity.SubjectTicketAdmitted, tickets[0]); err != nil {
+	if err := announce(ctx, r.announcer, tx, entity.SubjectTicketAdmitted, tickets[0]); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(ctx); err != nil {

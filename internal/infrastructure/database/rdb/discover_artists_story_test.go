@@ -24,10 +24,10 @@ import (
 )
 
 // Story tests for stories/discover-artists. They run the real ArtistUseCase
-// (with VerifyMBID and Refresh), CatalogArtistUseCase, FollowUseCase and
+// (with RunVerifyMBID and Refresh), CatalogArtistUseCase, FollowUseCase and
 // ArtistImageSyncUseCase over
 // the real repositories and local Postgres, hand each recorded ARTIST.created
-// announcement to the consumers the event consumer runs, and run the daily
+// announcement to its receivers, and run the daily
 // image run as cmd/job/artist-image-sync does. The artist catalog, the image
 // catalog, MusicBrainz and the official site lookup are faked.
 
@@ -188,13 +188,13 @@ func (s *discoverStory) createdSince(mark string, mbid string) []*entityv1.Artis
 }
 
 // handleCreated hands an ARTIST.created announcement to the MBID verification
-// and image consumers, as the event consumer does.
+// and image receivers, as the workflow worker does.
 func (s *discoverStory) handleCreated(announced *entityv1.Artist) {
 	s.t.Helper()
 	payload, err := proto.Marshal(announced)
 	require.NoError(s.t, err)
-	require.NoError(s.t, event.NewArtistRefreshConsumer(s.artists, s.logger).Handle(s.ctx, entity.Announcement{ID: uuid.NewV7().String(), Payload: payload}))
-	require.NoError(s.t, event.NewArtistImageConsumer(s.imageSync, s.logger).Handle(s.ctx, entity.Announcement{ID: uuid.NewV7().String(), Payload: payload}))
+	require.NoError(s.t, event.NewArtistRefreshConsumer(s.artists, s.logger).Receive(s.ctx, inlineFlow{}, entity.Announcement{ID: uuid.NewV7().String(), Payload: payload}))
+	require.NoError(s.t, event.NewArtistImageConsumer(s.imageSync, s.logger).Receive(s.ctx, inlineFlow{}, entity.Announcement{ID: uuid.NewV7().String(), Payload: payload}))
 }
 
 // register registers an artist through ArtistUseCase.Create, as an admin

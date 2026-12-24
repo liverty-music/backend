@@ -17,15 +17,15 @@ import (
 // ResaleEntryConsumer handles RESALE_ENTRY.won, RESALE_ENTRY.lapsed,
 // RESALE_ENTRY.lost and RESALE_ENTRY.withdrawn events, which
 // ResaleEntry.PersistDrawOutcome, ResaleEntry.Withdraw and
-// ResaleEntry.RevertWin record, with two independent durables: the start of
+// ResaleEntry.RevertWin record, with two independent receivers: the start of
 // the workflow that charges a Won entry or releases an ended one (all four
 // subjects; the workflow starter, design D4), and the ended email and push
 // of a Lapsed or Lost entry (those two subjects; design D6). The subject
 // tells the entry's state. The workflow starter is guarded by the workflow
 // named after the entry's Order, the ended message by the entry's ended
 // email send time and a Deliver named after the type and the entry, so a
-// redelivery starts and sends nothing twice. Each durable has its own cursor,
-// so a mail outage never delays a release.
+// redelivery starts and sends nothing twice. Each receiver runs in a
+// workflow of its own, so a mail outage never delays a release.
 type ResaleEntryConsumer struct {
 	orderUC        usecase.OrderUseCase
 	notificationUC usecase.NotificationUseCase
@@ -87,9 +87,8 @@ func (h *ResaleEntryConsumer) HandleStartWorkflow(ctx context.Context, a entity.
 }
 
 // HandleSendResaleEntryEnded sends a Lapsed or Lost entry's ended email and
-// push; its durable receives RESALE_ENTRY.lapsed and RESALE_ENTRY.lost only.
-// While the mail service is unavailable the router delivers the message again
-// after a minute, as often as it takes: the entry is announced once, so this
+// push; its receiver gets RESALE_ENTRY.lapsed and RESALE_ENTRY.lost only.
+// While the mail service is unavailable the step is tried again: the entry is announced once, so this
 // delivery is the only way the fan is told.
 func (h *ResaleEntryConsumer) HandleSendResaleEntryEnded(ctx context.Context, a entity.Announcement) error {
 	entry, err := h.parse(ctx, a)

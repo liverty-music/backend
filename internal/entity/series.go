@@ -289,7 +289,7 @@ func NewSeries(title string, seriesType SeriesType, sourceURL string) *Series {
 }
 
 // SeriesImageRepository defines the data access interface for [SeriesImage] objects and the
-// series_cover_images cut-over that the series-image-consumer performs after writing
+// series_cover_images cut-over that the workflow worker performs after writing
 // variants to GCS.
 type SeriesImageRepository interface {
 	// Create stores a series image for the Series it is attached to,

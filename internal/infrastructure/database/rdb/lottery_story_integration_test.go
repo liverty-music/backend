@@ -106,7 +106,7 @@ type lotteryStory struct {
 	notifications usecase.NotificationUseCase
 	drawn         *event.LotteryEntryResultConsumer
 	// expiry is the worker's CheckoutUseCase; checkoutStarter starts the
-	// workflows that follow an announced Checkout, as the event consumer does.
+	// workflows that follow an announced Checkout, as its receiver does.
 	expiry          usecase.CheckoutUseCase
 	checkoutStarter *event.CheckoutConsumer
 	// series is the organizer console's SeriesUseCase, which cancels an
@@ -116,11 +116,11 @@ type lotteryStory struct {
 	lotteryCancellation *event.LotteryCancellationConsumer
 
 	// worker runs the workflows; client starts and awaits them, as the
-	// event consumer does.
+	// receivers do.
 	worker *workflow.Runtime
 	client *workflow.Client
-	// drawnMark, paidMark and enteredMark are the outbox offsets up to which
-	// the story handed announcements to their consumers.
+	// drawnMark, paidMark and enteredMark are the ids of the last announcements
+	// the story handed to their receivers.
 	drawnMark, paidMark, enteredMark, checkoutMark, cancelledMark string
 	// followUps are the issue and release workflows started for drawn
 	// entries and not awaited yet.
@@ -290,7 +290,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	s.lottery = usecase.NewLotteryEntryUseCase(apiDeps)
 	// No refund flows in these stories, so the refund use case stays unset.
 	s.webhooks = usecase.NewStripeWebhookService(rdb.NewProcessedWebhookEventRepository(db), s.orderRepo, nil, cardAuthorizations, s.lottery, nil, nil, logger)
-	// The event consumer's OrderUseCase only starts workflows.
+	// The receivers' OrderUseCase only starts workflows.
 	s.drawn = event.NewLotteryEntryResultConsumer(usecase.NewOrderUseCase(usecase.OrderDeps{
 		Workflows: s.client, Clock: clock, Logger: logger,
 	}), s.notifications, s.journeys, logger)
@@ -299,7 +299,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	}), logger)
 	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer),
 		rdb.NewVenueRepository(db), nil, organizerRepo, saleRepo, nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, clock)
-	// The event consumer's LotteryEntryUseCase only ends the entries of a
+	// The receivers' LotteryEntryUseCase only ends the entries of a
 	// cancelled Event.
 	s.lotteryCancellation = event.NewLotteryCancellationConsumer(usecase.NewLotteryEntryUseCase(usecase.LotteryEntryDeps{
 		EntryRepo: entryRepo, Clock: clock, Logger: logger,
@@ -309,7 +309,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 
 // cancel has a member of the Organizer cancel (中止) the Event, hands each
 // EVENT.cancelled announcement to the consumer that ends its lottery
-// entries, as NATS delivers it, and runs the work that follows each entry
+// entries, as the workflow worker does, and runs the work that follows each entry
 // announced since: the release of its card authorization and its loss email
 // and push.
 func (s *lotteryStory) cancel(eventID string) {
@@ -537,8 +537,8 @@ func errorsIsNotFound(err error) bool {
 }
 
 // startFollowUps hands the LOTTERY_ENTRY.won and LOTTERY_ENTRY.lost
-// announcements recorded since the last call to their consumers, as NATS
-// delivers them: both to the workflow starter, LOTTERY_ENTRY.lost also to the
+// announcements recorded since the last call to their receivers, as the
+// workflow worker does: both to the workflow starter, LOTTERY_ENTRY.lost also to the
 // loss notifier. It remembers the workflows the starter starts.
 func (s *lotteryStory) startFollowUps() int {
 	s.t.Helper()
@@ -578,8 +578,8 @@ func (s *lotteryStory) awaitFollowUps() {
 
 // startCheckoutFollowUps hands the announcements of subjects (by default
 // CHECKOUT.held, CHECKOUT.expired and CHECKOUT.released)
-// recorded since the last call to the workflow starter, as NATS delivers
-// them, at the story's clock, and returns the ids of the workflows it starts:
+// recorded since the last call to the workflow starter, as the workflow
+// worker does, at the story's clock, and returns the ids of the workflows it starts:
 // a hold's expiry, delayed until the hold expiry, and the release of an ended
 // Checkout's card authorization.
 func (s *lotteryStory) startCheckoutFollowUps(subjects ...string) []string {

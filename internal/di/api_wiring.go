@@ -344,10 +344,7 @@ func (w *apiWiring) buildOrganizer() error {
 		logger.Info(ctx, "pocket sign verify client not configured; using stub (identity verification unavailable)")
 	}
 	w.identityVerificationUC = usecase.NewIdentityVerificationUseCase(w.identityVerificationRepo, w.userRepo, pocketSignVerifier, rdb.NewTransactor(w.db), time.Now, logger)
-	// SeriesImageUseCase.Process is never called from the RPC server (only the dedicated
-	// series-image-consumer job in series_image_consumer.go invokes it), so no SeriesImageProcessor is
-	// wired here.
-	w.seriesImageUC = usecase.NewSeriesImageUseCase(w.seriesRepo, rdb.NewSeriesImageRepository(db, newAnnouncer()), w.imageStorer, nil, logger)
+	w.seriesImageUC = usecase.NewSeriesImageUseCase(w.imageStorer, logger)
 	// The series-image URL builder composes the CDN URLs of Series cover
 	// images for the handlers (pb.SeriesImageURLs). The CDN base is sourced
 	// from config (CDN_BASE_URL).
@@ -504,7 +501,7 @@ func (w *apiWiring) buildTicketing() error {
 	// Official resale: a fan lists a ticket of a sold-out ticket stock; the
 	// purchase of listings comes with resell-tickets-by-lottery. The refund
 	// job pays the listing fan back within a minute and announces it; the
-	// event consumer sends the sold email.
+	// workflow worker sends the sold email.
 	w.resaleListingUC = usecase.NewResaleListingUseCase(usecase.ResaleListingDeps{
 		Listings:   w.resaleListingRepo,
 		Tickets:    w.ticketRepo,
@@ -557,7 +554,7 @@ func (w *apiWiring) buildNotifications() error {
 	cfg, logger := w.cfg, w.logger
 	w.ticketJourneyUC = usecase.NewTicketJourneyUseCase(w.ticketJourneyRepo, w.userRepo, w.concertRepo, w.followRepo, w.lotteryEntryRepo, w.orderRepo, w.ticketStockRepo, rdb.NewTransactor(w.db), logger)
 	webpushSender := infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact)
-	// The API never sends order confirmations (the consumer does), so the
+	// The API never sends order confirmations (the workflow worker does), so the
 	// order-confirmation dependencies stay empty here.
 	w.notificationUC = usecase.NewNotificationUseCase(w.notificationRepo, w.pushSubRepo, webpushSender, w.workflows, w.businessMetrics, logger, usecase.OrderConfirmationDeps{Now: time.Now},
 		usecase.NewConcertsDeps{ArtistRepo: w.artistRepo, ConcertRepo: w.concertRepo, FollowRepo: w.followRepo},

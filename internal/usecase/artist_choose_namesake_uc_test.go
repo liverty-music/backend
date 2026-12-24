@@ -134,7 +134,7 @@ func TestArtistUseCase_ChooseNamesake(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		d.repo.EXPECT().Get(anyCtx, "lisa").Return(ambiguousLisa(), nil).Once()
-		d.repo.EXPECT().Create(anyCtx, mock.Anything).Return(nil, apperr.New(codes.Unavailable, "outbox down")).Once()
+		d.repo.EXPECT().Create(anyCtx, mock.Anything).Return(nil, apperr.New(codes.Unavailable, "announcement not recorded")).Once()
 
 		_, err := d.uc.ChooseNamesake(ctx, "lisa", lisaJP)
 

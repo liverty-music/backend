@@ -76,6 +76,8 @@ func TestWaitForDatabase_GivesUpAfterBudget(t *testing.T) {
 	}
 }
 
+// @spec components/infrastructure/backend/process/startup-dependencies "Database back within the wait"
+// @spec components/infrastructure/backend/process/structured-logging "Waiting for the database"
 func TestWaitForDatabase_SucceedsAfterFailures(t *testing.T) {
 	t.Parallel()
 	logger, buf := newJSONLogger(t)

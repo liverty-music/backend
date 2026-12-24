@@ -14,9 +14,9 @@ import (
 func TestFollowSearchConsumer_Handle(t *testing.T) {
 	t.Parallel()
 
-	// A failed search is returned (not swallowed) so the router retries and,
-	// if retries are exhausted, poison-queues and logs it — the Follow use
-	// case has already succeeded and persisted by the time this consumer runs.
+	// A failed search is returned (not swallowed) so the step is tried
+	// again: the Follow use case has already succeeded and persisted by the
+	// time this receiver runs.
 	t.Run("returns error when use case fails", func(t *testing.T) {
 		t.Parallel()
 
