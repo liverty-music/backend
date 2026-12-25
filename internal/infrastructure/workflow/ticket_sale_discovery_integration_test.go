@@ -28,6 +28,8 @@ import (
 type discoveryWorker struct {
 	client *workflow.Client
 	dsn    string
+	// logs are what the use case and the runtime log.
+	logs []*syncBuffer
 
 	mu       sync.Mutex
 	recorded map[string]time.Time
@@ -104,12 +106,13 @@ func startDiscoveryWorker(t *testing.T, search func(call int, artistID string) e
 		return nil
 	}).Maybe()
 
-	logger, _ := newLogger(t)
+	logger, ucLogs := newLogger(t)
 	uc := usecase.NewTicketSaleDiscoveryUseCase(concerts, artists, sales, searches, journeys, searcher, analytics, time.Now, logger)
-	startWorker(t, dsn, func(rt *workflow.Runtime) {
+	_, workerLogs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) {
 		require.NoError(t, rt.RegisterRateLimitedQueue(usecase.TicketSaleSearchQueue, usecase.TicketSaleSearchQueueStarts, usecase.TicketSaleSearchQueuePeriod))
 		workflow.Register(rt, usecase.WorkflowDiscoverTicketSales, uc.RunDiscover)
 	})
+	w.logs = []*syncBuffer{ucLogs, workerLogs}
 	w.client = newClient(t, dsn)
 	return w
 }
@@ -139,6 +142,16 @@ func (w *discoveryWorker) ended(t *testing.T, id, artistID string) string {
 		return err == nil
 	}, waitLimit, 100*time.Millisecond, "no admin is told")
 	return searchError
+}
+
+// requireNoAlert requires the failed tries to be logged at WARNING and nothing
+// at ERROR, because each ERROR entry of the worker alerts an admin.
+func (w *discoveryWorker) requireNoAlert(t *testing.T) {
+	t.Helper()
+	for _, logs := range w.logs {
+		assert.Contains(t, logs.String(), `"level":"WARN"`)
+		assert.NotContains(t, logs.String(), `"level":"ERROR"`)
+	}
 }
 
 func (w *discoveryWorker) searched() [][]string {
@@ -215,6 +228,7 @@ func TestTicketSaleDiscovery_FailureForTheMomentIsSearchedAgain(t *testing.T) {
 		assert.Empty(t, w.ended(t, "fan", "a"))
 		assert.Len(t, w.searched(), 2)
 		assert.Equal(t, []string{"completed <nil>"}, w.reported(), "one signal for the run")
+		w.requireNoAlert(t)
 	}
 }
 
@@ -228,4 +242,5 @@ func TestTicketSaleDiscovery_SearchIsTriedThreeTimes(t *testing.T) {
 	assert.Len(t, w.searched(), 3)
 	assert.Empty(t, w.recorded, "the daily run searches it again")
 	assert.Equal(t, []string{"failed unavailable"}, w.reported(), "one signal for the run")
+	w.requireNoAlert(t)
 }

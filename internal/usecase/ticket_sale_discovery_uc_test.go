@@ -1,9 +1,11 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -501,11 +503,15 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist_ReportsOutcome(t *testing.
 		m.search(series, nil, apperr.New(codes.PermissionDenied, "Spend cap breached for project"))
 		analytics := ucmocks.NewMockAnalyticsClient(t)
 		signals := captureAnalytics(analytics, nil)
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+		require.NoError(t, err)
 		uc := usecase.NewTicketSaleDiscoveryUseCase(m.concertRepo, m.artistRepo, m.salesRepo, m.searchRepo, m.journeyRepo,
-			m.searcher, analytics, time.Now, newTestLogger(t))
+			m.searcher, analytics, time.Now, logger)
 
-		_, err := uc.DiscoverForArtist(context.Background(), discoveryArtist)
+		_, err = uc.DiscoverForArtist(context.Background(), discoveryArtist)
 		require.ErrorIs(t, err, apperr.ErrPermissionDenied)
+		assert.Equal(t, 1, strings.Count(logs.String(), `"level":"ERROR"`), "the daily run alerts an admin")
 
 		sent := signals.sent(usecase.EventTicketSaleSearchCompleted)
 		require.Len(t, sent, 1)

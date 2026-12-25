@@ -159,6 +159,8 @@ func (uc *ticketSaleDiscoveryUseCase) searchWithTries(ctx context.Context, f Flo
 		if err == nil {
 			return search, nil
 		}
+		uc.logger.Warn(ctx, msgSaleSearchFailed, slog.String("artist_id", input.ArtistID),
+			slog.String("artist_name", input.ArtistName), slog.Any("error", err))
 		// A search cut off because the worker stops has not failed.
 		if ctx.Err() != nil || (isTransient(err) && tries < ticketSaleSearchTries) {
 			return artistSearch{}, err
