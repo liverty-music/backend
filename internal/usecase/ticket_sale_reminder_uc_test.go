@@ -192,7 +192,7 @@ func TestScheduledFireTime(t *testing.T) {
 
 // ---- A reminder's message ----
 
-// TestReminderMessage runs the real DeliverReminder for a due reminder and reads
+// TestReminderMessage runs the real RunDeliverReminder for a due reminder and reads
 // the message the browser receives.
 func TestReminderMessage(t *testing.T) {
 	t.Parallel()
@@ -286,7 +286,7 @@ func TestReminderMessage(t *testing.T) {
 			pushed := d.capturePushes(1)
 			d.reminderRepo.EXPECT().RecordSent(anyCtx, "user-001", tt.sale.ID, tt.stage).Return(nil).Once()
 
-			require.NoError(t, d.reminder.DeliverReminder(context.Background(), entity.TicketSaleReminderDueData{
+			require.NoError(t, d.run(entity.TicketSaleReminderDueData{
 				UserID: "user-001", TicketSaleID: string(tt.sale.ID), Stage: int16(tt.stage), LinkEventID: "event-nov1",
 			}))
 
@@ -302,13 +302,13 @@ func TestReminderMessage(t *testing.T) {
 	}
 }
 
+// reminderNow is the time the reminder tests' clock reads.
+var reminderNow = time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
+
 // TestReminderMessage_LinksToTheTrackedEvent starts from the real scan: the
 // event the audience lists for the fan is the event the pushed message opens.
 //
 // @spec components/usecase/ticket-sale/scan-due-reminders "Link to the tracked event"
-// reminderNow is the time the reminder tests' clock reads.
-var reminderNow = time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
-
 func TestReminderMessage_LinksToTheTrackedEvent(t *testing.T) {
 	t.Parallel()
 
@@ -344,7 +344,7 @@ func TestReminderMessage_LinksToTheTrackedEvent(t *testing.T) {
 	pushed := d.capturePushes(1)
 	d.reminderRepo.EXPECT().RecordSent(anyCtx, "user-001", deliverySaleID, entity.ReminderStageApplyOpen).Return(nil).Once()
 
-	require.NoError(t, d.reminder.DeliverReminder(context.Background(), due))
+	require.NoError(t, d.run(due))
 
 	require.Len(t, *pushed, 1)
 	assert.Equal(t, "/concerts/event-nov1", decodeMessage(t, (*pushed)[0].raw).Data[entity.NotificationDataKeyURL])
@@ -816,7 +816,7 @@ func TestScanDueReminders_OrganizerSaleCreatedAfterItOpened(t *testing.T) {
 }
 
 // The sent stages cannot be read: the due reminder is requested anyway, and
-// DeliverReminder's own check keeps it from repeating.
+// RunDeliverReminder's own check keeps it from repeating.
 func TestScanDueReminders_SentStagesUnreadable(t *testing.T) {
 	t.Parallel()
 

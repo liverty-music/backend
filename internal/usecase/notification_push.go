@@ -277,8 +277,7 @@ func (pd pushDelivery) report(ctx context.Context, f Flow, in DeliverRequest, re
 		for _, send := range res.Outcome.Sends {
 			pd.metrics.RecordPushSend(ctx, send)
 		}
-		n := &entity.Notification{ID: res.NotificationID, UserID: in.UserID, Type: in.Type}
-		pd.logOutcome(ctx, n, DeliveryOutcome{NotificationID: res.NotificationID, Status: res.Outcome.Status, FailureReason: res.Outcome.Reason}, res.Outcome.Category)
+		pd.logOutcome(ctx, in, res)
 		return struct{}{}, nil
 	})
 	return err

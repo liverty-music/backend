@@ -33,7 +33,7 @@ func TestReceivers_Protobuf(t *testing.T) {
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		want := usecase.ConcertCreatedData{ArtistID: "artist-1", ConcertIDs: []string{"event-1", "event-2"}, RequestID: "announcement-1"}
 		// Delivered twice, the request id is the same, so the followers'
-		// Deliver workflows are started once (NotifyNewConcerts).
+		// deliver-notification workflows are started once (NotifyNewConcerts).
 		notifications.EXPECT().NotifyNewConcerts(anyCtx, want).Return(nil).Twice()
 		consumer := event.NewNotificationConsumer(notifications, newTestLogger(t))
 		list := &entityv1.ConcertList{Concerts: []*entityv1.Concert{
@@ -94,7 +94,7 @@ func TestReceivers_Protobuf(t *testing.T) {
 		t.Parallel()
 		announcements := ucmocks.NewMockTicketSaleAnnouncementUseCase(t)
 		start := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
-		// The fans' Deliver workflows are named after the sale, so the
+		// The fans' deliver-notification workflows are named after the sale, so the
 		// second delivery notifies no one again (AnnounceDiscoveredSale).
 		announcements.EXPECT().AnnounceDiscoveredSale(anyCtx, entity.TicketSaleDiscoveredData{
 			TicketSaleID: "sale-1", SeriesID: "series-1",

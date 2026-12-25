@@ -140,7 +140,7 @@ func (f *confirmationFixture) fan(order *entity.Order, language string) {
 // plainSend is a send that the mail service accepts and nobody reads.
 func plainSend(entity.OrderConfirmationEmail) (string, error) { return "msg-1", nil }
 
-// pushedFor runs the real Deliver of a started win notification for a fan with
+// pushedFor runs the real RunDeliver of a started win notification for a fan with
 // the language and returns the message the browser receives.
 func pushedFor(t *testing.T, req usecase.DeliverRequest, order *entity.Order, language string) *entity.NotificationPayload {
 	t.Helper()

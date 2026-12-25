@@ -46,7 +46,7 @@ func newPushNotificationTestDeps(t *testing.T) *pushNotificationTestDeps {
 // expectNotificationRequested sets up a Start expectation matching a
 // deliver-notification workflow for the given recipient and
 // notification type — the request NotifyNewConcerts / AnnounceDiscoveredSale
-// now issue instead of calling NotificationUseCase.Deliver directly.
+// now issue instead of calling NotificationUseCase directly.
 func expectNotificationRequested(t *testing.T, publisher *ucmocks.MockWorkflows, userID string, typ entity.NotificationType) *mock.Call {
 	t.Helper()
 	return publisher.EXPECT().

@@ -352,8 +352,8 @@ func workerNotificationDeps(cfg *config.WorkerConfig, db *rdb.Database, announce
 // registerNotificationWorkflows registers the delivery of a notification and
 // of a sales reminder, and the cancellation and refund notices of an Order:
 // read, email through Postmark (a no-op sender reporting Unavailable without
-// a token), then Deliver. The worker refunds nothing, so the Order's payment
-// provider part is the no-op.
+// a token), then a deliver-notification run. The worker refunds nothing, so
+// the Order's payment provider part is the no-op.
 func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, japanTime *time.Location, logger *logging.Logger) error {
 	workflows, err := provideWorkflows(ctx, db, logger)
 	if err != nil {
@@ -392,7 +392,6 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 		rdb.NewTicketSaleReminderRepository(db),
 		rdb.NewNotificationRepository(db),
 		rdb.NewPushSubscriptionRepository(db, announcer),
-		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
 		subjects, workflows,
 		infratelemetry.NewBusinessMetrics(), logger,
 	)

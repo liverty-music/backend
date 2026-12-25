@@ -10,7 +10,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// SubjectDeps are what Deliver and List read to render a Notification: the fan
+// SubjectDeps are what RunDeliver and List read to render a Notification: the fan
 // and the records its subject names. All are required in a process that runs
 // either.
 type SubjectDeps struct {

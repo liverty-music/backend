@@ -116,7 +116,7 @@ func pushOf(t *testing.T, flow *inlineFlow, typ entity.NotificationType) usecase
 	return want
 }
 
-// pushedFor runs the real Deliver of the started request with the concert open
+// pushedFor runs the real RunDeliver of the started request with the concert open
 // for resale or not, in the language, and returns the message the browser
 // receives.
 func (f *endedFixture) pushedFor(t *testing.T, req usecase.DeliverRequest, start time.Time, reason entity.ResaleEntryLostReason, language string) *entity.NotificationPayload {
