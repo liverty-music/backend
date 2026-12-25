@@ -52,9 +52,9 @@ var (
 	// no earlier grant loop reaches it.
 	grantsWorkerRole = "workflow-worker@" + grantsRoleProject
 
-	// grantsSeriesImageConsumerRole is the IAM user of the consumer that
-	// processes series images, which announces nothing.
-	grantsSeriesImageConsumerRole = "series-image-consumer@" + grantsRoleProject
+	// grantsRetiredSeriesImageConsumerRole is the IAM user of the retired
+	// consumer that processed series images.
+	grantsRetiredSeriesImageConsumerRole = "series-image-consumer@" + grantsRoleProject
 )
 
 const (
@@ -76,7 +76,6 @@ var grantsReadWriteRoles = []string{
 	grantsBackendRole,
 	grantsFanRole,
 	grantsWorkerRole,
-	grantsSeriesImageConsumerRole,
 }
 
 // organizerTableWrites is the write set of one app table for the
@@ -122,9 +121,6 @@ var organizerWrites = map[string]organizerTableWrites{
 	"seat_types":         {insert: true, delete: true},
 	"ticket_stocks":      {insert: true},
 	"ticket_sale_events": {insert: true},
-	// 20261030130100_grant_events_outbox_inserts.sql: announcements of
-	// SeriesImage.Create, Series.PublishEvents and Organizer.AssociateArtist.
-	"watermill_events_outbox": {insert: true},
 }
 
 // receptionTableAccess is the access of the reception-api role to one app
@@ -150,9 +146,7 @@ var receptionAccess = map[string]receptionTableAccess{
 	"wallet_public_keys": {selects: true},
 	"tickets":            {selects: true, updateColumns: []string{"admit_time"}},
 	"admissions":         {selects: true, insert: true},
-	// 20261030130100_grant_events_outbox_inserts.sql: the announcement of Ticket.Admit.
-	"watermill_events_outbox": {insert: true},
-	"rejected_scans":          {insert: true},
+	"rejected_scans":     {insert: true},
 }
 
 // TestMigrationGrants_IAMRoles applies every Atlas migration to a scratch
@@ -160,7 +154,7 @@ var receptionAccess = map[string]receptionTableAccess{
 // the privileges each role ends up with on schema app. It fails when a
 // migration (for example a generic `%@%.iam` grant loop) widens the
 // organizer-console-api write set or the reception-api access, or gives
-// zitadel or the retired media-consumer any app privilege.
+// zitadel or a retired consumer any app privilege.
 func TestMigrationGrants_IAMRoles(t *testing.T) {
 	// Parallel with the other tests: its roles and its database are named
 	// for this run, and it holds the migration lock while its roles exist.
@@ -200,7 +194,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 
 	t.Run("no IAM role or app_writer changes the Atlas migration history", func(t *testing.T) {
 		require.Contains(t, tables, grantsRevisionTable)
-		for _, role := range append([]string{"app_writer", grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...) {
+		for _, role := range append([]string{"app_writer", grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...) {
 			for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
 				assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsRevisionTable, privilege), "%s on the revision table by %s", privilege, role)
 			}
@@ -225,7 +219,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 	t.Run("only the roles that announce execute record_announcements", func(t *testing.T) {
 		const function = "app.record_announcements(text, timestamptz, jsonb, text[], text[], text[])"
 		announcing := []string{grantsAdminRole, grantsBackendRole, grantsFanRole, grantsOrganizerRole, grantsReceptionRole, grantsWorkerRole}
-		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole, "app_writer"}, grantsReadWriteRoles...) {
+		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole, "app_writer"}, grantsReadWriteRoles...) {
 			assert.Equal(t, slices.Contains(announcing, role), canExecute(t, ctx, conn, role, function), "EXECUTE by %s", role)
 		}
 	})
@@ -417,28 +411,31 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 			assert.True(t, hasPrivilege(grantsBackendRole, privilege), "%s for backend-app", privilege)
 			assert.False(t, hasPrivilege(grantsFanRole, privilege), "%s for fan-api", privilege)
 		}
-		assert.False(t, hasPrivilege(grantsRetiredMediaConsumerRole, "SELECT"), "SELECT for the retired media-consumer")
+		for _, role := range []string{grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole} {
+			assert.False(t, hasPrivilege(role, "SELECT"), "SELECT for the retired %s", role)
+		}
 	})
 
-	t.Run("retired media-consumer holds nothing that blocks dropping it", func(t *testing.T) {
-		role := grantsRetiredMediaConsumerRole
-		assert.False(t, hasSchemaUsage(t, ctx, conn, role), "USAGE on schema app")
-		for _, table := range tables {
-			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
-				assert.False(t, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s on %s", privilege, table)
+	for _, role := range []string{grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole} {
+		t.Run("retired "+role+" holds nothing that blocks dropping it", func(t *testing.T) {
+			assert.False(t, hasSchemaUsage(t, ctx, conn, role), "USAGE on schema app")
+			for _, table := range tables {
+				for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
+					assert.False(t, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s on %s", privilege, table)
+				}
 			}
-		}
-		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, role), "sequence privilege")
-		// DROP ROLE fails while pg_shdepend records any privilege, default
-		// privilege or ownership of the role in a database.
-		var dependents int
-		require.NoError(t, conn.QueryRow(ctx, `
+			assert.False(t, hasAnySequencePrivilege(t, ctx, conn, role), "sequence privilege")
+			// DROP ROLE fails while pg_shdepend records any privilege, default
+			// privilege or ownership of the role in a database.
+			var dependents int
+			require.NoError(t, conn.QueryRow(ctx, `
 			SELECT count(*) FROM pg_shdepend
 			WHERE refclassid = 'pg_authid'::regclass
 			  AND refobjid = (SELECT oid FROM pg_roles WHERE rolname = $1)
 			  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())`, role).Scan(&dependents))
-		assert.Zero(t, dependents, "objects in the database depend on %s", role)
-	})
+			assert.Zero(t, dependents, "objects in the database depend on %s", role)
+		})
+	}
 
 	t.Run("other service accounts keep full CRUD", func(t *testing.T) {
 		for _, role := range grantsReadWriteRoles {
@@ -465,7 +462,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 	// so does organizer-console-api, for the sign-in links email
 	// (the migration grant_dbos_to_organizer_console_api).
 	t.Run("only fan-api, workflow-worker, backend-app, admin-console-api and organizer-console-api reach the workflow tables in schema dbos", func(t *testing.T) {
-		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...) {
+		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...) {
 			want := role == grantsFanRole || role == grantsWorkerRole || role == grantsBackendRole || role == grantsAdminRole || role == grantsOrganizerRole
 			assert.Equal(t, want, hasSchemaPrivilege(t, ctx, conn, role, "dbos", "USAGE"), "USAGE on schema dbos for %s", role)
 			assert.Equal(t, want, hasTablePrivilegeIn(t, ctx, conn, role, "dbos", "workflow_status", "SELECT"), "SELECT on dbos.workflow_status for %s", role)
@@ -493,7 +490,7 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 
 	// Released after the roles are dropped: cleanups run last first.
 	testutil.LockMigrations(t)
-	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...)
+	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...)
 	// Registered before the database, so it runs after the database is
 	// dropped: dropping the database removes the privileges the roles hold.
 	t.Cleanup(func() {
