@@ -71,8 +71,8 @@ type BaseConfig struct {
 	// Telemetry configuration
 	Telemetry TelemetryConfig `envconfig:""`
 
-	// GoroutineLeak configures the goroutine-leak detection surface (internal
-	// pprof listener + periodic sampler). Shared by all workloads.
+	// GoroutineLeak configures the goroutine leak detection, which every
+	// long-running process runs and no job does.
 	GoroutineLeak GoroutineLeakConfig `envconfig:""`
 }
 
@@ -758,19 +758,18 @@ type SignInCheckConfig struct {
 //   - a periodic in-process sampler that counts leaked goroutines and publishes
 //     the `backend_goroutine_leak_count` OTel gauge for alerting.
 //
-// Disabled by default so local/dev runs and short-lived jobs opt in explicitly;
-// long-lived workloads (api, worker) enable it via env in their overlays.
+// Every long-running process runs it; there is deliberately no setting to turn
+// it off, since a process that does not sample looks the same as one without
+// leaks.
 type GoroutineLeakConfig struct {
-	// Enabled turns on the pprof listener and the periodic sampler.
-	Enabled bool `envconfig:"GOROUTINE_LEAK_DETECTION_ENABLED" default:"false"`
-
 	// Host to bind the internal pprof listener to. Defaults to loopback so the
 	// unauthenticated profiling surface is reachable only from inside the pod
 	// (e.g. via `kubectl port-forward`), never from an in-cluster peer — a
 	// defense-in-depth complement to the port being absent from any Service.
 	Host string `envconfig:"DEBUG_HOST" default:"127.0.0.1"`
 
-	// Port for the internal pprof listener. Distinct from the Connect-RPC,
+	// Port for the internal pprof listener. Set it per process when several run on
+	// one machine. Distinct from the Connect-RPC,
 	// admin, webhook, and health ports; not exposed on any public route.
 	Port int `envconfig:"DEBUG_PORT" default:"6060"`
 
@@ -911,6 +910,9 @@ type IdentityConfig struct {
 	// Telemetry configuration
 	Telemetry TelemetryConfig `envconfig:""`
 
+	// GoroutineLeak configures the goroutine leak detection.
+	GoroutineLeak GoroutineLeakConfig `envconfig:""`
+
 	// IssuerURL is the identity provider's issuer URL, which also serves its
 	// management API.
 	IssuerURL string `envconfig:"OIDC_ISSUER_URL"`
@@ -1029,6 +1031,9 @@ type SeriesImageProcessorConfig struct {
 
 	// Telemetry configuration
 	Telemetry TelemetryConfig `envconfig:""`
+
+	// GoroutineLeak configures the goroutine leak detection.
+	GoroutineLeak GoroutineLeakConfig `envconfig:""`
 
 	// Listeners are the process's ports.
 	Listeners SeriesImageProcessorListeners `envconfig:""`

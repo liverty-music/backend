@@ -35,6 +35,7 @@ import (
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/pkg/config"
 )
 
@@ -48,12 +49,15 @@ const (
 
 // TestSeriesImageProcess starts the process as its container does, with the
 // environment as its only input, and calls it over the network.
+//
+// @spec components/infrastructure/backend/process/goroutine-leak-detection "Profile of a healthy process"
 func TestSeriesImageProcess(t *testing.T) {
 	workerPort, healthPort := freePort(t), freePort(t)
 	t.Setenv("ENVIRONMENT", "local")
 	t.Setenv("SERVER_HOST", "127.0.0.1")
 	t.Setenv("SERIES_IMAGE_WORKFLOW_WORKER_PORT", strconv.Itoa(workerPort))
 	t.Setenv("HEALTH_PORT", strconv.Itoa(healthPort))
+	debugPort := testutil.SetDebugPort(t)
 
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
@@ -79,6 +83,7 @@ func TestSeriesImageProcess(t *testing.T) {
 			assert.Equal(c, grpc_health_v1.HealthCheckResponse_SERVING, resp.GetStatus())
 		}, 20*time.Second, 100*time.Millisecond, "health service %q", service)
 	}
+	testutil.RequireNoGoroutineLeak(t, debugPort)
 
 	p := new(http.Protocols)
 	p.SetUnencryptedHTTP2(true)

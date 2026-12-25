@@ -82,6 +82,10 @@ func probe(health *server.HealthServer, path string) int {
 
 // The 3 minutes are scaled down to 8 seconds; the worker keeps trying for 5.
 //
+// The worker serves its goroutine leak profile while it waits, and leaks nothing
+// once its queues and schedules run.
+//
+// @spec components/infrastructure/backend/process/goroutine-leak-detection "Profile of a healthy process"
 // @spec components/infrastructure/backend/process/durable-workflows "Database unreachable at start"
 func TestRun_DatabaseUnreachableAtStart(t *testing.T) {
 	scratchDatabase := setupScratchDatabase(t)
@@ -94,6 +98,7 @@ func TestRun_DatabaseUnreachableAtStart(t *testing.T) {
 	t.Setenv("DATABASE_NAME", scratchDatabase)
 	t.Setenv("DATABASE_USER", "test-user")
 	t.Setenv("LOGGING_LEVEL", "error")
+	debugPort := testutil.SetDebugPort(t)
 
 	logger, err := logging.New(logging.WithWriter(io.Discard))
 	require.NoError(t, err)
@@ -113,10 +118,13 @@ func TestRun_DatabaseUnreachableAtStart(t *testing.T) {
 		}
 	}
 
+	testutil.RequireNoGoroutineLeak(t, debugPort)
+
 	open.Store(true)
 	require.Eventually(t, func() bool { return probe(health, "/readyz") == http.StatusOK }, 90*time.Second, 200*time.Millisecond,
 		"ready once it runs its queues and schedules")
 	assert.Equal(t, http.StatusOK, probe(health, "/healthz"))
+	testutil.RequireNoGoroutineLeak(t, debugPort)
 
 	cancel()
 	select {

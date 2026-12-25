@@ -22,12 +22,11 @@ const goroutineLeakMeterName = "liverty-music/backend/goroutine-leak"
 // runnable — and publishes the count as the `backend_goroutine_leak_count` OTel
 // gauge, tagged with the workload.
 //
-// The gauge feeds a Cloud Monitoring alert so a silent consumer/RPC wedge is
-// escalated without a user report. It is an additive signal that complements,
-// and does not replace, backlog-stall and liveness alerting. Its blind spots:
-// leaks reachable only via global variables, or via goroutines that remain
-// runnable, are not reported — those stay covered by the backlog/liveness
-// signals.
+// The gauge feeds a Cloud Monitoring alert, so a process that is stuck while its
+// health check still answers is escalated without a user report. It adds to the
+// health checks and the alert on undelivered announcements and replaces neither.
+// Its blind spots: leaks reachable only via global variables, and goroutines
+// that remain runnable, are not reported.
 //
 // Sampling is decoupled from the metric export cadence on purpose: the profile
 // analysis runs a leak-detection GC and is not free, so a coarse sampler

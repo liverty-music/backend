@@ -67,7 +67,6 @@ func TestLoad_ServerConfig(t *testing.T) {
 					SamplerRatio:   1.0,
 				},
 				GoroutineLeak: GoroutineLeakConfig{
-					Enabled:        false,
 					Host:           "127.0.0.1",
 					Port:           6060,
 					SampleInterval: 2 * time.Minute,
@@ -163,7 +162,6 @@ func TestLoad_ServerConfig(t *testing.T) {
 					SamplerRatio:   1.0,
 				},
 				GoroutineLeak: GoroutineLeakConfig{
-					Enabled:        false,
 					Host:           "127.0.0.1",
 					Port:           6060,
 					SampleInterval: 2 * time.Minute,
@@ -1561,7 +1559,8 @@ func TestSeriesImageProcessorConfig_Validate(t *testing.T) {
 func TestSeriesImageProcessorConfig_ReadsNoDatabaseStorageOrSecret(t *testing.T) {
 	t.Parallel()
 
-	own := []string{"ENVIRONMENT", "SHUTDOWN_TIMEOUT", "SERVER_HOST", "HEALTH_PORT", "SERIES_IMAGE_WORKFLOW_WORKER_PORT", "SERVER_HANDLER_TIMEOUT"}
+	own := []string{"ENVIRONMENT", "SHUTDOWN_TIMEOUT", "SERVER_HOST", "HEALTH_PORT", "SERIES_IMAGE_WORKFLOW_WORKER_PORT", "SERVER_HANDLER_TIMEOUT",
+		"DEBUG_HOST", "DEBUG_PORT", "GOROUTINE_LEAK_SAMPLE_INTERVAL"}
 	for _, name := range envconfigNames(reflect.TypeFor[SeriesImageProcessorConfig]()) {
 		if strings.HasPrefix(name, "LOGGING_") || strings.HasPrefix(name, "TELEMETRY_") {
 			continue

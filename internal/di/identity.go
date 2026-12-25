@@ -147,6 +147,7 @@ func InitializeIdentityApp(ctx context.Context) (*IdentityApp, error) {
 
 	shutdown.AddDrainPhase(health, workflowWorkerSrv, adminConsoleAPISrv, fanAPISrv, healthSrv)
 	shutdown.AddObservePhase(telemetryCloser)
+	startGoroutineLeakDetection(ctx, cfg.GoroutineLeak, cfg.Telemetry.ServiceName, logger)
 
 	logger.Info(ctx, "identity service initialized",
 		slog.Int("workflow_worker_port", cfg.Listeners.WorkflowWorkerPort),
