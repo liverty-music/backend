@@ -395,11 +395,11 @@ func checkProrationTime(sub *stripe.Subscription, item *stripe.SubscriptionItem,
 }
 
 // logRestoreFailure logs restoreErr, the failure to undo a change that failed
-// with changeErr. When changeErr may pass, the workflow step makes the whole
-// change again, so it is a warning; otherwise the Subscription stays as it is
+// with changeErr. When the workflow step makes the whole change again after
+// changeErr, it is a warning; otherwise the Subscription stays as it is
 // and an admin has to look at it.
 func (s *StripeFollowPlanSubscriptions) logRestoreFailure(ctx context.Context, changeErr error, msg string, restoreErr error, attrs ...slog.Attr) {
-	if api.IsTransient(changeErr) {
+	if api.IsRetried(changeErr) {
 		s.logger.Warn(ctx, msg, append(attrs, slog.Any("error", restoreErr))...)
 		return
 	}

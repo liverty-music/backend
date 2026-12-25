@@ -107,7 +107,6 @@ func TestAnalyticsClient_CaptureAndWait(t *testing.T) {
 		requests int
 	}{
 		{name: "accepted with a warning", status: http.StatusOK, result: "warning", requests: 1},
-		// @spec components/infrastructure/backend/process/event-delivery "Product analytics refuses an event"
 		{name: "the event is refused", status: http.StatusOK, result: "drop", wantErr: apperr.ErrInternal, requests: 1},
 		{name: "the event is never stored", status: http.StatusOK, result: "retry", wantErr: apperr.ErrUnavailable, requests: 4},
 		{name: "the request is refused", status: http.StatusUnauthorized, wantErr: apperr.ErrInternal, requests: 1},
@@ -141,10 +140,18 @@ func TestAnalyticsClient_CaptureAndWait(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 
-		assert.ErrorIs(t, newWaitingClient(t, endpoint.URL).CaptureAndWait(ctx, event), context.DeadlineExceeded)
+		assert.ErrorIs(t, newWaitingClient(t, endpoint.URL).CaptureAndWait(ctx, event), apperr.ErrDeadlineExceeded)
 	})
 
-	// @spec components/infrastructure/backend/process/event-delivery "Product analytics unreachable for an hour"
+	t.Run("a caller that stops waiting gets Canceled", func(t *testing.T) {
+		t.Parallel()
+		endpoint := newCaptureEndpoint(t, func(int) (int, string) { return http.StatusOK, "" })
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(500*time.Millisecond, cancel)
+
+		assert.ErrorIs(t, newWaitingClient(t, endpoint.URL).CaptureAndWait(ctx, event), apperr.ErrCanceled)
+	})
+
 	t.Run("the same event sent again after an outage keeps its UUID and time", func(t *testing.T) {
 		t.Parallel()
 		endpoint := newCaptureEndpoint(t, func(request int) (int, string) {

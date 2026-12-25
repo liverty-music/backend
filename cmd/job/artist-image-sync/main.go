@@ -113,6 +113,11 @@ func syncImages(ctx context.Context, app *di.ImageSyncJobApp, artists []*entity.
 		res.attempted++
 
 		if err := app.ImageSyncUC.SyncArtistImage(ctx, artist.ID, artist.MBID); err != nil {
+			if ctx.Err() != nil {
+				// Asked to stop: not a failure; the next run syncs the artist.
+				res.attempted--
+				break
+			}
 			res.failed++
 			consecutiveErrors++
 			app.Logger.Error(ctx, "failed to sync image for artist", err,

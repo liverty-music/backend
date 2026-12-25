@@ -282,6 +282,44 @@ func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
 		_, err = r.uc.RunDiscover(ctx, flow, in)
 		require.NoError(t, err)
 	})
+
+	t.Run("a stop while the daily job searches is no error", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.asks("first", 1)
+		stopping, stop := context.WithCancel(ctx)
+		r.searcher.EXPECT().SearchPublishedSales(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, *entity.PublishedSaleSearchInput) ([]*entity.DiscoveredTicketSale, error) {
+				stop()
+				return nil, apperr.Wrap(context.Canceled, codes.Canceled, "request")
+			}).Once()
+
+		artist, err := r.artistRepo.Get(ctx, "first")
+		require.NoError(t, err)
+		_, err = r.uc.DiscoverForArtist(stopping, artist)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NotContains(t, r.logs.String(), `"level":"ERROR"`)
+	})
+
+	t.Run("a stop while a sale is stored is no error", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.asks("first", 1)
+		r.answers("first", r.sale("first"), nil)
+		stopping, stop := context.WithCancel(ctx)
+		r.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, *entity.DiscoveredTicketSale, time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error) {
+				stop()
+				return "", entity.UpsertOutcomeSkipped, apperr.Wrap(context.Canceled, codes.Canceled, "query")
+			}).Once()
+
+		_, err := r.uc.RunDiscover(stopping, newReplayFlow(), in)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NotContains(t, r.logs.String(), `"level":"ERROR"`)
+	})
+
 	// Two artists of one Series store its sales at the same time; the same order
 	// keeps their transactions from waiting for each other.
 	t.Run("the sales are stored in one order", func(t *testing.T) {

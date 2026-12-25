@@ -187,3 +187,23 @@ func TestPageChecker_RunDropsChecksCutOffByCancel(t *testing.T) {
 	assert.Zero(t, result.FailedPages)
 	assert.NotContains(t, logs.String(), "official page checked")
 }
+
+func TestPageChecker_StoppedWhileItReadsTheSite(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	organizers := mocks.NewMockOrganizerRepository(t)
+	organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, "a1").Return(false, nil)
+	artists := mocks.NewMockArtistRepository(t)
+	artists.EXPECT().GetOfficialSite(mock.Anything, "a1").RunAndReturn(func(context.Context, string) (*entity.OfficialSite, error) {
+		stop()
+		return nil, apperr.Wrap(context.Canceled, codes.Canceled, "query")
+	}).Once()
+	checker := &pageChecker{artists: artists, organizers: organizers, logger: logger}
+
+	checker.checkArtist(ctx, &entity.Artist{ID: "a1"}, &pageCheckResult{})
+
+	assert.NotContains(t, logs.String(), `"level":"ERROR"`)
+}

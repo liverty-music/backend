@@ -126,6 +126,17 @@ func ended(t *testing.T, pool *pgxpool.Pool, id, status string) {
 	}, waitLimit, 50*time.Millisecond, "%s is %s", id, status)
 }
 
+// reportedForAdmin runs the report of failed workflows and waits until it names
+// the workflow id.
+func reportedForAdmin(t *testing.T, dsn string, logs *syncBuffer, id string) {
+	t.Helper()
+	_, err := workflow.TriggerSchedule(newClient(t, dsn), workflow.ReportScheduleName)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs.String(), workflow.LogKeyWorkflowNeedsAdmin) && strings.Contains(logs.String(), id)
+	}, waitLimit, 50*time.Millisecond, "%s is reported for an admin", id)
+}
+
 // @spec components/infrastructure/backend/process/event-delivery "Process stops before delivery"
 func TestDelivery_ReachesEachReceiverUnderOneID(t *testing.T) {
 	dsn, pool := deliveryDatabase(t)
@@ -331,12 +342,7 @@ func TestDelivery_AnnouncementThatCannotBeReadIsReported(t *testing.T) {
 	ended(t, pool, id, "ERROR")
 	assert.Len(t, box.of("tried"), 1, "it is not tried again")
 
-	client := newClient(t, dsn)
-	_, err := workflow.TriggerSchedule(client, workflow.ReportScheduleName)
-	require.NoError(t, err)
-	require.Eventually(t, func() bool {
-		return strings.Contains(logs.String(), workflow.LogKeyWorkflowNeedsAdmin) && strings.Contains(logs.String(), id)
-	}, waitLimit, 50*time.Millisecond, "the delivery is reported for an admin")
+	reportedForAdmin(t, dsn, logs, id)
 }
 
 // @spec components/infrastructure/backend/process/trace-propagation "Receiver continues the announcer's trace"

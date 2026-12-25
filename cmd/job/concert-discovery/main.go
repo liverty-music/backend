@@ -242,6 +242,12 @@ func searchArtists(ctx context.Context, logger *logging.Logger, artists []*entit
 			attribute.String("artist.id", artist.ID),
 		)
 		err := search(itemCtx, artist)
+		if err != nil && ctx.Err() != nil {
+			// Asked to stop: not a failure; the artist is left to the next run.
+			span.End()
+			result.Attempted--
+			break
+		}
 		if err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "concert search failed")

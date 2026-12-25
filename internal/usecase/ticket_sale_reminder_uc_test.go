@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,8 @@ import (
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
-	"github.com/pannpers/go-logging/logging"
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -376,6 +378,7 @@ type scanDeps struct {
 	journeyRepo    *entitymocks.MockTicketJourneyRepository
 	userRepo       *entitymocks.MockUserRepository
 	pub            *ucmocks.MockWorkflows
+	logs           *bytes.Buffer
 	uc             usecase.TicketSaleReminderUseCase
 }
 
@@ -383,9 +386,9 @@ const scanLookahead = 7 * 24 * time.Hour
 
 func newScanDeps(t *testing.T, now time.Time, sales ...*entity.TicketSale) *scanDeps {
 	t.Helper()
-	logger, err := logging.New()
-	require.NoError(t, err)
+	logger, logs := newCaptureLogger(t)
 	d := &scanDeps{
+		logs:           logs,
 		ticketSaleRepo: entitymocks.NewMockTicketSaleRepository(t),
 		reminderRepo:   entitymocks.NewMockTicketSaleReminderRepository(t),
 		journeyRepo:    entitymocks.NewMockTicketJourneyRepository(t),
@@ -840,4 +843,56 @@ func TestScanDueReminders_SentStagesUnreadable(t *testing.T) {
 	published, err := d.uc.ScanDueReminders(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, published)
+}
+
+// A scan that is asked to stop ends at the call it interrupts, which is no
+// failure.
+func TestScanDueReminders_AskedToStop(t *testing.T) {
+	t.Parallel()
+	now := reminderNow
+	sale := &entity.TicketSale{
+		ID: "sale-lot", SeriesID: "series-lot", Method: entity.TicketSaleMethodLottery,
+		SaleStartTime: now.Add(-10 * time.Minute),
+		SaleEndTime:   now.AddDate(0, 0, 10),
+		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
+	}
+	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
+	trackers := []*entity.SeriesTracker{{UserID: "fan-1", EventID: "event-1"}}
+	cancelled := apperr.Wrap(context.Canceled, codes.Canceled, "query")
+
+	for name, interrupt := range map[string]func(d *scanDeps, stop func()){
+		"while it reads the audience": func(d *scanDeps, stop func()) {
+			d.journeyRepo.EXPECT().ListUserIDsTrackingSeries(mock.Anything, sale.SeriesID).
+				RunAndReturn(func(context.Context, string) ([]*entity.SeriesTracker, error) { stop(); return nil, cancelled }).Once()
+		},
+		"while it reads the sent stages": func(d *scanDeps, stop func()) {
+			d.journeyRepo.EXPECT().ListUserIDsTrackingSeries(mock.Anything, sale.SeriesID).Return(trackers, nil).Once()
+			d.userRepo.EXPECT().Get(mock.Anything, user.ID).Return(user, nil).Once()
+			d.reminderRepo.EXPECT().ListSentStages(mock.Anything, sale.ID, []string{user.ID}).
+				RunAndReturn(func(context.Context, entity.TicketSaleID, []string) (map[string]map[entity.ReminderStage]bool, error) {
+					stop()
+					return nil, cancelled
+				}).Once()
+		},
+		"while it starts a reminder": func(d *scanDeps, stop func()) {
+			d.audience(sale, user, "event-1", nil)
+			d.pub.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverReminder, mock.Anything, mock.Anything, mock.Anything).
+				RunAndReturn(func(context.Context, string, string, any, ...usecase.StartOption) error { stop(); return cancelled }).Once()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			d := newScanDeps(t, now, sale, sale)
+			interrupt(d, stop)
+
+			published, err := d.uc.ScanDueReminders(ctx)
+
+			require.NoError(t, err)
+			assert.Zero(t, published)
+			assert.NotContains(t, d.logs.String(), `"level":"ERROR"`)
+		})
+	}
 }

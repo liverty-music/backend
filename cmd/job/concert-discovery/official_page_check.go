@@ -74,7 +74,7 @@ func (c *pageChecker) checkArtist(ctx context.Context, artist *entity.Artist, re
 		return
 	}
 	site, err := c.artists.GetOfficialSite(ctx, artist.ID)
-	if errors.Is(err, apperr.ErrNotFound) {
+	if errors.Is(err, apperr.ErrNotFound) || (err != nil && ctx.Err() != nil) {
 		return
 	}
 	if err != nil {

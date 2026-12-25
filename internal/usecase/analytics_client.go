@@ -67,6 +67,7 @@ type AnalyticsClient interface {
 	//
 	//   - Unavailable: the destination cannot be reached, asks to try again, or
 	//     did not answer within a minute.
+	//   - Canceled, DeadlineExceeded: ctx ended before the destination answered.
 	//   - Internal: the destination refuses the event or the project's key.
 	//   - InvalidArgument: a mistake of the caller, as for Capture.
 	CaptureAndWait(ctx context.Context, event AnalyticsEvent) error

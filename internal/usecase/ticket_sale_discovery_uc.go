@@ -116,6 +116,9 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 		return 0, err
 	}
 	search, err := uc.search(ctx, input)
+	if err != nil && ctx.Err() != nil {
+		return 0, err
+	}
 	if err != nil {
 		uc.logger.Error(ctx, msgSaleSearchFailed, err, artistAttrs(artist)...)
 		uc.reportSearch(ctx, artist.ID, DiscoveryTriggerDaily, errorCode(err), len(input.Series), 0, 0)
@@ -310,6 +313,9 @@ func (uc *ticketSaleDiscoveryUseCase) storeFound(ctx context.Context, found []*e
 			return totalNew, ctx.Err()
 		}
 		_, outcome, err := uc.ticketSaleRepo.UpsertDiscovered(ctx, sale, now)
+		if err != nil && ctx.Err() != nil {
+			return totalNew, ctx.Err()
+		}
 		if err != nil {
 			saleAttrs := slices.Concat(attrs, []slog.Attr{slog.String("series_id", sale.SeriesID),
 				slog.String("sale_start", sale.SaleStartTime.Format(time.RFC3339))})

@@ -2,7 +2,6 @@ package event
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
+	"github.com/liverty-music/backend/pkg/api"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
@@ -405,7 +405,7 @@ func (c *AnalyticsConsumer) forward(
 
 	f, err := read()
 	if err != nil {
-		if isTransient(err) {
+		if api.IsRetried(err) {
 			// The record the fact needs could not be read now.
 			c.logger.Warn(ctx, "failed to read the facts of "+subject, slog.Any("error", err))
 			c.metrics.RecordMessage(ctx, statusReadError)
@@ -448,13 +448,14 @@ func (c *AnalyticsConsumer) forward(
 	})
 }
 
-// send waits until product analytics has accepted event. A failure that can
-// pass is returned as it is, to be tried again; a refusal becomes Internal.
+// send waits until product analytics has accepted event. A failure after which
+// the event is sent again, by this worker or, when it stops, by the next one, is
+// returned as it is; a refusal becomes Internal.
 func (c *AnalyticsConsumer) send(ctx context.Context, event usecase.AnalyticsEvent) error {
 	if err := c.client.CaptureAndWait(ctx, event); err != nil {
 		attrs := []slog.Attr{slog.String("event", string(event.Name)), slog.String("distinct_id", event.DistinctID)}
 		c.metrics.RecordMessage(ctx, statusEnqueueError)
-		if isTransient(err) {
+		if api.IsRetried(err) {
 			c.logger.Warn(ctx, "analytics event not accepted yet", append(attrs, slog.Any("error", err))...)
 			return err
 		}
@@ -464,11 +465,6 @@ func (c *AnalyticsConsumer) send(ctx context.Context, event usecase.AnalyticsEve
 
 	c.metrics.RecordMessage(ctx, statusForwarded)
 	return nil
-}
-
-// isTransient reports whether the same call can succeed later.
-func isTransient(err error) bool {
-	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
 }
 
 // recordLag emits analytics_consumer_lag_seconds derived from the
