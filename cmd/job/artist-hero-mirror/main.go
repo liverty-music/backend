@@ -126,6 +126,12 @@ func mirrorHeroes(ctx context.Context, logger *logging.Logger, candidates []*ent
 		res.attempted++
 
 		out, err := mirror(ctx, artist)
+		if err != nil && ctx.Err() != nil {
+			// Asked to stop: not a failure; the artist waits for the next run.
+			res.attempted--
+			res.waiting++
+			continue
+		}
 		if err != nil {
 			res.failed++
 			consecutiveFailures++

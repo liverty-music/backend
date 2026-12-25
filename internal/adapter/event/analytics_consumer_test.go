@@ -1,6 +1,7 @@
 package event_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -8,6 +9,8 @@ import (
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -230,7 +233,11 @@ func forwardCases() []forwardCase {
 // TestAnalyticsConsumer_Forwards verifies, for every forwarded subject, that
 // an announcement is captured under its announcement id with the time
 // of the fact: the entity's own time when it has one, else the time the
-// announcement was recorded.
+// announcement was recorded. PostHog keeps one of the events with the same UUID,
+// name, time and distinct id, so an announcement delivered twice is recorded
+// once.
+//
+// @spec components/infrastructure/backend/process/event-delivery "Delivered twice"
 func TestAnalyticsConsumer_Forwards(t *testing.T) {
 	t.Parallel()
 
@@ -238,8 +245,6 @@ func TestAnalyticsConsumer_Forwards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			client := ucmocks.NewMockAnalyticsClient(t)
-			// Delivered twice, the event keeps its UUID and time, which
-			// PostHog stores once.
 			client.EXPECT().CaptureAndWait(mock.Anything, usecase.AnalyticsEvent{
 				Name: tt.wantName, UUID: "announcement-1", Time: factMillis, DistinctID: tt.wantID, Properties: tt.wantProps,
 			}).Return(nil).Twice()
@@ -346,6 +351,22 @@ func TestAnalyticsConsumer_Failures(t *testing.T) {
 		msg := malformedMsg()
 		msg.Time = time.Now()
 		assert.ErrorIs(t, c.HandleUserCreated(context.Background(), msg), apperr.ErrInternal)
+	})
+
+	t.Run("a stop while it waits is not a refusal", func(t *testing.T) {
+		t.Parallel()
+		client := ucmocks.NewMockAnalyticsClient(t)
+		client.EXPECT().CaptureAndWait(mock.Anything, mock.Anything).Return(apperr.Wrap(context.Canceled, codes.Canceled, "stopped waiting")).Once()
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+		require.NoError(t, err)
+		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "enqueue_error"), stubOrders{}, stubStocks{}, logger)
+
+		err = c.HandleOrderPaid(context.Background(), announcedMsg(t, entity.SubjectOrderPaid, paidCheckout(), factTime))
+
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.NotErrorIs(t, err, apperr.ErrInternal)
+		assert.NotContains(t, logs.String(), `"level":"ERROR"`)
 	})
 
 	t.Run("capture failure is an error", func(t *testing.T) {

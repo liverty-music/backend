@@ -42,7 +42,7 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 		assert.Error(t, consumer.Handle(context.Background(), makeListingRefundedMsg(t)))
 	})
 
-	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
+	t.Run("an unavailable mail service is returned, so the delivery is tried again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		consumer := event.NewResaleListingRefundedConsumer(notifications, newTestLogger(t))
@@ -50,7 +50,7 @@ func TestResaleListingRefundedConsumer(t *testing.T) {
 
 		err := consumer.Handle(context.Background(), makeListingRefundedMsg(t))
 
-		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the delivery is tried again")
 	})
 
 	t.Run("a malformed payload is rejected", func(t *testing.T) {

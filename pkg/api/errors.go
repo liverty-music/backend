@@ -105,18 +105,20 @@ func statusToCode(statusCode int) codes.Code {
 	}
 }
 
-// IsTransient reports whether err is a failure after which a workflow step is
-// tried again: Unavailable or DeadlineExceeded.
-func IsTransient(err error) bool {
-	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
+// IsRetried reports whether err is a failure after which a workflow step makes
+// the failed call again: one that may pass (Unavailable, DeadlineExceeded), or
+// the call that a stopping worker cancelled, which the next worker makes.
+func IsRetried(err error) bool {
+	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) ||
+		errors.Is(err, apperr.ErrCanceled) || errors.Is(err, context.Canceled)
 }
 
 // LogFailure logs err, the failure of a call that the caller of a client gets
-// back. One that may pass is a warning, because a workflow step makes the call
-// again and an ERROR entry alerts an admin; whoever gives up on it logs the
-// error. Any other failure (a refused account, a broken request) is an error.
+// back. One after which the call is made again ([IsRetried]) is a warning,
+// because an ERROR entry alerts an admin; whoever gives up on it logs the error.
+// Any other failure (a refused account, a broken request) is an error.
 func LogFailure(ctx context.Context, logger *logging.Logger, msg string, err error, attrs ...slog.Attr) {
-	if IsTransient(err) {
+	if IsRetried(err) {
 		logger.Warn(ctx, msg, append(attrs, slog.Any("error", err))...)
 		return
 	}

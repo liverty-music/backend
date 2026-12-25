@@ -226,6 +226,11 @@ func (uc *officialSiteRefreshUseCase) RefreshDueOfficialSites(ctx context.Contex
 
 		summary.Attempted++
 		if err := uc.RefreshOfficialSite(ctx, artist.ID, artist.MBID); err != nil {
+			if ctx.Err() != nil {
+				// Asked to stop: not a failure; the artist stays due.
+				summary.Attempted--
+				break
+			}
 			summary.Failed++
 			consecutiveFailures++
 			uc.logger.Error(ctx, "failed to refresh official site for artist", err,

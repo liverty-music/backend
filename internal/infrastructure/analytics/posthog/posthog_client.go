@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/liverty-music/backend/internal/usecase"
+	"github.com/liverty-music/backend/pkg/api"
 )
 
 // DefaultAPIHost is the PostHog Cloud EU ingestion endpoint. Used when the
@@ -211,7 +212,7 @@ func (c *AnalyticsClient) CaptureAndWait(ctx context.Context, event usecase.Anal
 		return answerError(event.Name, err)
 	case <-waitCtx.Done():
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return api.FromHTTP(ctx.Err(), nil, fmt.Sprintf("stopped waiting for posthog to accept %s", event.Name))
 		}
 		return apperr.New(codes.Unavailable, fmt.Sprintf("posthog did not answer for %s", event.Name))
 	}

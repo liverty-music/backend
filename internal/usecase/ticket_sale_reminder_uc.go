@@ -97,6 +97,10 @@ func (uc *ticketSaleReminderUseCase) ScanDueReminders(ctx context.Context) (int,
 			break
 		}
 		n, err := uc.processSale(ctx, sale, now)
+		if err != nil && ctx.Err() != nil {
+			// Asked to stop: not a failure; the next run reads the sale again.
+			break
+		}
 		if err != nil {
 			uc.logger.Error(ctx, "ticket_sale_reminder: error processing sale", err,
 				slog.String("ticket_sale_id", string(sale.ID)),
@@ -174,6 +178,9 @@ func (uc *ticketSaleReminderUseCase) remindAudience(
 		onlyUserIDs[i] = r.user.ID
 	}
 	sentSet, err := uc.reminderRepo.ListSentStages(ctx, sale.ID, onlyUserIDs)
+	if ctx.Err() != nil {
+		return 0
+	}
 	if err != nil {
 		uc.logger.Error(ctx, "ticket_sale_reminder: ListSentStages failed", err, attrs...)
 		// Non-fatal: fall back to publishing (consumer will guard with AlreadySent).
@@ -222,6 +229,9 @@ func (uc *ticketSaleReminderUseCase) startReminder(ctx context.Context, sale *en
 		ExpireTime:   expiry,
 	}
 	if err := uc.workflows.Start(ctx, WorkflowDeliverReminder, reminderWorkflowID(data), data, WithDeadline(expiry)); err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
 		uc.logger.Error(ctx, "ticket_sale_reminder: start failed", err,
 			append(attrs, slog.String("user_id", user.ID), slog.Int("stage", int(stage)))...)
 		return false

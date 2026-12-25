@@ -88,16 +88,19 @@ func startDiscovery(ctx context.Context, f Flow, in TicketSaleDiscovery) error {
 
 // RunDiscover implements [TicketSaleDiscoveryUseCase]. The search and the
 // storing of its answer are separate steps, so an answered search is not paid
-// again when the worker stops between them.
+// again when the worker stops between them. The run for the next performer
+// starts also when reading or storing for this one fails; a run that stops, or
+// that another execution owns, starts nothing, because it is taken up again.
 func (uc *ticketSaleDiscoveryUseCase) RunDiscover(ctx context.Context, f Flow, in TicketSaleDiscovery) (TicketSaleDiscoveryResult, error) {
 	if len(in.ArtistIDs) == 0 {
 		return TicketSaleDiscoveryResult{}, nil
 	}
 	failure, err := uc.discoverOne(ctx, f, in.ArtistIDs[0])
-	if err != nil {
+	if err != nil && (ctx.Err() != nil || errors.Is(err, apperr.ErrAborted) || errors.Is(err, apperr.ErrCanceled)) {
 		return TicketSaleDiscoveryResult{}, err
 	}
-	if err := startDiscovery(ctx, f, TicketSaleDiscovery{RequestID: in.RequestID, ArtistIDs: in.ArtistIDs[1:]}); err != nil {
+	next := TicketSaleDiscovery{RequestID: in.RequestID, ArtistIDs: in.ArtistIDs[1:]}
+	if err := errors.Join(err, startDiscovery(ctx, f, next)); err != nil {
 		return TicketSaleDiscoveryResult{}, err
 	}
 	if failure != nil {

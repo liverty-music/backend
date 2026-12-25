@@ -436,6 +436,27 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 		assert.Equal(t, 1, got.Attempted)
 	})
 
+	t.Run("a refresh cut off by a stop is no failure", func(t *testing.T) {
+		t.Parallel()
+		d := newOfficialSiteRefreshTestDeps(t)
+		runCtx, cancel := context.WithCancel(ctx)
+		due := followedArtists(3)
+		d.followRepo.EXPECT().ListAll(runCtx).Return(followedArtists(21), nil).Once()
+		d.artistRepo.EXPECT().ListStaleOfficialSite(runCtx, mock.Anything, age, 3).Return(due, nil).Once()
+		d.siteCatalog.EXPECT().ListOfficialSiteRelations(runCtx, due[0].MBID).
+			RunAndReturn(func(context.Context, string) (*entity.OfficialSiteRelations, error) {
+				cancel()
+				return nil, apperr.Wrap(context.Canceled, codes.Canceled, "request")
+			}).Once()
+
+		got, err := d.uc.RefreshDueOfficialSites(runCtx)
+
+		require.NoError(t, err)
+		assert.Zero(t, got.Attempted)
+		assert.Zero(t, got.Failed)
+		assert.NotContains(t, d.logs.String(), `"level":"ERROR"`)
+	})
+
 	t.Run("a ListAll failure is returned", func(t *testing.T) {
 		t.Parallel()
 		d := newOfficialSiteRefreshTestDeps(t)

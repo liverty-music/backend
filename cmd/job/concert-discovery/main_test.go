@@ -150,3 +150,22 @@ func TestLogSummary_RunReachesEveryItem(t *testing.T) {
 	assert.InDelta(t, 138, line["artists_succeeded"], 0)
 	assert.Equal(t, false, line["circuit_broken"])
 }
+
+// @spec components/infrastructure/backend/process/structured-logging "Normal shutdown"
+func TestSearchArtists_AskedToStop(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+
+	result := searchArtists(ctx, logger, []*entity.Artist{{ID: "a1"}, {ID: "a2"}, {ID: "a3"}}, func(ctx context.Context, artist *entity.Artist) error {
+		if artist.ID == "a2" {
+			stop()
+		}
+		return ctx.Err()
+	})
+
+	assert.Equal(t, searchResult{Attempted: 1}, result, "the search the stop cut off is left to the next run")
+	assert.Empty(t, logs.String())
+}

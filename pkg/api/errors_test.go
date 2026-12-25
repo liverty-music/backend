@@ -243,6 +243,7 @@ func TestLogFailure(t *testing.T) {
 	for code, want := range map[codes.Code]string{
 		codes.Unavailable:      "WARN",
 		codes.DeadlineExceeded: "WARN",
+		codes.Canceled:         "WARN",
 		codes.PermissionDenied: "ERROR",
 		codes.Internal:         "ERROR",
 	} {

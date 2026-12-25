@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -196,4 +197,20 @@ func TestMirrorHeroes(t *testing.T) {
 		assert.Equal(t, 2, res.removed)
 		assert.Zero(t, res.skipped)
 	})
+}
+
+func TestMirrorHeroes_AskedToStop(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+
+	res := mirrorHeroes(ctx, logger, artists(3, dueArtist), func(ctx context.Context, _ *entity.Artist) (usecase.HeroMirrorResult, error) {
+		stop()
+		return usecase.HeroMirrorResult{}, ctx.Err()
+	})
+
+	assert.Equal(t, mirrorResult{waiting: 3}, res, "the artist the stop cut off waits for the next run")
+	assert.Empty(t, logs.String())
 }

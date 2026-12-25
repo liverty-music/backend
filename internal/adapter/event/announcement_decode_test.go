@@ -66,6 +66,7 @@ func TestReceivers_Protobuf(t *testing.T) {
 		require.NoError(t, consumer.Receive(context.Background(), inlineFlow{}, makeAnnouncementMsg(t, "announcement-1", "", newArtist)))
 	})
 
+	// @spec components/usecase/artist/sync-artist-image "Artist announced"
 	t.Run("ARTIST.created syncs the image of the new Artist", func(t *testing.T) {
 		t.Parallel()
 		images := ucmocks.NewMockArtistImageSyncUseCase(t)

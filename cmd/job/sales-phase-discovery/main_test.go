@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -65,4 +66,23 @@ func TestDiscoverArtists_StopsAfterConsecutiveFailures(t *testing.T) {
 
 	assert.Equal(t, discoverResult{Attempted: 4, Failed: 3, CircuitBroken: true}, result,
 		"the run stops at the third failure in a row and does not reach a5 and a6")
+}
+
+// @spec components/infrastructure/backend/process/structured-logging "Normal shutdown"
+func TestDiscoverArtists_AskedToStop(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+	require.NoError(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+
+	result := discoverArtists(ctx, logger, []*entity.Artist{{ID: "a1"}, {ID: "a2"}, {ID: "a3"}}, func(ctx context.Context, artist *entity.Artist) error {
+		if artist.ID == "a2" {
+			stop()
+		}
+		return ctx.Err()
+	})
+
+	assert.Equal(t, discoverResult{Attempted: 1}, result, "the search the stop cut off is left to the next run")
+	assert.Empty(t, logs.String())
 }

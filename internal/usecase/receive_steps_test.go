@@ -282,6 +282,84 @@ func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
 		_, err = r.uc.RunDiscover(ctx, flow, in)
 		require.NoError(t, err)
 	})
+
+	failures := map[string]struct {
+		// fails makes the discovery for the first performer end with err.
+		fails func(r *discoverRun, err error)
+		err   error
+		next  bool
+	}{
+		"reading fails": {err: apperr.New(codes.Internal, "broken query"), next: true, fails: func(r *discoverRun, err error) {
+			r.artistRepo.EXPECT().Get(mock.Anything, "first").Return(nil, err).Once()
+		}},
+		"storing fails": {err: apperr.New(codes.Internal, "broken query"), next: true, fails: func(r *discoverRun, err error) {
+			r.asks("first", 1)
+			r.answers("first", nil, nil)
+			r.searchRepo.EXPECT().Record(mock.Anything, mock.Anything, mock.Anything).Return(err).Once()
+		}},
+		"the run is cancelled": {err: apperr.New(codes.Canceled, "cancelled"), fails: func(r *discoverRun, err error) {
+			r.artistRepo.EXPECT().Get(mock.Anything, "first").Return(nil, err).Once()
+		}},
+		"another execution owns the run": {err: apperr.New(codes.Aborted, "conflict"), fails: func(r *discoverRun, err error) {
+			r.artistRepo.EXPECT().Get(mock.Anything, "first").Return(nil, err).Once()
+		}},
+	}
+	for name, tt := range failures {
+		t.Run("the next performer when "+name, func(t *testing.T) {
+			t.Parallel()
+			r := newDiscoverRun(t)
+			tt.fails(r, tt.err)
+			flow := &inlineFlow{}
+
+			_, err := r.uc.RunDiscover(ctx, flow, usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"first", "second", "third"}})
+
+			require.ErrorIs(t, err, tt.err, "the failure of the first is reported")
+			if !tt.next {
+				assert.Empty(t, flow.starts)
+				return
+			}
+			require.Len(t, flow.starts, 1)
+			assert.Equal(t, usecase.TicketSaleDiscovery{RequestID: "announcement-1", ArtistIDs: []string{"second", "third"}}, flow.starts[0].input)
+		})
+	}
+
+	t.Run("a stop while the daily job searches is no error", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.asks("first", 1)
+		stopping, stop := context.WithCancel(ctx)
+		r.searcher.EXPECT().SearchPublishedSales(mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, *entity.PublishedSaleSearchInput) ([]*entity.DiscoveredTicketSale, error) {
+				stop()
+				return nil, apperr.Wrap(context.Canceled, codes.Canceled, "request")
+			}).Once()
+
+		artist, err := r.artistRepo.Get(ctx, "first")
+		require.NoError(t, err)
+		_, err = r.uc.DiscoverForArtist(stopping, artist)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NotContains(t, r.logs.String(), `"level":"ERROR"`)
+	})
+
+	t.Run("a stop while a sale is stored is no error", func(t *testing.T) {
+		t.Parallel()
+		r := newDiscoverRun(t)
+		r.asks("first", 1)
+		r.answers("first", r.sale("first"), nil)
+		stopping, stop := context.WithCancel(ctx)
+		r.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(context.Context, *entity.DiscoveredTicketSale, time.Time) (entity.TicketSaleID, entity.UpsertOutcome, error) {
+				stop()
+				return "", entity.UpsertOutcomeSkipped, apperr.Wrap(context.Canceled, codes.Canceled, "query")
+			}).Once()
+
+		_, err := r.uc.RunDiscover(stopping, newReplayFlow(), in)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.NotContains(t, r.logs.String(), `"level":"ERROR"`)
+	})
+
 	// Two artists of one Series store its sales at the same time; the same order
 	// keeps their transactions from waiting for each other.
 	t.Run("the sales are stored in one order", func(t *testing.T) {
