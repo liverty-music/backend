@@ -38,6 +38,8 @@ type storyWorkflows struct {
 	mu      sync.Mutex
 	pending []storyStart
 	started map[string]bool
+	// sends are the outcomes of the send-push workflows, by id.
+	sends map[string]usecase.PushSendOutcome
 }
 
 type storyStart struct {
@@ -61,7 +63,17 @@ func (w *storyWorkflows) Start(_ context.Context, workflow, id string, input any
 
 func (w *storyWorkflows) Send(context.Context, string, string, any) error { return nil }
 
-func (w *storyWorkflows) Await(context.Context, string, time.Duration, any) error { return nil }
+// Await answers the outcome of the send-push workflow id.
+func (w *storyWorkflows) Await(_ context.Context, id string, _ time.Duration, out any) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	outcome, ok := w.sends[id]
+	if !ok {
+		return apperr.New(codes.NotFound, "no workflow "+id)
+	}
+	*out.(*usecase.PushSendOutcome) = outcome
+	return nil
+}
 
 func (w *storyWorkflows) Cancel(context.Context, string) (bool, error) { return false, nil }
 
@@ -244,8 +256,32 @@ func newStoryDeps(t *testing.T, db *rdb.Database) *storyDeps {
 		FollowRepo:  subjects.Follows,
 	}, subjects)
 	d.reminder = usecase.NewTicketSaleReminderDeliveryUseCase(
-		rdb.NewTicketSaleReminderRepository(db), d.notifs, pushSubs, d.push, subjects, d.wf, storyMetrics{}, logger)
+		rdb.NewTicketSaleReminderRepository(db), d.notifs, pushSubs, subjects, d.wf, storyMetrics{}, logger)
 	return d
+}
+
+// storyDeliveryFlow runs the steps of a delivery at once, and the send-push
+// workflows it starts.
+type storyDeliveryFlow struct {
+	inlineFlow
+	d *storyDeps
+}
+
+func (f storyDeliveryFlow) Start(ctx context.Context, workflow, id string, input any, _ ...usecase.StartOption) error {
+	if workflow != usecase.WorkflowSendPush {
+		return fmt.Errorf("a delivery starts no workflow %s", workflow)
+	}
+	outcome, err := f.d.deliver.RunSendPush(ctx, inlineFlow{}, input.(usecase.SendPushRequest))
+	if err != nil {
+		return err
+	}
+	f.d.wf.mu.Lock()
+	defer f.d.wf.mu.Unlock()
+	if f.d.wf.sends == nil {
+		f.d.wf.sends = map[string]usecase.PushSendOutcome{}
+	}
+	f.d.wf.sends[id] = outcome
+	return nil
 }
 
 // deliverRequested runs every started deliver-notification workflow, as the
@@ -253,17 +289,18 @@ func newStoryDeps(t *testing.T, db *rdb.Database) *storyDeps {
 func (d *storyDeps) deliverRequested(t *testing.T) {
 	t.Helper()
 	for _, input := range d.wf.take(usecase.WorkflowDeliverNotification) {
-		_, err := d.deliver.Deliver(context.Background(), input.(usecase.DeliverRequest))
+		_, err := d.deliver.RunDeliver(context.Background(), storyDeliveryFlow{d: d}, input.(usecase.DeliverRequest))
 		require.NoError(t, err)
 	}
 }
 
-// deliverReminders hands every started deliver-reminder workflow to
-// DeliverReminder, as the workflow does.
+// deliverReminders runs every started deliver-reminder workflow, as the workflow
+// worker does.
 func (d *storyDeps) deliverReminders(t *testing.T) {
 	t.Helper()
 	for _, data := range d.wf.take(usecase.WorkflowDeliverReminder) {
-		require.NoError(t, d.reminder.DeliverReminder(context.Background(), data.(entity.TicketSaleReminderDueData)))
+		_, err := d.reminder.RunDeliverReminder(context.Background(), storyDeliveryFlow{d: d}, data.(entity.TicketSaleReminderDueData))
+		require.NoError(t, err)
 	}
 }
 

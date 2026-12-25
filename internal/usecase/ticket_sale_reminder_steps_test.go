@@ -26,13 +26,7 @@ func TestRunDeliverReminder_Steps(t *testing.T) {
 		d := newReminderDeliveryTestDeps(t)
 		d.reminderReadable()
 		d.recordsAs("notif-1")
-		subs := make([]*entity.PushSubscription, 0, len(endpoints))
-		for _, e := range endpoints {
-			s := sub("user-001", e)
-			s.ID = "sub-" + e
-			subs = append(subs, s)
-		}
-		d.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{"user-001"}).Return(subs, nil)
+		d.browsers("user-001", endpoints...)
 		flow := newDeliveryFlow(d.subjectFixture)
 		flow.retry = true
 		return d, flow

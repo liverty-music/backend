@@ -105,10 +105,9 @@ func (uc *notificationUseCase) NotifyNewConcerts(ctx context.Context, data Conce
 }
 
 // notifyFollowers narrows the new-concert set to each follower's hype-matched
-// subset, then starts one Deliver per eligible recipient, which records and
-// dispatches the notification: the notification service resolves each
-// recipient's push subscriptions, performs the send and cleans up gone (410)
-// endpoints. It returns how many it started.
+// subset, then starts one deliver-notification run per eligible recipient,
+// which records the Notification, sends it to each of the recipient's browsers
+// and removes the ones that are gone. It returns how many it started.
 //
 // The subject names the per-recipient subset — never the unfiltered
 // new-concert set — so a home-hype fan sees an area-accurate count and lands

@@ -44,7 +44,7 @@ func newAnnouncementTestDeps(t *testing.T) *announcementTestDeps {
 	return d
 }
 
-// announcementRequest is the Deliver request of sale-1 for the fan, linked to
+// announcementRequest is the deliver request of sale-1 for the fan, linked to
 // the event.
 func announcementRequest(userID, eventID string) usecase.DeliverRequest {
 	return usecase.DeliverRequest{
@@ -294,7 +294,7 @@ func TestAnnounceDiscoveredSale_RequestFails(t *testing.T) {
 }
 
 // TestAnnouncementMessage runs the real AnnounceDiscoveredSale and the real
-// Deliver of what it starts, and reads the message the browser receives.
+// RunDeliver of what it starts, and reads the message the browser receives.
 func TestAnnouncementMessage(t *testing.T) {
 	t.Parallel()
 

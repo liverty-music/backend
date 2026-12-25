@@ -16,29 +16,11 @@ import (
 // before the push is sent, so the fan's notification center shows it whether or
 // not the push arrived; the message is rendered from its subject each time.
 //
-// Producers never call Deliver directly: they start the deliver-notification
-// workflow, which the workflow worker runs through RunDeliver, so no usecase
-// depends on NotificationUseCase's interface.
-// TicketSaleReminderDeliveryUseCase.DeliverReminder is the one exception — it
-// composes the same delivery ports directly (see notification_delivery.go)
-// rather than going through NotificationUseCase.
+// Producers request a notification by starting the deliver-notification
+// workflow by its name ([WorkflowDeliverNotification]), so no usecase depends on
+// NotificationUseCase's interface. The deliver-reminder workflow delivers its
+// notification itself, with the same steps (see [pushDelivery]).
 type NotificationUseCase interface {
-	// Deliver renders the requested notification from the records its subject
-	// names, records it, sends it to the fan's web-push subscriptions, and
-	// returns and logs the outcome without storing it.
-	//
-	// Nothing is sent before the record exists. When a record the subject names
-	// no longer exists, nothing is recorded or sent and the outcome is Failed
-	// with [NotificationFailureReasonSubjectGone]. A send failure is a Failed
-	// outcome, not an error.
-	//
-	// # Possible errors
-	//
-	//   - InvalidArgument: the subject is invalid for the type.
-	//   - Any other read failure or failure to record, unchanged; nothing was
-	//     sent and the caller runs it again.
-	Deliver(ctx context.Context, req DeliverRequest) (DeliveryOutcome, error)
-
 	// List returns the fan's newest Notifications (at most [notificationListLimit]),
 	// newest first, each rendered in the fan's current language. One whose
 	// subject's record no longer exists is left out.
@@ -48,9 +30,20 @@ type NotificationUseCase interface {
 	//   - Any read failure, unchanged.
 	List(ctx context.Context, user *entity.User) ([]*ListedNotification, error)
 
-	// RunDeliver is the deliver-notification workflow: it runs Deliver for the
-	// request and returns the Notification's id. Producers start it by name
-	// ([WorkflowDeliverNotification]) instead of calling Deliver.
+	// RunDeliver is the deliver-notification workflow: it renders the requested
+	// notification from the records its subject names, records it, sends it to
+	// each of the fan's browsers through RunSendPush, logs the outcome without
+	// storing it, and returns the Notification's id.
+	//
+	// Nothing is sent before the record exists. When a record the subject names
+	// no longer exists, nothing is recorded or sent and the id is empty. A send
+	// that fails is a Failed outcome, not an error.
+	//
+	// # Possible errors
+	//
+	//   - InvalidArgument: the subject is invalid for the type.
+	//   - Any other read failure or failure to record, unchanged; nothing was
+	//     sent. The step is tried again after Unavailable or DeadlineExceeded.
 	RunDeliver(ctx context.Context, f Flow, in DeliverRequest) (string, error)
 
 	// RunSendPush is the send-push workflow: it sends one rendered message to
@@ -132,7 +125,7 @@ type NotificationUseCase interface {
 	// RunSendResaleEntryEnded is the send-resale-entry-ended workflow: it tells
 	// the fan of a Lapsed or Lost resale entry that it ended and nothing was
 	// charged, with an email sent through [SendEmail]
-	// (ResaleEntry.SendEndedEmail) and a push started as Deliver named after
+	// (ResaleEntry.SendEndedEmail) and a deliver-notification run named after
 	// the type and the entry. An entry in another state sends nothing.
 	RunSendResaleEntryEnded(ctx context.Context, f Flow, in ResaleEntryEndedRequest) (struct{}, error)
 
@@ -152,9 +145,9 @@ type NotificationUseCase interface {
 	// RunNotifyEventCancelled is the notify-event-cancelled workflow of one
 	// Order: it reads the Order, its user, concert and Tickets in one step,
 	// sends the cancellation email (Order.SendCancellationEmail) in a second,
-	// then starts Deliver named after the type concert_cancelled and the Order.
-	// An Order that no longer exists, is no longer Paid or holds no Issued
-	// Ticket gets nothing.
+	// then starts deliver-notification named after the type concert_cancelled
+	// and the Order. An Order that no longer exists, is no longer Paid or holds
+	// no Issued Ticket gets nothing.
 	RunNotifyEventCancelled(ctx context.Context, f Flow, in OrderNotice) (struct{}, error)
 
 	// SendOrderRefunded starts the notify-order-refunded workflow of the
@@ -169,7 +162,8 @@ type NotificationUseCase interface {
 
 	// RunNotifyOrderRefunded is the notify-order-refunded workflow of one
 	// Order: it reads the Order, its user and concert in one step, sends the
-	// refund email (Order.SendRefundEmail) in a second, then starts Deliver
+	// refund email (Order.SendRefundEmail) in a second, then starts
+	// deliver-notification
 	// named after the type order_refunded and the Order. An Order that no
 	// longer exists, was refunded for a dispute or refunded 0 gets nothing.
 	RunNotifyOrderRefunded(ctx context.Context, f Flow, in OrderNotice) (struct{}, error)
@@ -215,7 +209,7 @@ var _ NotificationUseCase = (*notificationUseCase)(nil)
 
 // NewNotificationUseCase wires the notification use case. workflows starts the
 // deliver-notification workflow for each notification a producer requests; a
-// process that only runs Deliver may pass nil.
+// process that only lists and marks Notifications may pass nil.
 func NewNotificationUseCase(
 	notificationRepo entity.NotificationRepository,
 	pushSubRepo entity.PushSubscriptionRepository,
@@ -250,21 +244,15 @@ type NewConcertsDeps struct {
 	FollowRepo  entity.FollowRepository
 }
 
-// deps returns the entity ports bundled for [deliverNotification].
+// deps returns the entity ports bundled for [pushDelivery].
 func (uc *notificationUseCase) deps() notificationDeliveryDeps {
 	return notificationDeliveryDeps{
 		notificationRepo: uc.notificationRepo,
 		pushSubRepo:      uc.pushSubRepo,
-		sender:           uc.sender,
 		subjects:         uc.subjects,
 		metrics:          uc.metrics,
 		logger:           uc.logger,
 	}
-}
-
-// Deliver implements [NotificationUseCase].
-func (uc *notificationUseCase) Deliver(ctx context.Context, req DeliverRequest) (DeliveryOutcome, error) {
-	return deliverNotification(ctx, uc.deps(), req)
 }
 
 // notificationListLimit is how many Notifications the notification center shows.

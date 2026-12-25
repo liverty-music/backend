@@ -21,8 +21,9 @@ import (
 // only, the loss email and push of a Lost entry and the Lost on the fan's
 // ticket journey. The subject tells the entry's state.
 // The workflow starter is guarded by the workflow named after the entry's
-// Order, the loss notice by the entry's loss email send time and a Deliver
-// named after the entry, so a redelivery starts and sends nothing twice;
+// Order, the loss notice by the entry's loss email send time and a
+// deliver-notification run named after the entry, so a redelivery starts and
+// sends nothing twice;
 // MarkLost stores nothing the second time while the fan's entries and
 // journey are unchanged (see [usecase.TicketJourneyUseCase]). A mail outage
 // never delays the start of a release or the journey: each receiver runs in a

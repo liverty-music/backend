@@ -23,9 +23,9 @@ import (
 // of a Lapsed or Lost entry (those two subjects; design D6). The subject
 // tells the entry's state. The workflow starter is guarded by the workflow
 // named after the entry's Order, the ended message by the entry's ended
-// email send time and a Deliver named after the type and the entry, so a
-// redelivery starts and sends nothing twice. Each receiver runs in a
-// workflow of its own, so a mail outage never delays a release.
+// email send time and a deliver-notification run named after the type and
+// the entry, so a redelivery starts and sends nothing twice. Each receiver runs
+// in a workflow of its own, so a mail outage never delays a release.
 type ResaleEntryConsumer struct {
 	orderUC        usecase.OrderUseCase
 	notificationUC usecase.NotificationUseCase

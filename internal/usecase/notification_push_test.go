@@ -88,18 +88,6 @@ func newDelivering(t *testing.T) *delivering {
 	return d
 }
 
-// subscriptions lists the fan's browsers, one per endpoint, with ids sub-<endpoint>.
-func (d *delivering) subscriptions(endpoints ...string) []*entity.PushSubscription {
-	subs := make([]*entity.PushSubscription, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		s := sub("user-1", endpoint)
-		s.ID = "sub-" + endpoint
-		subs = append(subs, s)
-	}
-	d.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{"user-1"}).Return(subs, nil)
-	return subs
-}
-
 func (d *delivering) deliver(ctx context.Context) (string, error) {
 	return d.uc.RunDeliver(ctx, d.flow, d.req)
 }
@@ -125,7 +113,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions("https://push/1", "https://push/2")
+		d.browsers("user-1", "https://push/1", "https://push/2")
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, sendTo("https://push/1")).Return(nil).Once()
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, sendTo("https://push/2")).
 			Return(apperr.New(codes.Internal, "keys unusable")).Once()
@@ -145,29 +133,35 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions()
+		d.browsers("user-1")
 
 		id, err := d.deliver(ctx)
 
 		require.NoError(t, err)
 		assert.Equal(t, "notif-1", id, "the Notification is still recorded")
 		assert.Equal(t, deliveryOutcomeCall{outcome: "failed", reason: "no_subscription"}, d.lastOutcome(t))
+		assert.Contains(t, d.logs.String(), `"failure_detail":"no active push subscription"`)
 		assert.Empty(t, d.flow.starts)
 	})
 
 	// @spec components/usecase/notification/deliver "Every send fails"
+	// @spec components/usecase/notification/deliver "Delivery failed"
 	t.Run("every send fails", func(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions("https://push/1", "https://push/2")
-		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-			Return(apperr.New(codes.Internal, "keys unusable")).Twice()
+		d.browsers("user-1", "https://push/1", "https://push/2")
+		d.sendFails("https://push/1", apperr.New(codes.Internal, "first rejected"))
+		d.sendFails("https://push/2", apperr.New(codes.Internal, "last rejected"))
 
 		_, err := d.deliver(ctx)
 
-		require.NoError(t, err)
+		require.NoError(t, err, "a Failed outcome does not fail the delivery")
 		assert.Equal(t, deliveryOutcomeCall{outcome: "failed", reason: "send_error"}, d.lastOutcome(t))
+		assert.Contains(t, d.logs.String(), "last rejected", "the reason is the last failure's")
+		assert.NotContains(t, d.logs.String(), "first rejected")
+		// The stored Notification is unchanged: Create is the only repository call.
+		assert.Len(t, d.notifs.Calls, 1)
 	})
 
 	// @spec components/usecase/notification/deliver "Browser gone"
@@ -175,7 +169,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions("https://push/1", "https://push/2")
+		d.browsers("user-1", "https://push/1", "https://push/2")
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, sendTo("https://push/1")).Return(apperr.New(codes.NotFound, "gone")).Once()
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, sendTo("https://push/2")).Return(nil).Once()
 		d.pushSubs.EXPECT().DeleteGone(mock.Anything, "user-1", "https://push/1").Return(nil).Once()
@@ -191,7 +185,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions("https://push/1")
+		d.browsers("user-1", "https://push/1")
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
 			Return(apperr.New(codes.Unavailable, "503")).Once()
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
@@ -207,7 +201,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions("https://push/1", "https://push/2")
+		d.browsers("user-1", "https://push/1", "https://push/2")
 		var mu sync.Mutex
 		var tags []string
 		d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
@@ -231,7 +225,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
 		d.recordsAs("notif-1")
-		d.subscriptions("https://push/1")
+		d.browsers("user-1", "https://push/1")
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
 
@@ -251,6 +245,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, deliveryOutcomeCall{outcome: "failed", reason: "list_failed"}, d.lastOutcome(t))
+		assert.Contains(t, d.logs.String(), "query failed")
 	})
 
 	t.Run("a browser removed after the listing is gone and nothing is sent", func(t *testing.T) {
@@ -268,7 +263,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		assert.Equal(t, usecase.PushSendGone, outcome)
 	})
 
-	// @spec components/usecase/notification/deliver "Recording fails for one request"
+	// @spec components/usecase/notification/deliver "Recording fails"
 	t.Run("a record that cannot be stored starts no send", func(t *testing.T) {
 		t.Parallel()
 		d := newDelivering(t)
@@ -280,6 +275,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		assert.Empty(t, d.flow.starts)
 	})
 
+	// @spec components/usecase/notification/deliver "Subject deleted before delivery"
 	t.Run("a subject that no longer exists records and sends nothing", func(t *testing.T) {
 		t.Parallel()
 		f := newSubjectFixture(t)
@@ -293,6 +289,7 @@ func TestRunDeliver_PerBrowser(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, id)
 		assert.Equal(t, []deliveryOutcomeCall{{outcome: "failed", reason: "subject_gone"}}, f.outcomes())
+		assert.Contains(t, f.logs.String(), `"failure_detail":"subject no longer exists"`)
 	})
 }
 
@@ -326,7 +323,7 @@ func TestRunDeliver_SendsEndBeforeTheDelivery(t *testing.T) {
 	t.Parallel()
 	d := newDelivering(t)
 	d.recordsAs("notif-1")
-	d.subscriptions("https://push/1")
+	d.browsers("user-1", "https://push/1")
 	d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 
 	_, err := d.deliver(context.Background())
@@ -345,7 +342,7 @@ func TestRunDeliver_SendsOutliveTheDelivery(t *testing.T) {
 	t.Parallel()
 	d := newDelivering(t)
 	d.recordsAs("notif-1")
-	d.subscriptions("https://push/1", "https://push/2", "https://push/3")
+	d.browsers("user-1", "https://push/1", "https://push/2", "https://push/3")
 	d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(3)
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -368,9 +365,7 @@ func TestRunDeliver_RecordingFailsForOneRequest(t *testing.T) {
 	f := newSubjectFixture(t)
 	for _, fan := range []string{"fan-1", "fan-2", "fan-3"} {
 		f.fanReadable(renderedFan(fan, "ja"))
-		s := sub(fan, "https://push/"+fan)
-		s.ID = "sub-" + fan
-		f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{fan}).Return([]*entity.PushSubscription{s}, nil)
+		f.browsers(fan, "https://push/"+fan)
 		f.sendAccepted("https://push/" + fan)
 	}
 	f.artists.EXPECT().Get(mock.Anything, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Vaundy"}, nil).Maybe()
@@ -429,7 +424,7 @@ func TestRunDeliver_WorkerKilledAfterTheNotificationWasStored(t *testing.T) {
 	t.Parallel()
 	d := newDelivering(t)
 	d.recordsAs("notif-1") // expects one Create: a second Notification fails the test
-	d.subscriptions("https://push/1")
+	d.browsers("user-1", "https://push/1")
 	d.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 	flow := &replayingDeliveryFlow{deliveryFlow: d.flow, recorded: map[string][]byte{}, killedAfter: "record"}
 

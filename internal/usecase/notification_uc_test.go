@@ -3,7 +3,6 @@ package usecase_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -112,7 +111,7 @@ func (f *subjectFixture) sendAccepted(endpoint string) {
 
 // @spec components/usecase/notification/deliver "Message identifies its notification"
 // @spec components/usecase/notification/deliver "Delivered"
-func TestDeliver_Delivered(t *testing.T) {
+func TestRunDeliver_Delivered(t *testing.T) {
 	t.Parallel()
 
 	f, req := newConcertsFixture(t)
@@ -120,10 +119,11 @@ func TestDeliver_Delivered(t *testing.T) {
 	f.browsers("user-1", "https://push/1", "https://push/2")
 	pushed := f.capturePushes(2)
 
-	outcome, err := f.uc.Deliver(context.Background(), req)
+	id, err := f.deliver(context.Background(), req)
 
 	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryOutcome{NotificationID: "01890000-0000-7000-8000-000000000abc", Status: usecase.DeliveryStatusDelivered}, outcome)
+	assert.Equal(t, "01890000-0000-7000-8000-000000000abc", id)
+	assert.Equal(t, []deliveryOutcomeCall{{outcome: "delivered", reason: "none"}}, f.outcomes())
 	assert.Equal(t, "user-1", stored.UserID)
 	assert.Equal(t, entity.NotificationTypeNewConcerts, stored.Type)
 	assert.Equal(t, req.Subject, stored.Subject)
@@ -146,7 +146,7 @@ func TestDeliver_Delivered(t *testing.T) {
 }
 
 // @spec components/usecase/notification/deliver "Message names its type"
-func TestDeliver_MessageNamesType(t *testing.T) {
+func TestRunDeliver_MessageNamesType(t *testing.T) {
 	t.Parallel()
 
 	f := newSubjectFixture(t)
@@ -161,7 +161,7 @@ func TestDeliver_MessageNamesType(t *testing.T) {
 	f.browsers("user-1", "https://push/1", "https://push/2")
 	pushed := f.capturePushes(2)
 
-	_, err := f.uc.Deliver(context.Background(), usecase.DeliverRequest{
+	_, err := f.deliver(context.Background(), usecase.DeliverRequest{
 		UserID: "user-1",
 		Type:   entity.NotificationTypeSalesReminder,
 		Subject: entity.NotificationSubject{
@@ -183,7 +183,7 @@ func TestDeliver_MessageNamesType(t *testing.T) {
 }
 
 // A type other than sales_reminder carries no sale or stage.
-func TestDeliver_OnlyAReminderNamesASaleAndStage(t *testing.T) {
+func TestRunDeliver_OnlyAReminderNamesASaleAndStage(t *testing.T) {
 	t.Parallel()
 
 	f, req := newConcertsFixture(t)
@@ -194,120 +194,13 @@ func TestDeliver_OnlyAReminderNamesASaleAndStage(t *testing.T) {
 	assert.NotContains(t, msg.Data, entity.NotificationDataKeyMilestone)
 }
 
-// @spec components/usecase/notification/deliver "Every send fails"
-// @spec components/usecase/notification/deliver "Delivery failed"
-func TestDeliver_EverySendFails(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-fail")
-	f.browsers("user-1", "https://push/1", "https://push/2")
-	f.sendFails("https://push/1", errors.New("first rejected"))
-	f.sendFails("https://push/2", errors.New("last rejected"))
-
-	outcome, err := f.uc.Deliver(context.Background(), req)
-
-	require.NoError(t, err, "a Failed outcome does not fail Deliver")
-	assert.Equal(t, usecase.DeliveryOutcome{NotificationID: "id-fail", Status: usecase.DeliveryStatusFailed, FailureReason: "last rejected"}, outcome)
-	// The stored Notification is unchanged: Create is the only repository call.
-	assert.Len(t, f.notifs.Calls, 1)
-	f.notifs.AssertCalled(t, "Create", mock.Anything, mock.Anything)
-}
-
-// Only the dead subscription is removed; the fan's other browser keeps its
-// subscription and, with no accepted send, the outcome is Failed.
-//
-// @spec components/usecase/notification/deliver "Browser gone"
-func TestDeliver_BrowserGone(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-gone")
-	f.browsers("user-1", "https://push/gone", "https://push/other")
-	f.sendFails("https://push/gone", apperr.New(codes.NotFound, "410 gone"))
-	f.sendFails("https://push/other", errors.New("push service rejected"))
-	// Only the dead (user, endpoint) pair is removed (any other call would fail
-	// the mock), and the removal is not the fan's own, so it goes through
-	// DeleteGone, which announces no unsubscription.
-	f.pushSubs.EXPECT().DeleteGone(mock.Anything, "user-1", "https://push/gone").Return(nil).Once()
-
-	outcome, err := f.uc.Deliver(context.Background(), req)
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryStatusFailed, outcome.Status)
-}
-
-// @spec components/usecase/notification/deliver "No browser registered"
-func TestDeliver_NoBrowserRegistered(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-nosub")
-	f.browsers("user-1")
-
-	outcome, err := f.uc.Deliver(context.Background(), req)
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryOutcome{NotificationID: "id-nosub", Status: usecase.DeliveryStatusFailed, FailureReason: "no active push subscription"}, outcome)
-	f.sender.AssertNotCalled(t, "Send", mock.Anything, mock.Anything, mock.Anything)
-}
-
-// The subscriptions cannot be read: the outcome is Failed with the listing
-// error, not an error, because the Notification is already recorded.
-func TestDeliver_ListingFails(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-list")
-	f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{"user-1"}).Return(nil, errors.New("db down")).Once()
-
-	outcome, err := f.uc.Deliver(context.Background(), req)
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryStatusFailed, outcome.Status)
-	assert.Contains(t, outcome.FailureReason, "db down")
-}
-
-// A request cancelled before the first send sends nothing and is Failed; the
-// record still exists.
-func TestDeliver_ContextCancelledStopsDispatch(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-cancel")
-	f.browsers("user-1", "https://push/1")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	outcome, err := f.uc.Deliver(ctx, req)
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryStatusFailed, outcome.Status)
-	assert.NotEmpty(t, outcome.FailureReason)
-	f.sender.AssertNotCalled(t, "Send", mock.Anything, mock.Anything, mock.Anything)
-}
-
-// @spec components/usecase/notification/deliver "Recording fails"
-func TestDeliver_RecordingFails(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.notifs.EXPECT().Create(mock.Anything, mock.Anything).Return(apperr.New(codes.Unavailable, "db down")).Once()
-
-	_, err := f.uc.Deliver(context.Background(), req)
-
-	require.ErrorIs(t, err, apperr.ErrUnavailable, "the request is processed again")
-	f.pushSubs.AssertNotCalled(t, "ListByUserIDs", mock.Anything, mock.Anything)
-	f.sender.AssertNotCalled(t, "Send", mock.Anything, mock.Anything, mock.Anything)
-}
-
 // @spec components/usecase/notification/deliver "Subject missing a record"
-func TestDeliver_SubjectMissingARecord(t *testing.T) {
+func TestRunDeliver_SubjectMissingARecord(t *testing.T) {
 	t.Parallel()
 
 	f := newSubjectFixture(t)
 
-	_, err := f.uc.Deliver(context.Background(), usecase.DeliverRequest{
+	_, err := f.deliver(context.Background(), usecase.DeliverRequest{
 		UserID: "user-1", Type: entity.NotificationTypeLotteryLoss, Subject: entity.NotificationSubject{},
 	})
 
@@ -316,27 +209,8 @@ func TestDeliver_SubjectMissingARecord(t *testing.T) {
 	f.sender.AssertNotCalled(t, "Send", mock.Anything, mock.Anything, mock.Anything)
 }
 
-// @spec components/usecase/notification/deliver "Subject deleted before delivery"
-func TestDeliver_SubjectDeletedBeforeDelivery(t *testing.T) {
-	t.Parallel()
-
-	f := newSubjectFixture(t)
-	f.fanReadable(renderedFan("user-1", "ja"))
-	f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(nil, apperr.New(codes.NotFound, "order not found")).Once()
-
-	outcome, err := f.uc.Deliver(context.Background(), usecase.DeliverRequest{
-		UserID: "user-1", Type: entity.NotificationTypeConcertCancelled, Subject: entity.NotificationSubject{OrderID: "order-1"},
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryOutcome{Status: usecase.DeliveryStatusFailed, FailureReason: "subject no longer exists"}, outcome)
-	f.notifs.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
-	f.sender.AssertNotCalled(t, "Send", mock.Anything, mock.Anything, mock.Anything)
-	assert.Contains(t, f.outcomes(), deliveryOutcomeCall{outcome: "failed", reason: "subject_gone"})
-}
-
 // A concert the subject names that no longer exists makes the subject gone too.
-func TestDeliver_ConcertDeletedBeforeDelivery(t *testing.T) {
+func TestRunDeliver_ConcertDeletedBeforeDelivery(t *testing.T) {
 	t.Parallel()
 
 	f := newSubjectFixture(t)
@@ -344,19 +218,19 @@ func TestDeliver_ConcertDeletedBeforeDelivery(t *testing.T) {
 	f.artists.EXPECT().Get(mock.Anything, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Vaundy"}, nil).Once()
 	f.concertsReadable(renderedConcert("event-1"))
 
-	outcome, err := f.uc.Deliver(context.Background(), usecase.DeliverRequest{
+	_, err := f.deliver(context.Background(), usecase.DeliverRequest{
 		UserID: "user-1", Type: entity.NotificationTypeNewConcerts,
 		Subject: entity.NotificationSubject{ArtistID: "artist-1", EventIDs: []string{"event-1", "event-deleted"}},
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, usecase.NotificationFailureReasonSubjectGone, outcome.FailureReason)
+	assert.Equal(t, []deliveryOutcomeCall{{outcome: "failed", reason: "subject_gone"}}, f.outcomes())
 	f.notifs.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
 }
 
-// A read that fails for another reason fails Deliver, so the request is
+// A read that fails for another reason fails the delivery, so the request is
 // processed again; nothing is recorded or sent.
-func TestDeliver_ReadFails(t *testing.T) {
+func TestRunDeliver_ReadFails(t *testing.T) {
 	t.Parallel()
 
 	req := usecase.DeliverRequest{
@@ -369,7 +243,7 @@ func TestDeliver_ReadFails(t *testing.T) {
 		f.fanReadable(renderedFan("user-1", "ja"))
 		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(nil, apperr.New(codes.Unavailable, "db down")).Once()
 
-		_, err := f.uc.Deliver(context.Background(), req)
+		_, err := f.deliver(context.Background(), req)
 
 		require.ErrorIs(t, err, apperr.ErrUnavailable)
 		f.notifs.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
@@ -380,7 +254,7 @@ func TestDeliver_ReadFails(t *testing.T) {
 		f := newSubjectFixture(t)
 		f.users.EXPECT().Get(mock.Anything, "user-1").Return(nil, apperr.New(codes.Unavailable, "db down")).Once()
 
-		_, err := f.uc.Deliver(context.Background(), req)
+		_, err := f.deliver(context.Background(), req)
 
 		require.ErrorIs(t, err, apperr.ErrUnavailable)
 		f.notifs.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
@@ -392,65 +266,24 @@ func TestDeliver_ReadFails(t *testing.T) {
 		f.users.EXPECT().Get(mock.Anything, "user-1").Return(renderedFan("user-1", "ja"), nil).Once()
 		f.follows.EXPECT().ListByUser(mock.Anything, "user-1").Return(nil, apperr.New(codes.Unavailable, "db down")).Once()
 
-		_, err := f.uc.Deliver(context.Background(), req)
+		_, err := f.deliver(context.Background(), req)
 
 		require.ErrorIs(t, err, apperr.ErrUnavailable)
 		f.notifs.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
 	})
 }
 
-// @spec components/usecase/notification/deliver "One of two browsers accepts"
-func TestDeliver_OneOfTwoBrowsersAccepts(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-partial")
-	f.browsers("user-1", "https://push/bad", "https://push/good")
-	f.sendFails("https://push/bad", errors.New("push service rejected"))
-	f.sendAccepted("https://push/good")
-
-	outcome, err := f.uc.Deliver(context.Background(), req)
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryOutcome{NotificationID: "id-partial", Status: usecase.DeliveryStatusDelivered}, outcome)
-}
-
-// The path of a run started before deliver-notification sent to each browser
-// in its own workflow: it stops sending when it is cancelled.
-func TestDeliver_CancelledAfterOneAcceptedSend(t *testing.T) {
-	t.Parallel()
-
-	f, req := newConcertsFixture(t)
-	f.recordsAs("id-cancel-after")
-	f.browsers("user-1", "https://push/1", "https://push/2", "https://push/3")
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	// The first send is accepted and cancels the request; a second send would
-	// fail the mock.
-	f.sender.EXPECT().Send(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(context.Context, []byte, string, *entity.PushSubscription) error {
-			cancel()
-			return nil
-		}).Once()
-
-	outcome, err := f.uc.Deliver(ctx, req)
-
-	require.NoError(t, err)
-	assert.Equal(t, usecase.DeliveryStatusDelivered, outcome.Status)
-	f.sender.AssertNumberOfCalls(t, "Send", 1)
-}
-
 // Observability: a failed delivery emits the WARNING log (with the bounded
 // failure_reason label) and the delivery-outcome metric, so the failure is
 // detectable without storing the outcome.
-func TestDeliver_FailedDeliveryEmitsWarningLogAndMetric(t *testing.T) {
+func TestRunDeliver_FailedDeliveryEmitsWarningLogAndMetric(t *testing.T) {
 	t.Parallel()
 
 	f, req := newConcertsFixture(t)
 	f.recordsAs("id-obs")
 	f.browsers("user-1")
 
-	_, err := f.uc.Deliver(context.Background(), req)
+	_, err := f.deliver(context.Background(), req)
 	require.NoError(t, err)
 
 	require.Contains(t, f.outcomes(), deliveryOutcomeCall{outcome: "failed", reason: "no_subscription"})
@@ -462,7 +295,7 @@ func TestDeliver_FailedDeliveryEmitsWarningLogAndMetric(t *testing.T) {
 }
 
 // Observability: the success path emits the delivered metric and no WARNING.
-func TestDeliver_SuccessEmitsNoWarningLog(t *testing.T) {
+func TestRunDeliver_SuccessEmitsNoWarningLog(t *testing.T) {
 	t.Parallel()
 
 	f, req := newConcertsFixture(t)
@@ -506,11 +339,11 @@ func TestNotificationUseCase_List(t *testing.T) {
 		stored := f.recordsAs("notif-1")
 		f.browsers("user-1") // No browser registered: the push fails.
 
-		outcome, err := f.uc.Deliver(ctx, usecase.DeliverRequest{
+		_, err := f.deliver(ctx, usecase.DeliverRequest{
 			UserID: "user-1", Type: entity.NotificationTypeLotteryLoss, Subject: entity.NotificationSubject{LotteryEntryID: "entry-1"},
 		})
 		require.NoError(t, err)
-		require.Equal(t, usecase.DeliveryStatusFailed, outcome.Status)
+		require.Equal(t, []deliveryOutcomeCall{{outcome: "failed", reason: "no_subscription"}}, f.outcomes())
 		f.notifs.EXPECT().ListByUser(mock.Anything, "user-1", 50).Return([]*entity.Notification{stored}, nil).Once()
 
 		listed, err := f.uc.List(ctx, fan)

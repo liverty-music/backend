@@ -40,7 +40,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 	// delivered expects one browser of the fan to accept the push.
 	delivered := func(f *subjectFixture, fan string) *entity.Notification {
 		stored := f.recordsAs("notif-" + fan)
-		listBrowsers(f, fan, "https://push/"+fan)
+		f.browsers(fan, "https://push/"+fan)
 		f.sendAccepted("https://push/" + fan)
 		return stored
 	}
@@ -93,7 +93,7 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		for _, fan := range []string{"fan-1", "fan-3"} {
 			f.notifs.EXPECT().Create(mock.Anything, mock.MatchedBy(func(n *entity.Notification) bool { return n.UserID == fan })).
 				RunAndReturn(func(_ context.Context, n *entity.Notification) error { n.ID = "notif-" + n.UserID; return nil }).Once()
-			listBrowsers(f, fan, "https://push/"+fan)
+			f.browsers(fan, "https://push/"+fan)
 			f.sendAccepted("https://push/" + fan)
 		}
 
@@ -105,30 +105,4 @@ func TestNotificationUseCase_RunDeliver(t *testing.T) {
 		assert.ErrorIs(t, err2, apperr.ErrUnavailable, "the failed workflow is run again")
 		assert.NoError(t, err3)
 	})
-
-	t.Run("subject no longer exists ends the workflow without a Notification", func(t *testing.T) {
-		t.Parallel()
-		f := newSubjectFixture(t)
-		f.fanReadable(renderedFan("fan-1", "ja"))
-		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(nil, apperr.New(codes.NotFound, "order not found")).Once()
-
-		id, err := f.uc.RunDeliver(ctx, newDeliveryFlow(f), usecase.DeliverRequest{
-			UserID: "fan-1", Type: entity.NotificationTypeConcertCancelled, Subject: entity.NotificationSubject{OrderID: "order-1"},
-		})
-
-		require.NoError(t, err)
-		assert.Empty(t, id)
-	})
-}
-
-// listBrowsers makes the fan's PushSubscriptions readable, one per endpoint,
-// as often as the delivery and each send of it read them.
-func listBrowsers(f *subjectFixture, userID string, endpoints ...string) {
-	subs := make([]*entity.PushSubscription, 0, len(endpoints))
-	for _, endpoint := range endpoints {
-		s := sub(userID, endpoint)
-		s.ID = "sub-" + endpoint
-		subs = append(subs, s)
-	}
-	f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{userID}).Return(subs, nil)
 }

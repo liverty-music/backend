@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -10,35 +9,31 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// TicketSaleReminderDeliveryUseCase delivers a single reminder event to the target
-// user's push subscriptions, enforcing once-only delivery semantics.
+// TicketSaleReminderDeliveryUseCase delivers one requested reminder to the fan's
+// browsers, once.
 type TicketSaleReminderDeliveryUseCase interface {
-	// DeliverReminder delivers the reminder described by data synchronously: it
-	// renders and records the notification and sends it to the user's push
-	// subscriptions (the same delivery logic NotificationUseCase.Deliver uses,
-	// composed directly rather than through that interface — see
-	// notification_delivery.go). It enforces the once-only contract via
-	// AlreadySent / RecordSent on the sent-log.
-	//
-	//   - AlreadySent guard fires first (at-least-once broker replay protection).
-	//   - No linked event → warn and return nil (defensive; the scan always names one).
-	//   - No push subscription → record sent (suppress future re-delivery), return nil.
-	//   - RecordSent is called ONLY when the notification was delivered (or there
-	//     was no device to deliver to). A transient send failure leaves the
-	//     sent-log empty so the next scan can retry.
-	DeliverReminder(ctx context.Context, data entity.TicketSaleReminderDueData) error
-
 	// RunDeliverReminder is the deliver-reminder workflow, started by
-	// ScanDueReminders by name ([WorkflowDeliverReminder]).
+	// ScanDueReminders by name ([WorkflowDeliverReminder]). It issues one
+	// sales_reminder notification with the steps of
+	// [NotificationUseCase.RunDeliver].
+	//
+	//   - A reminder recorded as sent (AlreadySent) is not delivered again.
+	//   - A request without a linked event is ignored with a warning; the scan
+	//     always names one.
+	//   - RecordSent is called only when the notification was delivered, or when
+	//     the fan has no browser to deliver to. After any other failed outcome
+	//     nothing is recorded.
+	//
+	// # Possible errors
+	//
+	//   - Any failure to check, render, record or start, unchanged. The step is
+	//     tried again after Unavailable or DeadlineExceeded.
 	RunDeliverReminder(ctx context.Context, f Flow, in entity.TicketSaleReminderDueData) (struct{}, error)
 }
 
 type ticketSaleReminderDeliveryUseCase struct {
 	reminderRepo entity.TicketSaleReminderRepository
-	// delivery composes the entity ports directly (see notification_delivery.go)
-	// instead of depending on NotificationUseCase's interface: DeliverReminder
-	// stays synchronous (no event hop) and shares the same delivery logic that
-	// NotificationUseCase.Deliver uses.
+	// delivery holds what the notification's delivery reads and writes.
 	delivery notificationDeliveryDeps
 	// workflows awaits the sends of the push the deliver-reminder workflow
 	// starts.
@@ -54,7 +49,6 @@ func NewTicketSaleReminderDeliveryUseCase(
 	reminderRepo entity.TicketSaleReminderRepository,
 	notificationRepo entity.NotificationRepository,
 	pushSubRepo entity.PushSubscriptionRepository,
-	sender entity.PushNotificationSender,
 	subjects SubjectDeps,
 	workflows Workflows,
 	metrics PushMetrics,
@@ -65,7 +59,6 @@ func NewTicketSaleReminderDeliveryUseCase(
 		delivery: notificationDeliveryDeps{
 			notificationRepo: notificationRepo,
 			pushSubRepo:      pushSubRepo,
-			sender:           sender,
 			subjects:         subjects,
 			metrics:          metrics,
 			logger:           logger,
@@ -98,62 +91,4 @@ func (uc *ticketSaleReminderDeliveryUseCase) logDeliveryOutcome(
 		return
 	}
 	uc.logger.Warn(ctx, "sales_reminder delivery outcome", attrs...)
-}
-
-// DeliverReminder implements [TicketSaleReminderDeliveryUseCase].
-func (uc *ticketSaleReminderDeliveryUseCase) DeliverReminder(ctx context.Context, data entity.TicketSaleReminderDueData) error {
-	stage := entity.ReminderStage(data.Stage)
-	attrs := []slog.Attr{
-		slog.String("user_id", data.UserID),
-		slog.String("ticket_sale_id", data.TicketSaleID),
-		slog.Int("stage", int(stage)),
-	}
-
-	// Once-only guard: re-check AlreadySent to prevent double-send on
-	// at-least-once broker replay. Not a terminal delivery outcome — no analytics emit.
-	already, err := uc.reminderRepo.AlreadySent(ctx, data.UserID, entity.TicketSaleID(data.TicketSaleID), stage)
-	if err != nil {
-		return fmt.Errorf("ticket_sale_reminder_delivery: AlreadySent check: %w", err)
-	}
-	if already {
-		uc.logger.Info(ctx, "ticket_sale_reminder_delivery: already sent, skipping", attrs...)
-		return nil
-	}
-
-	// A request without a linked event is a defensive skip — the scan always
-	// names one. Not a terminal delivery outcome because no send was attempted,
-	// and not an error (returning one would only page an admin).
-	if !entity.ReminderCanBeSent(data.LinkEventID) {
-		uc.logger.Warn(ctx, "ticket_sale_reminder_delivery: no linked event, skipping", attrs...)
-		return nil
-	}
-
-	// Render, record and dispatch directly (see notification_delivery.go). A
-	// failure to read or record surfaces here so the request runs again.
-	outcome, err := deliverNotification(ctx, uc.delivery, DeliverRequest{
-		UserID: data.UserID,
-		Type:   entity.NotificationTypeSalesReminder,
-		Subject: entity.NotificationSubject{
-			TicketSaleID: data.TicketSaleID,
-			Stage:        stage,
-			EventID:      data.LinkEventID,
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("ticket_sale_reminder_delivery: deliver: %w", err)
-	}
-
-	result := entity.NewReminderOutcome(outcome.Status == DeliveryStatusDelivered, outcome.FailureReason == NotificationFailureReasonNoSubscription)
-	if result.IsSent() {
-		// Delivered, or the fan has no push device and a retry would find none:
-		// record sent so the next scan does not request it again.
-		if err := uc.reminderRepo.RecordSent(ctx, data.UserID, entity.TicketSaleID(data.TicketSaleID), stage); err != nil {
-			uc.logger.Error(ctx, "ticket_sale_reminder_delivery: RecordSent failed", err, attrs...)
-			// Non-fatal: next scan will re-check via ListSentStages / AlreadySent.
-		}
-	}
-	// A failed one leaves the sent-log empty so the next scan requests it
-	// again while the stage is due.
-	uc.logDeliveryOutcome(ctx, data, stage, result.String())
-	return nil
 }

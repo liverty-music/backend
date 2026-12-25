@@ -18,11 +18,11 @@ import (
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
-// subjectFixture runs the real Deliver and List over mocks of their ports, so a
+// subjectFixture runs the real RunDeliver and List over mocks of their ports, so a
 // test reads the message the Notification entity renders from the records a
 // subject names, as the fan's browser receives it.
 type subjectFixture struct {
-	// now is the clock Deliver and List read; time.Now unless a test pins it.
+	// now is the clock RunDeliver and List read; time.Now unless a test pins it.
 	now           func() time.Time
 	users         *entitymocks.MockUserRepository
 	follows       *entitymocks.MockFollowRepository
@@ -73,7 +73,7 @@ func newSubjectFixture(t *testing.T) *subjectFixture {
 	return f
 }
 
-// subjects returns the fixture's ports as what Deliver and List read.
+// subjects returns the fixture's ports as what RunDeliver and List read.
 func (f *subjectFixture) subjects() usecase.SubjectDeps {
 	return usecase.SubjectDeps{
 		Now:           func() time.Time { return f.now() },
@@ -141,16 +141,25 @@ func (f *subjectFixture) recordsAs(id string) *entity.Notification {
 	return stored
 }
 
-// browsers expects one listing of the fan's PushSubscriptions, one per endpoint.
+// browsers makes the fan's PushSubscriptions readable, one per endpoint with the
+// id sub-<endpoint>, as often as the delivery and each send of it read them.
 func (f *subjectFixture) browsers(userID string, endpoints ...string) {
 	subs := make([]*entity.PushSubscription, 0, len(endpoints))
 	for _, endpoint := range endpoints {
-		subs = append(subs, sub(userID, endpoint))
+		s := sub(userID, endpoint)
+		s.ID = "sub-" + endpoint
+		subs = append(subs, s)
 	}
-	f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{userID}).Return(subs, nil).Once()
+	f.pushSubs.EXPECT().ListByUserIDs(mock.Anything, []string{userID}).Return(subs, nil)
 }
 
-// push runs the real Deliver for a fan with one browser that accepts the send
+// deliver runs the deliver-notification workflow of the request and the sends it
+// starts, and returns the Notification's id.
+func (f *subjectFixture) deliver(ctx context.Context, req usecase.DeliverRequest) (string, error) {
+	return f.uc.RunDeliver(ctx, newDeliveryFlow(f), req)
+}
+
+// push delivers the request for a fan with one browser that accepts the send
 // and returns the message that browser received.
 func (f *subjectFixture) push(t *testing.T, req usecase.DeliverRequest) *entity.NotificationPayload {
 	t.Helper()
@@ -163,14 +172,14 @@ func (f *subjectFixture) push(t *testing.T, req usecase.DeliverRequest) *entity.
 			return nil
 		}).Once()
 
-	outcome, err := f.uc.Deliver(context.Background(), req)
+	_, err := f.deliver(context.Background(), req)
 
 	require.NoError(t, err)
-	require.Equal(t, usecase.DeliveryStatusDelivered, outcome.Status)
+	require.Contains(t, f.outcomes(), deliveryOutcomeCall{outcome: "delivered", reason: "none"})
 	return decodeMessage(t, raw)
 }
 
-// startedRequests returns the Deliver requests of the workflows f.uc started,
+// startedRequests returns the deliver requests of the workflows f.uc started,
 // by workflow id. A second start under an id already started starts nothing
 // new, as in the workflow runtime, so the first request under an id is kept.
 func (f *subjectFixture) startedRequests(t *testing.T) map[string]usecase.DeliverRequest {
@@ -211,8 +220,8 @@ func renderedFan(id, language string) *entity.User {
 	return &entity.User{ID: id, Email: id + "@example.com", PreferredLanguage: language, TimeZone: "Asia/Tokyo"}
 }
 
-// newConcertMessages runs the real NotifyNewConcerts for data and then the real
-// Deliver of each notification it started, and returns the message each
+// newConcertMessages runs the real NotifyNewConcerts for data and then
+// delivers each notification it started, and returns the message each
 // follower's browser received, by follower.
 func newConcertMessages(
 	t *testing.T,

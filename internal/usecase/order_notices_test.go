@@ -157,7 +157,7 @@ func (f *noticeFixture) notices() []usecase.OrderNotice {
 }
 
 // runStarted runs the notice workflows the use case started, once per
-// workflow id as the engine does, and returns the Deliver requests they
+// workflow id as the engine does, and returns the deliver requests they
 // started by id.
 func (f *noticeFixture) runStarted(t *testing.T, run func(context.Context, usecase.Flow, usecase.OrderNotice) (struct{}, error)) map[string]usecase.DeliverRequest {
 	t.Helper()
@@ -324,7 +324,7 @@ func TestNotificationUseCase_RunNotifyEventCancelled(t *testing.T) {
 
 		require.NoError(t, err)
 		push, ok := flow.inputs["deliver:concert_cancelled:order-a"].(usecase.DeliverRequest)
-		require.True(t, ok, "Deliver is started named after the type and the Order")
+		require.True(t, ok, "deliver-notification is started named after the type and the Order")
 		assert.Equal(t, "fan-order-a", push.UserID)
 		assert.Equal(t, entity.NotificationTypeConcertCancelled, push.Type)
 		assert.Equal(t, entity.NotificationSubject{OrderID: "order-a"}, push.Subject)
@@ -587,7 +587,7 @@ func TestNotificationUseCase_SendOrderRefunded(t *testing.T) {
 
 		require.NoError(t, err)
 		push, ok := flow.inputs["deliver:order_refunded:order-a"].(usecase.DeliverRequest)
-		require.True(t, ok, "Deliver is started named after the type and the Order")
+		require.True(t, ok, "deliver-notification is started named after the type and the Order")
 		assert.Equal(t, "fan-order-a", push.UserID)
 		assert.Equal(t, entity.NotificationTypeOrderRefunded, push.Type)
 		assert.Equal(t, entity.NotificationSubject{OrderID: "order-a"}, push.Subject)
