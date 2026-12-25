@@ -15,6 +15,7 @@ import (
 	stripe "github.com/stripe/stripe-go/v87"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/pkg/api"
 )
 
 var _ entity.FollowPlanSubscriptions = (*StripeFollowPlanSubscriptions)(nil)
@@ -393,6 +394,18 @@ func checkProrationTime(sub *stripe.Subscription, item *stripe.SubscriptionItem,
 	return nil
 }
 
+// logRestoreFailure logs restoreErr, the failure to undo a change that failed
+// with changeErr. When changeErr may pass, the workflow step makes the whole
+// change again, so it is a warning; otherwise the Subscription stays as it is
+// and an admin has to look at it.
+func (s *StripeFollowPlanSubscriptions) logRestoreFailure(ctx context.Context, changeErr error, msg string, restoreErr error, attrs ...slog.Attr) {
+	if api.IsTransient(changeErr) {
+		s.logger.Warn(ctx, msg, append(attrs, slog.Any("error", restoreErr))...)
+		return
+	}
+	s.logger.Error(ctx, msg, restoreErr, attrs...)
+}
+
 // scheduleEnd makes the Subscription end with its period. A scheduled move to
 // a smaller tier is released first, since Stripe refuses a cancel on a
 // Subscription a Schedule governs; when the cancel then fails, the move is
@@ -410,7 +423,7 @@ func (s *StripeFollowPlanSubscriptions) scheduleEnd(ctx context.Context, sub *st
 		restoreCtx, cancel := restoreContext(ctx)
 		defer cancel()
 		if restoreErr := s.scheduleNextPhase(restoreCtx, sub, nil, scheduledPrice); restoreErr != nil {
-			s.logger.Error(ctx, "failed to put back the scheduled smaller tier after a failed end", restoreErr,
+			s.logRestoreFailure(ctx, err, "failed to put back the scheduled smaller tier after a failed end", restoreErr,
 				slog.String("subscription_id", sub.ID), slog.String("price_id", scheduledPrice))
 		}
 	}
@@ -435,7 +448,7 @@ func (s *StripeFollowPlanSubscriptions) scheduleSmallerTier(ctx context.Context,
 	defer cancel()
 	scheduled, restoreErr := s.putBackEnd(restoreCtx, sub.ID, priceID)
 	if restoreErr != nil {
-		s.logger.Error(ctx, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
+		s.logRestoreFailure(ctx, err, "failed to put back the scheduled end after a failed move to a smaller tier", restoreErr,
 			slog.String("subscription_id", sub.ID))
 	}
 	if scheduled {
@@ -551,7 +564,7 @@ func (s *StripeFollowPlanSubscriptions) scheduleNextPhase(ctx context.Context, s
 		releaseCtx, cancel := restoreContext(ctx)
 		defer cancel()
 		if releaseErr := s.releaseSchedule(releaseCtx, created); releaseErr != nil {
-			s.logger.Error(ctx, "failed to release an unfilled Subscription Schedule", releaseErr,
+			s.logRestoreFailure(ctx, err, "failed to release an unfilled Subscription Schedule", releaseErr,
 				slog.String("subscription_id", sub.ID), slog.String("schedule_id", created.ID))
 		}
 		return err

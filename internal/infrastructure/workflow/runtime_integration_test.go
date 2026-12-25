@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -324,10 +325,11 @@ func TestRuntime_WorkerSignalledWhileAWorkflowWaits(t *testing.T) {
 
 // A signal still ends the wait for a database that is not reachable, which
 // takes up to 5 minutes.
+// @spec components/infrastructure/backend/process/structured-logging "Waiting for the database"
 func TestNewRuntime_SignalledWhileTheDatabaseIsUnreachable(t *testing.T) {
 	// Nothing listens on port 1.
 	pool := newPool(t, "postgres://app@127.0.0.1:1/app?sslmode=disable&connect_timeout=1")
-	logger, _ := newLogger(t)
+	logger, logs := newLogger(t)
 	signalCtx, signal := context.WithCancel(context.Background())
 	defer signal()
 	time.AfterFunc(time.Second, signal)
@@ -336,6 +338,8 @@ func TestNewRuntime_SignalledWhileTheDatabaseIsUnreachable(t *testing.T) {
 	_, err := workflow.NewRuntime(signalCtx, pool, logger)
 
 	require.Error(t, err)
+	assert.Contains(t, logs.String(), `"level":"WARN","msg":"failed to create system database"`)
+	assert.NotContains(t, logs.String(), `"level":"ERROR"`, "the process logs the returned error")
 	assert.Less(t, time.Since(start), waitLimit)
 }
 
@@ -384,6 +388,7 @@ func needsAdmin(status string) bool {
 // first tries, spread over doubling intervals, and then succeeds.
 //
 // @spec components/infrastructure/backend/process/durable-workflows "Payment provider unavailable for 10 minutes"
+// @spec components/infrastructure/backend/process/structured-logging "Workflow step tried again"
 func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
 	defer workflow.ShortenStepRetries(10*time.Millisecond, 200*time.Millisecond)()
 	dsn := setupSystemDB(t)
@@ -403,7 +408,7 @@ func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
 		}
 		return usecase.Step(ctx, f, "after", func(context.Context) (string, error) { return paid + "-then-issued", nil })
 	}
-	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "charge", charge) })
+	_, logs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "charge", charge) })
 	client := newClient(t, dsn)
 
 	require.NoError(t, client.Start(ctx, "charge", "provider-back", "", usecase.WithTimeout(time.Hour)))
@@ -413,6 +418,8 @@ func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
 	assert.Equal(t, "paid-then-issued", got, "the workflow continues after the step")
 	assert.Equal(t, int32(failures+1), tries.Load())
 	assert.False(t, needsAdmin(workflowStatus(t, dsn, "provider-back")), "nothing is reported")
+	assert.Equal(t, failures, strings.Count(logs.String(), `"msg":"step failed, retrying"`), "each retry is logged")
+	assert.NotContains(t, logs.String(), `"level":"ERROR"`)
 }
 
 // The 24-hour deadline is scaled down to two seconds.

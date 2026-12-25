@@ -122,7 +122,10 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 		return 0, err
 	}
 	// A sale that cannot be stored now is left to a later search.
-	totalNew, _ := uc.storeFound(ctx, search.Found, artistAttrs(artist))
+	totalNew, err := uc.storeFound(ctx, search.Found, artistAttrs(artist))
+	if err != nil && ctx.Err() == nil {
+		uc.logger.Error(ctx, "ticket_sale_discovery: sales left to a later search", err, artistAttrs(artist)...)
+	}
 	uc.reportSearch(ctx, artist.ID, DiscoveryTriggerDaily, "", len(search.SeriesIDs), len(search.Found), totalNew)
 	if err := uc.recordSearch(ctx, search, totalNew); err != nil {
 		return totalNew, err
@@ -307,13 +310,16 @@ func (uc *ticketSaleDiscoveryUseCase) storeFound(ctx context.Context, found []*e
 			return totalNew, ctx.Err()
 		}
 		_, outcome, err := uc.ticketSaleRepo.UpsertDiscovered(ctx, sale, now)
-		if passing == nil && (errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)) {
-			passing = err
-		}
 		if err != nil {
-			uc.logger.Error(ctx, "ticket_sale_discovery: upsert failed", err,
-				append(attrs, slog.String("series_id", sale.SeriesID),
-					slog.String("sale_start", sale.SaleStartTime.Format(time.RFC3339)))...)
+			saleAttrs := slices.Concat(attrs, []slog.Attr{slog.String("series_id", sale.SeriesID),
+				slog.String("sale_start", sale.SaleStartTime.Format(time.RFC3339))})
+			if !isTransient(err) {
+				uc.logger.Error(ctx, "ticket_sale_discovery: upsert failed", err, saleAttrs...)
+				continue
+			}
+			// The caller stores again or logs the error it gets.
+			uc.logger.Warn(ctx, "ticket_sale_discovery: upsert failed", append(saleAttrs, slog.Any("error", err))...)
+			passing = cmp.Or(passing, err)
 			continue
 		}
 		if outcome == entity.UpsertOutcomeInserted {

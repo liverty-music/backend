@@ -1,6 +1,7 @@
 package payment_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -130,9 +132,15 @@ func (s *followPlanStub) form(t *testing.T, route string, n int) url.Values {
 // newFollowPlans starts the stub and the adapter on it.
 func newFollowPlans(t *testing.T, stub *followPlanStub) *payment.StripeFollowPlanSubscriptions {
 	t.Helper()
+	return newFollowPlansWithLogger(t, stub, mustLogger(t))
+}
+
+// newFollowPlansWithLogger is newFollowPlans for an adapter that logs to logger.
+func newFollowPlansWithLogger(t *testing.T, stub *followPlanStub, logger *logging.Logger) *payment.StripeFollowPlanSubscriptions {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(stub.handler))
 	t.Cleanup(srv.Close)
-	plans, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
+	plans, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, logger)
 	require.NoError(t, err)
 	return plans
 }
@@ -856,6 +864,29 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, []string{updateSub, createSched, updateSub}, stub.writes(), "the cancel is tried without a re-read")
 		assert.Equal(t, "true", stub.form(t, updateSub, 1).Get("cancel_at_period_end"))
+	})
+
+	t.Run("a put-back that fails is an error only when the change is not made again", func(t *testing.T) {
+		t.Parallel()
+		for level, failure := range map[string]*stubResponse{
+			"WARN":  {status: http.StatusTooManyRequests, body: stripeErrorBody("invalid_request_error", "rate_limit")},
+			"ERROR": {status: http.StatusBadRequest, body: stripeErrorBody("invalid_request_error", "")},
+		} {
+			stub := newFollowPlanStub(map[string]*stubResponse{
+				getSub:      ok(subscriptionBody("active", arenaPrice, map[string]any{"cancel_at_period_end": true})),
+				updateSub:   ok(subscriptionBody("active", arenaPrice, nil)),
+				createSched: failure,
+			})
+			stub.beforeAnswer(createSched, func() { stub.routes[updateSub] = serverError })
+			var logs bytes.Buffer
+			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+			require.NoError(t, err)
+
+			err = newFollowPlansWithLogger(t, stub, logger).ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierArena, entity.FollowPlanTierHall, nil)
+
+			require.Error(t, err)
+			assert.Contains(t, logs.String(), `"level":"`+level+`","msg":"failed to put back the scheduled end`)
+		}
 	})
 
 	t.Run("a failed Schedule update releases the new Schedule before putting the end back", func(t *testing.T) {

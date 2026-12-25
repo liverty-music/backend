@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/liverty-music/backend/pkg/api"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -231,6 +234,28 @@ func TestFromHTTP_ContextErrorWrappedByHTTPClient(t *testing.T) {
 			t.Parallel()
 
 			assert.ErrorIs(t, api.FromHTTP(tt.err, nil, "op"), tt.wantErr)
+		})
+	}
+}
+
+func TestLogFailure(t *testing.T) {
+	t.Parallel()
+	for code, want := range map[codes.Code]string{
+		codes.Unavailable:      "WARN",
+		codes.DeadlineExceeded: "WARN",
+		codes.PermissionDenied: "ERROR",
+		codes.Internal:         "ERROR",
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			logger, err := logging.New(logging.WithWriter(&buf), logging.WithFormat(logging.FormatJSON))
+			require.NoError(t, err)
+
+			api.LogFailure(context.Background(), logger, "the query failed", apperr.New(code, "failed"))
+
+			assert.Contains(t, buf.String(), `"level":"`+want+`"`)
+			assert.Contains(t, buf.String(), `"error"`)
 		})
 	}
 }

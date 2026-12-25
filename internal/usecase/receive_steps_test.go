@@ -1,12 +1,14 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -71,13 +73,15 @@ type discoverRun struct {
 	*discoveryMocks
 	uc  usecase.TicketSaleDiscoveryUseCase
 	now time.Time
+	// logs is what the use case logs.
+	logs *bytes.Buffer
 }
 
 func newDiscoverRun(t *testing.T) *discoverRun {
 	t.Helper()
 	m := newDiscoveryMocks(t)
 	now := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
-	r := &discoverRun{discoveryMocks: m, now: now}
+	r := &discoverRun{discoveryMocks: m, now: now, logs: &bytes.Buffer{}}
 	r.uc = r.useCase(t, nil)
 	return r
 }
@@ -85,8 +89,11 @@ func newDiscoverRun(t *testing.T) *discoverRun {
 // useCase returns the usecase over the mocks of r, reporting to analytics when
 // it is given.
 func (r *discoverRun) useCase(t *testing.T, analytics usecase.AnalyticsClient) usecase.TicketSaleDiscoveryUseCase {
+	t.Helper()
+	logger, err := logging.New(logging.WithWriter(r.logs), logging.WithFormat(logging.FormatJSON))
+	require.NoError(t, err)
 	return usecase.NewTicketSaleDiscoveryUseCase(r.concertRepo, r.artistRepo, r.salesRepo,
-		r.searchRepo, r.journeyRepo, r.searcher, analytics, func() time.Time { return r.now }, newTestLogger(t))
+		r.searchRepo, r.journeyRepo, r.searcher, analytics, func() time.Time { return r.now }, logger)
 }
 
 // asks makes the performer need a search, times times.
@@ -268,6 +275,8 @@ func TestTicketSaleDiscoveryUseCase_RunDiscover(t *testing.T) {
 		flow := newReplayFlow()
 		_, err := r.uc.RunDiscover(ctx, flow, in)
 		require.ErrorIs(t, err, apperr.ErrUnavailable, "the search is not recorded")
+		assert.Contains(t, r.logs.String(), `"level":"WARN"`)
+		assert.NotContains(t, r.logs.String(), `"level":"ERROR"`, "the step is tried again")
 
 		r.stores("first", r.sale("first"))
 		_, err = r.uc.RunDiscover(ctx, flow, in)
