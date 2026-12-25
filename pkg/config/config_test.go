@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1086,9 +1087,23 @@ func TestServerConfig_Validate_SignInCheckPerWorkload(t *testing.T) {
 	}
 }
 
-// No process other than the API servers reads an introspection key.
+// The identity service is the only process that reads a management credential of
+// the identity provider.
 //
 // @spec components/infrastructure/backend/process/identity-provider-credentials "API server deployment"
+func TestOtherProcessesReadNoManagementCredential(t *testing.T) {
+	t.Parallel()
+	managementKeys := func(cfg any) []string {
+		return slices.DeleteFunc(envconfigNames(reflect.TypeOf(cfg)), func(name string) bool { return !strings.Contains(name, "MACHINE_KEY") })
+	}
+
+	for _, cfg := range []any{ServerConfig{}, WorkerConfig{}, JobConfig{}, SeriesImageProcessorConfig{}, ArtistHeroMirrorConfig{}, MusicCatalogImportConfig{}} {
+		assert.Empty(t, managementKeys(cfg), "%T", cfg)
+	}
+	assert.Len(t, managementKeys(IdentityConfig{}), 3, "the name the credentials are found by")
+}
+
+// No process other than the API servers reads an introspection key.
 func TestOtherProcessesReadNoIntrospectionKey(t *testing.T) {
 	t.Parallel()
 

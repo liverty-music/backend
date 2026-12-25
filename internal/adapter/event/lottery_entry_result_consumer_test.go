@@ -140,7 +140,7 @@ func TestLotteryEntryResultConsumer_HandleSendLotteryLoss(t *testing.T) {
 			entity.SubjectLotteryEntryLost, entityv1.LotteryEntryLostReason_LOTTERY_ENTRY_LOST_REASON_NOT_DRAWN)))
 	})
 
-	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
+	t.Run("an unavailable mail service is returned, so the delivery is tried again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		notifications.EXPECT().SendLotteryLoss(anyCtx, entity.LotteryEntryID("entry-1")).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
@@ -149,7 +149,7 @@ func TestLotteryEntryResultConsumer_HandleSendLotteryLoss(t *testing.T) {
 		err := consumer.HandleSendLotteryLoss(context.Background(), makeResultMsg(t, "announcement-1",
 			entity.SubjectLotteryEntryLost, entityv1.LotteryEntryLostReason_LOTTERY_ENTRY_LOST_REASON_NOT_DRAWN))
 
-		require.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the delivery is tried again")
 	})
 }
 
@@ -176,12 +176,11 @@ func TestLotteryEntryResultConsumer_HandleMarkLost(t *testing.T) {
 		assert.NoError(t, consumer.HandleMarkLost(context.Background(), msg(t)))
 	})
 
-	t.Run("a failed MarkLost nacks the message", func(t *testing.T) {
+	t.Run("a failed MarkLost fails the delivery", func(t *testing.T) {
 		t.Parallel()
 		consumer, journeys := setup(t)
 		journeys.EXPECT().MarkLost(mock.Anything, lostEntry).Return(apperr.ErrUnavailable).Once()
 
-		// The router nacks a message whose handler returns an error.
 		assert.ErrorIs(t, consumer.HandleMarkLost(context.Background(), msg(t)), apperr.ErrUnavailable)
 	})
 

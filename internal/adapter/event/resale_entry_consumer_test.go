@@ -106,7 +106,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded(t *testing.T) {
 		})
 	}
 
-	t.Run("an unavailable mail service is returned for the router to deliver again", func(t *testing.T) {
+	t.Run("an unavailable mail service is returned, so the delivery is tried again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.Unavailable, "postmark down")).Once()
@@ -114,14 +114,14 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded(t *testing.T) {
 
 		err := consumer.HandleSendResaleEntryEnded(context.Background(), makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLost, 0))
 
-		require.ErrorIs(t, err, apperr.ErrUnavailable, "the router delivers it again")
+		require.ErrorIs(t, err, apperr.ErrUnavailable, "the delivery is tried again")
 	})
 }
 
 func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 	t.Parallel()
 
-	t.Run("a mail service that timed out is returned for the router to deliver again", func(t *testing.T) {
+	t.Run("a mail service that timed out is returned, so the delivery is tried again", func(t *testing.T) {
 		t.Parallel()
 		notifications := ucmocks.NewMockNotificationUseCase(t)
 		notifications.EXPECT().SendResaleEntryEnded(anyCtx, entity.ResaleEntryID("entry-1")).Return(apperr.New(codes.DeadlineExceeded, "postmark timed out")).Once()
@@ -129,7 +129,7 @@ func TestResaleEntryConsumer_HandleSendResaleEntryEnded_Errors(t *testing.T) {
 
 		err := consumer.HandleSendResaleEntryEnded(context.Background(), makeResaleEntryMsg(t, "announcement-1", entity.SubjectResaleEntryLapsed, 0))
 
-		require.ErrorIs(t, err, apperr.ErrDeadlineExceeded, "the router delivers it again")
+		require.ErrorIs(t, err, apperr.ErrDeadlineExceeded, "the delivery is tried again")
 	})
 
 	t.Run("any other error is returned as it is", func(t *testing.T) {
