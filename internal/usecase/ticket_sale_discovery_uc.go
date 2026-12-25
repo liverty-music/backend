@@ -117,6 +117,7 @@ func (uc *ticketSaleDiscoveryUseCase) DiscoverForArtist(ctx context.Context, art
 	}
 	search, err := uc.search(ctx, input)
 	if err != nil {
+		uc.logger.Error(ctx, msgSaleSearchFailed, err, artistAttrs(artist)...)
 		uc.reportSearch(ctx, artist.ID, DiscoveryTriggerDaily, errorCode(err), len(input.Series), 0, 0)
 		return 0, err
 	}
@@ -182,15 +183,19 @@ func (uc *ticketSaleDiscoveryUseCase) whatToSearch(ctx context.Context, artist *
 	}, nil
 }
 
+// msgSaleSearchFailed is the log entry of a failed search. The daily run writes
+// it at ERROR, which alerts an admin; a run started by tracking at WARNING,
+// because the search is tried again, at the latest by the next daily run.
+const msgSaleSearchFailed = "ticket_sale_discovery: searcher failed for artist"
+
 // search makes step 4 of [ticketSaleDiscoveryUseCase.DiscoverForArtist]. It
-// stores and reports nothing.
+// stores and reports nothing, and leaves a failure for the caller to log.
 func (uc *ticketSaleDiscoveryUseCase) search(ctx context.Context, in *entity.PublishedSaleSearchInput) (artistSearch, error) {
 	attrs := []slog.Attr{slog.String("artist_id", in.ArtistID), slog.String("artist_name", in.ArtistName)}
 	searchedTime := uc.clock()
 	found, err := uc.searcher.SearchPublishedSales(ctx, in)
 	if err != nil {
 		// Nothing is recorded, so the next daily run searches these series again.
-		uc.logger.Error(ctx, "ticket_sale_discovery: searcher failed for artist", err, attrs...)
 		return artistSearch{}, err
 	}
 	uc.logger.Info(ctx, "ticket_sale_discovery: searcher returned sales",
