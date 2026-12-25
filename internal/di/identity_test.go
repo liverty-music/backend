@@ -18,6 +18,7 @@ import (
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/server"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -38,6 +39,7 @@ func readiness(t *testing.T, h *rpc.ProcessHealthCheckHandler, service string) g
 // issuer: no database or messaging settings exist for it.
 //
 // @spec components/infrastructure/backend/process/health-probes "Identity provider unreachable"
+// @spec components/infrastructure/backend/process/goroutine-leak-detection "Profile of a healthy process"
 func TestInitializeIdentityApp_StartsWithoutDatabaseWhileIdentityProviderIsUnreachable(t *testing.T) {
 	t.Setenv("ENVIRONMENT", "local")
 	// The issuer host must start with "auth."; ".invalid" never resolves.
@@ -46,10 +48,12 @@ func TestInitializeIdentityApp_StartsWithoutDatabaseWhileIdentityProviderIsUnrea
 	t.Setenv("ZITADEL_MACHINE_KEY_FOR_BACKEND_APP_PATH", writeMachineKey(t))
 	t.Setenv("ZITADEL_MACHINE_KEY_FOR_FAN_PASSKEY_RECOVERY_PATH", writeMachineKey(t))
 	t.Setenv("ZITADEL_MACHINE_KEY_FOR_ORGANIZER_PROVISIONER_PATH", writeMachineKey(t))
+	debugPort := testutil.SetDebugPort(t)
 	t.Cleanup(shutdown.Reset)
 
-	app, err := di.InitializeIdentityApp(context.Background())
+	app, err := di.InitializeIdentityApp(t.Context())
 	require.NoError(t, err)
+	testutil.RequireNoGoroutineLeak(t, debugPort)
 
 	assert.Equal(t, grpchealth.StatusNotServing, readiness(t, app.Health, ""), "not ready before the listeners are bound")
 	app.Health.SetReady()

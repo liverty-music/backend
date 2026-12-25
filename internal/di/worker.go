@@ -65,6 +65,8 @@ func InitializeWorkerApp(ctx context.Context) (*WorkerApp, error) {
 		return nil, err
 	}
 	shutdown.AddObservePhase(telemetryCloser)
+	// Before the wait for the database, so a worker stuck at start is seen too.
+	startGoroutineLeakDetection(ctx, cfg.GoroutineLeak, cfg.Telemetry.ServiceName, logger)
 
 	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger)
 	if err != nil {

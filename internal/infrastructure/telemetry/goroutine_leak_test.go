@@ -20,6 +20,8 @@ import (
 // goroutineleak testdata), so we pin it for the duration and yield to let the
 // wedged goroutine park before sampling. This is white-box (package telemetry)
 // because it asserts on the sampler's stored count that backs the gauge.
+//
+// @spec components/infrastructure/backend/process/goroutine-leak-detection "Goroutine blocked for good"
 func TestGoroutineLeakMonitor_HealthyThenWedged(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 

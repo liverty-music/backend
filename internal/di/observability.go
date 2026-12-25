@@ -13,20 +13,18 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// startGoroutineLeakDetection wires the Go 1.27 goroutine-leak surfaces when
-// enabled: an internal-only pprof listener (for on-demand full profiles) and a
-// periodic sampler that publishes the backend_goroutine_leak_count gauge (for
-// alerting). Both are no-ops when disabled, so local/dev runs and short-lived
-// jobs skip the overhead. Shared by the api and consumer bootstrappers.
+// startGoroutineLeakDetection starts the goroutine leak detection of a
+// long-running process: an internal-only pprof listener (for on-demand full
+// profiles) and a periodic sampler that publishes the
+// backend_goroutine_leak_count gauge (for alerting).
+//
+// Every process that serves until it is stopped calls it, in every environment:
+// no setting turns it off, because a process that does not sample looks the same
+// as one without leaks. Jobs, which end by themselves, do not call it.
 //
 // The debug listener is registered with the shutdown Drain phase; the sampler
 // stops when ctx is canceled.
 func startGoroutineLeakDetection(ctx context.Context, cfg config.GoroutineLeakConfig, workload string, logger *logging.Logger) {
-	if !cfg.Enabled {
-		logger.Info(ctx, "goroutine leak detection disabled")
-		return
-	}
-
 	debugSrv := server.NewDebugServer(cfg, logger)
 	go func() {
 		if err := debugSrv.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -37,7 +35,7 @@ func startGoroutineLeakDetection(ctx context.Context, cfg config.GoroutineLeakCo
 
 	infratelemetry.NewGoroutineLeakMonitor(workload, cfg.SampleInterval, logger).Start(ctx)
 
-	logger.Info(ctx, "goroutine leak detection enabled",
+	logger.Info(ctx, "goroutine leak detection started",
 		slog.Int("debug_port", cfg.Port),
 		slog.Duration("sample_interval", cfg.SampleInterval),
 	)

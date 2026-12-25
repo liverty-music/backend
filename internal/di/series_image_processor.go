@@ -70,6 +70,7 @@ func InitializeSeriesImageProcessorApp(ctx context.Context) (*SeriesImageProcess
 	app := NewSeriesImageProcessorApp(cfg, renderer, logger)
 	shutdown.AddDrainPhase(app.Health, app.WorkflowWorkerServer, app.HealthServer)
 	shutdown.AddObservePhase(telemetryCloser)
+	startGoroutineLeakDetection(ctx, cfg.GoroutineLeak, cfg.Telemetry.ServiceName, logger)
 	return app, nil
 }
 
