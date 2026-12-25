@@ -138,11 +138,13 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 	searchErr := apperr.New(codes.PermissionDenied, "spend cap reached")
 
 	tests := []struct {
-		name       string
-		setup      func(m *discoveryMocks)
-		wantCount  int
-		wantErr    error
-		wantErrMsg string
+		name      string
+		setup     func(m *discoveryMocks)
+		wantCount int
+		// wantErrorLogs is checked when it is set.
+		wantErrorLogs int
+		wantErr       error
+		wantErrMsg    string
 	}{
 		{
 			// @spec components/usecase/ticket-sale/discover-for-artist "Tracked series with nothing pending"
@@ -381,7 +383,8 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				m.salesRepo.EXPECT().UpsertDiscovered(mock.Anything, candidate3, mock.Anything).Return(entity.TicketSaleID("sale-3"), entity.UpsertOutcomeInserted, nil).Once()
 				m.record([]string{"series-a"}, nil)
 			},
-			wantCount: 2,
+			wantCount:     2,
+			wantErrorLogs: 1,
 		},
 		{
 			// @spec components/usecase/ticket-sale/discover-for-artist "New sale"
@@ -404,7 +407,8 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			logger, err := logging.New()
+			var logs bytes.Buffer
+			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 			require.NoError(t, err)
 			m := newDiscoveryMocks(t)
 			tt.setup(m)
@@ -424,6 +428,9 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 				require.NoError(t, err)
 			}
 			assert.Equal(t, tt.wantCount, got)
+			if tt.wantErrorLogs > 0 {
+				assert.Equal(t, tt.wantErrorLogs, strings.Count(logs.String(), `"level":"ERROR"`), "the daily run alerts an admin")
+			}
 		})
 	}
 }

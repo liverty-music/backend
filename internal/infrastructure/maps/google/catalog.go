@@ -298,13 +298,10 @@ func (c *Client) doCatalogRequest(ctx context.Context, req *http.Request, fieldM
 		if resp != nil {
 			attrs = append(attrs, slog.Int("statusCode", resp.StatusCode))
 		}
-		// A 4xx answers the request (e.g. an unknown place id) and is not an
-		// outage, so only network failures and 5xx are logged as errors.
-		if resp == nil || resp.StatusCode >= http.StatusInternalServerError {
-			c.logger.Error(ctx, failMsg, err, attrs...)
-		} else {
-			c.logger.Warn(ctx, failMsg, append(attrs, slog.Any("error", err))...)
-		}
+		// A warning whatever the failure: a 4xx answers the request (e.g. an
+		// unknown place id), and an outage may pass, so the caller that gives
+		// up on it logs the error.
+		c.logger.Warn(ctx, failMsg, append(attrs, slog.Any("error", err))...)
 		return err
 	}
 

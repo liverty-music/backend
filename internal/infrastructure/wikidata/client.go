@@ -193,7 +193,7 @@ func (c *Client) query(ctx context.Context, sparql string) (*sparqlResponse, err
 	defer func() { _ = resp.Body.Close() }()
 
 	if err := statusError(resp); err != nil {
-		c.logger.Error(ctx, "wikidata query failed", err, slog.Int("statusCode", resp.StatusCode))
+		api.LogFailure(ctx, c.logger, "wikidata query failed", err, slog.Int("statusCode", resp.StatusCode))
 		return nil, err
 	}
 

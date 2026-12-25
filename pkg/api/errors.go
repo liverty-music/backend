@@ -10,6 +10,7 @@ import (
 	"github.com/liverty-music/backend/pkg/httpx"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 )
 
 // FromHTTP converts a network error or an HTTP response into a structured application error.
@@ -102,4 +103,22 @@ func statusToCode(statusCode int) codes.Code {
 			return codes.Internal
 		}
 	}
+}
+
+// IsTransient reports whether err is a failure after which a workflow step is
+// tried again: Unavailable or DeadlineExceeded.
+func IsTransient(err error) bool {
+	return errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded)
+}
+
+// LogFailure logs err, the failure of a call that the caller of a client gets
+// back. One that may pass is a warning, because a workflow step makes the call
+// again and an ERROR entry alerts an admin; whoever gives up on it logs the
+// error. Any other failure (a refused account, a broken request) is an error.
+func LogFailure(ctx context.Context, logger *logging.Logger, msg string, err error, attrs ...slog.Attr) {
+	if IsTransient(err) {
+		logger.Warn(ctx, msg, append(attrs, slog.Any("error", err))...)
+		return
+	}
+	logger.Error(ctx, msg, err, attrs...)
 }

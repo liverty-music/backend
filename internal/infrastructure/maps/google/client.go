@@ -158,7 +158,7 @@ func (c *Client) SearchText(ctx context.Context, name, adminArea string) ([]Plac
 		if resp != nil {
 			attrs = append(attrs, slog.Int("statusCode", resp.StatusCode))
 		}
-		c.logger.Error(ctx, "google maps search failed", err, attrs...)
+		api.LogFailure(ctx, c.logger, "google maps search failed", err, attrs...)
 		return nil, err
 	}
 

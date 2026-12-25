@@ -56,7 +56,7 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 		SystemDBPool:       pool,
 		DatabaseSchema:     Schema,
 		SkipMigrations:     true,
-		Logger:             slog.New(retryAtWarning{logger.Slog().Handler()}),
+		Logger:             slog.New(engineLog{logger.Slog().Handler()}),
 	}
 	dctx, err := newContext(ctx, cfg, logger)
 	if err != nil {

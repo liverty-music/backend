@@ -168,7 +168,7 @@ func (c *client) ResolveImages(ctx context.Context, mbid string) (*entity.Fanart
 	}
 
 	if err := api.FromHTTP(nil, resp, "fanarttv api request failed"); err != nil {
-		c.logger.Error(ctx, "fanarttv HTTP request failed", err,
+		api.LogFailure(ctx, c.logger, "fanarttv HTTP request failed", err,
 			slog.String("mbid", mbid), slog.Int("statusCode", resp.StatusCode))
 		return nil, err
 	}

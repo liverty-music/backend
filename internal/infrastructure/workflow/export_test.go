@@ -3,12 +3,19 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-logging/logging"
 )
+
+// RetriedByCaller are the entries of DBOS that the runtime writes at WARNING.
+var RetriedByCaller = retriedByCaller
+
+// NewEngineLog returns the handler of DBOS's log that writes to h.
+func NewEngineLog(h slog.Handler) slog.Handler { return engineLog{h} }
 
 // ShortenStepRetries makes failed steps retry after base, at most max apart,
 // for tests that cannot wait the production intervals. It returns a function
