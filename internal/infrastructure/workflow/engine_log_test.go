@@ -101,8 +101,6 @@ func TestRuntime_StoppedWhileItReadsItsQueues(t *testing.T) {
 }
 
 // The database drops every connection of a running worker, as when it restarts.
-//
-// @spec components/infrastructure/backend/process/structured-logging "Waiting for the database"
 func TestRuntime_DatabaseDropsItsConnections(t *testing.T) {
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
@@ -124,5 +122,6 @@ func TestRuntime_DatabaseDropsItsConnections(t *testing.T) {
 	var got string
 	require.NoError(t, client.Await(ctx, "after", waitLimit, &got))
 	assert.Equal(t, "works", got)
+	assert.Contains(t, logs.String(), `"level":"WARN","msg":"Retrying `)
 	assert.NotContains(t, logs.String(), `"level":"ERROR"`)
 }
