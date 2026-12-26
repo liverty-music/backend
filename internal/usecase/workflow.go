@@ -54,23 +54,18 @@ type Flow interface {
 // without it is the wait's: it timed out, or the run could not be read.
 var ErrWorkflowFailed = errors.New("workflow run failed")
 
-// Workflows starts, signals and waits for workflows from outside a workflow
+// Workflows starts and waits for workflows from outside a workflow
 // (API handlers, jobs). These callers never run a workflow
 // themselves; the workflow worker does.
 type Workflows interface {
 	// Start starts the named workflow with input, once per id: starting an id
 	// that exists returns without starting a second run.
 	Start(ctx context.Context, workflow, id string, input any, opts ...StartOption) error
-	// Send sends message to the workflow id under topic, for its Recv.
-	Send(ctx context.Context, id, topic string, message any) error
 	// Await waits up to timeout for the workflow id to end and decodes its
 	// result into out. It fails with DeadlineExceeded when the timeout passes,
 	// and with the run's failure, marked ErrWorkflowFailed, when the run ended
 	// with an error.
 	Await(ctx context.Context, id string, timeout time.Duration, out any) error
-	// Cancel stops a workflow that has not started yet and reports whether it did;
-	// false means it already started or ended.
-	Cancel(ctx context.Context, id string) (bool, error)
 }
 
 // WorkflowStarter starts workflows, for a usecase that does no more with them.

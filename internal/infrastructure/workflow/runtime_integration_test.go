@@ -315,7 +315,7 @@ func TestRuntime_WorkerSignalledWhileAWorkflowWaits(t *testing.T) {
 	require.Equal(t, "PENDING", workflowStatus(t, dsn, "signalled-while-waiting"), "a redeploy is not a cancellation")
 
 	startWorker(t, dsn, register)
-	require.NoError(t, client.Send(ctx, "signalled-while-waiting", "go", "go"))
+	require.NoError(t, workflow.SendSignal(client, "signalled-while-waiting", "go", "go"))
 	var got string
 	require.NoError(t, client.Await(ctx, "signalled-while-waiting", waitLimit, &got))
 
