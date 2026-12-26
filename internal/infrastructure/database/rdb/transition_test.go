@@ -30,7 +30,7 @@ func TestApplyTransition(t *testing.T) {
 		tx, err := db.Pool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback(ctx) }()
-		if err := rdb.ApplyTransitionOfLotteryEntry(ctx, tx, "lottery_entries", "state", string(entry.ID), tr, "lost_reason = $4", int16(entity.LotteryEntryLostReasonCardNotCharged)); err != nil {
+		if err := rdb.ApplyTransitionOfLotteryEntry(ctx, tx, rdb.LotteryEntryLoseQuery, "lottery_entries", string(entry.ID), tr, int16(entity.LotteryEntryLostReasonCardNotCharged)); err != nil {
 			return err
 		}
 		return tx.Commit(ctx)

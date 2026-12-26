@@ -14,17 +14,22 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// disputedOrderCondition is the SQL condition that the Order named by the
-// orderID expression is disputed: it has an open (Open, Contested) or an
-// unsettled (Accepted, Lost without settle time) Dispute, as
-// [entity.IsDisputed] reads it. orderID is SQL text written in the repository,
-// never input.
-func disputedOrderCondition(orderID string) string {
-	return `EXISTS (
+// disputedHead and disputedTail enclose the expression naming an Order in the
+// SQL condition that the Order is disputed: it has an open (Open, Contested) or
+// an unsettled (Accepted, Lost without settle time) Dispute, as
+// [entity.IsDisputed] reads it. They and the conditions below are constants, so
+// the privileges a statement needs can be read from its text.
+const (
+	disputedHead = `EXISTS (
 		SELECT 1 FROM disputes disputed
-		WHERE disputed.order_id = ` + orderID + `
+		WHERE disputed.order_id = `
+	disputedTail = `
 		  AND (disputed.status IN (1, 2) OR (disputed.status IN (3, 5) AND disputed.settle_time IS NULL)))`
-}
+
+	orderDisputedQuery          = `SELECT ` + disputedHead + `$1` + disputedTail
+	disputedSettlementCondition = disputedHead + `settlements.order_id` + disputedTail
+	disputedListedCondition     = disputedHead + `listed.order_id` + disputedTail
+)
 
 // lockOrderQuery takes the Order row for update, before any row of the Order
 // (Tickets, listings, Settlement) is locked, and reads its status. Every path
