@@ -110,9 +110,9 @@ const (
 // disputed Releasing under the claim. The dispute check takes no lock: a
 // Dispute recorded after the claim lets that payout go ahead, and its settlement
 // claws it back if it is lost.
-var claimSettlementQuery = `
+const claimSettlementQuery = `
 	UPDATE settlements SET status = 4, release_claim = $2
-	WHERE id = $1 AND status = 1 AND NOT ` + disputedOrderCondition("settlements.order_id")
+	WHERE id = $1 AND status = 1 AND NOT ` + disputedSettlementCondition
 
 // GetByOrderID implements [entity.SettlementRepository].
 func (r *SettlementRepository) GetByOrderID(ctx context.Context, orderID entity.OrderID) (*entity.Settlement, error) {

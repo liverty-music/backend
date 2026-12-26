@@ -130,12 +130,12 @@ const (
 // resaleEntryFreeListingsQuery lists the stock's listings free for a draw,
 // oldest first: Listed, allocated to no entry or a Lost one, and of an Order
 // that is not disputed.
-var resaleEntryFreeListingsQuery = `
+const resaleEntryFreeListingsQuery = `
 	SELECT rl.id FROM resale_listings rl
 	JOIN tickets listed ON listed.id = rl.ticket_id
 	LEFT JOIN resale_entries x ON x.id = rl.resale_entry_id
 	WHERE rl.ticket_stock_id = $1 AND rl.status = 1 AND (rl.resale_entry_id IS NULL OR x.state = 3)
-	  AND NOT ` + disputedOrderCondition("listed.order_id") + `
+	  AND NOT ` + disputedListedCondition + `
 	ORDER BY rl.create_time, rl.id
 `
 

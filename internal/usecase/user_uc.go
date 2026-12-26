@@ -794,7 +794,7 @@ func (uc *userUseCase) Update(ctx context.Context, providerUserID string, fullNa
 		return nil, err
 	}
 	var updated *entity.User
-	err = uc.transactor.Run(ctx, LockUser(entity.UserID(user.ID)), func(ctx context.Context) error {
+	err = uc.transactor.LockUser(ctx, entity.UserID(user.ID), func(ctx context.Context) error {
 		current, err := uc.userRepo.Get(ctx, user.ID)
 		if err != nil {
 			return err

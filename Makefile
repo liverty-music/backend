@@ -81,8 +81,12 @@ test-db-clean:
 
 ## test-integration: integration tests (DB must already be running)
 ## Pass GOTEST_FLAGS for CI-specific options (e.g., coverage)
+## The database privilege test analyses the whole program in one goroutine;
+## under the race detector it takes several times as long and finds no race, so
+## its files are built without it and run here on their own.
 test-integration:
 	go test -tags=integration -race -timeout=5m $(GOTEST_FLAGS) ./...
+	go test -count=1 -timeout=5m ./internal/testutil/dbprivilege/
 
 ## test-stripe-e2e: opt-in Stripe SANDBOX (test-mode) end-to-end — NO real money.
 ## Requires a test-mode key in STRIPE_SECRET_KEY (rk_test_…/sk_test_…); charges use

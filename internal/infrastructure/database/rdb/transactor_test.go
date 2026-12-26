@@ -12,10 +12,9 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
-	"github.com/liverty-music/backend/internal/usecase"
 )
 
-func TestTransactor_Run(t *testing.T) {
+func TestTransactor_Lock(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -30,7 +29,7 @@ func TestTransactor_Run(t *testing.T) {
 		require.NoError(t, follows.Follow(ctx, userID, artistID))
 		boom := errors.New("boom")
 
-		err := transactor.Run(ctx, usecase.LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+		err := transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 			if err := follows.Unfollow(ctx, userID, artistID); err != nil {
 				return err
 			}
@@ -49,10 +48,10 @@ func TestTransactor_Run(t *testing.T) {
 
 	t.Run("a second run waits and reads what the first wrote", func(t *testing.T) {
 		userID, _ := seedFan(t, db)
-		lock := usecase.LockUser(entity.UserID(userID))
+		lock := entity.UserID(userID)
 		inFirst, firstDone := make(chan struct{}), make(chan error, 1)
 		go func() {
-			firstDone <- transactor.Run(ctx, lock, func(ctx context.Context) error {
+			firstDone <- transactor.LockUser(ctx, lock, func(ctx context.Context) error {
 				close(inFirst)
 				// Let the second run reach the lock before this one writes.
 				time.Sleep(200 * time.Millisecond)
@@ -64,7 +63,7 @@ func TestTransactor_Run(t *testing.T) {
 		<-inFirst
 
 		var read *entity.FollowPlan
-		err := transactor.Run(ctx, lock, func(ctx context.Context) error {
+		err := transactor.LockUser(ctx, lock, func(ctx context.Context) error {
 			var err error
 			read, err = plans.GetByUserID(ctx, userID)
 			return err
@@ -75,25 +74,34 @@ func TestTransactor_Run(t *testing.T) {
 		assert.Equal(t, entity.FollowPlanTierArena, read.Tier)
 	})
 
+	locks := map[string]func(id string, fn func(context.Context) error) error{
+		"series": func(id string, fn func(context.Context) error) error { return transactor.LockSeries(ctx, id, fn) },
+		"user": func(id string, fn func(context.Context) error) error {
+			return transactor.LockUser(ctx, entity.UserID(id), fn)
+		},
+		"organizer": func(id string, fn func(context.Context) error) error { return transactor.LockOrganizer(ctx, id, fn) },
+		"artist":    func(id string, fn func(context.Context) error) error { return transactor.LockArtist(ctx, id, fn) },
+		"concert candidate": func(id string, fn func(context.Context) error) error {
+			return transactor.LockConcertCandidate(ctx, id, fn)
+		},
+	}
+
 	t.Run("a missing record of any kind", func(t *testing.T) {
 		id := entity.NewID()
-		for _, lock := range []usecase.Lock{
-			usecase.LockSeries(id), usecase.LockUser(entity.UserID(id)), usecase.LockOrganizer(id),
-			usecase.LockArtist(id), usecase.LockConcertCandidate(id),
-		} {
+		for name, lock := range locks {
 			ran := false
-			err := transactor.Run(ctx, lock, func(context.Context) error { ran = true; return nil })
+			err := lock(id, func(context.Context) error { ran = true; return nil })
 
-			assert.ErrorIs(t, err, apperr.ErrNotFound, "record %d", lock.Record)
-			assert.False(t, ran, "record %d", lock.Record)
+			assert.ErrorIs(t, err, apperr.ErrNotFound, name)
+			assert.False(t, ran, name)
 		}
 	})
 
 	t.Run("a lock that names no record", func(t *testing.T) {
-		for _, lock := range []usecase.Lock{{}, {ID: entity.NewID()}, usecase.LockSeries("")} {
-			err := transactor.Run(ctx, lock, func(context.Context) error { return nil })
+		for name, lock := range locks {
+			err := lock("", func(context.Context) error { return nil })
 
-			assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+			assert.ErrorIs(t, err, apperr.ErrInvalidArgument, name)
 		}
 	})
 }

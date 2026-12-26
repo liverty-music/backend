@@ -133,7 +133,7 @@ func (uc *officialSiteRefreshUseCase) RefreshOfficialSite(ctx context.Context, a
 
 	// report logs a changed site, once it is committed.
 	report := func() {}
-	err = uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
+	err = uc.transactor.LockArtist(ctx, artistID, func(ctx context.Context) error {
 		artist, err := uc.artistRepo.Get(ctx, artistID)
 		if err != nil {
 			return fmt.Errorf("get artist %s: %w", artistID, err)

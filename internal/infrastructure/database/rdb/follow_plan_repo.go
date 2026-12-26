@@ -142,7 +142,7 @@ func (r *FollowPlanRepository) SetKeptArtists(ctx context.Context, userID string
 }
 
 // inTx runs fn in one transaction, or in the caller's when ctx is bound to
-// one ([Transactor.Run], a workflow step).
+// one ([Transactor.LockUser], a workflow step).
 func (r *FollowPlanRepository) inTx(ctx context.Context, op string, attrs []slog.Attr, fn func(pgx.Tx) error) error {
 	if tx, ok := boundTx(ctx); ok {
 		return fn(tx)
