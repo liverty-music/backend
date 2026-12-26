@@ -72,6 +72,20 @@ BEGIN
 END
 $$;
 
+-- The workflow worker discards EventDrafts when it deletes an Organizer. Its
+-- user holds what fan-api holds (20261223110000), which has no EXECUTE here.
+DO $$
+DECLARE
+  iam_role TEXT;
+BEGIN
+  FOR iam_role IN
+    SELECT rolname FROM pg_roles WHERE rolname LIKE 'workflow-worker@%.iam'
+  LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION delete_ticket_stock(UUID) TO %I', iam_role);
+  END LOOP;
+END
+$$;
+
 -- The process roles of 20261226094609 hold what the code of this change uses:
 -- the writes of one Event row (save, publish, merge, removal) and the deletion
 -- of an Organizer by the workflow worker. internal/testutil/dbprivilege fails
