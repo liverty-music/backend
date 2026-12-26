@@ -100,6 +100,7 @@ func FromEvent(e *entity.Event) *entityv1.Event {
 		Id:        &entityv1.EventId{Value: e.ID},
 		Venue:     FromVenue(e.Venue),
 		LocalDate: &entityv1.LocalDate{Value: TimeToDate(e.LocalDate)},
+		InCatalog: e.IsInCatalog(),
 	}
 	if e.SeriesID != "" {
 		proto.SeriesId = &entityv1.SeriesId{Value: e.SeriesID}

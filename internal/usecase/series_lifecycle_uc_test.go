@@ -704,21 +704,6 @@ func TestSeriesUseCase_Publish_Lifecycle(t *testing.T) {
 		assert.Equal(t, artists, gotConcerts[0].Artists)
 	})
 
-	t.Run("announce nothing when every published draft claimed a discovered event", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/series/publish "Claims a discovered event"
-		d := newAuthoringDeps(t)
-		s := lifecycleSeries(entity.SeriesVisibilityPublic)
-		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).
-			Return(s, concertsOf([]*entity.Event{lifecycleEvent(draftA, entity.PublishStateDraft, date, nil)}, artists), nil).Once()
-		d.seriesRepo.EXPECT().PublishEvents(mock.Anything, lifecycleSeriesID, []string{draftA}, (*string)(nil)).Return(nil, nil).Once()
-		published(d, s, nil, artists)
-
-		_, _, err := d.uc.Publish(ctx, authoringOrgID, lifecycleSeriesID, nil)
-
-		require.NoError(t, err)
-	})
-
 	for _, visibility := range []entity.SeriesVisibility{entity.SeriesVisibilityPublic, entity.SeriesVisibilityUnlisted} {
 		t.Run("fail with FAILED_PRECONDITION when another series of the organizer holds the slot of a "+string(visibility)+" draft", func(t *testing.T) {
 			t.Parallel()

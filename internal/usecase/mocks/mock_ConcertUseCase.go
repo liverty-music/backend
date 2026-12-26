@@ -458,6 +458,80 @@ func (_c *MockConcertUseCase_ListByLocation_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// ListByPlace provides a mock function for the type MockConcertUseCase
+func (_mock *MockConcertUseCase) ListByPlace(ctx context.Context, placeID string, date time.Time) ([]*entity.Concert, error) {
+	ret := _mock.Called(ctx, placeID, date)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByPlace")
+	}
+
+	var r0 []*entity.Concert
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, time.Time) ([]*entity.Concert, error)); ok {
+		return returnFunc(ctx, placeID, date)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, time.Time) []*entity.Concert); ok {
+		r0 = returnFunc(ctx, placeID, date)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Concert)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, time.Time) error); ok {
+		r1 = returnFunc(ctx, placeID, date)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockConcertUseCase_ListByPlace_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByPlace'
+type MockConcertUseCase_ListByPlace_Call struct {
+	*mock.Call
+}
+
+// ListByPlace is a helper method to define mock.On call
+//   - ctx context.Context
+//   - placeID string
+//   - date time.Time
+func (_e *MockConcertUseCase_Expecter) ListByPlace(ctx any, placeID any, date any) *MockConcertUseCase_ListByPlace_Call {
+	return &MockConcertUseCase_ListByPlace_Call{Call: _e.mock.On("ListByPlace", ctx, placeID, date)}
+}
+
+func (_c *MockConcertUseCase_ListByPlace_Call) Run(run func(ctx context.Context, placeID string, date time.Time)) *MockConcertUseCase_ListByPlace_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 time.Time
+		if args[2] != nil {
+			arg2 = args[2].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListByPlace_Call) Return(concerts []*entity.Concert, err error) *MockConcertUseCase_ListByPlace_Call {
+	_c.Call.Return(concerts, err)
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListByPlace_Call) RunAndReturn(run func(ctx context.Context, placeID string, date time.Time) ([]*entity.Concert, error)) *MockConcertUseCase_ListByPlace_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListBySeries provides a mock function for the type MockConcertUseCase
 func (_mock *MockConcertUseCase) ListBySeries(ctx context.Context, seriesID string) ([]*entity.Concert, error) {
 	ret := _mock.Called(ctx, seriesID)
@@ -674,6 +748,74 @@ func (_c *MockConcertUseCase_ListFollowed_Call) RunAndReturn(run func(ctx contex
 	return _c
 }
 
+// ListMergeTargets provides a mock function for the type MockConcertUseCase
+func (_mock *MockConcertUseCase) ListMergeTargets(ctx context.Context, eventID string) ([]*entity.Concert, error) {
+	ret := _mock.Called(ctx, eventID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListMergeTargets")
+	}
+
+	var r0 []*entity.Concert
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]*entity.Concert, error)); ok {
+		return returnFunc(ctx, eventID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []*entity.Concert); ok {
+		r0 = returnFunc(ctx, eventID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.Concert)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, eventID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockConcertUseCase_ListMergeTargets_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListMergeTargets'
+type MockConcertUseCase_ListMergeTargets_Call struct {
+	*mock.Call
+}
+
+// ListMergeTargets is a helper method to define mock.On call
+//   - ctx context.Context
+//   - eventID string
+func (_e *MockConcertUseCase_Expecter) ListMergeTargets(ctx any, eventID any) *MockConcertUseCase_ListMergeTargets_Call {
+	return &MockConcertUseCase_ListMergeTargets_Call{Call: _e.mock.On("ListMergeTargets", ctx, eventID)}
+}
+
+func (_c *MockConcertUseCase_ListMergeTargets_Call) Run(run func(ctx context.Context, eventID string)) *MockConcertUseCase_ListMergeTargets_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListMergeTargets_Call) Return(concerts []*entity.Concert, err error) *MockConcertUseCase_ListMergeTargets_Call {
+	_c.Call.Return(concerts, err)
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListMergeTargets_Call) RunAndReturn(run func(ctx context.Context, eventID string) ([]*entity.Concert, error)) *MockConcertUseCase_ListMergeTargets_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListPublished provides a mock function for the type MockConcertUseCase
 func (_mock *MockConcertUseCase) ListPublished(ctx context.Context) ([]*entity.Concert, error) {
 	ret := _mock.Called(ctx)
@@ -732,6 +874,69 @@ func (_c *MockConcertUseCase_ListPublished_Call) Return(concerts []*entity.Conce
 }
 
 func (_c *MockConcertUseCase_ListPublished_Call) RunAndReturn(run func(ctx context.Context) ([]*entity.Concert, error)) *MockConcertUseCase_ListPublished_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Merge provides a mock function for the type MockConcertUseCase
+func (_mock *MockConcertUseCase) Merge(ctx context.Context, sourceID string, targetID string) error {
+	ret := _mock.Called(ctx, sourceID, targetID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Merge")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = returnFunc(ctx, sourceID, targetID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockConcertUseCase_Merge_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Merge'
+type MockConcertUseCase_Merge_Call struct {
+	*mock.Call
+}
+
+// Merge is a helper method to define mock.On call
+//   - ctx context.Context
+//   - sourceID string
+//   - targetID string
+func (_e *MockConcertUseCase_Expecter) Merge(ctx any, sourceID any, targetID any) *MockConcertUseCase_Merge_Call {
+	return &MockConcertUseCase_Merge_Call{Call: _e.mock.On("Merge", ctx, sourceID, targetID)}
+}
+
+func (_c *MockConcertUseCase_Merge_Call) Run(run func(ctx context.Context, sourceID string, targetID string)) *MockConcertUseCase_Merge_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertUseCase_Merge_Call) Return(err error) *MockConcertUseCase_Merge_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockConcertUseCase_Merge_Call) RunAndReturn(run func(ctx context.Context, sourceID string, targetID string) error) *MockConcertUseCase_Merge_Call {
 	_c.Call.Return(run)
 	return _c
 }

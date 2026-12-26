@@ -30,8 +30,8 @@ tool (
 )
 
 require (
-	buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261223094105-dae1df939e69.1
-	buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261223094105-dae1df939e69.2
+	buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261226094346-cae44dee4c27.1
+	buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261226094346-cae44dee4c27.2
 	buf.build/gen/go/pocketsign/apis/connectrpc/go/v2 v2.0.1-20261013105838-b6e033b1b614.1
 	buf.build/gen/go/pocketsign/apis/protocolbuffers/go v1.36.12-20261013105838-b6e033b1b614.2
 	buf.build/go/protovalidate v1.4.1

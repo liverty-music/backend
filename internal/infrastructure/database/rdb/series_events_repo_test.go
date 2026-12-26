@@ -558,6 +558,7 @@ func TestSeriesRepository_PublishEvents(t *testing.T) {
 		assert.Equal(t, "PUBLISHED", state)
 	})
 
+	// @spec components/usecase/series/publish "Discovered event goes live"
 	t.Run("publish a discovered event being prepared and keep its id, stock and fans", func(t *testing.T) {
 		// @spec components/entity/series/publish-events "Discovered event published"
 		f := newAuthoredFixture(t, db)

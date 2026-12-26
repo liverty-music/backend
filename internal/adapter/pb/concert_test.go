@@ -46,6 +46,7 @@ func TestFromConcert(t *testing.T) {
 			},
 			want: &entityv1.Concert{
 				Event: &entityv1.Event{
+					InCatalog: true,
 					Id:        &entityv1.EventId{Value: "event-id-1"},
 					LocalDate: &entityv1.LocalDate{Value: &date.Date{Year: 2025, Month: 6, Day: 15}},
 					SeriesId:  &entityv1.SeriesId{Value: "series-id-1"},
@@ -64,7 +65,8 @@ func TestFromConcert(t *testing.T) {
 			},
 			want: &entityv1.Concert{
 				Event: &entityv1.Event{
-					Id: &entityv1.EventId{Value: "event-id-2"},
+					InCatalog: true,
+					Id:        &entityv1.EventId{Value: "event-id-2"},
 					Venue: &entityv1.Venue{
 						Id:        &entityv1.VenueId{Value: "venue-id-2"},
 						Name:      &entityv1.VenueName{Value: "Nippon Budokan"},
@@ -90,7 +92,8 @@ func TestFromConcert(t *testing.T) {
 			},
 			want: &entityv1.Concert{
 				Event: &entityv1.Event{
-					Id: &entityv1.EventId{Value: "event-id-6"},
+					InCatalog: true,
+					Id:        &entityv1.EventId{Value: "event-id-6"},
 					Venue: &entityv1.Venue{
 						Id:        &entityv1.VenueId{Value: "venue-id-6"},
 						Name:      &entityv1.VenueName{Value: "KSPO Dome"},
@@ -113,6 +116,7 @@ func TestFromConcert(t *testing.T) {
 			},
 			want: &entityv1.Concert{
 				Event: &entityv1.Event{
+					InCatalog: true,
 					Id:        &entityv1.EventId{Value: "event-id-7"},
 					LocalDate: &entityv1.LocalDate{Value: &date.Date{Year: 2025, Month: 6, Day: 15}},
 					SeriesId:  &entityv1.SeriesId{Value: "series-id-7"},
@@ -132,6 +136,7 @@ func TestFromConcert(t *testing.T) {
 			},
 			want: &entityv1.Concert{
 				Event: &entityv1.Event{
+					InCatalog: true,
 					Id:        &entityv1.EventId{Value: "event-id-5"},
 					LocalDate: &entityv1.LocalDate{Value: &date.Date{Year: 2025, Month: 6, Day: 15}},
 					SeriesId:  &entityv1.SeriesId{Value: "series-id-5"},

@@ -2,6 +2,7 @@ package rdb_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -419,4 +420,36 @@ func joinColumns(columns []string) string {
 		quoted[i] = pgx.Identifier{c}.Sanitize()
 	}
 	return strings.Join(quoted, ", ")
+}
+
+// Two Organizers who confirm the same discovered concert at the same time:
+// one gets it, and the other is told that the date cannot be saved.
+func TestSeriesRepository_CreateDraft_NamesOneEventAtOnce(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	f := newAuthoredFixture(t, db)
+
+	for range 5 {
+		discovered, _ := f.discovered(authoredFirstDate, nil)
+		errs := make(chan error, 2)
+		for range 2 {
+			s := f.newSeries()
+			date := f.date(s.ID, authoredFirstDate, hourAt(18), discovered)
+			go func() {
+				errs <- f.repo.CreateDraft(f.ctx, s, []*entity.Event{date}, []string{f.artistID})
+			}()
+		}
+		first, second := <-errs, <-errs
+		if first != nil {
+			first, second = second, first
+		}
+		require.NoError(t, first)
+		require.Error(t, second)
+		assert.True(t, errors.Is(second, apperr.ErrFailedPrecondition) || errors.Is(second, apperr.ErrUnavailable), second.Error())
+		f.exec(`DELETE FROM concert_artists WHERE event_id = $1`, discovered)
+		f.exec(`DELETE FROM event_draft_artists WHERE event_id = $1`, discovered)
+		f.exec(`DELETE FROM ticket_journeys WHERE event_id = $1`, discovered)
+		f.exec(`DELETE FROM concerts WHERE event_id = $1`, discovered)
+		f.exec(`DELETE FROM events WHERE id = $1`, discovered)
+	}
 }
