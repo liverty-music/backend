@@ -108,8 +108,8 @@ github.com/bufbuild/protocompile v0.14.2-0.20261126171244-e0dc630fbef2 h1:0GVB7K
 github.com/bufbuild/protocompile v0.14.2-0.20261126171244-e0dc630fbef2/go.mod h1:KagUFAn+AikWPhSRC6QO4xzjGezm7I/Go5iahKYipQk=
 github.com/bufbuild/protoplugin v0.0.0-20261123142728-952b4b12a941 h1:24ue9PncyN7R5MAniQON6ZtVHWTRlwPqwJvSIYHfCjY=
 github.com/bufbuild/protoplugin v0.0.0-20261123142728-952b4b12a941/go.mod h1:c5D8gWRIZ2HLWO3gXYTtUfw/hbJyD8xikv2ooPxnklQ=
-github.com/cenkalti/backoff/v7 v7.0.3 h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
-github.com/cenkalti/backoff/v7 v7.0.3/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
+github.com/cenkalti/backoff/v7 v7.1.0 h1:eqtaQ8cYSj5ciA+AOsvDMZxv1mZCV6Wym647QsFRwvA=
+github.com/cenkalti/backoff/v7 v7.1.0/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/census-instrumentation/opencensus-proto v0.2.1/go.mod h1:f6KPmirojxKA12rnyqOA5BBL4O983OfeGPqjHWSTneU=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=

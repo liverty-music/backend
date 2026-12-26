@@ -45,7 +45,7 @@ require (
 	connectrpc.com/otelconnect v0.12.1
 	connectrpc.com/validate v0.9.0
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/cenkalti/backoff/v7 v7.0.3
+	github.com/cenkalti/backoff/v7 v7.1.0
 	github.com/davidbyttow/govips/v2 v2.20.0
 	github.com/dbos-inc/dbos-transact-golang v1.11.0
 	github.com/go-jose/go-jose/v4 v4.1.9
