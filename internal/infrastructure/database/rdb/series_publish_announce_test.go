@@ -64,8 +64,9 @@ func TestSeriesRepository_PublishEventsAnnounces(t *testing.T) {
 	t.Run("only claimed events", func(t *testing.T) {
 		// @spec components/entity/series/publish-events "Only claimed events"
 		f := newAuthoredFixture(t, db)
-		seriesID, ids := f.series(entity.PublishStateDraft)
-		f.discovered(authoredFirstDate, nil)
+		discoveredID, _ := f.discovered(authoredFirstDate, nil)
+		seriesID := f.prepare(discoveredID, authoredFirstDate, hourAt(18))
+		ids := []string{discoveredID}
 		mark := announcementMark(t, db)
 
 		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)

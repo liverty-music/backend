@@ -297,19 +297,20 @@ func (uc *concertUseCase) filterNewSeries(
 ) []*entity.DiscoveredSeries {
 	scrapedEvents := entity.SumSeriesEvents(scraped)
 
+	// Events pending review or settled by an admin go first: the next filter
+	// keeps a known event when a new one shares its date, and an event under
+	// review is not new.
+	newSeries := entity.DropPending(scraped, pendingKeys)
+	newSeries = entity.DropRejected(artistID, newSeries, rejected)
+
 	// Deduplicate against published concerts, per event while preserving grouping.
 	_, filterSpan := otel.Tracer("usecase/concert").Start(ctx, "FilterNewConcerts")
-	newSeries := entity.FilterNewSeries(scraped, existing)
+	newSeries = entity.FilterNewSeries(newSeries, existing)
 	filterSpan.SetAttributes(
 		attribute.Int("filter.scraped_count", scrapedEvents),
 		attribute.Int("filter.new_count", entity.SumSeriesEvents(newSeries)),
 	)
 	filterSpan.End()
-
-	// Further deduplicate against pending concert candidates: events pending
-	// review are dropped and a series emptied by that is removed entirely.
-	newSeries = entity.DropPending(newSeries, pendingKeys)
-	newSeries = entity.DropRejected(artistID, newSeries, rejected)
 
 	if filtered := scrapedEvents - entity.SumSeriesEvents(newSeries); filtered > 0 {
 		uc.logger.Debug(ctx, "filtered existing/duplicate events (same date)",

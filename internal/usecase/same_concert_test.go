@@ -37,8 +37,7 @@ func stored(id, venue, start, listed string, others []string, state string, arti
 
 var sameConcertDate = time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
 
-// TestDecideFoundEvent has one row per branch of the decision (design D6 of
-// recognize-same-discovered-concert).
+// TestDecideFoundEvent has one row per branch of the decision.
 func TestDecideFoundEvent(t *testing.T) {
 	t.Parallel()
 
@@ -55,6 +54,27 @@ func TestDecideFoundEvent(t *testing.T) {
 		return usecase.FoundEvent{ArtistID: a, ListedVenueName: name, VenueID: venue, LocalDate: sameConcertDate, StartTime: start}
 	}
 
+	// listing adds an event the same search listed for the Artist.
+	listing := func(f usecase.FoundEvent, name string, start *entity.TimeOfDay) usecase.FoundEvent {
+		f.Listing = append(f.Listing, &entity.DiscoveredEvent{ListedVenueName: name, LocalDate: sameConcertDate, StartTime: start})
+		return f
+	}
+	// prepared is an event only its Organizer knows, as the finds return it.
+	prepared := func(id, venueID, start, name, artistID string) *entity.Concert {
+		c := stored(id, venueID, start, name, nil, "DRAFT", artistID)
+		c.OutsideCatalog = true
+		c.Draft = &entity.EventDraft{ArtistIDs: []string{artistID}}
+		return c
+	}
+	drafted := func(c *entity.Concert, artistID string) *entity.Concert {
+		c.Draft = &entity.EventDraft{ArtistIDs: []string{artistID}}
+		return c
+	}
+	hidden := func(c *entity.Concert) *entity.Concert {
+		c.StartTimeHidden = true
+		return c
+	}
+
 	tests := []struct {
 		name         string
 		found        usecase.FoundEvent
@@ -63,7 +83,6 @@ func TestDecideFoundEvent(t *testing.T) {
 		claimed      map[string]*entity.TimeOfDay
 		wantOutcome  string
 		wantEvent    string
-		wantSource   string
 	}{
 		{
 			name:        "own event, same start, listed under the name: nothing",
@@ -102,33 +121,6 @@ func TestDecideFoundEvent(t *testing.T) {
 			wantOutcome: "fill", wantEvent: "e1",
 		},
 		{
-			name:  "slot held by another Artist's event under the same name: merge into it",
-			found: found(zeppHa, at18),
-			venueEvents: []*entity.Concert{
-				stored("e1", venue, "", zeppHa, nil, "", a),
-				stored("e2", venue, "18:00", "ZEPP HANEDA (TOKYO)", nil, "", b),
-			},
-			wantOutcome: "merge_into", wantEvent: "e2", wantSource: "e1",
-		},
-		{
-			name:  "slot held by another Artist's event under another name: stage",
-			found: found(zeppHa, at18),
-			venueEvents: []*entity.Concert{
-				stored("e1", venue, "", zeppHa, nil, "", a),
-				stored("e2", venue, "18:00", "羽田", nil, "", b),
-			},
-			wantOutcome: "stage", wantEvent: "e2",
-		},
-		{
-			name:  "slot held by an Organizer's event under the same name: stage",
-			found: found(zeppHa, at18),
-			venueEvents: []*entity.Concert{
-				stored("e1", venue, "", zeppHa, nil, "", a),
-				stored("e2", venue, "18:00", zeppHa, nil, "PUBLISHED", b),
-			},
-			wantOutcome: "stage", wantEvent: "e2",
-		},
-		{
 			name:        "own unknown-start event is an Organizer's under another name: stage, not fill",
 			found:       found(zeppHa, at18),
 			venueEvents: []*entity.Concert{stored("e1", venue, "", "羽田", nil, "PUBLISHED", a)},
@@ -141,23 +133,13 @@ func TestDecideFoundEvent(t *testing.T) {
 			wantOutcome: "nothing", wantEvent: "e1",
 		},
 		{
-			name:  "own unknown-start Organizer's event, slot held by another Artist's event: stage against the holder",
+			name:  "own unknown-start event already claimed by another time: stage, since it may be the show",
 			found: found(zeppHa, at18),
 			venueEvents: []*entity.Concert{
-				stored("e1", venue, "", zeppHa, nil, "PUBLISHED", a),
-				stored("e2", venue, "18:00", zeppHa, nil, "", b),
-			},
-			wantOutcome: "stage", wantEvent: "e2",
-		},
-		{
-			name:  "own unknown-start event already claimed: a new event",
-			found: found(zeppHa, at18),
-			venueEvents: []*entity.Concert{
-				stored("e1", venue, "13:00", zeppHa, nil, "", a),
 				stored("e3", venue, "", zeppHa, nil, "", a),
 			},
 			claimed:     map[string]*entity.TimeOfDay{"e3": todAt(11, 0)},
-			wantOutcome: "publish",
+			wantOutcome: "stage", wantEvent: "e3",
 		},
 		{
 			name:         "same Artist at another venue at the same time: stage",
@@ -179,10 +161,94 @@ func TestDecideFoundEvent(t *testing.T) {
 			wantOutcome:  "publish",
 		},
 		{
-			name:         "same Artist at another venue at another time: a new event",
-			found:        found("Hall", at19),
+			// @spec components/usecase/concert/create-from-discovered "Start time changed"
+			name:        "own event at another time the search did not list: stage",
+			found:       found(zeppHa, at19),
+			venueEvents: []*entity.Concert{stored("e1", venue, "17:00", zeppHa, nil, "", a)},
+			wantOutcome: "stage", wantEvent: "e1",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Matinee and evening listed together"
+			name:        "own event at another time the same search listed: publish",
+			found:       listing(found(zeppHa, at18), zeppHa, at13),
+			venueEvents: []*entity.Concert{stored("e1", venue, "13:00", zeppHa, nil, "", a)},
+			wantOutcome: "publish",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Two halls on one day listed together"
+			name:         "same Artist at another venue at a time the search listed: publish",
+			found:        listing(found("Hall", at19), "Arena", at13),
 			artistEvents: []*entity.Concert{stored("e9", other, "13:00", "Arena", nil, "", a)},
 			wantOutcome:  "publish",
+		},
+		{
+			name:         "same Artist at another venue the search did not list: stage",
+			found:        found("Hall", at19),
+			artistEvents: []*entity.Concert{stored("e9", other, "13:00", "Arena", nil, "", a)},
+			wantOutcome:  "stage", wantEvent: "e9",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Same time at two halls listed together"
+			name:         "same Artist at another venue at the same time, listed by the same search: stage",
+			found:        listing(found("Hall", at19), "Arena", at19),
+			artistEvents: []*entity.Concert{stored("e9", other, "19:00", "Arena", nil, "", a)},
+			wantOutcome:  "stage", wantEvent: "e9",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Renamed hall without a start time"
+			name:         "renamed hall without a start time: stage",
+			found:        found("クロコくんホール", nil),
+			artistEvents: []*entity.Concert{stored("e9", other, "18:30", "日本ガイシホール", nil, "", a)},
+			wantOutcome:  "stage", wantEvent: "e9",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Another Artist's show at another time"
+			name:        "another Artist's event at another time: stage",
+			found:       found(zeppHa, at18),
+			venueEvents: []*entity.Concert{stored("e2", venue, "13:00", zeppHa, nil, "", b)},
+			wantOutcome: "stage", wantEvent: "e2",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Co-performer's search finds it"
+			name:        "a prepared event of another Artist at the same time and name: store it there",
+			found:       found("Zepp Haneda (TOKYO)", at18),
+			venueEvents: []*entity.Concert{prepared("e5", venue, "18:00", zeppHa, b)},
+			wantOutcome: "name", wantEvent: "e5",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Only the Organizer knows the start time"
+			name:        "a prepared event of the Artist, found without a start time: store it there",
+			found:       found(kyoEn, nil),
+			venueEvents: []*entity.Concert{prepared("e5", venue, "18:00", zeppHa, a)},
+			wantOutcome: "name", wantEvent: "e5",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Different start time"
+			name:        "a prepared event of the Artist at another time: stage",
+			found:       found(zeppHa, at17),
+			venueEvents: []*entity.Concert{prepared("e5", venue, "18:00", zeppHa, a)},
+			wantOutcome: "stage", wantEvent: "e5",
+		},
+		{
+			name:        "a catalog event only whose EventDraft names the Artist: store it there",
+			found:       found(zeppHa, at18),
+			venueEvents: []*entity.Concert{drafted(stored("e2", venue, "18:00", zeppHa, nil, "", b), a)},
+			wantOutcome: "name", wantEvent: "e2",
+		},
+		{
+			// The Event lists 18:00 and its EventDraft says 19:00, so the finds
+			// return the identifying 19:00: finding 18:00 again is never published.
+			name:        "own event whose EventDraft moved the start, listed again at the former time: stage",
+			found:       found(zeppHa, at18),
+			venueEvents: []*entity.Concert{hidden(stored("e1", venue, "19:00", zeppHa, nil, "", a))},
+			wantOutcome: "stage", wantEvent: "e1",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Start time only the Organizer knew is announced"
+			name:        "own event whose start time only its EventDraft knows: fill",
+			found:       found(zeppHa, at18),
+			venueEvents: []*entity.Concert{hidden(stored("e1", venue, "18:00", zeppHa, nil, "", a))},
+			wantOutcome: "fill", wantEvent: "e1",
 		},
 		{
 			name:        "another Artist's event, same known start, same name: add performer",
@@ -215,10 +281,11 @@ func TestDecideFoundEvent(t *testing.T) {
 			wantOutcome: "stage", wantEvent: "e2",
 		},
 		{
-			name:        "known found start next to another Artist's unknown-start event: publish",
+			// @spec components/usecase/concert/create-from-discovered "Known start next to an unknown-start event"
+			name:        "known found start next to another Artist's unknown-start event: stage",
 			found:       found(zeppHa, at18),
 			venueEvents: []*entity.Concert{stored("e2", venue, "", zeppHa, nil, "", b)},
-			wantOutcome: "publish",
+			wantOutcome: "stage", wantEvent: "e2",
 		},
 		{
 			name:        "nothing at the venue and date: publish",
@@ -233,10 +300,9 @@ func TestDecideFoundEvent(t *testing.T) {
 			if claimed == nil {
 				claimed = map[string]*entity.TimeOfDay{}
 			}
-			outcome, eventID, sourceID := usecase.ExportedDecideFoundEvent(tt.found, tt.artistEvents, tt.venueEvents, claimed)
+			outcome, eventID := usecase.ExportedDecideFoundEvent(tt.found, tt.artistEvents, tt.venueEvents, claimed)
 			assert.Equal(t, tt.wantOutcome, outcome)
 			assert.Equal(t, tt.wantEvent, eventID)
-			assert.Equal(t, tt.wantSource, sourceID)
 		})
 	}
 }

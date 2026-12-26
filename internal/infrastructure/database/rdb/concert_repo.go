@@ -20,108 +20,29 @@ type ConcertRepository struct {
 }
 
 const (
-	// upsertEventsQuery bulk-inserts discovered events (publish_state NULL) on
-	// the (venue_id, local_event_date, local_start_time) natural key, inferring the
-	// partial unique index uq_events_natural_key, which skips DRAFT rows: a
-	// discovered event never collides with, or fills the times of, a draft. On natural-key conflict the existing row is preserved and only NULL
-	// local_open_time / local_start_time are filled in via COALESCE. The input id is discarded in that case;
-	// callers detect this by re-querying with WHERE EXISTS on the input UUID.
-	upsertEventsQuery = `
-		INSERT INTO events (id, series_id, venue_id, listed_venue_name, local_event_date, local_start_time, local_open_time)
-		SELECT u.id, u.series_id, u.venue_id, u.listed_venue_name, u.local_event_date, u.local_start_time::time, u.local_open_time::time
-		FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::date[], $6::text[], $7::text[])
-			AS u(id, series_id, venue_id, listed_venue_name, local_event_date, local_start_time, local_open_time)
-		ON CONFLICT (venue_id, local_event_date, local_start_time) WHERE ` + notDraftPredicate + ` DO UPDATE SET
-			local_start_time = COALESCE(events.local_start_time, EXCLUDED.local_start_time),
-			local_open_time  = COALESCE(events.local_open_time, EXCLUDED.local_open_time)
-	`
-
-	// firstPartySlotTakenQuery reports whether an event with a publish state
-	// holds one of the (venue_id, local_event_date, start_time) slots.
-	firstPartySlotTakenQuery = `
-		SELECT EXISTS (
-			SELECT 1
-			FROM unnest($1::uuid[], $2::date[], $3::text[]) AS s(venue_id, local_event_date, start_time)
-			JOIN events e
-				ON e.venue_id = s.venue_id
-				AND e.local_event_date = s.local_event_date
-				AND e.local_start_time IS NOT DISTINCT FROM s.start_time::time
-				AND ` + catalogEventCondition + `
-			WHERE e.publish_state IS NOT NULL
-		)
-	`
-
-	// insertConcertsQuery inserts placeholder concerts rows only for events that
-	// were genuinely inserted. The WHERE EXISTS check filters out input UUIDs
-	// whose UPSERT lost a natural-key race.
-	insertConcertsQuery = `
-		INSERT INTO concerts (event_id)
-		SELECT a.input_id
-		FROM unnest($1::uuid[]) AS a(input_id)
-		WHERE EXISTS (SELECT 1 FROM events e WHERE e.id = a.input_id)
-		ON CONFLICT DO NOTHING
-		RETURNING event_id
-	`
-
-	// insertEventPerformersQuery links events to their performing artists by
-	// JOINing the events table on the natural key, so it picks up the actual
-	// event row's UUID regardless of whether the caller's input UUID landed
-	// in events (newly inserted) or was discarded in favour of a pre-existing
-	// row (natural-key UPSERT conflict). This makes the M:N insert correct on
-	// re-scrape / lineup-update — a second discovery that adds a new performer
-	// to an already-known event still attaches the new performer to that
-	// event's actual id. Idempotent via ON CONFLICT DO NOTHING.
-	//
-	// RETURNING event_id surfaces ONLY the genuinely new performer links
-	// (re-deliveries hit ON CONFLICT and are not returned). Callers use this
-	// to drive notification: an artist's followers must be notified whenever
-	// the artist is newly attached to an event, whether the event itself is
-	// brand-new OR pre-existing (the co-headliner case — artist B discovered
-	// for an event artist A already created). Without RETURNING, the
-	// pre-existing-event path silently skipped notifications because
-	// insertConcertsQuery only RETURNs UUIDs that won the UPSERT race.
-	insertEventPerformersQuery = `
-		INSERT INTO concert_artists (event_id, artist_id)
-		SELECT e.id, perf.artist_id
-		FROM unnest($1::uuid[], $2::date[], $3::text[], $4::uuid[])
-			AS perf(venue_id, local_event_date, start_time, artist_id)
-		JOIN events e
-			ON e.venue_id = perf.venue_id
-			AND e.local_event_date = perf.local_event_date
-			AND e.local_start_time IS NOT DISTINCT FROM perf.start_time::time
-			AND ` + catalogEventCondition + `
-		ON CONFLICT DO NOTHING
-		RETURNING event_id, artist_id
-	`
-
 	// findEventsByVenueDateQuery returns existing events at any of the given
 	// (venue_id, local_event_date) pairs, zipped element-wise from the two
-	// array params, with their listed and other listed venue names, publish
-	// state and performers. The pairs are deduplicated first so an event is
-	// returned once.
+	// array params, with their EventDrafts and performers. The pairs are
+	// deduplicated first so an event is returned once. Events outside the
+	// catalog are included.
 	findEventsByVenueDateQuery = `
-		SELECT e.id, e.series_id, e.venue_id, e.listed_venue_name, e.other_listed_venue_names,
-		       e.local_event_date, e.local_start_time::text, e.local_open_time::text, e.publish_state,
-		       ` + eventPerformerIDsColumn + `
+		SELECT ` + eventRowColumns + `, ` + eventPerformerIDsColumn + `
 		FROM events e
 		WHERE (e.venue_id, e.local_event_date) IN (
 			SELECT pairs.venue_id, pairs.local_event_date
 			FROM unnest($1::uuid[], $2::date[]) AS pairs(venue_id, local_event_date)
 		)
-		AND ` + catalogEventCondition + `
 	`
 
 	// findEventsByArtistDateQuery returns existing events on any of the given
-	// dates at which the artist performs, with the same columns as
-	// findEventsByVenueDateQuery.
+	// dates at which the artist performs, according to the catalog or the
+	// EventDraft, with the columns of findEventsByVenueDateQuery.
 	findEventsByArtistDateQuery = `
-		SELECT e.id, e.series_id, e.venue_id, e.listed_venue_name, e.other_listed_venue_names,
-		       e.local_event_date, e.local_start_time::text, e.local_open_time::text, e.publish_state,
-		       ` + eventPerformerIDsColumn + `
+		SELECT ` + eventRowColumns + `, ` + eventPerformerIDsColumn + `
 		FROM events e
-		WHERE EXISTS (SELECT 1 FROM concert_artists ep WHERE ep.event_id = e.id AND ep.artist_id = $1)
+		WHERE (EXISTS (SELECT 1 FROM concert_artists ep WHERE ep.event_id = e.id AND ep.artist_id = $1)
+				OR EXISTS (SELECT 1 FROM event_draft_artists da WHERE da.event_id = e.id AND da.artist_id = $1))
 			AND e.local_event_date = ANY($2::date[])
-			AND ` + catalogEventCondition + `
 	`
 
 	// eventPerformerIDsColumn is the ids of the artists performing at the
@@ -287,12 +208,6 @@ const (
 		WHERE ` + catalogEventCondition + `
 		  AND EXISTS (SELECT 1 FROM concert_artists ca WHERE ca.event_id = e.id AND ca.artist_id = $1)
 		ORDER BY e.local_event_date ASC
-	`
-
-	// catalogEventExistsQuery reports whether the id is a published (not
-	// DRAFT) event; Delete reads it after lockAndCheckEventRemoval.
-	catalogEventExistsQuery = `
-		SELECT EXISTS (SELECT 1 FROM events e WHERE e.id = $1 AND ` + catalogEventCondition + `)
 	`
 
 	// listConcertsByIDsQuery includes venue lat/lng because NotifyNewConcerts
@@ -811,307 +726,6 @@ func (r *ConcertRepository) listCatalog(ctx context.Context, failure, query stri
 	return concerts, nil
 }
 
-// Delete deletes a published event with everything that depends only on it
-// (see removeEvents), in one transaction. The event's purchase records are
-// locked and checked first (lockAndCheckEventRemoval); an id that is gone or
-// DRAFT is then a no-op. Nothing is recorded about the event's slot.
-//
-// # Possible errors
-//
-//   - FailedPrecondition: the event has a Paid Order, a Settlement that is
-//     not Reversed, or a purchase in progress.
-func (r *ConcertRepository) Delete(ctx context.Context, eventID string) error {
-	tx, err := r.db.Pool.Begin(ctx)
-	if err != nil {
-		return toAppErr(err, "failed to begin concert delete transaction", slog.String("event_id", eventID))
-	}
-	// Rollback is a no-op after a successful Commit.
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	eventIDs := []string{eventID}
-	if err := lockAndCheckEventRemoval(ctx, tx, eventIDs); err != nil {
-		return err
-	}
-	var exists bool
-	if err := tx.QueryRow(ctx, catalogEventExistsQuery, eventID).Scan(&exists); err != nil {
-		return toAppErr(err, "failed to read event", slog.String("event_id", eventID))
-	}
-	if !exists {
-		return nil
-	}
-	if err := removeEvents(ctx, tx, eventIDs); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit concert delete", slog.String("event_id", eventID))
-	}
-	return nil
-}
-
-// Create persists one or more concerts using bulk insert with UPSERT semantics.
-//
-// Caller MUST have already created the parent Series rows via
-// [SeriesRepository.Create]; this method only inserts into events, concerts, and
-// concert_artists. Each concert MUST carry a non-empty SeriesID matching one of
-// those Series rows (FK enforced).
-//
-// Events use UPSERT on (series_id, local_event_date, venue_id). On conflict the
-// pre-existing event keeps its id and only NULL start/open times are filled.
-// The placeholder concerts row and the concert_artists links are only inserted
-// for events whose input UUID survived the UPSERT.
-//
-// Returns the event IDs of concerts that were genuinely inserted (i.e., not
-// deduplicated by natural-key UPSERT).
-//
-// # Announces
-//
-// CONCERT.created once for each Artist newly linked to events of one Series
-// by this call, carrying those Concerts (new events, and existing events the
-// Artist was newly added to), with the Artist id as ce_subject, in the
-// transaction of the change. Nothing when no link is new.
-func (r *ConcertRepository) Create(ctx context.Context, concerts ...*entity.Concert) ([]string, error) {
-	if len(concerts) == 0 {
-		return nil, nil
-	}
-
-	// Compact the slice first AND dedup by the events physical natural key
-	// `(venue_id, local_event_date, local_start_time)` (NULLS NOT DISTINCT — an unknown
-	// start time keys as empty so two unpublished-time rows collapse). PostgreSQL
-	// rejects `INSERT ... ON CONFLICT DO UPDATE` when two rows in the same
-	// statement target the same conflict row with:
-	//   ERROR: ON CONFLICT DO UPDATE command cannot affect row a second time
-	// This can fire on the discovery path when Gemini returns two scraped
-	// entries for the same physical venue under different ListedVenueNames
-	// (e.g. "Zepp" + "Zepp DiverCity"): FilterNew dedups on raw ListedVenueName
-	// so both survive, GetByListedName/Places resolves them to the same
-	// venue_id, and with an identical date+start they collapse to one key →
-	// batch UPSERT crash, the tx rolls back, and the Pub/Sub consumer retries
-	// the message indefinitely. Today's only caller
-	// (concert_creation_uc.CreateFromDiscovered) emits one batch per Pub/Sub
-	// message and one message per artist, so every concert in a single Create
-	// call shares the same artist set — dropping duplicates by natural key
-	// cannot lose performer information. If a future caller batches concerts
-	// from multiple artists, it must merge duplicates' Performers into the kept
-	// entry before invoking Create; the Warn log surfaces if that happens.
-	valid, dropped := entity.DedupByNaturalKey(concerts)
-	for _, c := range dropped {
-		r.db.logger.Warn(ctx, "Create: dropping duplicate concert with identical natural key from same batch",
-			slog.String("concert_id", c.ID),
-			slog.String("venue_id", c.VenueID),
-			slog.String("local_date", c.LocalDate.Format("2006-01-02")),
-			slog.String("start_time", entity.StartKey(c.StartTime)),
-		)
-	}
-	if len(valid) == 0 {
-		return nil, nil
-	}
-
-	batch, err := newConcertBatch(valid)
-	if err != nil {
-		return nil, err
-	}
-	n := len(valid)
-
-	tx, err := r.db.Pool.Begin(ctx)
-	if err != nil {
-		return nil, toAppErr(err, "failed to begin transaction")
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	// The upsert locks the events it finds, then the Series of those it
-	// inserts; a removal locks the Series first.
-	if err := keepSeries(ctx, tx, batch.seriesIDs...); err != nil {
-		return nil, err
-	}
-	insertedIDs, err := batch.insertEventsAndConcerts(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-
-	// linkedEventIDs are the events where one of THIS batch's performer links
-	// was genuinely new (ON CONFLICT DO NOTHING excludes re-deliveries from
-	// RETURNING). The union with insertedIDs covers the co-headliner
-	// notification case: when artist B is discovered for an event artist A
-	// already created, the events UPSERT keeps the existing row,
-	// insertConcertsQuery returns nothing — but the concert_artists RETURNING
-	// surfaces the new (event, B) link so B's followers get notified.
-	// newlyListed maps each Artist to the events it was newly linked to.
-	linkedEventIDs, newlyListed, err := batch.linkPerformers(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := announceNewConcerts(ctx, r.announcer, tx, newlyListed); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, toAppErr(err, "failed to commit transaction")
-	}
-
-	// A brand-new event is in both sets, a co-headliner on an existing event
-	// only in linkedEventIDs, a pure re-delivery in neither.
-	notifiableIDs := entity.NotifiableEventIDs(insertedIDs, linkedEventIDs)
-
-	r.db.logger.Info(ctx, "concerts created",
-		slog.String("entityType", "concert"),
-		slog.Int("requested", n),
-		slog.Int("inserted", len(insertedIDs)),
-		slog.Int("newly_linked", len(linkedEventIDs)),
-		slog.Int("notifiable", len(notifiableIDs)),
-	)
-
-	return notifiableIDs, nil
-}
-
-// concertBatch is the columns of the concerts a Create inserts, one entry per
-// concert, and the (venue_id, local_event_date, start_time, artist_id) tuples of
-// their performers.
-type concertBatch struct {
-	eventIDs         []string
-	seriesIDs        []string
-	venueIDs         []string
-	listedVenueNames []*string
-	eventDates       []time.Time
-	startTimes       []*entity.TimeOfDay
-	openTimes        []*entity.TimeOfDay
-
-	// The performer tuples: the physical-key triple lets the
-	// insertEventPerformersQuery JOIN onto the actual event row regardless of
-	// whether our input event UUID landed or lost the UPSERT race — this is
-	// what makes re-scrape lineup updates correctly attach to the existing
-	// event id instead of being silently dropped. start_time is matched with
-	// IS NOT DISTINCT FROM so it both disambiguates 昼夜2公演 and matches NULLs.
-	performerVenueIDs   []string
-	performerEventDates []time.Time
-	performerStartAts   []*entity.TimeOfDay
-	performerArtistIDs  []string
-}
-
-// newConcertBatch flattens the concerts into columns. It fails with
-// InvalidArgument for a concert without an id, a venue, a series or a
-// performer, or with a performer without an id.
-func newConcertBatch(concerts []*entity.Concert) (*concertBatch, error) {
-	n := len(concerts)
-	b := &concertBatch{
-		eventIDs:         make([]string, n),
-		seriesIDs:        make([]string, n),
-		venueIDs:         make([]string, n),
-		listedVenueNames: make([]*string, n),
-		eventDates:       make([]time.Time, n),
-		startTimes:       make([]*entity.TimeOfDay, n),
-		openTimes:        make([]*entity.TimeOfDay, n),
-	}
-	for i, c := range concerts {
-		if c.ID == "" {
-			return nil, apperr.New(codes.InvalidArgument, "concert must carry an ID (event UUID) before insert")
-		}
-		if c.VenueID == "" {
-			return nil, apperr.New(codes.InvalidArgument, "concert must carry a VenueID before insert")
-		}
-		if c.SeriesID == "" {
-			return nil, apperr.New(codes.InvalidArgument, "concert must carry a SeriesID before insert")
-		}
-		if len(c.Artists) == 0 {
-			return nil, apperr.New(codes.InvalidArgument, "concert must have at least one performer before insert")
-		}
-		b.eventIDs[i] = c.ID
-		b.seriesIDs[i] = c.SeriesID
-		b.venueIDs[i] = c.VenueID
-		b.listedVenueNames[i] = c.ListedVenueName
-		b.eventDates[i] = c.LocalDate
-		b.startTimes[i] = c.StartTime
-		b.openTimes[i] = c.OpenTime
-		for _, p := range c.Artists {
-			if p == nil || p.ID == "" {
-				return nil, apperr.New(codes.InvalidArgument, "performer ID must not be empty")
-			}
-			b.performerVenueIDs = append(b.performerVenueIDs, c.VenueID)
-			b.performerEventDates = append(b.performerEventDates, c.LocalDate)
-			b.performerStartAts = append(b.performerStartAts, c.StartTime)
-			b.performerArtistIDs = append(b.performerArtistIDs, p.ID)
-		}
-	}
-	return b, nil
-}
-
-// insertEventsAndConcerts upserts the events and inserts the placeholder
-// concerts rows, and returns the ids of the concerts genuinely inserted.
-func (b *concertBatch) insertEventsAndConcerts(ctx context.Context, tx pgx.Tx) ([]string, error) {
-	n := len(b.eventIDs)
-	if _, err := tx.Exec(ctx, upsertEventsQuery,
-		b.eventIDs, b.seriesIDs, b.venueIDs, b.listedVenueNames, b.eventDates, timeOfDayTexts(b.startTimes), timeOfDayTexts(b.openTimes),
-	); err != nil {
-		return nil, toAppErr(err, "failed to upsert events", slog.Int("count", n))
-	}
-
-	// The upsert locked every row it conflicted with, so an Organizer cannot
-	// publish one between this check and the commit.
-	var firstParty bool
-	if err := tx.QueryRow(ctx, firstPartySlotTakenQuery, b.venueIDs, b.eventDates, timeOfDayTexts(b.startTimes)).Scan(&firstParty); err != nil {
-		return nil, toAppErr(err, "failed to check the slots", slog.Int("count", n))
-	}
-	if firstParty {
-		// Unavailable: calling again after looking the slots up decides anew.
-		return nil, apperr.New(codes.Unavailable, "a first-party event took a slot", slog.Int("count", n))
-	}
-
-	rows, err := tx.Query(ctx, insertConcertsQuery, b.eventIDs)
-	if err != nil {
-		return nil, toAppErr(err, "failed to insert concerts", slog.Int("count", n))
-	}
-	// pgx v5 forbids issuing a new query on the same transaction while a
-	// previous Rows is still open, so the rows are closed before returning.
-	defer rows.Close()
-	insertedIDs := make([]string, 0, n)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, toAppErr(err, "failed to scan inserted concert id")
-		}
-		insertedIDs = append(insertedIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, toAppErr(err, "concert insert RETURNING iteration ended with error", slog.Int("count", n))
-	}
-	return insertedIDs, nil
-}
-
-// linkPerformers inserts the concert_artists links and returns the ids of the
-// events one of whose links was new, and, per artist, the events it was newly
-// linked to.
-func (b *concertBatch) linkPerformers(ctx context.Context, tx pgx.Tx) ([]string, map[string][]string, error) {
-	newlyListed := map[string][]string{}
-	if len(b.performerArtistIDs) == 0 {
-		return nil, newlyListed, nil
-	}
-	linkRows, err := tx.Query(ctx, insertEventPerformersQuery,
-		b.performerVenueIDs, b.performerEventDates, timeOfDayTexts(b.performerStartAts), b.performerArtistIDs,
-	)
-	if err != nil {
-		return nil, nil, toAppErr(err, "failed to insert concert_artists",
-			slog.Int("event_count", len(b.eventIDs)),
-			slog.Int("link_count", len(b.performerArtistIDs)),
-		)
-	}
-	defer linkRows.Close()
-	var linkedEventIDs []string
-	for linkRows.Next() {
-		var id, artistID string
-		if err := linkRows.Scan(&id, &artistID); err != nil {
-			return nil, nil, toAppErr(err, "failed to scan linked event id")
-		}
-		linkedEventIDs = append(linkedEventIDs, id)
-		newlyListed[artistID] = append(newlyListed[artistID], id)
-	}
-	if err := linkRows.Err(); err != nil {
-		return nil, nil, toAppErr(err, "concert_artists insert RETURNING iteration ended with error",
-			slog.Int("link_count", len(b.performerArtistIDs)),
-		)
-	}
-	return linkedEventIDs, newlyListed, nil
-}
-
 // FindEventsByVenueAndDate implements entity.ConcertRepository. It returns
 // the events at any of the supplied (venue_id, local_event_date) pairs with
 // their names, times, publish state and performer ids.
@@ -1133,7 +747,9 @@ func (r *ConcertRepository) FindEventsByArtistAndDate(ctx context.Context, artis
 }
 
 // findEvents runs one of the find-events queries and scans its rows into
-// Concerts whose Artists carry only their ids.
+// Concerts whose Artists carry only their ids. The start time is the
+// identifying one; an event outside the catalog is returned with its
+// EventDraft's details and performers.
 func (r *ConcertRepository) findEvents(ctx context.Context, by, query string, args ...any) ([]*entity.Concert, error) {
 	rows, err := r.db.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -1143,23 +759,25 @@ func (r *ConcertRepository) findEvents(ctx context.Context, by, query string, ar
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		var (
-			c               entity.Concert
-			startAt, openAt *string
-			state           sql.NullString
-			performerIDs    []string
-		)
-		if err := rows.Scan(&c.ID, &c.SeriesID, &c.VenueID, &c.ListedVenueName, &c.OtherListedVenueNames,
-			&c.LocalDate, &startAt, &openAt, &state, &performerIDs); err != nil {
+		var performerIDs []string
+		e, err := scanEventRow(rows.Scan, &performerIDs)
+		if err != nil {
 			return nil, toAppErr(err, "failed to scan event by "+by)
 		}
-		c.StartTime = timeOfDayFromText(startAt)
-		c.OpenTime = timeOfDayFromText(openAt)
-		c.PublishState = nullPublishState(state)
+		found := *e
+		if e.OutsideCatalog {
+			found = e.AsPrepared()
+			found.StartTimeHidden = found.StartTime != nil
+			performerIDs = e.Draft.ArtistIDs
+		} else {
+			found.StartTime = e.IdentifyingStartTime()
+			found.StartTimeHidden = !entity.SameTimeOfDay(found.StartTime, e.StartTime)
+		}
+		c := &entity.Concert{Event: found}
 		for _, id := range performerIDs {
 			c.Artists = append(c.Artists, &entity.Artist{ID: id})
 		}
-		concerts = append(concerts, &c)
+		concerts = append(concerts, c)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, toAppErr(err, "events by "+by+" iteration ended with error")
@@ -1287,161 +905,131 @@ func (r *ConcertRepository) AddOtherListedVenueName(ctx context.Context, eventID
 }
 
 const (
-	// lockMergedEventsQuery locks the two events of a merge in id order, so
-	// two merges that share an event cannot deadlock. A DRAFT event is not
-	// returned.
-	lockMergedEventsQuery = `
-		SELECT e.id, e.series_id, e.venue_id, e.local_event_date, e.publish_state, e.listed_venue_name, e.other_listed_venue_names
-		FROM events e
-		WHERE e.id = ANY($1::uuid[]) AND ` + catalogEventCondition + `
-		ORDER BY e.id
-		FOR UPDATE
-	`
-	// lockMergedSeriesQuery locks the Series of a merge's source. It never
-	// waits: a Concert.Create holding the Series may be waiting for one of
-	// the merge's events, and waiting here would deadlock the two.
-	lockMergedSeriesQuery = `SELECT 1 FROM series WHERE id = $1 FOR UPDATE NOWAIT`
-	// mergeSourceSellsAloneQuery reports whether the source ($1) is the last
-	// event of its Series ($2) and that Series has a TicketSale: removing the
-	// source would leave the sales on a Series without events, where no fan
-	// can find them. A ConcertCandidate of the Series does
-	// not count: the one being approved is removed right after.
-	mergeSourceSellsAloneQuery = `
-		SELECT EXISTS (SELECT 1 FROM ticket_sales ts WHERE ts.series_id = $2)
-			AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = $2 AND e.id <> $1)
-	`
-	// mergePerformersQuery adds the source's performers to the target.
-	mergePerformersQuery = `
-		INSERT INTO concert_artists (event_id, artist_id)
-		SELECT $2, ca.artist_id FROM concert_artists ca WHERE ca.event_id = $1
-		ON CONFLICT DO NOTHING
-	`
-	// mergeTicketJourneysQuery moves the fans' ticket journeys of the source
-	// to the target; a fan's journey for the target wins.
-	mergeTicketJourneysQuery = `
-		INSERT INTO ticket_journeys (user_id, event_id, status, status_set_by)
-		SELECT tj.user_id, $2, tj.status, tj.status_set_by FROM ticket_journeys tj WHERE tj.event_id = $1
-		ON CONFLICT (user_id, event_id) DO NOTHING
-	`
-	// mergeTicketSaleLinksQuery moves the source's links to ticket sales to
-	// the target, except a discovered sale's link when the target belongs to
-	// another Series than the sale's: that link is dropped with the source,
-	// and a sale left naming no event is for no event (it is not made
-	// series-wide).
-	mergeTicketSaleLinksQuery = `
-		INSERT INTO ticket_sale_events (ticket_sale_id, event_id)
-		SELECT tse.ticket_sale_id, $2 FROM ticket_sale_events tse
-		JOIN ticket_sales ts ON ts.id = tse.ticket_sale_id
-		JOIN events target ON target.id = $2
-		WHERE tse.event_id = $1 AND (ts.find_time IS NULL OR ts.series_id = target.series_id)
-		ON CONFLICT DO NOTHING
-	`
-	// deleteMergedEventQuery removes the source; its remaining performers,
-	// concert row, ticket journeys and sale links cascade with it. Its Series
-	// stays.
-	deleteMergedEventQuery = `DELETE FROM events WHERE id = $1`
+	// deleteCatalogDetailsQueries take an event an Organizer prepares out of
+	// the catalog: what fans saw and tracked goes, the EventDraft with its
+	// TicketStocks and Scanners stays.
+	deletePerformersOfEventQuery = `DELETE FROM concert_artists WHERE event_id = $1`
+	deleteJourneysOfEventQuery   = `DELETE FROM ticket_journeys WHERE event_id = $1`
+	deleteSaleLinksOfEventQuery  = `DELETE FROM ticket_sale_events WHERE event_id = $1`
 )
 
-// Merge implements entity.ConcertRepository. It locks both events (D3 of the
-// change recognize-same-discovered-concert), asks the Event rule whether the
-// source is mergeable into the target, copies the source's performers, ticket
-// journeys and sale links to the target, adds the names the Event rule gives
-// to the target's other listed venue names and deletes the source, in one
-// transaction. A ticket journey or sale link written for the
-// source after the lock waits for it, as its foreign key check takes a key
-// share lock on the source row, and then fails instead of being removed.
-func (r *ConcertRepository) Merge(ctx context.Context, sourceID, targetID string) error {
-	attrs := []slog.Attr{slog.String("source_event_id", sourceID), slog.String("target_event_id", targetID)}
+// Delete removes an event from the catalog, in one transaction
+// (components/entity/concert/delete). The event's purchase records are locked
+// and checked first (lockAndCheckEventRemoval). An event without an EventDraft
+// is removed with everything that depends only on it (see removeEvents); one
+// an Organizer prepares leaves the catalog and keeps the EventDraft. An id that
+// is gone or outside the catalog is a no-op. Nothing is recorded about the
+// event's slot.
+//
+// # Possible errors
+//
+//   - FailedPrecondition: the event has a Paid Order, a Settlement that is
+//     not Reversed, or a purchase in progress.
+func (r *ConcertRepository) Delete(ctx context.Context, eventID string) error {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
-		return toAppErr(err, "failed to begin merge transaction", attrs...)
+		return toAppErr(err, "failed to begin concert delete transaction", slog.String("event_id", eventID))
 	}
+	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	source, target, err := lockMergedEvents(ctx, tx, sourceID, targetID)
+	eventIDs := []string{eventID}
+	if err := lockAndCheckEventRemoval(ctx, tx, eventIDs); err != nil {
+		return err
+	}
+	events, err := lockEvents(ctx, tx, eventIDs)
 	if err != nil {
 		return err
 	}
-	if err := source.CheckMergeInto(target, func() (bool, error) {
-		return lastOfSeriesWithSale(ctx, tx, source, attrs)
-	}); err != nil {
+	e := events[eventID]
+	if e == nil || e.OutsideCatalog {
+		return nil
+	}
+	if e.Draft == nil {
+		if err := removeEvents(ctx, tx, eventIDs); err != nil {
+			return err
+		}
+	} else if err := takeOutOfCatalog(ctx, tx, e); err != nil {
 		return err
 	}
 
-	for _, step := range []struct{ query, failure string }{
-		{mergePerformersQuery, "failed to merge performers"},
-		{mergeTicketJourneysQuery, "failed to merge ticket journeys"},
-		{mergeTicketSaleLinksQuery, "failed to merge ticket sale links"},
-	} {
-		if _, err := tx.Exec(ctx, step.query, sourceID, targetID); err != nil {
-			return toAppErr(err, step.failure, attrs...)
-		}
-	}
-	// A copy, never nil: pgx sends a nil slice as NULL, which the NOT NULL
-	// column refuses.
-	names := append(append([]string{}, target.OtherListedVenueNames...), target.VenueNamesAddedByMerge(source)...)
-	if _, err := tx.Exec(ctx, setOtherListedVenueNamesQuery, targetID, names); err != nil {
-		return toAppErr(err, "failed to merge listed venue names", attrs...)
-	}
-	if _, err := tx.Exec(ctx, deleteMergedEventQuery, sourceID); err != nil {
-		return toAppErr(err, "failed to delete merged event", attrs...)
-	}
 	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit merge", attrs...)
+		return toAppErr(err, "failed to commit concert delete", slog.String("event_id", eventID))
 	}
 	return nil
 }
 
-// lastOfSeriesWithSale reports whether the locked source is the last event of
-// a Series with ticket sales, the store fact of [entity.Event.CheckMergeInto].
-func lastOfSeriesWithSale(ctx context.Context, tx pgx.Tx, source *entity.Event, attrs []slog.Attr) (bool, error) {
-	// The source's Series row is locked first: another Merge of an event of
-	// the Series locks it too, and inserting a TicketSale for it takes a key
-	// share lock on it for the foreign key, so neither can change the answer
-	// before this transaction commits. While one of them holds it, the lock
-	// fails with Unavailable.
-	if _, err := tx.Exec(ctx, lockMergedSeriesQuery, source.SeriesID); err != nil {
-		return false, toAppErr(err, "failed to lock the merged event's series", attrs...)
+// takeOutOfCatalog removes what fans see of an event that has an EventDraft.
+// The EventDraft without a start time takes the one the event had, so the event
+// stays the same performance.
+func takeOutOfCatalog(ctx context.Context, tx pgx.Tx, e *entity.Event) error {
+	for _, q := range []string{deletePerformersOfEventQuery, deleteJourneysOfEventQuery, deleteSaleLinksOfEventQuery} {
+		if _, err := tx.Exec(ctx, q, e.ID); err != nil {
+			return toAppErr(err, "failed to take the event out of the catalog", slog.String("event_id", e.ID))
+		}
 	}
-	var sellsAlone bool
-	if err := tx.QueryRow(ctx, mergeSourceSellsAloneQuery, source.ID, source.SeriesID).Scan(&sellsAlone); err != nil {
-		return false, toAppErr(err, "failed to check the merged event's series", attrs...)
+	draft := *e.Draft
+	if draft.StartTime == nil {
+		draft.StartTime = e.StartTime
 	}
-	return sellsAlone, nil
+	next := *e
+	next.Draft = &draft
+	next.SeriesID = ""
+	next.ListedVenueName = nil
+	next.OtherListedVenueNames = nil
+	next.StartTime, next.OpenTime = nil, nil
+	next.PerAccountLimit = nil
+	next.OutsideCatalog = true
+	if err := writeEventRow(ctx, tx, &next); err != nil {
+		return toAppErr(err, "failed to take the event out of the catalog", slog.String("event_id", e.ID))
+	}
+	return nil
 }
 
-// lockMergedEvents locks and reads the source and target of a merge. It fails
-// with NotFound when either is not an event that is not DRAFT.
-func lockMergedEvents(ctx context.Context, tx pgx.Tx, sourceID, targetID string) (source, target *entity.Event, err error) {
-	rows, err := tx.Query(ctx, lockMergedEventsQuery, []string{sourceID, targetID})
+// SetEventVenueAndTimes corrects the Venue and times of a discovered event
+// (components/entity/concert/set-event-venue-and-times).
+//
+// # Possible errors
+//
+//   - NotFound: no event of the catalog has the id.
+//   - FailedPrecondition: the event is PUBLISHED or CANCELLED, its Venue
+//     changes while it has an EventDraft, or the change would give it the slot
+//     of another event.
+func (r *ConcertRepository) SetEventVenueAndTimes(ctx context.Context, eventID, venueID string, startTime, openTime *entity.TimeOfDay) error {
+	attr := slog.String("event_id", eventID)
+	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
-		return nil, nil, toAppErr(err, "failed to lock merged events")
+		return toAppErr(err, "failed to begin set event venue transaction", attr)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			e     entity.Event
-			state sql.NullString
-		)
-		if err := rows.Scan(&e.ID, &e.SeriesID, &e.VenueID, &e.LocalDate, &state, &e.ListedVenueName, &e.OtherListedVenueNames); err != nil {
-			return nil, nil, toAppErr(err, "failed to scan merged event")
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	events, err := lockEvents(ctx, tx, []string{eventID})
+	if err != nil {
+		return err
+	}
+	e := events[eventID]
+	if e == nil || e.OutsideCatalog {
+		return apperr.New(codes.NotFound, "no event of the catalog has the id", attr)
+	}
+	if err := e.CheckCorrectable(venueID); err != nil {
+		return err
+	}
+	next := *e
+	next.VenueID = venueID
+	if startTime != nil {
+		next.StartTime = startTime
+	}
+	if openTime != nil {
+		next.OpenTime = openTime
+	}
+	if err := writeEventRow(ctx, tx, &next); err != nil {
+		if isIdentityViolation(err) {
+			return apperr.Wrap(err, codes.FailedPrecondition, "another event holds the slot", attr)
 		}
-		e.PublishState = nullPublishState(state)
-		// A merge of an event into itself reads one row as both; the
-		// Event rule refuses it.
-		if e.ID == sourceID {
-			source = &e
-		}
-		if e.ID == targetID {
-			target = &e
-		}
+		return toAppErr(err, "failed to set the event venue and times", attr)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, toAppErr(err, "merged events iteration ended with error")
+	if err := tx.Commit(ctx); err != nil {
+		return toAppErr(err, "failed to commit set event venue", attr)
 	}
-	if source == nil || target == nil {
-		return nil, nil, apperr.New(codes.NotFound, "merged event not found",
-			slog.String("source_event_id", sourceID), slog.String("target_event_id", targetID))
-	}
-	return source, target, nil
+	return nil
 }

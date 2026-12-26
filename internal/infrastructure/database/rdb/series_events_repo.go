@@ -36,24 +36,31 @@ const (
 		SELECT visibility::text, unlisted_token FROM series WHERE id = $1
 	`
 
-	// lockSeriesEventsQuery reads and locks every event of the series with
-	// the fields a lifecycle write decides on, with its Venue's time zone, in
-	// which its start is read. Only the event rows are locked.
+	// lockSeriesStocksQuery locks the TicketStocks of every event of the
+	// series: a save that moves a PUBLISHED event onto a discovered one takes
+	// the published stocks, which must be locked before the events.
+	lockSeriesStocksQuery = `
+		SELECT 1 FROM ticket_stocks s JOIN events e ON e.id = s.event_id
+		WHERE e.draft_series_id = $1 OR e.series_id = $1 ORDER BY s.id FOR UPDATE OF s
+	`
+
+	// lockSeriesEventsQuery reads and locks every event of the series, those
+	// it prepares included, with its Venue's time zone, in which its start is
+	// read. Only the event rows are locked.
 	lockSeriesEventsQuery = `
-		SELECT e.id, e.venue_id, e.local_event_date, e.local_start_time::text, e.local_open_time::text, e.publish_state, e.per_account_limit, v.time_zone
+		SELECT ` + eventRowColumns + `, v.time_zone
 		FROM events e
 		JOIN venues v ON v.id = e.venue_id
-		WHERE e.series_id = $1
+		WHERE e.draft_series_id = $1 OR e.series_id = $1
+		ORDER BY e.id
 		FOR UPDATE OF e
 	`
 
-	insertAuthoredEventQuery = `
-		INSERT INTO events (id, series_id, venue_id, listed_venue_name, local_event_date, local_start_time, local_open_time, publish_state, per_account_limit)
-		VALUES ($1, $2, $3, $4, $5, $6::text::time, $7::text::time, 'DRAFT', $8)
-	`
-
-	insertConcertRowQuery = `
-		INSERT INTO concerts (event_id) VALUES ($1)
+	// insertPreparedEventQuery stores an event only its Organizer knows.
+	insertPreparedEventQuery = `
+		INSERT INTO events (id, venue_id, local_event_date,
+			draft_series_id, draft_listed_venue_name, draft_local_start_time, draft_local_open_time, draft_per_account_limit)
+		VALUES ($1, $2, $3, $4, $5, $6::text::time, $7::text::time, $8)
 	`
 
 	// addPerformersQuery attaches the given artists to one concert.
@@ -69,17 +76,14 @@ const (
 		DELETE FROM concert_artists WHERE event_id = $1 AND artist_id <> ALL($2::uuid[])
 	`
 
+	// deferEventIdentityQuery makes the identity rule judged on what the whole
+	// edit leaves, so dates may trade places within one save.
+	deferEventIdentityQuery = `SET CONSTRAINTS ALL DEFERRED`
+
 	updateAuthoredSeriesQuery = `
 		UPDATE series
 		SET title = $2, type = $3, source_url = $4, description = $5, visibility = $6
 		WHERE id = $1
-	`
-
-	updateDraftEventQuery = `
-		UPDATE events
-		SET venue_id = $2, listed_venue_name = $3, local_event_date = $4, local_start_time = $5::text::time, local_open_time = $6::text::time,
-		    per_account_limit = COALESCE($7, per_account_limit)
-		WHERE id = $1 AND publish_state = 'DRAFT'
 	`
 
 	updatePublishedEventTimesQuery = `
@@ -88,53 +92,18 @@ const (
 		WHERE id = $1 AND publish_state = 'PUBLISHED'
 	`
 
-	deleteDraftEventsQuery = `
-		DELETE FROM events WHERE id = ANY($1::uuid[]) AND publish_state = 'DRAFT'
+	deletePreparedEventQuery = `
+		DELETE FROM events WHERE id = $1 AND series_id IS NULL
 	`
 
-	// eventAtSlotQuery finds the event that holds a slot: the one event at
-	// the venue, date and start time that is not DRAFT (uq_events_natural_key),
-	// other than the event $4 itself, with its series' organizer.
-	eventAtSlotQuery = `
-		SELECT e.id, e.series_id, e.publish_state, s.organizer_id
-		FROM events e
-		JOIN series s ON s.id = e.series_id
-		WHERE e.venue_id = $1
-		  AND e.local_event_date = $2
-		  AND e.local_start_time IS NOT DISTINCT FROM $3::text::time
-		  AND e.id <> $4
-		  AND ` + catalogEventCondition + `
-		FOR UPDATE OF e
+	// deleteStocksOfEventQuery removes the event's TicketStocks through
+	// TicketStock.Delete, which refuses one a live Order names.
+	deleteStocksOfEventQuery = `
+		SELECT delete_ticket_stock(id) FROM ticket_stocks WHERE event_id = $1
 	`
 
-	// moveTicketJourneysQuery moves the fans tracking event $1 onto event $2;
-	// a fan who already tracks $2 keeps that journey.
-	moveTicketJourneysQuery = `
-		INSERT INTO ticket_journeys (user_id, event_id, status)
-		SELECT user_id, $2, status FROM ticket_journeys WHERE event_id = $1
-		ON CONFLICT DO NOTHING
-	`
-
-	// copyPerformersQuery adds the performers of concert $1 to concert $2.
-	copyPerformersQuery = `
-		INSERT INTO concert_artists (event_id, artist_id)
-		SELECT $2, artist_id FROM concert_artists WHERE event_id = $1
-		ON CONFLICT DO NOTHING
-	`
-
-	deleteEventByIDQuery = `
-		DELETE FROM events WHERE id = $1
-	`
-
-	publishEventQuery = `
-		UPDATE events SET publish_state = 'PUBLISHED' WHERE id = $1 AND publish_state = 'DRAFT'
-	`
-
-	// claimEventQuery moves a discovered event into the series as PUBLISHED.
-	// It has no per-account limit, so it takes the draft's ($3).
-	claimEventQuery = `
-		UPDATE events SET series_id = $2, publish_state = 'PUBLISHED', per_account_limit = COALESCE(per_account_limit, $3)
-		WHERE id = $1
+	eventsAtVenueAndDateQuery = `
+		SELECT ` + eventRowColumns + ` FROM events e WHERE e.venue_id = $1 AND e.local_event_date = $2
 	`
 
 	cancelEventsQuery = `
@@ -144,7 +113,7 @@ const (
 
 	deleteEventlessSeriesQuery = `
 		DELETE FROM series s
-		WHERE s.id = $1 AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id)
+		WHERE s.id = $1 AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id OR e.draft_series_id = s.id)
 	`
 )
 
@@ -172,57 +141,126 @@ func lockSeriesForWrite(ctx context.Context, tx pgx.Tx, seriesID string) (*strin
 	return &organizerID.String, nil
 }
 
-// lockSeriesEvents reads and locks every event of the series, keyed by id.
-func lockSeriesEvents(ctx context.Context, tx pgx.Tx, seriesID string) (map[string]*entity.Event, error) {
+// seriesEvents is the locked events of a series: as stored, and as its
+// Organizer sees them ([entity.Event.AsPrepared]), both keyed by id.
+type seriesEvents struct {
+	stored map[string]*entity.Event
+	views  map[string]*entity.Event
+}
+
+// lockSeriesEvents reads and locks every event of the series.
+func lockSeriesEvents(ctx context.Context, tx pgx.Tx, seriesID string) (seriesEvents, error) {
+	out := seriesEvents{stored: map[string]*entity.Event{}, views: map[string]*entity.Event{}}
 	rows, err := tx.Query(ctx, lockSeriesEventsQuery, seriesID)
 	if err != nil {
-		return nil, toAppErr(err, "failed to lock series events", slog.String("series_id", seriesID))
+		return out, toAppErr(err, "failed to lock series events", slog.String("series_id", seriesID))
 	}
 	defer rows.Close()
 
-	events := make(map[string]*entity.Event)
 	for rows.Next() {
-		var (
-			e         entity.Event
-			state     sql.NullString
-			limit     sql.NullInt32
-			startText *string
-			openText  *string
-			timeZone  string
-		)
-		if err := rows.Scan(&e.ID, &e.VenueID, &e.LocalDate, &startText, &openText, &state, &limit, &timeZone); err != nil {
-			return nil, toAppErr(err, "failed to scan series event")
+		var timeZone string
+		e, err := scanEventRow(rows.Scan, &timeZone)
+		if err != nil {
+			return out, toAppErr(err, "failed to scan series event")
 		}
-		e.StartTime = timeOfDayFromText(startText)
-		e.OpenTime = timeOfDayFromText(openText)
 		e.Venue = &entity.Venue{ID: e.VenueID, TimeZone: &timeZone}
-		e.SeriesID = seriesID
-		e.PublishState = nullPublishState(state)
-		e.PerAccountLimit = optionalInt(limit)
-		events[e.ID] = &e
+		view := e.AsPrepared()
+		out.stored[e.ID], out.views[e.ID] = e, &view
 	}
 	if err := rows.Err(); err != nil {
-		return nil, toAppErr(err, "series events iteration ended with error")
+		return out, toAppErr(err, "series events iteration ended with error")
 	}
-	return events, nil
+	return out, nil
 }
 
-// insertDraftEvent stores one new DRAFT event of the series as a concert
-// performed by the given artists.
-func insertDraftEvent(ctx context.Context, tx pgx.Tx, seriesID string, e *entity.Event, performerIDs []string) error {
-	limit := e.Limit()
-	if _, err := tx.Exec(ctx, insertAuthoredEventQuery,
-		e.ID, seriesID, e.VenueID, e.ListedVenueName, e.LocalDate, timeOfDayText(e.StartTime), timeOfDayText(e.OpenTime), limit,
+// draftOf returns the EventDraft the given date describes.
+func draftOf(seriesID string, date *entity.Event, performerIDs []string) *entity.EventDraft {
+	var name string
+	if date.ListedVenueName != nil {
+		name = *date.ListedVenueName
+	}
+	return &entity.EventDraft{
+		SeriesID:        seriesID,
+		ListedVenueName: name,
+		StartTime:       date.StartTime,
+		OpenTime:        date.OpenTime,
+		PerAccountLimit: date.Limit(),
+		ArtistIDs:       performerIDs,
+	}
+}
+
+// identityError returns the failure of a write that would add a second event
+// for one performance. It does not say who holds the other one.
+func identityError(err error, msg string, attrs ...slog.Attr) error {
+	if isIdentityViolation(err) {
+		return apperr.Wrap(err, codes.FailedPrecondition, "another event is in the way of the date", attrs...)
+	}
+	return toAppErr(err, msg, attrs...)
+}
+
+// saveDraft stores the date as an EventDraft of the series: in the discovered
+// event it names, or else in a new event only the Organizer knows.
+func saveDraft(ctx context.Context, tx pgx.Tx, seriesID string, date *entity.Event, performerIDs []string) error {
+	draft := draftOf(seriesID, date, performerIDs)
+	if date.NamedEventID != "" {
+		named, err := lockNamedEvent(ctx, tx, date)
+		if err != nil {
+			return err
+		}
+		named.Draft = draft
+		return saveEventDraft(ctx, tx, named)
+	}
+
+	id := date.ID
+	if id == "" {
+		id = entity.NewID()
+	}
+	if _, err := tx.Exec(ctx, insertPreparedEventQuery,
+		id, date.VenueID, date.LocalDate, draft.SeriesID, draft.ListedVenueName,
+		timeOfDayText(draft.StartTime), timeOfDayText(draft.OpenTime), draft.PerAccountLimit,
 	); err != nil {
-		return toAppErr(err, "failed to insert draft event", slog.String("series_id", seriesID))
+		return identityError(err, "failed to insert draft event", slog.String("series_id", seriesID))
 	}
-	if _, err := tx.Exec(ctx, insertConcertRowQuery, e.ID); err != nil {
-		return toAppErr(err, "failed to insert concert of draft event", slog.String("event_id", e.ID))
+	if _, err := tx.Exec(ctx, insertConcertRowQuery, id); err != nil {
+		return toAppErr(err, "failed to insert concert of draft event", slog.String("event_id", id))
 	}
-	if _, err := tx.Exec(ctx, addPerformersQuery, e.ID, performerIDs); err != nil {
-		return toAppErr(err, "failed to link performers to draft event", slog.String("event_id", e.ID))
+	return setDraftPerformers(ctx, tx, id, performerIDs)
+}
+
+// saveEventDraft writes the event with its EventDraft and the draft's
+// performers.
+func saveEventDraft(ctx context.Context, tx pgx.Tx, e *entity.Event) error {
+	if err := writeEventRow(ctx, tx, e); err != nil {
+		return identityError(err, "failed to save the event draft", slog.String("event_id", e.ID))
 	}
-	return nil
+	return setDraftPerformers(ctx, tx, e.ID, e.Draft.ArtistIDs)
+}
+
+// lockNamedEvent locks the discovered event a date says it is, and checks that
+// it can be prepared. Its Series is locked first and without waiting: a
+// removal or a merge locks the Series before the event.
+func lockNamedEvent(ctx context.Context, tx pgx.Tx, date *entity.Event) (*entity.Event, error) {
+	attr := slog.String("event_id", date.NamedEventID)
+	ids := []string{date.NamedEventID}
+	seriesIDs, err := collectIDs(ctx, tx, mergedSeriesQuery, ids)
+	if err != nil {
+		return nil, toAppErr(err, "failed to read the named event's series", attr)
+	}
+	if _, err := tx.Exec(ctx, lockMergedSeriesQuery, seriesIDs); err != nil {
+		return nil, toAppErr(err, "failed to lock the named event's series", attr)
+	}
+	events, err := lockEvents(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	named := events[date.NamedEventID]
+	if named == nil {
+		return nil, apperr.New(codes.FailedPrecondition, "the named event does not exist", attr)
+	}
+	if err := named.CheckNamedByDraft(date); err != nil {
+		return nil, err
+	}
+	return named, nil
 }
 
 // setPerformers makes the given artists the performers of one concert.
@@ -236,31 +274,74 @@ func setPerformers(ctx context.Context, tx pgx.Tx, eventID string, performerIDs 
 	return nil
 }
 
-// checkSlot returns the event that holds the slot, or nil when the slot is
-// free. exceptID is the event being placed, which never holds its own slot.
-func checkSlot(ctx context.Context, tx pgx.Tx, e *entity.Event, exceptID string) (*entity.SlotHolder, error) {
-	var (
-		h           entity.SlotHolder
-		state       sql.NullString
-		organizerID sql.NullString
-	)
-	err := tx.QueryRow(ctx, eventAtSlotQuery, e.VenueID, e.LocalDate, timeOfDayText(e.StartTime), exceptID).
-		Scan(&h.EventID, &h.SeriesID, &state, &organizerID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+// eventsOf returns the events of byID that ids name.
+func eventsOf(byID map[string]*entity.Event, ids []string) []*entity.Event {
+	events := make([]*entity.Event, 0, len(ids))
+	for _, id := range ids {
+		events = append(events, byID[id])
 	}
-	if err != nil {
-		return nil, toAppErr(err, "failed to read the event at the slot")
-	}
-	h.State = nullPublishState(state)
-	if organizerID.Valid {
-		h.OrganizerID = &organizerID.String
-	}
-	return &h, nil
+	return events
 }
 
-// CreateDraft persists a new first-party series and its DRAFT events in a
+// discardDrafts discards the EventDrafts of events. Those only their Organizer
+// knows go first: discarding one removes it, and a discovered event is judged
+// on the events the whole change leaves (entity.Event.Discarded). Judged
+// beside one that is about to go, it would take its EventDraft's start time and
+// show fans what was never published.
+func discardDrafts(ctx context.Context, tx pgx.Tx, events []*entity.Event) error {
+	for _, outsideCatalog := range []bool{true, false} {
+		for _, e := range events {
+			if e.OutsideCatalog != outsideCatalog {
+				continue
+			}
+			if err := discardDraft(ctx, tx, e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// discardDraft discards the event's EventDraft (components/entity/event-draft
+// "Discarding keeps what discovery found"), judged on the other events at its
+// Venue and date as tx has left them. No Scanner is removed: only a PUBLISHED
+// event can have one, and a PUBLISHED event has no EventDraft.
+func discardDraft(ctx context.Context, tx pgx.Tx, e *entity.Event) error {
+	attr := slog.String("event_id", e.ID)
+	if e.OutsideCatalog {
+		if _, err := tx.Exec(ctx, deletePreparedEventQuery, e.ID); err != nil {
+			return toAppErr(err, "failed to remove draft event", attr)
+		}
+		return nil
+	}
+	others, err := queryEventRows(ctx, tx, eventsAtVenueAndDateQuery, "failed to read the events beside a discarded draft", e.VenueID, e.LocalDate)
+	if err != nil {
+		return err
+	}
+	list := make([]*entity.Event, 0, len(others))
+	for _, o := range others {
+		list = append(list, o)
+	}
+	kept, _ := e.Discarded(list)
+	if _, err := tx.Exec(ctx, deleteStocksOfEventQuery, e.ID); err != nil {
+		return toAppErr(err, "failed to remove the ticket stocks of a discarded draft", attr)
+	}
+	if err := writeEventRow(ctx, tx, &kept); err != nil {
+		return identityError(err, "failed to discard the event draft", attr)
+	}
+	return setDraftPerformers(ctx, tx, e.ID, nil)
+}
+
+// CreateDraft persists a new first-party series and its EventDrafts in a
 // single transaction.
+//
+// # Possible errors
+//
+//   - FailedPrecondition: a referenced row does not exist, a date names an
+//     event that is not a free discovered event at its Venue and date, or
+//     another event is in the way of a date.
+//   - AlreadyExists: a series with the id exists.
+//   - Unavailable: another change holds the named event's records.
 func (r *SeriesRepository) CreateDraft(ctx context.Context, series *entity.Series, events []*entity.Event, performerArtistIDs []string) error {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
@@ -275,19 +356,27 @@ func (r *SeriesRepository) CreateDraft(ctx context.Context, series *entity.Serie
 		return toAppErr(err, "failed to insert first-party series", slog.String("series_id", series.ID))
 	}
 	for _, e := range events {
-		if err := insertDraftEvent(ctx, tx, series.ID, e, performerArtistIDs); err != nil {
+		if err := saveDraft(ctx, tx, series.ID, e, performerArtistIDs); err != nil {
 			return err
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit draft creation transaction")
+		return identityError(err, "failed to commit draft creation transaction")
 	}
 	return nil
 }
 
 // Update applies an organizer's edit to a first-party series in a single
-// transaction.
+// transaction. The identity rule is judged on what the whole edit leaves.
+//
+// # Possible errors
+//
+//   - InvalidArgument: a per-account limit breaks the Event rules.
+//   - FailedPrecondition: the series is not first-party, a given id is not one
+//     of its events, the Venue or date of a date fans already see changes, a
+//     date names an event it cannot take, or another event is in the way.
+//   - Unavailable: another change holds the named event's records.
 func (r *SeriesRepository) Update(ctx context.Context, series *entity.Series, events []*entity.Event, performerArtistIDs []string) error {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
@@ -298,15 +387,21 @@ func (r *SeriesRepository) Update(ctx context.Context, series *entity.Series, ev
 	if err := lockFirstPartySeries(ctx, tx, series.ID); err != nil {
 		return err
 	}
-	stored, err := lockSeriesEvents(ctx, tx, series.ID)
+	if _, err := tx.Exec(ctx, lockSeriesStocksQuery, series.ID); err != nil {
+		return toAppErr(err, "failed to lock the draft ticket stocks", slog.String("series_id", series.ID))
+	}
+	locked, err := lockSeriesEvents(ctx, tx, series.ID)
 	if err != nil {
 		return err
 	}
-	plan, err := entity.PlanSeriesUpdate(stored, events)
+	plan, err := entity.PlanSeriesUpdate(locked.views, events)
 	if err != nil {
 		return err
 	}
 
+	if _, err := tx.Exec(ctx, deferEventIdentityQuery); err != nil {
+		return toAppErr(err, "failed to defer the event identity rule")
+	}
 	if _, err := tx.Exec(ctx, updateAuthoredSeriesQuery,
 		series.ID, series.Title, string(series.Type), nullableString(series.SourceURL),
 		series.Description, visibilityString(series.Visibility),
@@ -315,19 +410,18 @@ func (r *SeriesRepository) Update(ctx context.Context, series *entity.Series, ev
 	}
 
 	for _, edit := range plan.Edits {
-		if err := applyEventEdit(ctx, tx, series.ID, edit, performerArtistIDs); err != nil {
+		if err := applyEventEdit(ctx, tx, series.ID, edit, locked.stored, performerArtistIDs); err != nil {
 			return err
 		}
 	}
-
-	if len(plan.Removed) > 0 {
-		if _, err := tx.Exec(ctx, deleteDraftEventsQuery, plan.Removed); err != nil {
-			return toAppErr(err, "failed to remove draft events", slog.String("series_id", series.ID))
-		}
+	// Discards come last: whether an event can lose its EventDraft depends on
+	// where the other events now are.
+	if err := discardDrafts(ctx, tx, eventsOf(locked.stored, plan.Removed)); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit series update transaction")
+		return identityError(err, "failed to commit series update transaction")
 	}
 	return nil
 }
@@ -342,93 +436,74 @@ func lockFirstPartySeries(ctx context.Context, tx pgx.Tx, seriesID string) error
 	return err
 }
 
-// applyEventEdit stores one edit of a series update: a new draft, a changed
-// draft, or changed times of a PUBLISHED event, with the performers of the
-// event it leaves. A CANCELLED event never changes.
-func applyEventEdit(ctx context.Context, tx pgx.Tx, seriesID string, edit entity.EventEdit, performerArtistIDs []string) error {
-	e := edit.Given
+// applyEventEdit stores one edit of a series update: a new date, a changed
+// EventDraft, or changed times of a PUBLISHED event, with the performers of
+// the event it leaves. A CANCELLED event never changes.
+func applyEventEdit(ctx context.Context, tx pgx.Tx, seriesID string, edit entity.EventEdit, stored map[string]*entity.Event, performerArtistIDs []string) error {
+	given := edit.Given
 	switch edit.Kind {
 	case entity.EventEditAdd:
-		added := *e
-		added.ID = entity.NewID()
-		return insertDraftEvent(ctx, tx, seriesID, &added, performerArtistIDs)
+		added := *given
+		added.ID = ""
+		return saveDraft(ctx, tx, seriesID, &added, performerArtistIDs)
 	case entity.EventEditDraft:
-		if _, err := tx.Exec(ctx, updateDraftEventQuery,
-			e.ID, e.VenueID, e.ListedVenueName, e.LocalDate, timeOfDayText(e.StartTime), timeOfDayText(e.OpenTime), e.PerAccountLimit,
-		); err != nil {
-			return toAppErr(err, "failed to update draft event", slog.String("event_id", e.ID))
-		}
+		return editDraft(ctx, tx, seriesID, given, stored[given.ID], performerArtistIDs)
 	case entity.EventEditPublishedTimes:
-		if edit.MovesSlot {
-			moved := *edit.Stored
-			moved.StartTime = e.StartTime
-			if err := takeNewSlot(ctx, tx, &moved); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, updatePublishedEventTimesQuery, e.ID, timeOfDayText(e.StartTime), timeOfDayText(e.OpenTime)); err != nil {
-			return toAppErr(err, "failed to update published event times", slog.String("event_id", e.ID))
-		}
-	default:
-		return nil
+		return editPublishedTimes(ctx, tx, given, stored[given.ID], performerArtistIDs)
 	}
-	return setPerformers(ctx, tx, e.ID, performerArtistIDs)
+	return nil
 }
 
-// publishDraft makes the draft PUBLISHED when its slot is free, and reports
-// true. When the slot is held, by a PUBLISHED event of the series or by a
-// discovered event the draft claims (keeping the discovered id, design D7), the
-// draft is removed and it reports false.
-func publishDraft(ctx context.Context, tx pgx.Tx, seriesID string, draft *entity.Event) (bool, error) {
-	holder, err := checkSlot(ctx, tx, draft, draft.ID)
-	if err != nil {
-		return false, err
+// editDraft stores a changed DRAFT date. A date that names a discovered event
+// becomes that event, which keeps the date's ticket stocks.
+func editDraft(ctx context.Context, tx pgx.Tx, seriesID string, given, stored *entity.Event, performerArtistIDs []string) error {
+	draft := draftOf(seriesID, given, performerArtistIDs)
+	if given.PerAccountLimit == nil {
+		draft.PerAccountLimit = stored.Draft.PerAccountLimit
 	}
-	claim, err := draft.ClaimSlotPlan(seriesID, holder)
-	if err != nil {
-		return false, err
+	if given.NamedEventID == "" || given.NamedEventID == given.ID {
+		current := *stored
+		// An event only the Organizer knows moves freely; one fans see was
+		// checked not to.
+		current.VenueID, current.LocalDate = given.VenueID, given.LocalDate
+		current.Draft = draft
+		return saveEventDraft(ctx, tx, &current)
 	}
-	switch claim {
-	case entity.SlotClaimPublish:
-		if _, err := tx.Exec(ctx, publishEventQuery, draft.ID); err != nil {
-			return false, toAppErr(err, "failed to publish event", slog.String("event_id", draft.ID))
-		}
-		return true, nil
-	case entity.SlotClaimDiscovered:
-		if _, err := tx.Exec(ctx, claimEventQuery, holder.EventID, seriesID, draft.Limit()); err != nil {
-			return false, toAppErr(err, "failed to claim event", slog.String("event_id", holder.EventID))
-		}
-		if _, err := tx.Exec(ctx, copyPerformersQuery, draft.ID, holder.EventID); err != nil {
-			return false, toAppErr(err, "failed to link performers to claimed event", slog.String("event_id", holder.EventID))
-		}
+	if _, err := lockNamedEvent(ctx, tx, given); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(ctx, deleteEventByIDQuery, draft.ID); err != nil {
-		return false, toAppErr(err, "failed to remove the draft of a held slot", slog.String("event_id", draft.ID))
+	if err := mergeEvents(ctx, tx, given.ID, given.NamedEventID, func(source *entity.Event) {
+		source.VenueID, source.LocalDate = given.VenueID, given.LocalDate
+	}); err != nil {
+		return err
 	}
-	return false, nil
-}
-
-// takeNewSlot prepares a PUBLISHED event to take the slot of its new start
-// time (design D8): a discovered event there is merged into it, so its fans
-// track the PUBLISHED event and its performers join; a first-party event there
-// fails with FailedPrecondition.
-func takeNewSlot(ctx context.Context, tx pgx.Tx, e *entity.Event) error {
-	holder, err := checkSlot(ctx, tx, e, e.ID)
+	events, err := lockEvents(ctx, tx, []string{given.NamedEventID})
 	if err != nil {
 		return err
 	}
-	merge, err := e.SlotMergePlan(holder)
-	if err != nil || merge == nil {
+	named := events[given.NamedEventID]
+	named.Draft = draft
+	return saveEventDraft(ctx, tx, named)
+}
+
+// editPublishedTimes stores the performers and times of a PUBLISHED event. A
+// discovered event it names is the same concert, and is merged into it first.
+func editPublishedTimes(ctx context.Context, tx pgx.Tx, given, stored *entity.Event, performerArtistIDs []string) error {
+	if err := setPerformers(ctx, tx, given.ID, performerArtistIDs); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, moveTicketJourneysQuery, merge.EventID, e.ID); err != nil {
-		return toAppErr(err, "failed to move ticket journeys", slog.String("event_id", merge.EventID))
+	if given.NamedEventID != "" && given.NamedEventID != given.ID {
+		at := *stored
+		at.NamedEventID = given.NamedEventID
+		if _, err := lockNamedEvent(ctx, tx, &at); err != nil {
+			return err
+		}
+		if err := mergeEvents(ctx, tx, given.NamedEventID, given.ID, nil); err != nil {
+			return err
+		}
 	}
-	if _, err := tx.Exec(ctx, copyPerformersQuery, merge.EventID, e.ID); err != nil {
-		return toAppErr(err, "failed to copy performers", slog.String("event_id", merge.EventID))
-	}
-	if _, err := tx.Exec(ctx, deleteEventByIDQuery, merge.EventID); err != nil {
-		return toAppErr(err, "failed to remove the merged discovered event", slog.String("event_id", merge.EventID))
+	if _, err := tx.Exec(ctx, updatePublishedEventTimesQuery, given.ID, timeOfDayText(given.StartTime), timeOfDayText(given.OpenTime)); err != nil {
+		return identityError(err, "failed to update published event times", slog.String("event_id", given.ID))
 	}
 	return nil
 }
@@ -476,6 +551,24 @@ func (r *SeriesRepository) GetAuthored(ctx context.Context, seriesID string) (*e
 	return s, concerts, nil
 }
 
+// publishEvent applies the event's EventDraft to the event itself
+// (components/entity/event-draft "Publishing applies the EventDraft"): no
+// event is added, merged or removed.
+func publishEvent(ctx context.Context, tx pgx.Tx, e *entity.Event) error {
+	attr := slog.String("event_id", e.ID)
+	next := e.PublishedFromDraft()
+	if err := writeEventRow(ctx, tx, &next); err != nil {
+		return identityError(err, "failed to publish event", attr)
+	}
+	if _, err := tx.Exec(ctx, insertConcertRowsQuery, []string{e.ID}); err != nil {
+		return toAppErr(err, "failed to insert the concert of a published event", attr)
+	}
+	if _, err := tx.Exec(ctx, addPerformersQuery, e.ID, e.Draft.ArtistIDs); err != nil {
+		return toAppErr(err, "failed to link performers to a published event", attr)
+	}
+	return setDraftPerformers(ctx, tx, e.ID, nil)
+}
+
 // PublishEvents publishes the given DRAFT events of a first-party series in a
 // single transaction, and stores the share token in it when one is given.
 //
@@ -484,7 +577,8 @@ func (r *SeriesRepository) GetAuthored(ctx context.Context, seriesID string) (*e
 // CONCERT.created once per performing Artist, carrying the Concerts made
 // PUBLISHED in place at which it performs, with the Artist id as ce_subject,
 // in the transaction of the publish, when the series is PUBLIC. Nothing for
-// claimed events, events published before, an UNLISTED series or a failure.
+// events discovery had already found, events published before, an UNLISTED
+// series or a failure.
 func (r *SeriesRepository) PublishEvents(ctx context.Context, seriesID string, eventIDs []string, token *string) ([]string, error) {
 	if len(eventIDs) == 0 {
 		return nil, apperr.New(codes.InvalidArgument, "at least one event must be given to publish")
@@ -504,23 +598,22 @@ func (r *SeriesRepository) PublishEvents(ctx context.Context, seriesID string, e
 			return nil, err
 		}
 	}
-	stored, err := lockSeriesEvents(ctx, tx, seriesID)
+	locked, err := lockSeriesEvents(ctx, tx, seriesID)
 	if err != nil {
 		return nil, err
 	}
-	if err := entity.CheckPublishable(stored, eventIDs); err != nil {
+	if err := entity.CheckPublishable(locked.views, eventIDs); err != nil {
 		return nil, err
 	}
 
 	var published []string
 	for _, id := range eventIDs {
-		draft := stored[id]
-		ok, err := publishDraft(ctx, tx, seriesID, draft)
-		if err != nil {
+		prepared := locked.stored[id]
+		if err := publishEvent(ctx, tx, prepared); err != nil {
 			return nil, err
 		}
-		if ok {
-			published = append(published, draft.ID)
+		if prepared.OutsideCatalog {
+			published = append(published, id)
 		}
 	}
 
@@ -611,12 +704,15 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 	if _, err := lockSeriesForWrite(ctx, tx, seriesID); err != nil {
 		return nil, err
 	}
-	stored, err := lockSeriesEvents(ctx, tx, seriesID)
+	if _, err := tx.Exec(ctx, lockSeriesStocksQuery, seriesID); err != nil {
+		return nil, toAppErr(err, "failed to lock the draft ticket stocks", slog.String("series_id", seriesID))
+	}
+	locked, err := lockSeriesEvents(ctx, tx, seriesID)
 	if err != nil {
 		return nil, err
 	}
 
-	plan, err := entity.PlanCancel(stored, eventIDs, now)
+	plan, err := entity.PlanCancel(locked.views, eventIDs, now)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +724,7 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 		}
 		announcements := make([]*entity.Event, 0, len(cancelled))
 		for _, id := range cancelled {
-			e := *stored[id]
+			e := *locked.views[id]
 			state := entity.PublishStateCancelled
 			e.PublishState = &state
 			// Venue was read only for its time zone; an announced Event
@@ -640,10 +736,8 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 			return nil, err
 		}
 	}
-	if len(removed) > 0 {
-		if _, err := tx.Exec(ctx, deleteDraftEventsQuery, removed); err != nil {
-			return nil, toAppErr(err, "failed to remove draft events", slog.String("series_id", seriesID))
-		}
+	if err := discardDrafts(ctx, tx, eventsOf(locked.stored, removed)); err != nil {
+		return nil, err
 	}
 	// The cover image link cascades; the SeriesImage row and its objects stay,
 	// as for any hard-deleted series (design D5).

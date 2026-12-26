@@ -449,9 +449,12 @@ const (
 		SELECT status FROM organizers WHERE id = $1 FOR UPDATE
 	`
 	// selectOrganizerEventIDsQuery selects the ids of every Event in a Series
-	// owned by the organizer bound to $1.
+	// owned by the organizer bound to $1, or with an EventDraft of one.
 	selectOrganizerEventIDsQuery = `
-		SELECT e.id FROM events e JOIN series s ON s.id = e.series_id WHERE s.organizer_id = $1
+		SELECT e.id FROM events e
+		WHERE e.series_id IN (SELECT id FROM series WHERE organizer_id = $1)
+		   OR e.draft_series_id IN (SELECT id FROM series WHERE organizer_id = $1)
+		ORDER BY e.id
 	`
 	organizerHasPayoutAccountQuery = `
 		SELECT EXISTS (SELECT 1 FROM payout_accounts WHERE organizer_id = $1)
@@ -467,28 +470,54 @@ const (
 	`
 )
 
-// Delete permanently removes a deactivated Organizer and every record kept for
-// it, in one transaction (see entity.OrganizerRepository.Delete). The
-// organizer row is locked first and the blockers are checked under that lock;
-// with dryRun the transaction is rolled back after the check.
-//
-// Its Events go through the same removal as a Concert deletion (removeEvents),
-// after the same locks and blocker check (lockAndCheckEventRemoval). No purchase path references the organizer row,
-// so locking it first adds no lock-order inversion. Then the remaining
-// Series (which cascades their TicketSales and series_cover_images), the
-// SeriesImage rows and finally the organizer row (which cascades
-// organizer_artists) are deleted.
-func (r *OrganizerRepository) Delete(ctx context.Context, id string, dryRun bool) error {
+// RemoveSeries implements entity.OrganizerRepository. The organizer row is
+// locked first and the blockers are checked under that lock and the locks of
+// lockAndCheckEventRemoval, so a purchase is either seen by the check or finds
+// no event. No purchase path references the organizer row, so locking it first
+// adds no lock-order inversion.
+func (r *OrganizerRepository) RemoveSeries(ctx context.Context, id string) error {
+	return r.withOrganizerSeriesRemoved(ctx, id, nil)
+}
+
+// Delete implements entity.OrganizerRepository: it removes what RemoveSeries
+// removes, then the SeriesImage rows and the organizer row (which cascades
+// organizer_artists), in the same transaction.
+func (r *OrganizerRepository) Delete(ctx context.Context, id string) error {
+	err := r.withOrganizerSeriesRemoved(ctx, id, func(tx pgx.Tx) error {
+		for _, st := range []struct{ query, what string }{
+			{deleteOrganizerSeriesImagesQuery, "series images"},
+			{deleteOrganizerQuery, "organizer"},
+		} {
+			if _, err := tx.Exec(ctx, st.query, id); err != nil {
+				return toAppErr(err, "failed to delete organizer "+st.what, slog.String("id", id))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	r.db.logger.Info(ctx, "organizer deleted", slog.String("entityType", "organizer"), slog.String("id", id))
+	return nil
+}
+
+// withOrganizerSeriesRemoved checks what blocks the deletion of a deactivated
+// organizer, removes its Series and runs then, when given, all in one
+// transaction. Its PUBLISHED and CANCELLED events are removed as a Concert
+// deletion removes them (removeEvents); its EventDrafts are discarded
+// (discardDraft), which keeps what discovery found.
+func (r *OrganizerRepository) withOrganizerSeriesRemoved(ctx context.Context, id string, then func(pgx.Tx) error) error {
+	attr := slog.String("id", id)
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
-		return toAppErr(err, "failed to begin organizer delete transaction", slog.String("id", id))
+		return toAppErr(err, "failed to begin organizer removal transaction", attr)
 	}
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var status int16
 	if err := tx.QueryRow(ctx, lockOrganizerStatusQuery, id).Scan(&status); err != nil {
-		return toAppErr(err, "failed to lock organizer", slog.String("id", id))
+		return toAppErr(err, "failed to lock organizer", attr)
 	}
 	locked := &entity.Organizer{ID: id, Status: entity.OrganizerStatus(status)}
 	if err := locked.CheckDeactivated(); err != nil {
@@ -497,44 +526,59 @@ func (r *OrganizerRepository) Delete(ctx context.Context, id string, dryRun bool
 
 	eventIDs, err := collectIDs(ctx, tx, selectOrganizerEventIDsQuery, id)
 	if err != nil {
-		return toAppErr(err, "failed to read organizer events", slog.String("id", id))
+		return toAppErr(err, "failed to read organizer events", attr)
 	}
 	if err := lockAndCheckEventRemoval(ctx, tx, eventIDs); err != nil {
 		return err
 	}
 	var payoutAccount bool
 	if err := tx.QueryRow(ctx, organizerHasPayoutAccountQuery, id).Scan(&payoutAccount); err != nil {
-		return toAppErr(err, "failed to check organizer payout account", slog.String("id", id))
+		return toAppErr(err, "failed to check organizer payout account", attr)
 	}
 	if err := locked.CheckNoPayoutAccount(payoutAccount); err != nil {
 		return err
 	}
-	if dryRun {
-		return nil
-	}
-
-	if err := removeEvents(ctx, tx, eventIDs); err != nil {
+	if err := removeOrganizerEvents(ctx, tx, eventIDs); err != nil {
 		return err
 	}
-	statements := []struct {
-		query string
-		what  string
-	}{
-		{deleteOrganizerSeriesQuery, "series"},
-		{deleteOrganizerSeriesImagesQuery, "series images"},
-		{deleteOrganizerQuery, "organizer"},
+	if _, err := tx.Exec(ctx, deleteOrganizerSeriesQuery, id); err != nil {
+		return toAppErr(err, "failed to delete organizer series", attr)
 	}
-	for _, st := range statements {
-		if _, err := tx.Exec(ctx, st.query, id); err != nil {
-			return toAppErr(err, "failed to delete organizer "+st.what, slog.String("id", id))
+	if then != nil {
+		if err := then(tx); err != nil {
+			return err
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return toAppErr(err, "failed to commit organizer delete", slog.String("id", id))
+		return toAppErr(err, "failed to commit organizer removal", attr)
 	}
-	r.db.logger.Info(ctx, "organizer deleted", slog.String("entityType", "organizer"), slog.String("id", id))
 	return nil
+}
+
+// removeOrganizerEvents removes the events that are PUBLISHED or CANCELLED and
+// discards the EventDraft of the others. The removals come first: a discarded
+// draft is judged on the events that are left beside it.
+func removeOrganizerEvents(ctx context.Context, tx pgx.Tx, eventIDs []string) error {
+	events, err := lockEvents(ctx, tx, eventIDs)
+	if err != nil {
+		return err
+	}
+	var published []string
+	var drafts []*entity.Event
+	for _, eventID := range eventIDs {
+		switch e := events[eventID]; {
+		case e == nil:
+		case e.Draft != nil:
+			drafts = append(drafts, e)
+		default:
+			published = append(published, eventID)
+		}
+	}
+	if err := removeEvents(ctx, tx, published); err != nil {
+		return err
+	}
+	return discardDrafts(ctx, tx, drafts)
 }
 
 // SetBusinessDetails replaces the organizer's business details as a whole and

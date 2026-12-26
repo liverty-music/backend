@@ -11,23 +11,16 @@ import (
 // restructure-event-publishing, design D4). Every query over events that is
 // not a series lifecycle write uses them instead of its own predicate.
 const (
-	// notDraftPredicate is true for every event that is not DRAFT: a
-	// discovered event (NULL), and a PUBLISHED or CANCELLED one. It is the
-	// predicate of the partial unique index uq_events_natural_key, and an
-	// upsert names it in ON CONFLICT (...) WHERE so PostgreSQL infers that
-	// index.
-	notDraftPredicate = `publish_state IS DISTINCT FROM 'DRAFT'`
-
-	// catalogEventCondition keeps the events that are concerts: a DRAFT event
-	// is not a concert, holds no slot and is never matched, merged, filled or
-	// removed by a Concert operation (components/entity/concert "A draft event
-	// is not a concert"). It expects events aliased as e.
-	catalogEventCondition = `e.` + notDraftPredicate
+	// catalogEventCondition keeps the events that are concerts: an event only
+	// its Organizer knows has no series in the catalog, and is left out of every
+	// list and read of it (components/entity/concert "An Event outside the
+	// catalog is not a concert"). It expects events aliased as e.
+	catalogEventCondition = `e.series_id IS NOT NULL`
 
 	// discoveredEventCondition keeps the discovered events: an Organizer's
-	// event, whatever its publish state, keeps its listed venue name and times
+	// PUBLISHED or CANCELLED event keeps its listed venue name and times
 	// against discovery and approval. It expects events aliased as e.
-	discoveredEventCondition = `e.publish_state IS NULL`
+	discoveredEventCondition = `e.series_id IS NOT NULL AND e.publish_state IS NULL`
 
 	// fanVisibleCondition keeps the events visible to fans: a discovered
 	// event, or a PUBLISHED event of a PUBLIC first-party series

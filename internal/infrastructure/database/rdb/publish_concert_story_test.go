@@ -137,7 +137,6 @@ func TestStory_PublishAnOrganizerConcert(t *testing.T) {
 	t.Run("publishing claims the discovered concert at the slot with its id", func(t *testing.T) {
 		// @spec stories/publish-an-organizer-concert "Discovered concert claimed"
 		s := newPublishStory(t, db)
-		seriesID, _ := s.create(entity.SeriesVisibilityPublic)
 		found := entity.NewID()
 		discoveredID := entity.NewID()
 		_, err := db.Pool.Exec(s.ctx, `INSERT INTO series (id, title, type) VALUES ($1, 'Found Tour', 'TOUR')`, found)
@@ -147,15 +146,20 @@ func TestStory_PublishAnOrganizerConcert(t *testing.T) {
 		require.NoError(t, err)
 		_, err = db.Pool.Exec(s.ctx, `INSERT INTO concerts (event_id) VALUES ($1)`, discoveredID)
 		require.NoError(t, err)
+		named := s.input("", 0)
+		named.DiscoveredEventID = &discoveredID
+		series, _, err := s.series.Create(s.ctx, s.orgID, s.draft("Story Tour", entity.SeriesVisibilityPublic),
+			[]*usecase.DraftEventInput{named}, []string{s.artistID})
+		require.NoError(t, err)
 
 		mark := announcementMark(t, db)
-		_, _, err = s.series.Publish(s.ctx, s.orgID, seriesID, nil)
+		_, _, err = s.series.Publish(s.ctx, s.orgID, series.ID, nil)
 		require.NoError(t, err)
 
 		got := s.listed()
 		require.Len(t, got, 1)
 		assert.Equal(t, discoveredID, got[0].ID, "the discovered concert keeps its id")
-		assert.Equal(t, seriesID, got[0].SeriesID, "and joins the organizer's series")
+		assert.Equal(t, series.ID, got[0].SeriesID, "and joins the organizer's series")
 		assert.Empty(t, concertsAnnouncedFor(t, db, mark, s.artistID), "a claimed concert is not announced again")
 	})
 

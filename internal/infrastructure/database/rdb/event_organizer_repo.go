@@ -29,7 +29,7 @@ func NewEventOrganizerRepository(db *Database) *EventOrganizerRepository {
 const getEventOrganizerIDQuery = `
 	SELECT s.organizer_id
 	FROM events e
-	JOIN series s ON s.id = e.series_id
+	JOIN series s ON s.id = COALESCE(e.draft_series_id, e.series_id)
 	WHERE e.id = $1
 `
 

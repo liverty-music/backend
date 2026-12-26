@@ -394,9 +394,11 @@ type SeriesRepository interface {
 
 	// CreateDraft stores a new first-party series with its organizer, title,
 	// type, source page, description and visibility, and its events, all
-	// together or none of them: each event is stored DRAFT with its
-	// per-account limit (4 when none is given), as a concert performed by the
-	// given artists. The events' ids are kept. In every failure nothing is
+	// together or none of them. Each date is stored as an EventDraft with its
+	// per-account limit (4 when none is given) and the given performers: on
+	// the discovered event it names ([Event.NamedEventID]), which keeps its
+	// id, or else on a new event that fans do not see and that keeps the
+	// given id. In every failure nothing is
 	// stored; in particular no event is added to a series that already
 	// exists.
 	//
@@ -404,30 +406,34 @@ type SeriesRepository interface {
 	//
 	//  - InvalidArgument: If the series is missing required fields or a
 	//    per-account limit breaks the event rules.
-	//  - FailedPrecondition: If a referenced organizer, venue or artist does not exist.
+	//  - FailedPrecondition: If a referenced organizer, venue or artist does not exist,
+	//    a named event is not a discovered event without an EventDraft at the
+	//    date's Venue and local date, or a date would break the identity rule.
+	//  - Unavailable: If another change is writing a named event's records.
 	//  - AlreadyExists: If a series with the given id already exists.
 	CreateDraft(ctx context.Context, series *Series, events []*Event, performerArtistIDs []string) error
 
 	// Update applies an organizer's edit to a first-party series in a single
 	// transaction. It sets the series' title, type, source page, description
-	// and visibility. For each given event: an event with an empty ID is added
-	// as a new DRAFT event; a DRAFT event takes the given venue, listed venue
-	// name, date and times; a PUBLISHED event takes the given start and open
-	// times and keeps its venue and date; a CANCELLED event is left unchanged.
-	// The given performers become the performers of every given DRAFT and
-	// PUBLISHED event. Every DRAFT event of the series that is not given is
-	// removed.
-	//
-	// When a PUBLISHED event's start time changes, the event takes its new
-	// slot and keeps its id: a discovered event at that slot is merged into it
-	// (its ticket journeys and performers move over and it is removed).
+	// and visibility. For each given date: one with an empty ID is added as
+	// [SeriesRepository.CreateDraft] adds it; a DRAFT one takes the given
+	// venue, listed venue name, date and times, and when it names a discovered
+	// event its EventDraft, TicketStocks and Scanners move there; a PUBLISHED
+	// one takes the given start and open times and keeps its venue and date,
+	// and a discovered event it names is first merged into it, which adds that
+	// event's performers to the given ones and removes it; a CANCELLED one is
+	// left unchanged. The given performers become the
+	// performers of every given DRAFT and PUBLISHED date. Every DRAFT date of
+	// the series that is not given is discarded ([EventDraft.Discarded]).
 	//
 	// # Possible errors
 	//
 	//  - FailedPrecondition: If the series does not exist or is not
-	//    first-party, if a given id is not an event of the series, or if a
-	//    PUBLISHED event's new slot is held by an event of another
-	//    first-party series. Nothing changes.
+	//    first-party, if a given id is not an event of the series, if a named
+	//    event cannot be prepared, if the venue or date of a discovered event
+	//    being prepared changes, or if a date would break the identity rule.
+	//    Nothing changes.
+	//  - Unavailable: If another change is writing a named event's records.
 	Update(ctx context.Context, series *Series, events []*Event, performerArtistIDs []string) error
 
 	// GetAuthored retrieves the full authored concert for one series: the
@@ -443,15 +449,10 @@ type SeriesRepository interface {
 	GetAuthored(ctx context.Context, seriesID string) (*Series, []*Concert, error)
 
 	// PublishEvents publishes the given DRAFT events of a first-party series
-	// in a single transaction and returns the ids of the events it made
-	// PUBLISHED in place. At each event's slot (venue, date and start time):
-	// with no event there that is not DRAFT, the event becomes PUBLISHED; with
-	// a PUBLISHED event of this series there, the draft is removed; with an
-	// event of a discovered series, that event is claimed (moved to this
-	// series with its id, made PUBLISHED, given the draft's performers) and
-	// the draft is removed.
-	// Claimed events are not returned. The series' concert candidates are
-	// dropped.
+	// in a single transaction. Each event keeps its id, and with it its
+	// TicketStocks, Scanners and TicketJourneys ([Event.PublishedFromDraft]).
+	// It returns the ids of the events that were not in the catalog before.
+	// The series' concert candidates are dropped.
 	//
 	// When a share token is given, it becomes the series' share token
 	// together with the publish: both are stored or neither is. A token is
@@ -464,10 +465,8 @@ type SeriesRepository interface {
 	//  - InvalidArgument: If no event is given.
 	//  - NotFound: If the series does not exist.
 	//  - FailedPrecondition: If a given event is not a DRAFT event of the
-	//    series, or a slot is held by an event of another first-party series
-	//    (of another organizer or of the same one) or by a CANCELLED event,
-	//    or a share token is given for a series that is not UNLISTED or
-	//    already has one. Nothing changes.
+	//    series, or a share token is given for a series that is not UNLISTED
+	//    or already has one. Nothing changes.
 	//  - AlreadyExists: If another series holds the given share token.
 	//    Nothing changes.
 	//  - Unavailable: If the announcement cannot be recorded. Nothing
@@ -475,15 +474,15 @@ type SeriesRepository interface {
 	//
 	// # Announces
 	//
-	// CONCERT.created once per performing Artist with the Concerts made PUBLISHED
-	// in place (ce_subject the Artist id), together with the publish, when the
-	// series is PUBLIC. Nothing for claimed events or an UNLISTED series.
+	// CONCERT.created once per performing Artist with the Concerts that were not
+	// in the catalog before (ce_subject the Artist id), together with the
+	// publish, when the series is PUBLIC. Nothing for an UNLISTED series.
 	PublishEvents(ctx context.Context, seriesID string, eventIDs []string, token *string) (publishedEventIDs []string, err error)
 
 	// CancelEvents cancels the given events of a first-party series in a
 	// single transaction: a PUBLISHED event cancellable at now
-	// ([Event.IsCancellableAt]) becomes CANCELLED and is kept, a DRAFT event is
-	// removed, and a series left with no event is removed. It returns the ids
+	// ([Event.IsCancellableAt]) becomes CANCELLED and is kept, a DRAFT date is
+	// discarded ([EventDraft.Discarded]), and a series left with no event is removed. It returns the ids
 	// of the events it made CANCELLED.
 	//
 	// # Possible errors

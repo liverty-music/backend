@@ -83,40 +83,53 @@ func seriesDraftToInputs(draft *organizerseriesv1.SeriesDraft) (*entity.Series, 
 
 	eventInputs := make([]*usecase.DraftEventInput, 0, len(draft.GetEvents()))
 	for _, ev := range draft.GetEvents() {
-		inp := &usecase.DraftEventInput{
-			VenueName: ev.GetVenueName().GetValue(),
-			LocalDate: pb.DateToTime(ev.GetLocalDate().GetValue()),
-		}
-		if pid := ev.GetPlaceId(); pid != nil {
-			v := pid.GetValue()
-			inp.PlaceID = &v
-		}
-		if area := ev.GetAdminArea(); area != nil {
-			v := area.GetValue()
-			inp.AdminArea = &v
-		}
-		if zone := ev.GetTimeZone(); zone != nil {
-			v := zone.GetValue()
-			inp.TimeZone = &v
-		}
-		if eid := ev.GetEventId(); eid != nil {
-			v := eid.GetValue()
-			inp.EventID = &v
-		}
-		var err error
-		if inp.StartTime, err = pb.TimeOfDayFromProto(ev.GetStartTime().GetValue()); err != nil {
+		inp, err := eventDraftToInput(ev)
+		if err != nil {
 			return nil, nil, nil, err
-		}
-		if inp.OpenTime, err = pb.TimeOfDayFromProto(ev.GetOpenTime().GetValue()); err != nil {
-			return nil, nil, nil, err
-		}
-		if ev.HasPerAccountLimit() {
-			limit := int(ev.GetPerAccountLimit())
-			inp.PerAccountLimit = &limit
 		}
 		eventInputs = append(eventInputs, inp)
 	}
 	return s, eventInputs, artistIDs, nil
+}
+
+// eventDraftToInput converts one date of the proto SeriesDraft.
+func eventDraftToInput(ev *organizerseriesv1.EventDraft) (*usecase.DraftEventInput, error) {
+	inp := &usecase.DraftEventInput{
+		VenueName: ev.GetVenueName().GetValue(),
+		LocalDate: pb.DateToTime(ev.GetLocalDate().GetValue()),
+	}
+	if pid := ev.GetPlaceId(); pid != nil {
+		v := pid.GetValue()
+		inp.PlaceID = &v
+	}
+	if area := ev.GetAdminArea(); area != nil {
+		v := area.GetValue()
+		inp.AdminArea = &v
+	}
+	if zone := ev.GetTimeZone(); zone != nil {
+		v := zone.GetValue()
+		inp.TimeZone = &v
+	}
+	if eid := ev.GetEventId(); eid != nil {
+		v := eid.GetValue()
+		inp.EventID = &v
+	}
+	var err error
+	if inp.StartTime, err = pb.TimeOfDayFromProto(ev.GetStartTime().GetValue()); err != nil {
+		return nil, err
+	}
+	if inp.OpenTime, err = pb.TimeOfDayFromProto(ev.GetOpenTime().GetValue()); err != nil {
+		return nil, err
+	}
+	if named := ev.GetDiscoveredEventId(); named != nil {
+		v := named.GetValue()
+		inp.DiscoveredEventID = &v
+	}
+	if ev.HasPerAccountLimit() {
+		limit := int(ev.GetPerAccountLimit())
+		inp.PerAccountLimit = &limit
+	}
+	return inp, nil
 }
 
 // eventIDValues unwraps the event ids of a request; nil when none is named.

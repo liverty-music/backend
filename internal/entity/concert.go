@@ -335,6 +335,9 @@ func StartKey(t *TimeOfDay) string {
 // (`(venue_id, local_event_date, local_start_time) NULLS NOT DISTINCT`; see
 // [StartKey]). Two events with the same key are the same show.
 func (c *Concert) NaturalKey() string {
+	if c.NamedEventID != "" {
+		return c.NamedEventID
+	}
 	return c.VenueID + "|" + c.LocalDate.Format("2006-01-02") + "|" + StartKey(c.StartTime)
 }
 
@@ -424,12 +427,28 @@ func FilterNewSeries(series []*DiscoveredSeries, existing []*Concert) []*Discove
 		known.mark(DateVenueKey(ex.LocalDate, *ex.ListedVenueName), StartKey(ex.StartTime))
 	}
 
+	// A known event is still handed on when the batch has a new one on its
+	// date, so that whoever decides about the new event sees that the same
+	// search listed both.
+	newDates := map[time.Time]bool{}
+	for _, series := range series {
+		if series == nil {
+			continue
+		}
+		for _, ev := range series.Events {
+			if ev != nil && ev.ListedVenueName != "" && !known.known(DateVenueKey(ev.LocalDate, ev.ListedVenueName), StartKey(ev.StartTime)) {
+				newDates[ev.LocalDate] = true
+			}
+		}
+	}
+	batch := knownSlots{}
+
 	var result []*DiscoveredSeries
 	for _, s := range series {
 		if s == nil {
 			continue
 		}
-		kept := known.keepNew(s.Events)
+		kept := keepNew(s.Events, known, batch, newDates)
 		if len(kept) == 0 {
 			continue
 		}
@@ -490,9 +509,10 @@ func (k knownSlots) mark(key, start string) {
 	k[key][start] = true
 }
 
-// keepNew returns the events not yet known, in order, and records each one
-// it keeps so that the events after it are compared against it.
-func (k knownSlots) keepNew(events []*DiscoveredEvent) []*DiscoveredEvent {
+// keepNew returns the events to hand on: every one not already in the batch
+// (kept) that is not known, or whose date has a new event. A kept event counts
+// as known for the events after it.
+func keepNew(events []*DiscoveredEvent, known, batch knownSlots, newDates map[time.Time]bool) []*DiscoveredEvent {
 	var kept []*DiscoveredEvent
 	for _, ev := range events {
 		// Drop blank-venue (TBA) events entirely. They have no natural-key
@@ -506,10 +526,10 @@ func (k knownSlots) keepNew(events []*DiscoveredEvent) []*DiscoveredEvent {
 		}
 		key := DateVenueKey(ev.LocalDate, ev.ListedVenueName)
 		start := StartKey(ev.StartTime)
-		if k.known(key, start) {
+		if batch.known(key, start) || (known.known(key, start) && !newDates[ev.LocalDate]) {
 			continue
 		}
-		k.mark(key, start)
+		batch.mark(key, start)
 		kept = append(kept, ev)
 	}
 	return kept
@@ -703,15 +723,14 @@ type ConcertRepository interface {
 	// Create stores the given Concerts under Series that already exist, all
 	// of them with their performers or none.
 	//
-	// A Concert's slot is its Venue, local date and start time; an unknown
-	// start time matches only an unknown start time. With no event at the
-	// slot, Create stores a new event. With one there, Create keeps that
-	// event and its id, fills its start and open time only where they are
-	// unknown, never overwrites a known time, and adds the Concert's
-	// performers to it. Concerts in one call that share a slot are stored
-	// once. A DRAFT event holds no slot and is never merged into. An event
-	// with a publish state (an Organizer's event) is never merged into
-	// either: Create fails instead.
+	// A Concert is stored in the event it names ([Event.NamedEventID]), or
+	// else in the event at its Venue and local date with the same identifying
+	// start time ([EventDraft.IdentifyingStartTime], two unknown start times
+	// being the same); with none, Create stores a new event. An existing event
+	// keeps its id and EventDraft and takes the performers. One in the catalog
+	// has its start and open time filled only where they are unknown; one
+	// that only its Organizer knew takes the Concert's Series, listed venue
+	// name and times. Concerts in one call that share a slot are stored once.
 	//
 	// Nil elements in the input slice are skipped.
 	//
@@ -727,10 +746,10 @@ type ConcertRepository interface {
 	//    performer. Nothing is stored.
 	//  - FailedPrecondition: A referenced Series, Venue or Artist does not
 	//    exist. Nothing is stored.
-	//  - Unavailable: An announcement could not be recorded, or an event with
-	//    a publish state holds a slot, taken since the caller looked it up.
-	//    Nothing is stored; a caller that looks the slots up again decides
-	//    anew.
+	//  - Unavailable: An announcement could not be recorded, an event with a
+	//    publish state holds a slot, or a new event would break the identity
+	//    rule because of an event stored since the caller looked. Nothing is
+	//    stored; a caller that looks the events up again decides anew.
 	//
 	// # Announces
 	//
@@ -741,8 +760,8 @@ type ConcertRepository interface {
 	// ListByIDs returns the Concert for each given id that exists, ordered by
 	// local date ascending, each with its Venue with coordinates when known,
 	// Series and performers, whatever its visibility to fans. An id that
-	// matches no Concert is left out without error; the id of a DRAFT event
-	// matches no Concert.
+	// matches no Concert is left out without error; the id of an event that
+	// is not in the catalog matches no Concert.
 	//
 	// # Possible errors
 	//
@@ -753,15 +772,18 @@ type ConcertRepository interface {
 	// slices are zipped element-wise into pairs.
 	//
 	// Each is returned with its id, Series id, Venue id, listed venue name,
-	// other listed venue names, local date, start and open time, publish state
-	// and performing Artists (ids only); Venue and Series are not resolved. A
-	// DRAFT event is not a Concert and is never returned. It returns an empty
-	// list (no error) when the inputs are empty or no event matches.
+	// other listed venue names, local date, start and open time, publish state,
+	// performing Artists (ids only) and whether it is in the catalog; Venue
+	// and Series are not resolved. The start time is the identifying one,
+	// marked when fans do not see it ([Event.StartTimeHidden]). An event that
+	// is not in the catalog is returned with its EventDraft's start time,
+	// listed venue name and performers. It returns an empty list (no error)
+	// when the inputs are empty or no event matches.
 	FindEventsByVenueAndDate(ctx context.Context, venueIDs []string, dates []time.Time) ([]*Concert, error)
 	// FindEventsByArtistAndDate returns each event on one of the given local
-	// dates whose performers include the artist, once, with the fields of
-	// [ConcertRepository.FindEventsByVenueAndDate]. A DRAFT event is never
-	// returned. It returns an empty list (no error) when no artist or no date
+	// dates whose performers, or whose EventDraft's performers, include the
+	// artist, once, with the fields of
+	// [ConcertRepository.FindEventsByVenueAndDate]. It returns an empty list (no error) when no artist or no date
 	// is given or no event matches.
 	FindEventsByArtistAndDate(ctx context.Context, artistID string, dates []time.Time) ([]*Concert, error)
 	// ListEventsBySeries retrieves every event belonging to the given series,
@@ -771,8 +793,8 @@ type ConcertRepository interface {
 	// TicketSaleAnnouncementUseCase and TicketSaleReminderUseCase).
 	//
 	// Only physical-identity fields are populated (ID, SeriesID, LocalDate,
-	// StartTime); Venue and Artists are not hydrated. A DRAFT event is not a
-	// Concert and is never returned. Returns an empty slice (no error) when
+	// StartTime); Venue and Artists are not hydrated. An event that is not in
+	// the catalog is never returned. Returns an empty slice (no error) when
 	// the series has no such event.
 	ListEventsBySeries(ctx context.Context, seriesID string) ([]*Event, error)
 	// FillEventStartTimes sets each given event's start and open time only
@@ -780,13 +802,13 @@ type ConcertRepository interface {
 	// first one lacked. The three slices are zipped element-wise; a known time
 	// is never overwritten and a nil time leaves the event unchanged. An
 	// unknown event id is ignored, and so is the id of an Organizer's event,
-	// which keeps its times. An empty request changes nothing.
+	// which keeps its times. An EventDraft is never changed. An empty request changes nothing.
 	//
 	// # Possible errors
 	//
 	//  - AlreadyExists: filling a start time would give an event the Venue,
-	//    local date and start time of another event that is not DRAFT. None
-	//    of the given events is changed.
+	//    local date and start time of another event. None of the given events
+	//    is changed.
 	FillEventStartTimes(ctx context.Context, eventIDs []string, startTimes, openTimes []*TimeOfDay) error
 	// UpdateEventListedVenueName sets the event's listed venue name to the
 	// given name and keeps the name it replaces among the event's other listed
@@ -795,6 +817,17 @@ type ConcertRepository interface {
 	// nothing. An unknown event id and the id of an Organizer's event are a
 	// success that changes nothing.
 	UpdateEventListedVenueName(ctx context.Context, eventID string, listedVenueName string) error
+	// SetEventVenueAndTimes corrects the Venue of a discovered event, and its
+	// start and open time where one is given; a nil time stays as it is. The
+	// event keeps its id, so everything that refers to it stays with it.
+	//
+	// # Possible errors
+	//
+	//  - NotFound: no event in the catalog has the id.
+	//  - FailedPrecondition: the event is PUBLISHED or CANCELLED, the Venue
+	//    changes while the event has an EventDraft, or the change would break
+	//    the identity rule. Nothing changes.
+	SetEventVenueAndTimes(ctx context.Context, eventID, venueID string, startTime, openTime *TimeOfDay) error
 	// AddOtherListedVenueName adds the listed venue name, normalized
 	// ([NormalizeVenueName]), to the event's other listed venue names, leaving
 	// every other attribute unchanged. It changes nothing when the event is
@@ -803,32 +836,33 @@ type ConcertRepository interface {
 	// # Possible errors
 	//
 	//  - InvalidArgument: the name names no venue (it normalizes to "").
-	//  - NotFound: no event that is not DRAFT has the id.
+	//  - NotFound: no event in the catalog has the id.
 	AddOtherListedVenueName(ctx context.Context, eventID, listedVenueName string) error
-	// Merge merges the source event into the target event, all together or
-	// not at all: every performer of the source is added to the target; every
-	// fan's TicketJourney of the source moves to the target, except that a fan
-	// who already has one for the target keeps that one; the source's links
-	// to TicketSales move to the target, except that a discovered TicketSale
-	// whose Series is not the target's loses its link to the source instead;
-	// the source's listed venue name and
-	// other listed venue names are added to the target's other listed venue
-	// names where the target is not already listed under them; and the source
-	// is removed, leaving its Series in place. Nothing is announced.
+	// Merge merges the source event into the target event of the same date,
+	// all together or not at all ([Event.CheckMergeInto] says which pairs):
+	// the source's performers (not to a CANCELLED target), EventDraft, TicketStocks and Scanners move to
+	// the target; every fan's TicketJourney moves, except that a fan who
+	// already has one for the target keeps that one; the source's links to
+	// TicketSales move, except that a discovered TicketSale whose Series is
+	// not the target's loses its link instead; the source's listed venue
+	// names are added to the target's where it is not already listed under
+	// them; and the source is removed, leaving its Series in place. A target
+	// that only its Organizer knew takes the source's Series, listed venue
+	// names and times. A target in the catalog with a publish state keeps its
+	// details; a discovered one takes a start and open time it does not know.
+	// Nothing is announced.
 	//
 	// # Possible errors
 	//
-	//  - InvalidArgument: the two are the same event, or are at different
-	//    Venues or local dates.
-	//  - NotFound: either is not an event that is not DRAFT.
-	//  - FailedPrecondition: either has a publish state (an Organizer's
-	//    event), or the source is the last event of its Series and that
-	//    Series has a TicketSale: removing the source would leave the sales
-	//    on a Series without events. A discovered TicketSale that names the
-	//    source as its only event is left for no event; it does not become
-	//    series-wide.
-	//  - Unavailable: another change is writing the source's Series. Nothing
-	//    changes.
+	//  - InvalidArgument: the two are the same event, or are on different
+	//    local dates.
+	//  - NotFound: either id is not an event.
+	//  - FailedPrecondition: the source has a publish state; the source has
+	//    an EventDraft and the target has one too, has a publish state or is
+	//    at another Venue; or a discovered target in the catalog, the source
+	//    being the last event of a Series that has a TicketSale.
+	//  - Unavailable: another change is writing a Series of either event.
+	//    Nothing changes.
 	Merge(ctx context.Context, sourceID, targetID string) error
 	// List retrieves every published concert with Series, Venue, and Artists
 	// hydrated, ordered by local_event_date ascending. Unlike ListByArtist /
@@ -846,7 +880,7 @@ type ConcertRepository interface {
 	//  - InvalidArgument: no artist is given.
 	//  - Internal: database query failure.
 	ListCatalogByArtist(ctx context.Context, artistID string) ([]*Concert, error)
-	// Delete removes a published event by id together with every record that
+	// Delete removes a catalog event by id together with every record that
 	// depends only on it: its performers, Concert and ticket journeys; its
 	// TicketStocks with the Orders that leave with their Event
 	// (OrderStatus.LeavesWithEvent) and those Orders' lottery entries,
@@ -860,8 +894,13 @@ type ConcertRepository interface {
 	// together or not at all, and nothing is recorded about the event's slot,
 	// so a Concert can be created there again.
 	//
-	// It is idempotent: an id that no longer exists, or a DRAFT event, is a
-	// no-op success.
+	// An event with an EventDraft is taken out of the catalog instead: what
+	// discovery or publishing gave it goes, and its id, EventDraft,
+	// TicketStocks and Scanners stay. An EventDraft without a start time takes
+	// the one the event had.
+	//
+	// It is idempotent: an id that no longer exists, or an event that is not
+	// in the catalog, is a no-op success.
 	//
 	// # Possible errors
 	//

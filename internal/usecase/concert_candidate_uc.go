@@ -47,6 +47,9 @@ const (
 	// makes the candidate's Artist a performer of the event (unless it is an
 	// Organizer's event) and clears the concert candidate.
 	ApproveResolutionAdoptCandidate
+	// ApproveResolutionPublishSeparately publishes the candidate as another
+	// show beside the event it collides with.
+	ApproveResolutionPublishSeparately
 )
 
 // ApproveResult is the outcome of an approval attempt. A nil Conflict means the
@@ -67,6 +70,9 @@ type DuplicateConflict struct {
 	ConcertCandidate *entity.ConcertCandidate
 	// ConcertCandidatePerformer is the artist the concert candidate was discovered for.
 	ConcertCandidatePerformer *entity.Artist
+	// SeparateShowPossible reports whether a second Event could exist beside
+	// the existing one.
+	SeparateShowPossible bool
 }
 
 // ExistingEventDisplay is the display-field preview of an already-published event
@@ -110,42 +116,25 @@ type ConcertCandidateUseCase interface {
 	// idempotent: if the concert candidate is already gone (e.g. double-click) the method
 	// returns a non-conflict success without duplicating.
 	//
-	// Collision is decided with the Events at the resolved Venue and date and
-	// the Artist's Events on the date (decideFoundEvent, shared with
-	// discovery): the candidate collides with an Event there with the same
-	// start time (or both unknown), with any timed Event there when it has no
-	// start time, and with its Artist's Event on the date with the same start
-	// time at another Venue. A non-colliding candidate fills its Artist's
-	// unknown-start Event there, or is published under its Series. A
-	// colliding one depends on resolution:
-	//   - ApproveResolutionUnspecified: returns an ApproveResult whose Conflict is
-	//     set to the existing event's display fields plus the candidate preview; NO
-	//     state is mutated.
-	//   - ApproveResolutionKeepExisting: records the concert candidate in the
-	//     rejection log (attributed to reviewerID) with a duplicate reason,
-	//     keeps its listed venue name among the event's other listed venue
-	//     names, makes its Artist a performer of the event and clears it.
-	//   - ApproveResolutionAdoptCandidate: replaces the event's listed venue
-	//     name with the candidate's, keeping the replaced one, fills its start
-	//     and open time only where unknown, makes the Artist a performer of
-	//     the event, leaving venue identity and the shared series title
-	//     unchanged, then clears the concert candidate. An Organizer's event
-	//     is not changed: adopting onto one fails with FailedPrecondition.
-	//
-	// Making the Artist a performer of another Artist's Event merges the
-	// Artist's unknown-start Event at the Venue and date into it when there is
-	// one (Concert.Merge, which tells nobody again), and stores the Artist's
-	// concert in its slot otherwise (Concert.Create, which tells the Artist's
-	// followers). An Organizer's Event keeps its performers.
-	//
-	// reviewerID is the calling reviewer's identity (used only by KeepExisting).
-	//
-	// Before any change, Approve decides the Venue's first-level Area and time
-	// zone: the Area that area (a code or a name the admin typed) resolves to,
-	// else the one the candidate's admin area resolves to; the time zone
-	// timeZone when given, else the Area's own, else the candidate's when it
-	// is one of the Area's country's zones. A Venue that must be created for
-	// a resolved place reads the place's coordinates from the map catalog.
+	// The candidate collides with every Event at the resolved Venue and date
+	// and every Event of its Artist on the date, except that the Artist's only
+	// event there without a start time and publish state is filled. A
+	// candidate that does not collide is filled in or published under its
+	// Series. A colliding one depends on resolution:
+	//   - ApproveResolutionUnspecified: returns an ApproveResult whose Conflict
+	//     carries the existing event, the candidate and whether a second event
+	//     could exist; nothing changes.
+	//   - ApproveResolutionKeepExisting: records the candidate as rejected
+	//     (attributed to reviewerID), keeps its listed venue name among the
+	//     event's other ones and makes its Artist a performer of the event.
+	//   - ApproveResolutionAdoptCandidate: gives the event the candidate's
+	//     Venue, listed venue name and known times, records a replaced start
+	//     time's listing as rejected and makes the Artist a performer. An
+	//     Organizer's event is not changed: FailedPrecondition.
+	//   - ApproveResolutionPublishSeparately: publishes the candidate beside
+	//     the event; FailedPrecondition when the identity rule leaves no room.
+	// An event only its Organizer knows takes the candidate under keep
+	// existing and adopt alike.
 	//
 	// # Possible errors
 	//
@@ -337,24 +326,65 @@ func (uc *concertCandidateUseCase) approveAt(ctx context.Context, sc *entity.Con
 
 	// Decided on every call, so a two-phase reconcile re-validates. Nothing
 	// changes before a conflict is returned.
-	found := foundEvent{artistID: sc.ArtistID, listedVenueName: sc.ListedVenueName, venueID: venueID, localDate: sc.LocalDate, startTime: sc.StartTime}
-	d := decideFoundEvent(found, artistEvents, venueEvents, map[string]*entity.TimeOfDay{})
-	switch d.outcome {
-	case outcomeFill, outcomePublish:
-		return uc.publishCandidate(ctx, sc, venueID, keep, d)
-	default:
-		return uc.reconcileDuplicate(ctx, sc, d.event, venueEvents, keep, resolution, reviewerID)
+	fill, existing := detectCollision(sc, venueID, venueEvents, artistEvents)
+	if existing == nil {
+		return uc.publishCandidate(ctx, sc, venueID, keep, fill)
 	}
+	return uc.reconcileDuplicate(ctx, sc, existing, venueID, keep, resolution, reviewerID)
 }
 
-// publishCandidate stores a candidate that collides with nothing: it fills
-// the Artist's unknown-start event at the Venue and date (outcomeFill), or
-// adds the candidate as a Concert under its Series (Concert.Create, which
-// announces it), never creating a Series. It then removes the candidate.
-func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, d sameConcertDecision) (*ApproveResult, func(), error) {
+// detectCollision returns the event the candidate at the Venue collides with,
+// or none; the candidate collides with every Event at the Venue and date and
+// every Event of its Artist on the date, because only the admin can tell a
+// second concert of the day from the same concert listed differently. The one
+// exception is returned as fill: the Artist's own event at the Venue without a
+// start time and publish state, when it is the only one and the candidate
+// brings a start time.
+func detectCollision(sc *entity.ConcertCandidate, venueID string, venueEvents, artistEvents []*entity.Concert) (fill, existing *entity.Concert) {
+	seen := make(map[string]bool, len(venueEvents)+len(artistEvents))
+	var all []*entity.Concert
+	for _, e := range append(slices.Clone(venueEvents), artistEvents...) {
+		if !seen[e.ID] {
+			seen[e.ID] = true
+			all = append(all, e)
+		}
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	if e := all[0]; len(all) == 1 && sc.StartTime != nil && e.VenueID == venueID && e.HasPerformer(sc.ArtistID) && e.StartTime == nil && e.PublishState == nil {
+		return e, nil
+	}
+	atVenue := func(match func(*entity.Concert) bool) *entity.Concert {
+		return firstOf(all, func(e *entity.Concert) bool { return e.VenueID == venueID && match(e) })
+	}
+	for _, match := range []func(*entity.Concert) bool{
+		func(e *entity.Concert) bool { return e.HasStartTime(sc.StartTime) },
+		func(e *entity.Concert) bool { return e.StartTime == nil || sc.StartTime == nil },
+		func(*entity.Concert) bool { return true },
+	} {
+		if e := atVenue(match); e != nil {
+			return nil, e
+		}
+	}
+	return nil, all[0]
+}
+
+// secondEventPossible reports whether the identity rule leaves room for the
+// candidate at the Venue beside existing.
+func secondEventPossible(sc *entity.ConcertCandidate, venueID string, existing *entity.Concert) bool {
+	return existing.VenueID != venueID ||
+		(sc.StartTime != nil && existing.StartTime != nil && !existing.HasStartTime(sc.StartTime))
+}
+
+// publishCandidate stores a candidate that collides with nothing, or that the
+// admin publishes as another show: it fills fill when there is one, or adds
+// the candidate as a Concert under its Series (Concert.Create, which announces
+// it), never creating a Series. It then removes the candidate.
+func (uc *concertCandidateUseCase) publishCandidate(ctx context.Context, sc *entity.ConcertCandidate, venueID string, keep bool, fill *entity.Concert) (*ApproveResult, func(), error) {
 	var insertedIDs []string
-	if d.outcome == outcomeFill {
-		if err := uc.concertRepo.FillEventStartTimes(ctx, []string{d.event.ID}, []*entity.TimeOfDay{sc.StartTime}, []*entity.TimeOfDay{sc.OpenTime}); err != nil {
+	if fill != nil {
+		if err := uc.concertRepo.FillEventStartTimes(ctx, []string{fill.ID}, []*entity.TimeOfDay{sc.StartTime}, []*entity.TimeOfDay{sc.OpenTime}); err != nil {
 			return nil, nil, fmt.Errorf("fill event start times for concert candidate %q: %w", sc.ID, err)
 		}
 	} else {
@@ -466,45 +496,40 @@ func (uc *concertCandidateUseCase) placeCoordinates(placeID string) func(context
 	}
 }
 
-// reconcileDuplicate applies the reviewer's resolution to a candidate that
-// collides with existing; venueEvents are the events at the candidate's
-// Venue and date.
-func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueEvents []*entity.Concert, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, func(), error) {
+// reconcileDuplicate applies the reviewer's resolution to a candidate at the
+// Venue that collides with existing.
+func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueID string, keep bool, resolution ApproveResolution, reviewerID string) (*ApproveResult, func(), error) {
 	switch resolution {
-	case ApproveResolutionKeepExisting:
-		reason := fmt.Sprintf("duplicate of existing event %s", existing.ID)
-		if err := uc.appendRejectionLog(ctx, sc, reason, reviewerID); err != nil {
-			return nil, nil, fmt.Errorf("keep-existing: append rejection log: %w", err)
-		}
-		if err := uc.concertRepo.AddOtherListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
-			return nil, nil, fmt.Errorf("keep-existing: add other listed venue name: %w", err)
-		}
-
-	case ApproveResolutionAdoptCandidate:
-		if existing.PublishState != nil {
-			return nil, nil, apperr.New(codes.FailedPrecondition, "an Organizer's event keeps its listed venue name and times; keep it or reject the candidate",
+	case ApproveResolutionPublishSeparately:
+		if !secondEventPossible(sc, venueID, existing) {
+			return nil, nil, apperr.New(codes.FailedPrecondition, "no second event fits beside the existing one: same start time, or one without",
 				slog.String("concert_candidate_id", sc.ID), slog.String("existing_event_id", existing.ID))
 		}
-		// Replace the display venue name (keeping the replaced one) and fill
-		// start/open only where unknown, leaving venue identity and the shared
-		// series title untouched.
-		if err := uc.concertRepo.UpdateEventListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
-			return nil, nil, fmt.Errorf("adopt-candidate: update listed venue name: %w", err)
+		return uc.publishCandidate(ctx, sc, venueID, keep, nil)
+	case ApproveResolutionKeepExisting, ApproveResolutionAdoptCandidate:
+		apply := uc.keepExisting
+		if resolution == ApproveResolutionAdoptCandidate {
+			apply = uc.adoptCandidate
 		}
-		if err := uc.concertRepo.FillEventStartTimes(ctx,
-			[]string{existing.ID},
-			[]*entity.TimeOfDay{sc.StartTime},
-			[]*entity.TimeOfDay{sc.OpenTime},
-		); err != nil {
-			return nil, nil, fmt.Errorf("adopt-candidate: fill start/open times: %w", err)
+		// Fans see nothing of an event only its Organizer knows, so either
+		// choice stores the candidate in it.
+		if !existing.IsInCatalog() {
+			apply = uc.storeInPrepared
+			if resolution == ApproveResolutionAdoptCandidate && existing.VenueID != venueID {
+				return nil, nil, apperr.New(codes.FailedPrecondition, "the venue of an event being prepared cannot change",
+					slog.String("concert_candidate_id", sc.ID), slog.String("existing_event_id", existing.ID))
+			}
 		}
-
+		if err := apply(ctx, sc, existing, venueID, reviewerID); err != nil {
+			return nil, nil, err
+		}
 	default:
 		// Unspecified: surface the conflict for reviewer choice; do not mutate.
 		conflict, err := uc.buildDuplicateConflict(ctx, sc, &existing.Event)
 		if err != nil {
 			return nil, nil, err
 		}
+		conflict.SeparateShowPossible = secondEventPossible(sc, venueID, existing)
 		return &ApproveResult{Conflict: conflict}, func() {
 			uc.logger.Info(ctx, "approve: duplicate event detected — returning conflict for reviewer choice",
 				slog.String("concert_candidate_id", sc.ID),
@@ -513,9 +538,6 @@ func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *e
 		}, nil
 	}
 
-	if err := uc.shareBill(ctx, sc, existing, venueEvents); err != nil {
-		return nil, nil, err
-	}
 	if err := uc.removeDecided(ctx, sc, keep); err != nil {
 		return nil, nil, err
 	}
@@ -528,41 +550,89 @@ func (uc *concertCandidateUseCase) reconcileDuplicate(ctx context.Context, sc *e
 	}, nil
 }
 
-// shareBill makes the candidate's Artist a performer of existing when the
-// Artist does not perform there and it has no publish state ("Another
-// Artist's Event becomes a shared bill"): it merges the Artist's
-// unknown-start event at the Venue and date into it when there is one, and
-// otherwise (or when
-// that event is the last of a Series with ticket sales, which Merge refuses)
-// stores the Artist's concert in its slot, which tells the Artist's
-// followers.
-func (uc *concertCandidateUseCase) shareBill(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueEvents []*entity.Concert) error {
+// storeInPrepared stores the candidate in an event only its Organizer knows,
+// at the event's Venue, which brings it into the catalog. Its EventDraft stays.
+func (uc *concertCandidateUseCase) storeInPrepared(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, _, _ string) error {
+	c := candidateToEvent(sc).ToConcertUnderSeries(sc.ArtistID, sc.SeriesID, entity.NewID(), existing.VenueID)
+	c.NamedEventID = existing.ID
+	if _, err := uc.concertRepo.Create(ctx, c); err != nil {
+		return fmt.Errorf("store the candidate in event %s: %w", existing.ID, err)
+	}
+	return nil
+}
+
+// keepExisting logs the candidate as rejected, keeps its listed venue name on
+// the event and makes its Artist a performer there.
+func (uc *concertCandidateUseCase) keepExisting(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, _, reviewerID string) error {
+	reason := fmt.Sprintf("duplicate of existing event %s", existing.ID)
+	if err := uc.appendRejectionLog(ctx, sc, reason, reviewerID); err != nil {
+		return fmt.Errorf("keep-existing: append rejection log: %w", err)
+	}
+	if err := uc.concertRepo.AddOtherListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
+		return fmt.Errorf("keep-existing: add other listed venue name: %w", err)
+	}
+	return uc.joinAsPerformer(ctx, sc, existing)
+}
+
+// adoptCandidate gives the event the candidate's Venue, listed venue name and
+// known times, and records a listing with a replaced start time as rejected,
+// so that a source that still shows it stages nothing.
+func (uc *concertCandidateUseCase) adoptCandidate(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, venueID, reviewerID string) error {
+	if existing.PublishState != nil {
+		return apperr.New(codes.FailedPrecondition, "an Organizer's event keeps its listed venue name and times; keep it or reject the candidate",
+			slog.String("concert_candidate_id", sc.ID), slog.String("existing_event_id", existing.ID))
+	}
+	if err := uc.concertRepo.SetEventVenueAndTimes(ctx, existing.ID, venueID, sc.StartTime, sc.OpenTime); err != nil {
+		return fmt.Errorf("adopt-candidate: set venue and times: %w", err)
+	}
+	if err := uc.concertRepo.UpdateEventListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
+		return fmt.Errorf("adopt-candidate: update listed venue name: %w", err)
+	}
+	// A start time only the EventDraft knew was never listed to fans.
+	replaced := sc.StartTime != nil && existing.StartTime != nil && !existing.StartTimeHidden && !existing.HasStartTime(sc.StartTime)
+	if replaced {
+		if err := uc.recordReplacedListing(ctx, sc, existing, reviewerID); err != nil {
+			return fmt.Errorf("adopt-candidate: record the replaced listing: %w", err)
+		}
+	}
+	moved := *existing
+	moved.VenueID = venueID
+	return uc.joinAsPerformer(ctx, sc, &moved)
+}
+
+// recordReplacedListing appends the event's former listing to the
+// RejectedConcert for each Artist performing at it.
+func (uc *concertCandidateUseCase) recordReplacedListing(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert, reviewerID string) error {
+	series, err := uc.seriesRepo.Get(ctx, existing.SeriesID)
+	if err != nil {
+		return fmt.Errorf("get series of event %s: %w", existing.ID, err)
+	}
+	listed := *sc
+	listed.Title, listed.StartTime, listed.OpenTime = series.Title, existing.StartTime, existing.OpenTime
+	if existing.ListedVenueName != nil {
+		listed.ListedVenueName = *existing.ListedVenueName
+	}
+	for _, artistID := range existing.ArtistIDs() {
+		listed.ArtistID = artistID
+		if err := uc.appendRejectionLog(ctx, &listed, fmt.Sprintf("corrected listing %s", existing.ID), reviewerID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// joinAsPerformer makes the candidate's Artist a performer of existing when
+// the Artist does not perform there and it has no publish state. The Concert
+// carries no times, so that they stay as the resolution leaves them.
+func (uc *concertCandidateUseCase) joinAsPerformer(ctx context.Context, sc *entity.ConcertCandidate, existing *entity.Concert) error {
 	if existing.HasPerformer(sc.ArtistID) || existing.PublishState != nil {
 		return nil
 	}
-	own := firstOf(venueEvents, func(e *entity.Concert) bool {
-		return e.ID != existing.ID && e.HasPerformer(sc.ArtistID) && e.StartTime == nil && e.PublishState == nil
-	})
-	if own != nil {
-		err := uc.concertRepo.Merge(ctx, own.ID, existing.ID)
-		switch {
-		case err == nil:
-			return nil
-		case errors.Is(err, apperr.ErrFailedPrecondition):
-			// The Artist's event is the last of a Series with ticket sales:
-			// it stays, and the Artist joins the event below instead. Merge
-			// also refuses an event an Organizer published meanwhile, for which
-			// Create fails too, keeping the candidate.
-		default:
-			return fmt.Errorf("shared bill: merge event %s into %s: %w", own.ID, existing.ID, err)
-		}
-	}
-	// The Concert takes the Event's own times, so storing it in the slot
-	// changes neither of them.
 	c := candidateToEvent(sc).ToConcertUnderSeries(sc.ArtistID, existing.SeriesID, entity.NewID(), existing.VenueID)
-	c.StartTime, c.OpenTime = existing.StartTime, existing.OpenTime
+	c.NamedEventID = existing.ID
+	c.StartTime, c.OpenTime = nil, nil
 	if _, err := uc.concertRepo.Create(ctx, c); err != nil {
-		return fmt.Errorf("shared bill: add the artist to event %s: %w", existing.ID, err)
+		return fmt.Errorf("add the artist to event %s: %w", existing.ID, err)
 	}
 	return nil
 }

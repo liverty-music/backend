@@ -16,6 +16,34 @@ import (
 
 // ConcertUseCase defines the interface for concert-related business logic.
 type ConcertUseCase interface {
+	// ListMergeTargets returns the other Concerts on the Concert's local date
+	// that are at its Venue or at which one of its Artists performs, once
+	// each, earliest first and one without a start time last.
+	//
+	// # Possible errors
+	//
+	//  - InvalidArgument: no event id is given.
+	//  - NotFound: no Concert has the id.
+	ListMergeTargets(ctx context.Context, eventID string) ([]*entity.Concert, error)
+	// Merge merges the source Concert into the target ([entity.ConcertRepository.Merge]).
+	//
+	// # Possible errors
+	//
+	//  - InvalidArgument: an id is missing.
+	//  - Those of Concert.Merge, returned unchanged.
+	Merge(ctx context.Context, sourceID, targetID string) error
+
+	// ListByPlace returns the discovered Concerts, with their Series,
+	// performers, listed venue name and times, at the Venue holding the place
+	// id on the local date, earliest first and one without a start time last.
+	// An event with an EventDraft, and a PUBLISHED or CANCELLED one, is left
+	// out. A place no Venue holds gives an empty list.
+	//
+	// # Possible errors
+	//
+	//  - InvalidArgument: the place id or the date is missing.
+	ListByPlace(ctx context.Context, placeID string, date time.Time) ([]*entity.Concert, error)
+
 	// List returns every published concert (no audience filter), each carrying
 	// its event id and performers, for catalog review and management.
 	//

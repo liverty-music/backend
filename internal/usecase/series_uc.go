@@ -48,6 +48,9 @@ type DraftEventInput struct {
 	// [entity.EventDefaultPerAccountLimit]; a PUBLISHED or CANCELLED event
 	// keeps its own.
 	PerAccountLimit *int
+	// DiscoveredEventID is the discovered Event the member confirmed to be the
+	// same concert as this date; nil when none is.
+	DiscoveredEventID *string
 }
 
 // SeriesUseCase defines the organizer-facing authoring surface for
@@ -70,7 +73,10 @@ type SeriesUseCase interface {
 	//    an event's place id.
 	//  - PermissionDenied: A performer is not among the caller's represented
 	//    artists. Non-revealing.
-	//  - Unavailable: The map catalog cannot be reached for a new place.
+	//  - FailedPrecondition: A date names an event that cannot be prepared, or
+	//    would break the identity rule. Nothing is stored.
+	//  - Unavailable: The map catalog cannot be reached for a new place, or
+	//    another change is writing a named event's records.
 	Create(ctx context.Context, callerOrgID string, draft *entity.Series, eventInputs []*DraftEventInput, performerArtistIDs []string) (*entity.Series, []*entity.Concert, error)
 
 	// Update edits a concert: everything while every event is DRAFT, and
@@ -91,7 +97,8 @@ type SeriesUseCase interface {
 	//    date differs; a CANCELLED event differs in any value; the type,
 	//    source page or visibility of a series with a PUBLISHED or CANCELLED
 	//    event differs; a PUBLISHED event's start time changes while a
-	//    TicketSale offers it; or its new slot is blocked. Nothing changes.
+	//    TicketSale offers it; a date names an event that cannot be prepared;
+	//    or a date would break the identity rule. Nothing changes.
 	Update(ctx context.Context, callerOrgID, seriesID string, draft *entity.Series, eventInputs []*DraftEventInput, performerArtistIDs []string) (*entity.Series, []*entity.Concert, error)
 
 	// Publish publishes the named DRAFT events of a series, or every DRAFT
@@ -109,8 +116,7 @@ type SeriesUseCase interface {
 	//    caller. Non-revealing.
 	//  - FailedPrecondition: The title is blank, there is no performer, an
 	//    event to publish has no venue or date, a named event is not DRAFT,
-	//    no event is named and none is DRAFT, or a slot is held by another
-	//    organizer or by a CANCELLED event.
+	//    or no event is named and none is DRAFT.
 	//  - Any error of Series.PublishEvents, with its own code.
 	Publish(ctx context.Context, callerOrgID, seriesID string, eventIDs []string) (*entity.Series, []*entity.Concert, error)
 
@@ -389,6 +395,9 @@ func newDraftEvent(seriesID, eventID string, inp *DraftEventInput, venueID strin
 	lvn := inp.VenueName
 	event := entity.NewAuthoredEvent(seriesID, venueID, &lvn, inp.LocalDate, inp.StartTime, inp.OpenTime, inp.PerAccountLimit)
 	event.ID = eventID
+	if inp.DiscoveredEventID != nil {
+		event.NamedEventID = *inp.DiscoveredEventID
+	}
 	return event
 }
 
@@ -694,6 +703,11 @@ func (uc *seriesUseCase) correctedEvent(ctx context.Context, current *entity.Eve
 	}
 	if err := current.CheckChange(&next, onSale); err != nil {
 		return nil, err
+	}
+	// A new start time may be that of a discovered event the member says is
+	// this concert, which the save merges into the published one.
+	if inp.DiscoveredEventID != nil && current.HasPublishState(entity.PublishStatePublished) && !current.HasStartTime(inp.StartTime) {
+		next.NamedEventID = *inp.DiscoveredEventID
 	}
 	// A change that passes keeps the Venue, so the corrected times must exist
 	// in its zone.

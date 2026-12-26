@@ -33,6 +33,7 @@ import (
 	orderconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/order/v1/orderv1connect"
 	organizerareaconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/area/v1/areav1connect"
 	organizerartistconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/artist/v1/artistv1connect"
+	organizerconcertconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/concert/v1/concertv1connect"
 	payoutaccountconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/payout_account/v1/payout_accountv1connect"
 	organizerscannerconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/scanner/v1/scannerv1connect"
 	organizerseattypeconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/organizer/seat_type/v1/seat_typev1connect"
@@ -885,6 +886,11 @@ func (w *apiWiring) organizerHandlers() []server.RPCHandlerFunc {
 		// ResolvePlace (the Venue or place draft of a picked place).
 		func(s *connect.Server) {
 			organizervenueconnect.RegisterVenueServiceHandler(s, rpc.NewOrganizerVenueHandler(usecase.NewVenueUseCase(w.mapCatalog, w.venueRepo, w.areaRepo), w.organizerUC))
+		},
+		// Organizer-facing ConcertService: ListByPlace, the discovered
+		// concerts a date being prepared may be.
+		func(s *connect.Server) {
+			organizerconcertconnect.RegisterConcertServiceHandler(s, rpc.NewOrganizerConcertHandler(w.concertUC, w.organizerUC, w.seriesImageURLBuilder))
 		},
 		// Organizer-facing AreaService: ListCountries and ListByCountry, to
 		// confirm a new place's area and time zone.

@@ -34,10 +34,13 @@ func seedFirstPartyEvents(t *testing.T, db *rdb.Database, states ...string) []st
 		ids[i] = uuid.NewV7().String()
 		_, err = db.Pool.Exec(ctx,
 			`INSERT INTO events (id, series_id, venue_id, local_event_date, publish_state, per_account_limit)
-			 VALUES ($1, $2, $3, DATE '2027-03-01' + $4::int, $5::event_publish_state, 4)`,
+			 VALUES ($1, $2, $3, DATE '2027-03-01' + $4::int, NULLIF($5, 'DRAFT')::event_publish_state, CASE WHEN $5 = 'DRAFT' THEN NULL ELSE 4 END)`,
 			ids[i], seriesID, venueID, i, state,
 		)
 		require.NoError(t, err)
+		if state == "DRAFT" {
+			turnIntoDraft(t, db, ids[i])
+		}
 	}
 	return ids
 }

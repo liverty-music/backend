@@ -8,74 +8,6 @@ import (
 	"github.com/pannpers/go-apperr/apperr/codes"
 )
 
-// SlotHolder is the Event that holds a slot (the same Venue, local date and
-// start time), with its Series' organizer, nil for a discovered Series.
-type SlotHolder struct {
-	// EventID is the holder's id.
-	EventID string
-	// SeriesID is the id of the holder's Series.
-	SeriesID string
-	// State is the holder's publish state; nil for a discovered Event.
-	State *PublishState
-	// OrganizerID is the organizer of the holder's Series; nil for a
-	// discovered Series.
-	OrganizerID *string
-}
-
-// SlotMergePlan decides what a PUBLISHED event does when its start time moves
-// onto the slot that holder holds (nil when the slot is free). It returns the
-// discovered holder to merge into the event: its fans' ticket journeys move to
-// the event and its performers join, and it is removed. A free slot merges
-// nothing (nil). A slot held by an Event of a first-party Series fails with
-// FailedPrecondition.
-func (e *Event) SlotMergePlan(holder *SlotHolder) (*SlotHolder, error) {
-	if holder == nil {
-		return nil, nil
-	}
-	if holder.OrganizerID != nil {
-		return nil, apperr.New(codes.FailedPrecondition, "the new start time lands on an event of another first-party series",
-			slog.String("event_id", e.ID), slog.String("holder_event_id", holder.EventID))
-	}
-	return holder, nil
-}
-
-// SlotClaim is what publishing a DRAFT event does with the slot it names.
-type SlotClaim int8
-
-const (
-	// SlotClaimPublish means the slot is free: the DRAFT event becomes
-	// PUBLISHED in place.
-	SlotClaimPublish SlotClaim = iota + 1
-	// SlotClaimExisting means a PUBLISHED event of the same Series already
-	// holds the slot: the DRAFT is removed and nothing is published.
-	SlotClaimExisting
-	// SlotClaimDiscovered means a discovered event holds the slot: it is
-	// claimed for the Series, keeping its id, the DRAFT's performers join it
-	// and the DRAFT is removed.
-	SlotClaimDiscovered
-)
-
-// ClaimSlotPlan decides what publishing the DRAFT event of the Series does with
-// the slot that holder holds (nil when free). A slot held by a cancelled event
-// or by an Event of another first-party Series fails with FailedPrecondition;
-// such an Event is never moved, its sales, seat types and visibility stay with
-// its Series.
-func (e *Event) ClaimSlotPlan(seriesID string, holder *SlotHolder) (SlotClaim, error) {
-	switch {
-	case holder == nil:
-		return SlotClaimPublish, nil
-	case holder.State != nil && *holder.State == PublishStateCancelled:
-		return 0, apperr.New(codes.FailedPrecondition, "the event's slot is held by a cancelled event",
-			slog.String("event_id", e.ID), slog.String("holder_event_id", holder.EventID))
-	case holder.SeriesID == seriesID:
-		return SlotClaimExisting, nil
-	case holder.OrganizerID != nil:
-		return 0, apperr.New(codes.FailedPrecondition, "the event's slot is held by another series' event",
-			slog.String("event_id", e.ID), slog.String("holder_event_id", holder.EventID))
-	}
-	return SlotClaimDiscovered, nil
-}
-
 // EventEditKind is what an organizer's edit does to one event of a Series.
 type EventEditKind int8
 
@@ -99,8 +31,7 @@ type EventEdit struct {
 	Given *Event
 	// Stored is the event as stored; nil for an added one.
 	Stored *Event
-	// MovesSlot is true when a PUBLISHED event's start time changes, so it
-	// takes the slot of its new start time ([Event.SlotMergePlan]).
+	// MovesSlot is true when a PUBLISHED event's start time changes.
 	MovesSlot bool
 }
 
@@ -116,8 +47,10 @@ type SeriesUpdatePlan struct {
 // PlanSeriesUpdate decides, from the Series' stored events by id and the events
 // the organizer gave, what an update does: a given event without an id is
 // added, one with an id is edited by its state, and a stored DRAFT event that
-// was not given is removed. A given id that is not an event of the Series fails
-// with FailedPrecondition.
+// was not given is removed, its EventDraft discarded. It fails with
+// FailedPrecondition when a given id is not an event of the Series, or when the
+// Venue or date of a DRAFT event that is in the catalog changes: fans see it
+// there.
 func PlanSeriesUpdate(stored map[string]*Event, given []*Event) (SeriesUpdatePlan, error) {
 	var plan SeriesUpdatePlan
 	for _, e := range given {
@@ -137,6 +70,10 @@ func PlanSeriesUpdate(stored map[string]*Event, given []*Event) (SeriesUpdatePla
 		edit := EventEdit{Given: e, Stored: current}
 		switch {
 		case current.HasPublishState(PublishStateDraft):
+			if !current.OutsideCatalog && (current.VenueID != e.VenueID || !current.LocalDate.Equal(e.LocalDate)) {
+				return SeriesUpdatePlan{}, apperr.New(codes.FailedPrecondition, "the venue and date of an event fans already see cannot change",
+					slog.String("event_id", e.ID))
+			}
 			edit.Kind = EventEditDraft
 		case current.HasPublishState(PublishStatePublished):
 			edit.Kind = EventEditPublishedTimes

@@ -14,7 +14,7 @@ import (
 var _ adminconcertv1connect.ConcertServiceHandler = (*AdminConcertHandler)(nil)
 
 // AdminConcertHandler implements the admin ConcertService Connect interface:
-// List and Delete of published Concerts. The review of ConcertCandidates is the
+// List, Delete and Merge of published Concerts. The review of ConcertCandidates is the
 // admin ConcertCandidateService ([AdminConcertCandidateHandler]).
 //
 // Admin authorization is enforced at the admin server boundary by its server-wide
@@ -92,4 +92,34 @@ func (h *AdminConcertHandler) Delete(
 	}
 
 	return &adminconcertv1.DeleteResponse{}, nil
+}
+
+// ListMergeTargets returns the concerts one concert may be the same as, with
+// each Series and Artist they refer to once.
+func (h *AdminConcertHandler) ListMergeTargets(
+	ctx context.Context,
+	req *adminconcertv1.ListMergeTargetsRequest,
+) (*adminconcertv1.ListMergeTargetsResponse, error) {
+	concerts, err := h.concertUseCase.ListMergeTargets(ctx, req.GetEventId().GetValue())
+	if err != nil {
+		return nil, err
+	}
+
+	return &adminconcertv1.ListMergeTargetsResponse{
+		Concerts: pb.FromConcerts(concerts),
+		Series:   pb.ReferencedSeries(h.seriesImageURLs, concerts),
+		Artists:  pb.ReferencedArtists(concerts),
+	}, nil
+}
+
+// Merge merges the source concert into the target.
+func (h *AdminConcertHandler) Merge(
+	ctx context.Context,
+	req *adminconcertv1.MergeRequest,
+) (*adminconcertv1.MergeResponse, error) {
+	if err := h.concertUseCase.Merge(ctx, req.GetSourceEventId().GetValue(), req.GetTargetEventId().GetValue()); err != nil {
+		return nil, err
+	}
+
+	return &adminconcertv1.MergeResponse{}, nil
 }

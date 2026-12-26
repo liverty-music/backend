@@ -33,6 +33,7 @@ var authoredFirstDate = time.Date(2027, 7, 1, 0, 0, 0, 0, time.UTC)
 func newAuthoredFixture(t *testing.T, db *rdb.Database) *authoredFixture {
 	t.Helper()
 	cleanTables(t, db)
+	applyEventIdentityConstraint(t, db)
 	return &authoredFixture{
 		db:       db,
 		t:        t,
@@ -66,10 +67,26 @@ func (f *authoredFixture) series(states ...entity.PublishState) (string, []strin
 	require.NoError(f.t, f.repo.CreateDraft(f.ctx, s, events, []string{f.artistID}))
 	for i, state := range states {
 		if state != entity.PublishStateDraft {
-			f.exec(`UPDATE events SET publish_state = $2::event_publish_state WHERE id = $1`, ids[i], string(state))
+			f.leaveDraft(ids[i], state)
 		}
 	}
 	return s.ID, ids
+}
+
+// leaveDraft makes a DRAFT event of the fixture an event fans see, in the
+// given publish state.
+func (f *authoredFixture) leaveDraft(eventID string, state entity.PublishState) {
+	f.t.Helper()
+	f.exec(`INSERT INTO concert_artists (event_id, artist_id) SELECT event_id, artist_id FROM event_draft_artists WHERE event_id = $1`, eventID)
+	f.exec(`DELETE FROM event_draft_artists WHERE event_id = $1`, eventID)
+	f.exec(`
+		UPDATE events SET
+			series_id = draft_series_id, listed_venue_name = draft_listed_venue_name,
+			local_start_time = draft_local_start_time, local_open_time = draft_local_open_time,
+			per_account_limit = draft_per_account_limit, publish_state = $2::event_publish_state,
+			draft_series_id = NULL, draft_listed_venue_name = NULL, draft_local_start_time = NULL,
+			draft_local_open_time = NULL, draft_per_account_limit = NULL
+		WHERE id = $1`, eventID, string(state))
 }
 
 // otherSeries creates a first-party PUBLIC series of the given Organizer
@@ -107,11 +124,12 @@ func (f *authoredFixture) exec(sql string, args ...any) {
 	require.NoError(f.t, err, sql)
 }
 
-// state reads an event's publish state; ok is false when the event is gone.
+// state reads an event's publish state as its Organizer sees it; ok is false
+// when the event is gone.
 func (f *authoredFixture) state(eventID string) (state string, ok bool) {
 	f.t.Helper()
 	var s *string
-	err := f.db.Pool.QueryRow(f.ctx, `SELECT publish_state::text FROM events WHERE id = $1`, eventID).Scan(&s)
+	err := f.db.Pool.QueryRow(f.ctx, `SELECT CASE WHEN draft_series_id IS NULL THEN publish_state::text ELSE 'DRAFT' END FROM events WHERE id = $1`, eventID).Scan(&s)
 	if err != nil {
 		return "", false
 	}
@@ -125,20 +143,21 @@ func (f *authoredFixture) state(eventID string) (state string, ok bool) {
 func (f *authoredFixture) limit(eventID string) int {
 	f.t.Helper()
 	var limit int
-	require.NoError(f.t, f.db.Pool.QueryRow(f.ctx, `SELECT per_account_limit FROM events WHERE id = $1`, eventID).Scan(&limit))
+	require.NoError(f.t, f.db.Pool.QueryRow(f.ctx, `SELECT COALESCE(draft_per_account_limit, per_account_limit) FROM events WHERE id = $1`, eventID).Scan(&limit))
 	return limit
 }
 
 func (f *authoredFixture) seriesOf(eventID string) string {
 	f.t.Helper()
 	var seriesID string
-	require.NoError(f.t, f.db.Pool.QueryRow(f.ctx, `SELECT series_id FROM events WHERE id = $1`, eventID).Scan(&seriesID))
+	require.NoError(f.t, f.db.Pool.QueryRow(f.ctx, `SELECT COALESCE(draft_series_id, series_id) FROM events WHERE id = $1`, eventID).Scan(&seriesID))
 	return seriesID
 }
 
 func (f *authoredFixture) performers(eventID string) []string {
 	f.t.Helper()
-	rows, err := f.db.Pool.Query(f.ctx, `SELECT artist_id FROM concert_artists WHERE event_id = $1 ORDER BY artist_id`, eventID)
+	rows, err := f.db.Pool.Query(f.ctx, `SELECT artist_id FROM concert_artists WHERE event_id = $1
+		UNION SELECT artist_id FROM event_draft_artists WHERE event_id = $1 ORDER BY artist_id`, eventID)
 	require.NoError(f.t, err)
 	defer rows.Close()
 	var ids []string
@@ -168,8 +187,8 @@ func TestSeriesRepository_CreateDraft(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		vis := entity.SeriesVisibilityPublic
 		s := &entity.Series{ID: entity.NewID(), Title: "Lifecycle Tour", Type: entity.SeriesTypeTour, OrganizerID: &f.orgID, Visibility: &vis}
-		limited := entity.NewAuthoredEvent(s.ID, f.venueID, nil, authoredFirstDate, nil, nil, new(2))
-		unlimited := entity.NewAuthoredEvent(s.ID, f.venueID, nil, authoredFirstDate.AddDate(0, 0, 1), nil, nil, nil)
+		limited := entity.NewAuthoredEvent(s.ID, f.venueID, new("Hall"), authoredFirstDate, nil, nil, new(2))
+		unlimited := entity.NewAuthoredEvent(s.ID, f.venueID, new("Hall"), authoredFirstDate.AddDate(0, 0, 1), nil, nil, nil)
 
 		require.NoError(t, f.repo.CreateDraft(f.ctx, s, []*entity.Event{limited, unlimited}, []string{f.artistID}))
 
@@ -191,7 +210,7 @@ func TestSeriesRepository_CreateDraft(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		vis := entity.SeriesVisibilityPublic
 		s := &entity.Series{ID: entity.NewID(), Title: "Big Group", Type: entity.SeriesTypeSingle, OrganizerID: &f.orgID, Visibility: &vis}
-		e := entity.NewAuthoredEvent(s.ID, f.venueID, nil, authoredFirstDate, nil, nil, new(11))
+		e := entity.NewAuthoredEvent(s.ID, f.venueID, new("Hall"), authoredFirstDate, nil, nil, new(11))
 
 		err := f.repo.CreateDraft(f.ctx, s, []*entity.Event{e}, []string{f.artistID})
 
@@ -205,7 +224,7 @@ func TestSeriesRepository_CreateDraft(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		vis := entity.SeriesVisibilityPublic
 		s := &entity.Series{ID: entity.NewID(), Title: "Lost", Type: entity.SeriesTypeSingle, OrganizerID: &f.orgID, Visibility: &vis}
-		e := entity.NewAuthoredEvent(s.ID, entity.NewID(), nil, authoredFirstDate, nil, nil, nil)
+		e := entity.NewAuthoredEvent(s.ID, entity.NewID(), new("Hall"), authoredFirstDate, nil, nil, nil)
 
 		err := f.repo.CreateDraft(f.ctx, s, []*entity.Event{e}, []string{f.artistID})
 
@@ -305,7 +324,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished)
 		s, events := f.edit(seriesID)
-		added := &entity.Event{VenueID: f.venueID, LocalDate: authoredFirstDate.AddDate(0, 0, 7)}
+		added := &entity.Event{VenueID: f.venueID, ListedVenueName: new("Hall"), LocalDate: authoredFirstDate.AddDate(0, 0, 7)}
 
 		require.NoError(t, f.repo.Update(f.ctx, s, append(events, added), []string{f.artistID}))
 
@@ -394,6 +413,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 		// @spec components/entity/series/update "Event of another series"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft)
+		f.venueID = seedVenue(t, db, "Other Hall")
 		_, otherIDs := f.series(entity.PublishStateDraft)
 		s, events := f.edit(seriesID)
 		foreign := *events[0]
@@ -427,9 +447,11 @@ func TestSeriesRepository_Update(t *testing.T) {
 		// @spec components/entity/series/update "Discovered event at the new slot"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStatePublished)
+		f.exec(`UPDATE events SET local_start_time = '13:00' WHERE COALESCE(draft_series_id, series_id) = $1`, seriesID)
 		discoveredID, fanID := f.discovered(authoredFirstDate, hourAt(18))
 		s, events := f.edit(seriesID)
 		events[0].StartTime = hourAt(18)
+		events[0].NamedEventID = discoveredID
 
 		require.NoError(t, f.repo.Update(f.ctx, s, events, []string{f.artistID}))
 
@@ -447,6 +469,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 		// merged event is for no event: neither becomes series-wide.
 		f := newAuthoredFixture(t, db)
 		seriesID, _ := f.series(entity.PublishStatePublished)
+		f.exec(`UPDATE events SET local_start_time = '13:00' WHERE COALESCE(draft_series_id, series_id) = $1`, seriesID)
 		discoveredID, _ := f.discovered(authoredFirstDate, hourAt(18))
 		foundSeries := f.seriesOf(discoveredID)
 
@@ -465,6 +488,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 
 		s, events := f.edit(seriesID)
 		events[0].StartTime = hourAt(18)
+		events[0].NamedEventID = discoveredID
 		require.NoError(t, f.repo.Update(f.ctx, s, events, []string{f.artistID}))
 
 		left, err := sales.ListBySeries(f.ctx, foundSeries)
@@ -480,6 +504,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 		// @spec components/entity/series/update "First-party event at the new slot"
 		f := newAuthoredFixture(t, db)
 		seriesID, _ := f.series(entity.PublishStatePublished)
+		f.exec(`UPDATE events SET local_start_time = '13:00' WHERE COALESCE(draft_series_id, series_id) = $1`, seriesID)
 		f.otherSeries(authoredFirstDate, hourAt(18), entity.PublishStatePublished, seedOrganizer(t, db))
 		s, events := f.edit(seriesID)
 		events[0].StartTime = hourAt(18)
@@ -488,7 +513,7 @@ func TestSeriesRepository_Update(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		_, after := f.edit(seriesID)
-		assert.Nil(t, after[0].StartTime)
+		assert.Equal(t, *hourAt(13), *after[0].StartTime)
 	})
 }
 
@@ -499,12 +524,12 @@ func TestSeriesRepository_CreateDraft_IDAlreadyTaken(t *testing.T) {
 	f := newAuthoredFixture(t, db)
 	vis := entity.SeriesVisibilityPublic
 	first := &entity.Series{ID: entity.NewID(), Title: "First Tour", Type: entity.SeriesTypeTour, OrganizerID: &f.orgID, Visibility: &vis}
-	firstEvent := entity.NewAuthoredEvent(first.ID, f.venueID, nil, authoredFirstDate, nil, nil, nil)
+	firstEvent := entity.NewAuthoredEvent(first.ID, f.venueID, new("Hall"), authoredFirstDate, nil, nil, nil)
 	require.NoError(t, f.repo.CreateDraft(f.ctx, first, []*entity.Event{firstEvent}, []string{f.artistID}))
 
 	// The same id again, with another title and other Events.
 	again := &entity.Series{ID: first.ID, Title: "Second Tour", Type: entity.SeriesTypeTour, OrganizerID: &f.orgID, Visibility: &vis}
-	other := entity.NewAuthoredEvent(first.ID, f.venueID, nil, authoredFirstDate.AddDate(0, 0, 7), nil, nil, nil)
+	other := entity.NewAuthoredEvent(first.ID, f.venueID, new("Hall"), authoredFirstDate.AddDate(0, 0, 7), nil, nil, nil)
 	err := f.repo.CreateDraft(f.ctx, again, []*entity.Event{other}, []string{f.artistID})
 
 	assert.ErrorIs(t, err, apperr.ErrAlreadyExists)
@@ -533,38 +558,28 @@ func TestSeriesRepository_PublishEvents(t *testing.T) {
 		assert.Equal(t, "PUBLISHED", state)
 	})
 
-	t.Run("claim a discovered event at the draft's slot", func(t *testing.T) {
-		// @spec components/entity/series/publish-events "Claim a discovered event"
+	// @spec components/usecase/series/publish "Discovered event goes live"
+	t.Run("publish a discovered event being prepared and keep its id, stock and fans", func(t *testing.T) {
+		// @spec components/entity/series/publish-events "Discovered event published"
 		f := newAuthoredFixture(t, db)
-		seriesID, ids := f.series(entity.PublishStateDraft)
-		discoveredID, _ := f.discovered(authoredFirstDate, nil)
+		discoveredID, fanID := f.discovered(authoredFirstDate, nil)
+		seriesID := f.prepare(discoveredID, authoredFirstDate, hourAt(18))
+		stock := seedStockForEvent(t, db, discoveredID, entity.TicketSaleMethodFirstCome, 100, 4)
 
-		got, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
+		got, err := f.repo.PublishEvents(f.ctx, seriesID, []string{discoveredID}, nil)
 
 		require.NoError(t, err)
-		assert.Empty(t, got, "a claimed event is not returned")
+		assert.Empty(t, got, "an event discovery had found is not returned")
 		state, ok := f.state(discoveredID)
 		require.True(t, ok)
 		assert.Equal(t, "PUBLISHED", state)
 		assert.Equal(t, seriesID, f.seriesOf(discoveredID))
 		assert.Equal(t, []string{f.artistID}, f.performers(discoveredID))
-		_, ok = f.state(ids[0])
-		assert.False(t, ok, "the draft is gone")
-	})
-
-	t.Run("publish a draft starting at 18:00 next to an unknown-start event", func(t *testing.T) {
-		// @spec components/entity/series/publish-events "Known start next to unknown-start event"
-		f := newAuthoredFixture(t, db)
-		seriesID, ids := f.series(entity.PublishStateDraft)
-		f.discovered(authoredFirstDate, nil)
-		s, events := f.edit(seriesID)
-		events[0].StartTime = hourAt(18)
-		require.NoError(t, f.repo.Update(f.ctx, s, events, []string{f.artistID}))
-
-		got, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
-
-		require.NoError(t, err)
-		assert.Equal(t, ids, got)
+		var stocks, journeys int
+		require.NoError(t, db.Pool.QueryRow(f.ctx, `SELECT count(*) FROM ticket_stocks WHERE id = $1 AND event_id = $2`, string(stock.ID), discoveredID).Scan(&stocks))
+		require.NoError(t, db.Pool.QueryRow(f.ctx, `SELECT count(*) FROM ticket_journeys WHERE user_id = $1 AND event_id = $2`, fanID, discoveredID).Scan(&journeys))
+		assert.Equal(t, 1, stocks)
+		assert.Equal(t, 1, journeys)
 	})
 
 	t.Run("leave the draft that is not given as a draft", func(t *testing.T) {
@@ -579,69 +594,6 @@ func TestSeriesRepository_PublishEvents(t *testing.T) {
 		second, _ := f.state(ids[1])
 		assert.Equal(t, "PUBLISHED", first)
 		assert.Equal(t, "DRAFT", second)
-	})
-
-	blocked := []struct {
-		name  string
-		block func(f *authoredFixture)
-	}{
-		{
-			// @spec components/entity/series/publish-events "Another Organizer's slot"
-			name: "another organizer's event at the slot",
-			block: func(f *authoredFixture) {
-				f.otherSeries(authoredFirstDate.AddDate(0, 0, 1), nil, entity.PublishStatePublished, seedOrganizer(f.t, db))
-			},
-		},
-		{
-			// @spec components/entity/series/publish-events "Cancelled slot"
-			name: "a CANCELLED event at the slot",
-			block: func(f *authoredFixture) {
-				f.otherSeries(authoredFirstDate.AddDate(0, 0, 1), nil, entity.PublishStateCancelled, f.orgID)
-			},
-		},
-	}
-	for _, tt := range blocked {
-		t.Run("fail with FAILED_PRECONDITION and keep every event DRAFT for "+tt.name, func(t *testing.T) {
-			f := newAuthoredFixture(t, db)
-			seriesID, ids := f.series(entity.PublishStateDraft, entity.PublishStateDraft)
-			tt.block(f)
-
-			_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
-
-			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-			for _, id := range ids {
-				state, _ := f.state(id)
-				assert.Equal(t, "DRAFT", state)
-			}
-		})
-	}
-
-	t.Run("fail with FAILED_PRECONDITION and keep the held event in its series for another series of the same organizer at the slot", func(t *testing.T) {
-		// @spec components/entity/series/publish-events "Slot of another Series of the same Organizer"
-		f := newAuthoredFixture(t, db)
-		seriesID, ids := f.series(entity.PublishStateDraft)
-		heldID := f.otherSeries(authoredFirstDate, nil, entity.PublishStatePublished, f.orgID)
-		heldSeriesID := f.seriesOf(heldID)
-		f.exec(`UPDATE series SET visibility = 'UNLISTED' WHERE id = $1`, heldSeriesID)
-		stock := seedStockForEvent(t, db, heldID, entity.TicketSaleMethodFirstCome, 100, 4)
-
-		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, nil)
-
-		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		state, _ := f.state(ids[0])
-		assert.Equal(t, "DRAFT", state)
-		assert.Equal(t, heldSeriesID, f.seriesOf(heldID))
-		var visibility, stockSeriesID, saleSeriesID string
-		require.NoError(t, db.Pool.QueryRow(f.ctx, `SELECT visibility::text FROM series WHERE id = $1`, heldSeriesID).Scan(&visibility))
-		require.NoError(t, db.Pool.QueryRow(f.ctx, `
-			SELECT st.series_id FROM ticket_stocks ts JOIN seat_types st ON st.id = ts.seat_type_id
-			WHERE ts.id = $1 AND ts.event_id = $2`, string(stock.ID), heldID).Scan(&stockSeriesID))
-		require.NoError(t, db.Pool.QueryRow(f.ctx, `
-			SELECT s.series_id FROM ticket_sales s JOIN ticket_sale_events se ON se.ticket_sale_id = s.id
-			WHERE s.id = $1 AND se.event_id = $2`, string(stock.SaleID), heldID).Scan(&saleSeriesID))
-		assert.Equal(t, "UNLISTED", visibility)
-		assert.Equal(t, heldSeriesID, stockSeriesID)
-		assert.Equal(t, heldSeriesID, saleSeriesID)
 	})
 
 	t.Run("fail with FAILED_PRECONDITION for an event already PUBLISHED", func(t *testing.T) {
@@ -707,17 +659,17 @@ func TestSeriesRepository_PublishEvents_ShareToken(t *testing.T) {
 		assert.Equal(t, seriesID, opened.ID)
 	})
 
-	t.Run("fail with FAILED_PRECONDITION and store no token when a slot is held by a CANCELLED event", func(t *testing.T) {
+	t.Run("fail with FAILED_PRECONDITION and store no token when a given event is already PUBLISHED", func(t *testing.T) {
 		// @spec components/entity/series/publish-events "Blocked publish stores no token"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft, entity.PublishStateDraft)
 		unlisted(f, seriesID, nil)
-		f.otherSeries(authoredFirstDate.AddDate(0, 0, 1), nil, entity.PublishStateCancelled, f.orgID)
+		f.leaveDraft(ids[1], entity.PublishStatePublished)
 
 		_, err := f.repo.PublishEvents(f.ctx, seriesID, ids, new("token-t"))
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		assertAllDraft(f, ids)
+		assertAllDraft(f, ids[:1])
 		assert.Nil(t, tokenOf(f, seriesID))
 	})
 
@@ -918,4 +870,28 @@ func artistIDsOf(artists []*entity.Artist) []string {
 		ids[i] = a.ID
 	}
 	return ids
+}
+
+// prepare creates a first-party series with one date that names the discovered
+// event, starting at start, and returns the series id.
+func (f *authoredFixture) prepare(eventID string, date time.Time, start *entity.TimeOfDay) string {
+	f.t.Helper()
+	s := f.newSeries()
+	require.NoError(f.t, f.repo.CreateDraft(f.ctx, s, []*entity.Event{f.date(s.ID, date, start, eventID)}, []string{f.artistID}))
+	return s.ID
+}
+
+// newSeries returns an unsaved first-party PUBLIC series of the fixture's
+// Organizer.
+func (f *authoredFixture) newSeries() *entity.Series {
+	vis := entity.SeriesVisibilityPublic
+	return &entity.Series{ID: entity.NewID(), Title: "Lifecycle Tour", Type: entity.SeriesTypeTour, OrganizerID: &f.orgID, Visibility: &vis}
+}
+
+// date returns a new date of the series at the fixture's venue, naming the
+// discovered event when eventID is not empty.
+func (f *authoredFixture) date(seriesID string, date time.Time, start *entity.TimeOfDay, eventID string) *entity.Event {
+	e := entity.NewAuthoredEvent(seriesID, f.venueID, new("Hall"), date, start, nil, nil)
+	e.NamedEventID = eventID
+	return e
 }

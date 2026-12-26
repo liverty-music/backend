@@ -69,7 +69,7 @@ const (
 	// ticketSaleEventsLockQuery reads the events in $1 that still exist with
 	// their series, and locks them so none is deleted before the sale commits.
 	// The order is by id, as Concert.Merge locks its events, so lockers cannot deadlock.
-	ticketSaleEventsLockQuery  = `SELECT id, series_id FROM events WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`
+	ticketSaleEventsLockQuery  = `SELECT id, COALESCE(series_id::text, '') FROM events WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`
 	ticketSaleEventExistsQuery = `SELECT EXISTS (SELECT 1 FROM events WHERE id = $1)`
 	ticketSaleGetQuery         = `SELECT ` + ticketSaleColumns + ` FROM ticket_sales ts WHERE ts.id = $1`
 	// ticketSaleListByEventQuery returns each sale naming the event once,

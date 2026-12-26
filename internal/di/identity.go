@@ -43,13 +43,16 @@ type IdentityApp struct {
 }
 
 // WorkflowWorkerProcedures are the identity-service procedures the workflow
-// worker may call: verification codes, passkey registration links, and the
-// identity removal of a fan whose account is being removed.
+// worker may call: verification codes, passkey registration links, the identity
+// removal of a fan whose account is being removed, and the Organization removal
+// of an Organizer that is being deleted.
 var WorkflowWorkerProcedures = []string{
 	backenduserv1connect.UserServiceSendEmailVerificationProcedure,
 	backenduserv1connect.UserServiceResendEmailVerificationProcedure,
 	backenduserv1connect.UserServiceIssuePasskeyRegistrationLinkProcedure,
 	backenduserv1connect.UserServiceDeleteIdentityProcedure,
+	backendorganizationv1connect.OrganizationServiceGetProcedure,
+	backendorganizationv1connect.OrganizationServiceDeleteProcedure,
 }
 
 // AdminConsoleAPIProcedures are the identity-service procedures the admin
@@ -59,7 +62,6 @@ var AdminConsoleAPIProcedures = []string{
 	backendorganizationv1connect.OrganizationServiceGetProcedure,
 	backendorganizationv1connect.OrganizationServiceProvisionProcedure,
 	backendorganizationv1connect.OrganizationServiceDeactivateIdentitiesProcedure,
-	backendorganizationv1connect.OrganizationServiceDeleteProcedure,
 }
 
 // FanAPIProcedures are the identity-service procedures the fan API may call:

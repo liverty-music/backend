@@ -617,6 +617,78 @@ func (_c *MockOrganizerUseCase_ResolveCaller_Call) RunAndReturn(run func(ctx con
 	return _c
 }
 
+// RunDelete provides a mock function for the type MockOrganizerUseCase
+func (_mock *MockOrganizerUseCase) RunDelete(ctx context.Context, f usecase.Flow, in usecase.DeleteOrganizerRequest) (usecase.DeleteOrganizerResult, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunDelete")
+	}
+
+	var r0 usecase.DeleteOrganizerResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.DeleteOrganizerRequest) (usecase.DeleteOrganizerResult, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.DeleteOrganizerRequest) usecase.DeleteOrganizerResult); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(usecase.DeleteOrganizerResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.DeleteOrganizerRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockOrganizerUseCase_RunDelete_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunDelete'
+type MockOrganizerUseCase_RunDelete_Call struct {
+	*mock.Call
+}
+
+// RunDelete is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.DeleteOrganizerRequest
+func (_e *MockOrganizerUseCase_Expecter) RunDelete(ctx any, f any, in any) *MockOrganizerUseCase_RunDelete_Call {
+	return &MockOrganizerUseCase_RunDelete_Call{Call: _e.mock.On("RunDelete", ctx, f, in)}
+}
+
+func (_c *MockOrganizerUseCase_RunDelete_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.DeleteOrganizerRequest)) *MockOrganizerUseCase_RunDelete_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.DeleteOrganizerRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.DeleteOrganizerRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockOrganizerUseCase_RunDelete_Call) Return(deleteOrganizerResult usecase.DeleteOrganizerResult, err error) *MockOrganizerUseCase_RunDelete_Call {
+	_c.Call.Return(deleteOrganizerResult, err)
+	return _c
+}
+
+func (_c *MockOrganizerUseCase_RunDelete_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.DeleteOrganizerRequest) (usecase.DeleteOrganizerResult, error)) *MockOrganizerUseCase_RunDelete_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunSendSignInLinks provides a mock function for the type MockOrganizerUseCase
 func (_mock *MockOrganizerUseCase) RunSendSignInLinks(ctx context.Context, f usecase.Flow, in usecase.SignInLinksRequest) (struct{}, error) {
 	ret := _mock.Called(ctx, f, in)

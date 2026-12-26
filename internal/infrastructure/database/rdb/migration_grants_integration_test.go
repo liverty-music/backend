@@ -104,9 +104,13 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		}
 	})
 
-	t.Run("only organizer-console-api executes delete_ticket_stock", func(t *testing.T) {
+	// The organizer server discards EventDrafts, and so does the workflow
+	// worker when it deletes an Organizer
+	// (20261226150000_prepare_events_in_place.sql).
+	t.Run("only organizer-console-api and workflow-worker execute delete_ticket_stock", func(t *testing.T) {
 		assert.True(t, canExecute(t, ctx, conn, grantsOrganizerRole, "app.delete_ticket_stock(uuid)"))
-		for _, role := range append([]string{grantsZitadelRole, grantsReceptionRole}, grantsReadWriteRoles...) {
+		assert.True(t, canExecute(t, ctx, conn, grantsWorkerRole, "app.delete_ticket_stock(uuid)"))
+		for _, role := range []string{grantsZitadelRole, grantsReceptionRole, grantsAdminRole, grantsBackendRole, grantsFanRole} {
 			assert.False(t, canExecute(t, ctx, conn, role, "app.delete_ticket_stock(uuid)"), "EXECUTE by %s", role)
 		}
 	})
@@ -308,11 +312,13 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 	})
 
 	// 20261223110000_grant_workflow_worker.sql: the worker ran as fan-api until
-	// it got its own role, so the two roles hold the same privileges.
-	t.Run("workflow-worker holds exactly the privileges of fan-api", func(t *testing.T) {
+	// it got its own role, so the two roles hold the same privileges, except
+	// for what only a workflow does.
+	t.Run("workflow-worker holds the privileges of fan-api and the discard of an EventDraft", func(t *testing.T) {
 		fan := listPrivileges(t, ctx, conn, grantsFanRole)
 		require.NotEmpty(t, fan)
-		assert.Equal(t, fan, listPrivileges(t, ctx, conn, grantsWorkerRole))
+		want := append(fan, "function delete_ticket_stock(uuid): EXECUTE")
+		assert.ElementsMatch(t, want, listPrivileges(t, ctx, conn, grantsWorkerRole))
 	})
 
 	// fan-api and workflow-worker run and start workflows; backend-app (the

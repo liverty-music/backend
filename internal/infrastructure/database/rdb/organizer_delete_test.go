@@ -149,6 +149,7 @@ func seedRemovableEvent(t *testing.T, db *rdb.Database, status entity.OrganizerS
 
 	e := removableEvent{deletableOrganizer: seedDeletableOrganizer(t, db, status)}
 	exec(`UPDATE events SET publish_state = 'CANCELLED' WHERE id = $1`, e.eventID)
+	exec(`INSERT INTO event_draft_artists (event_id, artist_id) SELECT event_id, artist_id FROM concert_artists WHERE event_id = $1`, e.eventID)
 	e.lottery = seedPurchase(t, db, e.deletableOrganizer, entity.OrderStatusRefunded, entity.SettlementStatusReversed, true)
 	// A settled Dispute of the Order is removed with it.
 	seedDispute(t, db, entity.OrderID(e.lottery.orderID), entity.DisputeStatusLost, disputeOpenTime, true)
@@ -241,7 +242,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		// @spec components/entity/organizer/delete "Organizer with a published Series"
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 
-		require.NoError(t, repo.Delete(ctx, o.organizerID, false))
+		require.NoError(t, repo.Delete(ctx, o.organizerID))
 
 		assertOrganizerRecords(t, db, o, false)
 	})
@@ -251,7 +252,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 		p := seedPurchase(t, db, o, entity.OrderStatusRefunded, entity.SettlementStatusReversed, true)
 
-		require.NoError(t, repo.Delete(ctx, o.organizerID, false))
+		require.NoError(t, repo.Delete(ctx, o.organizerID))
 
 		assertOrganizerRecords(t, db, o, false)
 		assertPurchaseRecords(t, db, p, false)
@@ -263,7 +264,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		// @spec components/entity/organizer/delete "Resold ticket"
 		e := seedRemovableEvent(t, db, entity.OrganizerStatusDeactivated)
 
-		require.NoError(t, repo.Delete(ctx, e.organizerID, false))
+		require.NoError(t, repo.Delete(ctx, e.organizerID))
 
 		assertOrganizerRecords(t, db, e.deletableOrganizer, false)
 		assertPurchaseRecords(t, db, e.lottery, false)
@@ -276,27 +277,18 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 		entryID, orderID := insertStockEntry(t, db, o.stock, o.followerID, entity.OrderStatusVoid, entity.LotteryEntryStateLost, 1)
 
-		require.NoError(t, repo.Delete(ctx, o.organizerID, false))
+		require.NoError(t, repo.Delete(ctx, o.organizerID))
 
 		assertOrganizerRecords(t, db, o, false)
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM orders WHERE id = $1`, orderID), "void order")
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM lottery_entries WHERE id = $1`, entryID), "lost entry")
 	})
 
-	t.Run("a dry run removes nothing", func(t *testing.T) {
-		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
-		p := seedPurchase(t, db, o, entity.OrderStatusRefunded, entity.SettlementStatusReversed, false)
-
-		require.NoError(t, repo.Delete(ctx, o.organizerID, true))
-
-		assertOrganizerRecords(t, db, o, true)
-		assertPurchaseRecords(t, db, p, true)
-	})
-
 	t.Run("an unknown id fails with NotFound", func(t *testing.T) {
 		// @spec components/entity/organizer/delete "Unknown id"
-		err := repo.Delete(ctx, entity.NewID(), false)
-		assert.ErrorIs(t, err, apperr.ErrNotFound)
+		assert.ErrorIs(t, repo.Delete(ctx, entity.NewID()), apperr.ErrNotFound)
+		// @spec components/entity/organizer/remove-series "Unknown Organizer"
+		assert.ErrorIs(t, repo.RemoveSeries(ctx, entity.NewID()), apperr.ErrNotFound)
 	})
 
 	blocked := []struct {
@@ -363,10 +355,8 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		t.Run("refuses "+tt.name+" and removes nothing", func(t *testing.T) {
 			o, p := tt.setup(t)
 
-			for _, dryRun := range []bool{true, false} {
-				err := repo.Delete(ctx, o.organizerID, dryRun)
-				assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "dryRun=%v", dryRun)
-			}
+			assert.ErrorIs(t, repo.RemoveSeries(ctx, o.organizerID), apperr.ErrFailedPrecondition, "RemoveSeries")
+			assert.ErrorIs(t, repo.Delete(ctx, o.organizerID), apperr.ErrFailedPrecondition, "Delete")
 
 			assertOrganizerRecords(t, db, o, true)
 			if p != nil {
@@ -391,7 +381,7 @@ func TestOrganizerRepository_DeleteWithTicketSale(t *testing.T) {
 		f := seedStockForEvent(t, db, o.eventID, entity.TicketSaleMethodFirstCome, 10, 4)
 		checkoutID, orderID := insertStockCheckout(t, db, f, o.followerID, entity.OrderStatusVoid, entity.CheckoutStatusReleased, 2, start, true)
 
-		require.NoError(t, repo.Delete(ctx, o.organizerID, false))
+		require.NoError(t, repo.Delete(ctx, o.organizerID))
 
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM ticket_sales WHERE id = $1`, string(f.SaleID)), "ticket sale")
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM ticket_stocks WHERE id = $1`, string(f.ID)), "ticket stock")
@@ -404,7 +394,7 @@ func TestOrganizerRepository_DeleteWithTicketSale(t *testing.T) {
 		f := seedStockForEvent(t, db, o.eventID, entity.TicketSaleMethodFirstCome, 10, 4)
 		checkoutID, _ := insertStockCheckout(t, db, f, o.followerID, entity.OrderStatusPending, entity.CheckoutStatusCommitted, 2, start, true)
 
-		err := repo.Delete(ctx, o.organizerID, false)
+		err := repo.Delete(ctx, o.organizerID)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.True(t, rowExists(t, db, `SELECT 1 FROM checkouts WHERE id = $1`, checkoutID), "nothing is removed")

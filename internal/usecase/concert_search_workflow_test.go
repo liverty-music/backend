@@ -1158,6 +1158,16 @@ func TestSearchNewConcerts_CandidateDedup(t *testing.T) {
 			[]*entity.DiscoveredSeries{show("evening", "Zepp Haneda", todAt(18, 0))}, 0)
 	})
 
+	// @spec components/usecase/concert/search-new-concerts "Known show listed with one under review"
+	t.Run("hands on neither a known show nor one under review on the same date", func(t *testing.T) {
+		t.Parallel()
+		known := "Zepp Haneda"
+		both := show("day", known, todAt(17, 0))
+		both.Events = append(both.Events, &entity.DiscoveredEvent{ListedVenueName: known, LocalDate: date, StartTime: todAt(19, 0)})
+		handOnCase(t, []*entity.Concert{{LocalDate: date, ListedVenueName: &known, StartTime: todAt(17, 0)}},
+			pendingAt(known), []*entity.DiscoveredSeries{both}, 0)
+	})
+
 	rejectedAt := func(venue string, start *entity.TimeOfDay) []*entity.RejectedConcert {
 		return []*entity.RejectedConcert{{ArtistID: searchedArtist().ID, LocalDate: date, ListedVenueName: venue, StartTime: start}}
 	}

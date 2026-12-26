@@ -105,23 +105,22 @@ type OrganizerUseCase interface {
 	// is deactivated so the sweep stops retrying it; an admin deletes it.
 	ReconcileProvisioning(ctx context.Context) error
 
-	// Delete permanently removes a deactivated Organizer: the original and
-	// served files of every SeriesImage it owns, then its Organization (when it has one,
-	// found by its deterministic name when the link was never recorded), then
-	// its records. Before anything is removed it runs the record deletion
-	// as a dry run, so a purchase or payout account that blocks deletion stops
-	// the call with nothing removed. Removed files and Organizations count as removed
-	// on a retry, so calling Delete again completes a deletion that failed
-	// partway.
+	// Delete permanently removes a deactivated Organizer with its Series and
+	// Events, its image files, its Organization and every other record kept for
+	// it. It runs [WorkflowDeleteOrganizer] and waits up to 8 seconds for it;
+	// the workflow goes on when the wait ends first.
 	//
 	// # Possible errors:
 	//   - NotFound: the organizer does not exist.
 	//   - FailedPrecondition: the organizer is not deactivated, or a Paid Order,
-	//     a Settlement that is not Reversed, a purchase in progress or a payout
-	//     account blocks deletion.
-	//   - Internal: a file or the Organization could not be removed, or image
-	//     storage is not configured while the organizer owns series images.
+	//     a Settlement that is not Reversed, a purchase in progress, a disputed
+	//     Order or a payout account blocks deletion; nothing is removed.
+	//   - Unavailable: the deletion is still going on.
+	//   - Internal: the deletion stopped; calling Delete again completes it.
 	Delete(ctx context.Context, organizerID string) error
+	// RunDelete is the workflow of one Delete ([WorkflowDeleteOrganizer]). A
+	// refusal is its result, not an error.
+	RunDelete(ctx context.Context, f Flow, in DeleteOrganizerRequest) (DeleteOrganizerResult, error)
 
 	// SetBusinessDetails records the Organizer's 特商法 business details (legal
 	// name, representative name, business address, business phone number and
@@ -169,6 +168,24 @@ type OrganizerUseCase interface {
 type StorageBuckets struct {
 	Internal string
 	Served   string
+}
+
+// WorkflowDeleteOrganizer deletes a deactivated Organizer.
+const WorkflowDeleteOrganizer = "delete-organizer"
+
+// deleteOrganizerTimeout is how long a deletion may take, its retries
+// included, before an admin is told.
+const deleteOrganizerTimeout = 7 * 24 * time.Hour
+
+// DeleteOrganizerRequest is the input of [WorkflowDeleteOrganizer].
+type DeleteOrganizerRequest struct {
+	OrganizerID string `json:"organizer_id"`
+}
+
+// DeleteOrganizerResult is the result of [WorkflowDeleteOrganizer]. A refusal
+// is a result, not a failure, so nobody is alerted.
+type DeleteOrganizerResult struct {
+	Refusal *Refusal `json:"refusal,omitempty"`
 }
 
 type organizerUseCase struct {
@@ -646,11 +663,7 @@ func (uc *organizerUseCase) turnOffIdentities(ctx context.Context, org *entity.O
 	return uc.organizationRepo.DeactivateIdentities(ctx, providerOrganizerID)
 }
 
-// Delete removes a deactivated Organizer in the order of design D1: the dry-run
-// blocker check, the image files, the Organization, and finally the records.
-// The records go last because they are what lets a retry find the
-// Organization and the
-// series image id again.
+// Delete implements [OrganizerUseCase].
 func (uc *organizerUseCase) Delete(ctx context.Context, organizerID string) error {
 	org, err := uc.organizerRepo.Get(ctx, organizerID)
 	if err != nil {
@@ -659,37 +672,72 @@ func (uc *organizerUseCase) Delete(ctx context.Context, organizerID string) erro
 	if err := org.CheckDeactivated(); err != nil {
 		return err
 	}
-	if err := uc.organizerRepo.Delete(ctx, organizerID, true); err != nil {
+	// An id per call: a call after a deletion that ended with an error runs it
+	// again.
+	id := WorkflowDeleteOrganizer + ":" + entity.NewID()
+	if err := uc.workflows.Start(ctx, WorkflowDeleteOrganizer, id, DeleteOrganizerRequest{OrganizerID: organizerID},
+		InOrderOf(organizerID), WithTimeout(deleteOrganizerTimeout)); err != nil {
 		return err
 	}
-
-	imageCount, err := uc.deleteSeriesImageFiles(ctx, organizerID)
+	result, err := awaitForCaller[DeleteOrganizerResult](ctx, uc.workflows, id, "the organizer is still being deleted")
 	if err != nil {
 		return err
 	}
+	return result.Refusal.err(slog.String("organizer_id", organizerID))
+}
 
-	// An Organizer whose provisioning failed before the Organization link was
-	// recorded may still own an Organization; find it by name so it is not
-	// orphaned.
-	providerOrganizerID, err := uc.organizationID(ctx, org)
-	if err != nil {
-		return err
-	}
-	if providerOrganizerID != "" {
-		if err := uc.organizationRepo.Delete(ctx, providerOrganizerID); err != nil {
-			return err
+// RunDelete implements [OrganizerUseCase]. After its first step no Event of
+// the Organizer is left to buy a ticket for, so nothing can block the rest.
+// The Organizer goes last: until then its short name stays taken, so no new
+// Organizer adopts the Organization that is about to be removed.
+func (uc *organizerUseCase) RunDelete(ctx context.Context, f Flow, in DeleteOrganizerRequest) (DeleteOrganizerResult, error) {
+	id := in.OrganizerID
+	refusal, err := Step(ctx, f, "remove-series", func(ctx context.Context) (*Refusal, error) {
+		err := uc.organizerRepo.RemoveSeries(ctx, id)
+		if errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) {
+			return newRefusal(err), nil
 		}
+		return nil, err
+	})
+	if err != nil || refusal != nil {
+		return DeleteOrganizerResult{Refusal: refusal}, err
 	}
-
-	if err := uc.organizerRepo.Delete(ctx, organizerID, false); err != nil {
-		return err
+	imageCount, err := Step(ctx, f, "delete-series-images", func(ctx context.Context) (int, error) {
+		return uc.deleteSeriesImageFiles(ctx, id)
+	})
+	if err != nil {
+		return DeleteOrganizerResult{}, err
 	}
-	uc.logger.Info(ctx, "organizer deleted",
-		slog.String("organizer_id", organizerID),
-		slog.String("provider_organizer_id", providerOrganizerID),
-		slog.Int("series_image_count", imageCount),
-	)
-	return nil
+	providerOrganizerID, err := Step(ctx, f, "delete-organization", func(ctx context.Context) (string, error) {
+		org, err := uc.organizerRepo.Get(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		// An Organizer whose provisioning failed before the Organization link
+		// was recorded may still own an Organization; find it by name so it is
+		// not orphaned.
+		providerOrganizerID, err := uc.organizationID(ctx, org)
+		if err != nil || providerOrganizerID == "" {
+			return "", err
+		}
+		return providerOrganizerID, uc.organizationRepo.Delete(ctx, providerOrganizerID)
+	})
+	if err != nil {
+		return DeleteOrganizerResult{}, err
+	}
+	_, err = Step(ctx, f, "delete-organizer", func(ctx context.Context) (struct{}, error) {
+		// NotFound is this step run again after its commit.
+		if err := uc.organizerRepo.Delete(ctx, id); err != nil && !errors.Is(err, apperr.ErrNotFound) {
+			return struct{}{}, err
+		}
+		uc.logger.Info(ctx, "organizer deleted",
+			slog.String("organizer_id", id),
+			slog.String("provider_organizer_id", providerOrganizerID),
+			slog.Int("series_image_count", imageCount),
+		)
+		return struct{}{}, nil
+	})
+	return DeleteOrganizerResult{}, err
 }
 
 // deleteSeriesImageFiles deletes the original and the variants of every

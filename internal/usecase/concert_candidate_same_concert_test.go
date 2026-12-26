@@ -107,6 +107,20 @@ func TestConcertCandidateUseCase_Approve_Collision(t *testing.T) {
 		require.NotNil(t, result.Conflict)
 		assert.Equal(t, "event-g", result.Conflict.Existing.EventID)
 	})
+
+	t.Run("Same artist elsewhere without a start time", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Same artist elsewhere without a start time"
+		d := newApprovalTestDeps(t, artist)
+		elsewhere := concertAt(entity.Event{ID: "event-g", SeriesID: "series-g", VenueID: "venue-other", LocalDate: aug1, StartTime: at18, ListedVenueName: new("Other Hall")}, artist.ID)
+		sc := approvalAt(d, "Hall", aug1, nil, nil, []*entity.Concert{elsewhere})
+		d.showsConflict("series-g")
+
+		result, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		require.NoError(t, err)
+		require.NotNil(t, result.Conflict)
+		assert.Equal(t, "event-g", result.Conflict.Existing.EventID)
+	})
 }
 
 func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
@@ -146,7 +160,7 @@ func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
 		sc := approvalAt(d, "New Name", aug1, nil, []*entity.Concert{unknownStart}, []*entity.Concert{unknownStart})
 		sc.OpenTime = todAt(17, 0)
 		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-a", "New Name").Return(nil).Once()
-		d.concertRepo.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-a"}, []*entity.TimeOfDay{nil}, []*entity.TimeOfDay{todAt(17, 0)}).Return(nil).Once()
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-a", "venue-1", (*entity.TimeOfDay)(nil), todAt(17, 0)).Return(nil).Once()
 		d.deletes(sc.ID)
 
 		result, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
@@ -160,8 +174,8 @@ func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
 		d := newApprovalTestDeps(t, artist)
 		sc := approvalAt(d, "New Name", aug1, nil, []*entity.Concert{own()}, []*entity.Concert{own()})
 		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-a", "New Name").Return(nil).Once()
-		// The fill supplies no start time, so the 18:00 start is kept.
-		d.concertRepo.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-a"}, []*entity.TimeOfDay{nil}, []*entity.TimeOfDay{nil}).Return(nil).Once()
+		// No start time is given, so the 18:00 start is kept.
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-a", "venue-1", (*entity.TimeOfDay)(nil), (*entity.TimeOfDay)(nil)).Return(nil).Once()
 		d.deletes(sc.ID)
 
 		_, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
@@ -171,19 +185,163 @@ func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
 	t.Run("Another artist's unknown-start event is not filled", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert-candidate/approve "Another artist's unknown-start event is not filled"
+		// @spec components/usecase/concert-candidate/approve "Known start next to another Artist's unknown start"
 		d := newApprovalTestDeps(t, artist)
 		other := concertAt(entity.Event{ID: "event-b", SeriesID: "series-b", VenueID: "venue-1", LocalDate: aug1, ListedVenueName: new("Hall")}, "artist-b")
 		sc := approvalAt(d, "Hall", aug1, at18, []*entity.Concert{other}, nil)
+		d.showsConflict("series-b")
+
+		// No FillEventStartTimes or Create expectation: nothing changes.
+		result, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		require.NoError(t, err)
+		require.NotNil(t, result.Conflict)
+		assert.False(t, result.Conflict.SeparateShowPossible)
+	})
+
+	t.Run("Fill only", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Fill only"
+		d := newApprovalTestDeps(t, artist)
+		unknown := concertAt(entity.Event{ID: "event-a", SeriesID: "series-a", VenueID: "venue-1", LocalDate: aug1, ListedVenueName: new("Hall")}, artist.ID)
+		sc := approvalAt(d, "Hall", aug1, at18, []*entity.Concert{unknown}, []*entity.Concert{unknown})
+		d.concertRepo.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-a"}, []*entity.TimeOfDay{at18}, []*entity.TimeOfDay{nil}).Return(nil).Once()
+		d.deletes(sc.ID)
+
+		result, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		require.NoError(t, err)
+		assert.Nil(t, result.Conflict)
+	})
+
+	t.Run("Evening show after a matinee", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Evening show after a matinee"
+		// @spec components/usecase/concert-candidate/approve "Another start time at the venue"
+		d := newApprovalTestDeps(t, artist)
+		matinee := concertAt(entity.Event{ID: "event-a", SeriesID: "series-a", VenueID: "venue-1", LocalDate: aug1, StartTime: todAt(13, 0), ListedVenueName: new("Hall")}, artist.ID)
+		sc := approvalAt(d, "Hall", aug1, at18, []*entity.Concert{matinee}, []*entity.Concert{matinee})
 		d.inserts()
 		d.deletes(sc.ID)
 
-		// No FillEventStartTimes expectation: the other Event keeps no start.
-		_, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		result, err := approveWith(d, sc, usecase.ApproveResolutionPublishSeparately)
 		require.NoError(t, err)
+		assert.Nil(t, result.Conflict)
 		require.Len(t, d.createdConcerts, 1)
 		assert.Equal(t, at18, d.createdConcerts[0].StartTime)
-		assert.Equal(t, []string{artist.ID}, d.createdConcerts[0].ArtistIDs())
 		assert.Equal(t, "series-candidate", d.createdConcerts[0].SeriesID)
+		assert.Empty(t, d.createdConcerts[0].NamedEventID)
+	})
+
+	t.Run("Another show is possible", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Another show is possible"
+		d := newApprovalTestDeps(t, artist)
+		matinee := concertAt(entity.Event{ID: "event-a", SeriesID: "series-a", VenueID: "venue-1", LocalDate: aug1, StartTime: todAt(13, 0), ListedVenueName: new("Hall")}, artist.ID)
+		sc := approvalAt(d, "Hall", aug1, at18, []*entity.Concert{matinee}, []*entity.Concert{matinee})
+		d.showsConflict("series-a")
+
+		result, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		require.NoError(t, err)
+		require.NotNil(t, result.Conflict)
+		assert.True(t, result.Conflict.SeparateShowPossible)
+	})
+
+	t.Run("Start time still unknown", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Start time still unknown"
+		d := newApprovalTestDeps(t, artist)
+		sc := approvalAt(d, "Hall", aug1, nil, []*entity.Concert{own()}, []*entity.Concert{own()})
+
+		// No Create or Delete expectation: the ConcertCandidate is kept.
+		_, err := approveWith(d, sc, usecase.ApproveResolutionPublishSeparately)
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+
+	t.Run("Start time corrected", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Start time corrected"
+		d := newApprovalTestDeps(t, artist)
+		existing := own()
+		sc := approvalAt(d, "New Name", aug1, todAt(19, 0), []*entity.Concert{existing}, []*entity.Concert{existing})
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-a", "venue-1", todAt(19, 0), (*entity.TimeOfDay)(nil)).Return(nil).Once()
+		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-a", "New Name").Return(nil).Once()
+		d.seriesRepo.EXPECT().Get(mock.Anything, "series-a").Return(&entity.Series{ID: "series-a", Title: "Old Title"}, nil).Once()
+		d.logsRejection()
+		d.deletes(sc.ID)
+
+		_, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
+		require.NoError(t, err)
+
+		require.Len(t, d.rejections, 1, "the replaced listing is recorded for the performer")
+		got := d.rejections[0]
+		assert.Equal(t, "corrected listing event-a", got.Reason)
+		assert.Equal(t, at18, got.StartTime)
+		assert.Equal(t, "Old Name", got.ListedVenueName)
+		assert.Equal(t, "Old Title", got.Title)
+	})
+
+	t.Run("Concert moved to another hall", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Concert moved to another hall"
+		d := newApprovalTestDeps(t, artist)
+		elsewhere := concertAt(entity.Event{ID: "event-a", SeriesID: "series-a", VenueID: "venue-other", LocalDate: aug1, StartTime: at18, ListedVenueName: new("Old Name")}, artist.ID)
+		sc := approvalAt(d, "New Name", aug1, at18, nil, []*entity.Concert{elsewhere})
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-a", "venue-1", at18, (*entity.TimeOfDay)(nil)).Return(nil).Once()
+		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-a", "New Name").Return(nil).Once()
+		d.deletes(sc.ID)
+
+		_, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
+		require.NoError(t, err)
+	})
+
+	t.Run("Hall of an event being prepared", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Hall of an event being prepared"
+		d := newApprovalTestDeps(t, artist)
+		existing := own()
+		existing.VenueID = "venue-other"
+		sc := approvalAt(d, "New Name", aug1, at18, nil, []*entity.Concert{existing})
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-a", "venue-1", at18, (*entity.TimeOfDay)(nil)).
+			Return(apperr.New(codes.FailedPrecondition, "being prepared")).Once()
+
+		// No Delete expectation: the ConcertCandidate is kept.
+		_, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+
+	// prepared is an Event of the Artist only its Organizer knows, as the
+	// finds return it.
+	prepared := func(venueID string) *entity.Concert {
+		c := concertAt(entity.Event{ID: "event-p", VenueID: venueID, LocalDate: aug1, StartTime: at18, PublishState: new(entity.PublishStateDraft)}, artist.ID)
+		c.OutsideCatalog = true
+		c.Draft = &entity.EventDraft{ArtistIDs: []string{artist.ID}}
+		return c
+	}
+
+	t.Run("Same concert as a prepared one", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Same concert as a prepared one"
+		d := newApprovalTestDeps(t, artist)
+		sc := approvalAt(d, "Hall", aug1, todAt(17, 0), []*entity.Concert{prepared("venue-1")}, []*entity.Concert{prepared("venue-1")})
+		d.inserts()
+		d.deletes(sc.ID)
+
+		// No Append expectation: nothing is recorded as rejected.
+		_, err := approveWith(d, sc, usecase.ApproveResolutionKeepExisting)
+		require.NoError(t, err)
+		require.Len(t, d.createdConcerts, 1)
+		assert.Equal(t, "event-p", d.createdConcerts[0].NamedEventID)
+		assert.Equal(t, todAt(17, 0), d.createdConcerts[0].StartTime)
+	})
+
+	t.Run("Prepared at another venue", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Prepared at another venue"
+		d := newApprovalTestDeps(t, artist)
+		sc := approvalAt(d, "Hall", aug1, at18, nil, []*entity.Concert{prepared("venue-other")})
+
+		// No Create or Delete expectation: nothing changes.
+		_, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 }
 
@@ -213,15 +371,35 @@ func TestConcertCandidateUseCase_Approve_SharedBill(t *testing.T) {
 		result, err := approveWith(d, sc, usecase.ApproveResolutionKeepExisting)
 		require.NoError(t, err)
 		assert.Nil(t, result.Conflict)
-		// Concert.Create at the Event's slot adds SiM to its performers and
+		// Concert.Create naming the Event adds SiM to its performers and
 		// tells SiM's followers (CONCERT.created).
 		require.Len(t, d.createdConcerts, 1)
 		c := d.createdConcerts[0]
 		assert.Equal(t, "venue-1", c.VenueID)
-		assert.Equal(t, at18, c.StartTime)
+		assert.Equal(t, "event-h", c.NamedEventID)
+		assert.Nil(t, c.StartTime, "the Event keeps its times")
 		assert.Equal(t, "series-h", c.SeriesID)
 		assert.Equal(t, []string{sim.ID}, c.ArtistIDs())
 		assert.Nil(t, c.OpenTime, "keep existing leaves the Event's unknown open time unknown")
+	})
+
+	t.Run("Unknown start time kept", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Unknown start time kept"
+		d := newApprovalTestDeps(t, sim)
+		unknown := horumonEvent(nil)
+		unknown.StartTime = nil
+		sc := approvalAt(d, "ゼップ大阪ベイサイド", aug1, todAt(19, 0), []*entity.Concert{unknown}, nil)
+		d.logsRejection()
+		d.concertRepo.EXPECT().AddOtherListedVenueName(mock.Anything, "event-h", "ゼップ大阪ベイサイド").Return(nil).Once()
+		d.inserts()
+		d.deletes(sc.ID)
+
+		_, err := approveWith(d, sc, usecase.ApproveResolutionKeepExisting)
+		require.NoError(t, err)
+		require.Len(t, d.createdConcerts, 1)
+		assert.Nil(t, d.createdConcerts[0].StartTime)
+		assert.Equal(t, "event-h", d.createdConcerts[0].NamedEventID)
 	})
 
 	t.Run("Organizer's event kept as it is", func(t *testing.T) {
@@ -239,42 +417,6 @@ func TestConcertCandidateUseCase_Approve_SharedBill(t *testing.T) {
 		assert.Nil(t, result.Conflict)
 	})
 
-	t.Run("Tour with a ticket sale is kept", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/concert-candidate/approve "Tour with a ticket sale is kept"
-		d := newApprovalTestDeps(t, sim)
-		simUnknown := concertAt(entity.Event{ID: "event-s", SeriesID: "series-s", VenueID: "venue-1", LocalDate: aug1, ListedVenueName: new("ゼップ大阪ベイサイド")}, sim.ID)
-		sc := approvalAt(d, "ゼップ大阪ベイサイド", aug1, at18, []*entity.Concert{simUnknown, horumonEvent(nil)}, []*entity.Concert{simUnknown})
-		d.logsRejection()
-		d.concertRepo.EXPECT().AddOtherListedVenueName(mock.Anything, "event-h", "ゼップ大阪ベイサイド").Return(nil).Once()
-		d.concertRepo.EXPECT().Merge(mock.Anything, "event-s", "event-h").Return(apperr.New(codes.FailedPrecondition, "sells alone")).Once()
-		d.inserts()
-		d.deletes(sc.ID)
-
-		// SiM's Event and its Series stay.
-		result, err := approveWith(d, sc, usecase.ApproveResolutionKeepExisting)
-		require.NoError(t, err)
-		assert.Nil(t, result.Conflict)
-		require.Len(t, d.createdConcerts, 1)
-		assert.Equal(t, "series-h", d.createdConcerts[0].SeriesID, "SiM joins the 18:00 Event")
-		assert.Equal(t, []string{sim.ID}, d.createdConcerts[0].ArtistIDs())
-	})
-
-	t.Run("Merge cannot run", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/concert-candidate/approve "Merge cannot run"
-		d := newApprovalTestDeps(t, sim)
-		simUnknown := concertAt(entity.Event{ID: "event-s", SeriesID: "series-s", VenueID: "venue-1", LocalDate: aug1, ListedVenueName: new("ゼップ大阪ベイサイド")}, sim.ID)
-		sc := approvalAt(d, "ゼップ大阪ベイサイド", aug1, at18, []*entity.Concert{simUnknown, horumonEvent(nil)}, []*entity.Concert{simUnknown})
-		d.logsRejection()
-		d.concertRepo.EXPECT().AddOtherListedVenueName(mock.Anything, "event-h", "ゼップ大阪ベイサイド").Return(nil).Once()
-		d.concertRepo.EXPECT().Merge(mock.Anything, "event-s", "event-h").Return(apperr.New(codes.Unavailable, "series locked")).Once()
-
-		// No Create or Delete expectation: the ConcertCandidate is kept.
-		_, err := approveWith(d, sc, usecase.ApproveResolutionKeepExisting)
-		require.ErrorIs(t, err, apperr.ErrUnavailable)
-	})
-
 	t.Run("adopting onto an Organizer's event changes nothing", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert-candidate/approve "Organizer's event not adopted onto"
@@ -288,22 +430,6 @@ func TestConcertCandidateUseCase_Approve_SharedBill(t *testing.T) {
 		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
-	t.Run("Artist's unknown-start event merged", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/concert-candidate/approve "Artist's unknown-start event merged"
-		d := newApprovalTestDeps(t, sim)
-		simUnknown := concertAt(entity.Event{ID: "event-s", SeriesID: "series-s", VenueID: "venue-1", LocalDate: aug1, ListedVenueName: new("ゼップ大阪ベイサイド")}, sim.ID)
-		sc := approvalAt(d, "ゼップ大阪ベイサイド", aug1, at18, []*entity.Concert{simUnknown, horumonEvent(nil)}, []*entity.Concert{simUnknown})
-		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-h", "ゼップ大阪ベイサイド").Return(nil).Once()
-		d.concertRepo.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-h"}, mock.Anything, mock.Anything).Return(nil).Once()
-		d.concertRepo.EXPECT().Merge(mock.Anything, "event-s", "event-h").Return(nil).Once()
-		d.deletes(sc.ID)
-
-		// No Create expectation: nobody is told again.
-		result, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
-		require.NoError(t, err)
-		assert.Nil(t, result.Conflict)
-	})
 }
 
 func TestCreateFromDiscovered_AfterKeepExisting(t *testing.T) {

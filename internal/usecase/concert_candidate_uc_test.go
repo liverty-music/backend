@@ -504,6 +504,7 @@ func TestConcertCandidateUseCase_Approve_Reconciliation(t *testing.T) {
 
 	t.Run("unresolved duplicate returns a conflict and does not mutate", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "First approval of a duplicate"
 		d := newApprovalTestDeps(t, artist)
 		sc := seedConflict(d, artist.ID)
 		d.seriesRepo.EXPECT().Get(mock.Anything, "series-1").Return(&entity.Series{ID: "series-1", Title: "Existing Title"}, nil).Once()
@@ -551,7 +552,7 @@ func TestConcertCandidateUseCase_Approve_Reconciliation(t *testing.T) {
 		// start/open filled via COALESCE; concert candidate cleared; nothing
 		// logged or newly created (no Append or Create is expected).
 		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-1", "Venue ABC").Return(nil).Once()
-		d.concertRepo.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-1"}, mock.Anything, mock.Anything).Return(nil).Once()
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-1", "venue-1", mock.Anything, mock.Anything).Return(nil).Once()
 		d.deletes(sc.ID)
 
 		result, err := d.uc.Approve(context.Background(), sc.ID, usecase.ApproveResolutionAdoptCandidate, nil, nil, "reviewer-1")

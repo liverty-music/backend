@@ -1159,6 +1159,81 @@ func (_c *MockConcertRepository_Merge_Call) RunAndReturn(run func(ctx context.Co
 	return _c
 }
 
+// SetEventVenueAndTimes provides a mock function for the type MockConcertRepository
+func (_mock *MockConcertRepository) SetEventVenueAndTimes(ctx context.Context, eventID string, venueID string, startTime *entity.TimeOfDay, openTime *entity.TimeOfDay) error {
+	ret := _mock.Called(ctx, eventID, venueID, startTime, openTime)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetEventVenueAndTimes")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, *entity.TimeOfDay, *entity.TimeOfDay) error); ok {
+		r0 = returnFunc(ctx, eventID, venueID, startTime, openTime)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockConcertRepository_SetEventVenueAndTimes_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetEventVenueAndTimes'
+type MockConcertRepository_SetEventVenueAndTimes_Call struct {
+	*mock.Call
+}
+
+// SetEventVenueAndTimes is a helper method to define mock.On call
+//   - ctx context.Context
+//   - eventID string
+//   - venueID string
+//   - startTime *entity.TimeOfDay
+//   - openTime *entity.TimeOfDay
+func (_e *MockConcertRepository_Expecter) SetEventVenueAndTimes(ctx any, eventID any, venueID any, startTime any, openTime any) *MockConcertRepository_SetEventVenueAndTimes_Call {
+	return &MockConcertRepository_SetEventVenueAndTimes_Call{Call: _e.mock.On("SetEventVenueAndTimes", ctx, eventID, venueID, startTime, openTime)}
+}
+
+func (_c *MockConcertRepository_SetEventVenueAndTimes_Call) Run(run func(ctx context.Context, eventID string, venueID string, startTime *entity.TimeOfDay, openTime *entity.TimeOfDay)) *MockConcertRepository_SetEventVenueAndTimes_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 *entity.TimeOfDay
+		if args[3] != nil {
+			arg3 = args[3].(*entity.TimeOfDay)
+		}
+		var arg4 *entity.TimeOfDay
+		if args[4] != nil {
+			arg4 = args[4].(*entity.TimeOfDay)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertRepository_SetEventVenueAndTimes_Call) Return(err error) *MockConcertRepository_SetEventVenueAndTimes_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockConcertRepository_SetEventVenueAndTimes_Call) RunAndReturn(run func(ctx context.Context, eventID string, venueID string, startTime *entity.TimeOfDay, openTime *entity.TimeOfDay) error) *MockConcertRepository_SetEventVenueAndTimes_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UpdateEventListedVenueName provides a mock function for the type MockConcertRepository
 func (_mock *MockConcertRepository) UpdateEventListedVenueName(ctx context.Context, eventID string, listedVenueName string) error {
 	ret := _mock.Called(ctx, eventID, listedVenueName)

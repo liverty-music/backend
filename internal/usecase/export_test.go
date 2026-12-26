@@ -47,23 +47,22 @@ type FoundEvent struct {
 	VenueID         string
 	LocalDate       time.Time
 	StartTime       *entity.TimeOfDay
+	// Listing is every event the search listed for the Artist, the found one
+	// left out.
+	Listing []*entity.DiscoveredEvent
 }
 
 // ExportedDecideFoundEvent exposes decideFoundEvent for black-box tests. It
-// returns the outcome's name, the id of the event it is about and, for a
-// merge, the id of the event merged away.
-func ExportedDecideFoundEvent(found FoundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]*entity.TimeOfDay) (outcome, eventID, sourceID string) {
+// returns the outcome's name and the id of the event it is about.
+func ExportedDecideFoundEvent(found FoundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]*entity.TimeOfDay) (outcome, eventID string) {
 	d := decideFoundEvent(foundEvent{
 		artistID: found.ArtistID, listedVenueName: found.ListedVenueName, venueID: found.VenueID,
-		localDate: found.LocalDate, startTime: found.StartTime,
+		localDate: found.LocalDate, startTime: found.StartTime, listing: found.Listing,
 	}, artistEvents, venueEvents, claimed)
 	if d.event != nil {
 		eventID = d.event.ID
 	}
-	if d.source != nil {
-		sourceID = d.source.ID
-	}
-	return d.outcome.String(), eventID, sourceID
+	return d.outcome.String(), eventID
 }
 
 // ExportedDeliverTimeout and ExportedMessageTimeout expose the timeouts of a

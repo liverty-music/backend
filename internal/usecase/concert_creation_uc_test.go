@@ -458,7 +458,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		assert.Len(t, h.staged, 1, "an unknown start next to a known start is staged")
 	})
 
-	t.Run("publishes a known start next to another Event with no start", func(t *testing.T) {
+	t.Run("stages a known start next to another Event with no start", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/create-from-discovered "Known start next to an unknown-start event"
 		h := newCreationHarness(t)
@@ -470,7 +470,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		// discovering Artist has no Event there, so nothing is filled (no
 		// FillEventStartTimes is expected).
 		h.slotHolds("venue-1", localDate, &entity.Event{ID: "event-1", SeriesID: "series-1", VenueID: "venue-1", LocalDate: localDate})
-		h.publishes(1)
+		h.stages(1)
 
 		data := entity.ConcertDiscoveredData{
 			ArtistID: "artist-1",
@@ -481,9 +481,8 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		}
 		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
 
-		require.Len(t, h.createdConcerts, 1, "a new Event with the known start is published")
-		require.NotNil(t, h.createdConcerts[0].StartTime)
-		assert.Equal(t, startTime, h.createdConcerts[0].StartTime, "the new Event has the discovered start")
+		assert.Empty(t, h.createdConcerts)
+		require.Len(t, h.staged, 1)
 	})
 
 	t.Run("stages an unresolved venue without creating a venue or publishing", func(t *testing.T) {
@@ -698,16 +697,16 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		h.resolvesPlace(venueA, &entity.VenuePlace{ProviderUserID: "place-a", Name: venueA})
 		h.createsVenue("place-a", venueA)
 		h.slotsFree(1)
-		h.publishes(1)
+		h.stages(1)
 
 		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueA, LocalDate: date1},
 		)))
 
 		require.Len(t, h.createdSeries, 1, "a new Series is created")
-		require.Len(t, h.createdConcerts, 1)
-		assert.NotEqual(t, "series-9", h.createdConcerts[0].SeriesID)
-		assert.Equal(t, h.createdSeries[0].ID, h.createdConcerts[0].SeriesID)
+		// The search did not list the other show, so an admin decides.
+		require.Len(t, h.staged, 1)
+		assert.Equal(t, h.createdSeries[0].ID, h.staged[0].SeriesID)
 	})
 
 	t.Run("an exact re-discovery stores nothing and looks up no venue", func(t *testing.T) {

@@ -58,7 +58,7 @@ const (
 	// type's Series.
 	ticketStockInsertQuery = `
 		INSERT INTO ticket_stocks (id, event_id, seat_type_id, quantity)
-		SELECT $1, e.id, st.id, $4 FROM events e JOIN seat_types st ON st.series_id = e.series_id
+		SELECT $1, e.id, st.id, $4 FROM events e JOIN seat_types st ON st.series_id = COALESCE(e.draft_series_id, e.series_id)
 		WHERE e.id = $2 AND st.id = $3
 	`
 	ticketStockRefsExistQuery = `
