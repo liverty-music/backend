@@ -275,7 +275,7 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	// the payment provider, which sees that customer's subscriptions, refuses
 	// a second payment.
 	var started *entity.StartedFollowPlanSubscription
-	err := uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+	err := uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 		plan, _, err := uc.storedOrNew(ctx, userID)
 		if err != nil {
 			return err
@@ -427,7 +427,7 @@ func (uc *followPlanUseCase) change(ctx context.Context, in ChangeFollowPlanRequ
 // on a plan Sync has just ended and Sync never removes follows by picks it
 // did not read.
 func (uc *followPlanUseCase) SetKeptArtists(ctx context.Context, userID string, artistIDs []string) error {
-	return uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+	return uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 		if _, err := uc.paidPlan(ctx, userID); err != nil {
 			return err
 		}
@@ -537,7 +537,7 @@ func (uc *followPlanUseCase) storeSubscription(ctx context.Context, sub *entity.
 	var stored storedFollowPlan
 	_, err := uc.users.Get(ctx, sub.UserID)
 	if err == nil {
-		err = uc.transactor.Run(ctx, LockUser(entity.UserID(sub.UserID)), func(ctx context.Context) error {
+		err = uc.transactor.LockUser(ctx, entity.UserID(sub.UserID), func(ctx context.Context) error {
 			var err error
 			stored, err = uc.applySubscription(ctx, sub)
 			return err

@@ -248,7 +248,7 @@ func (uc *concertCandidateUseCase) dropSkippedTimes(ctx context.Context, sc *ent
 // already approved or rejected.
 func (uc *concertCandidateUseCase) lockCandidate(ctx context.Context, id string, fn func(ctx context.Context, current *entity.ConcertCandidate) error) (bool, error) {
 	found := false
-	err := uc.transactor.Run(ctx, LockConcertCandidate(id), func(ctx context.Context) error {
+	err := uc.transactor.LockConcertCandidate(ctx, id, func(ctx context.Context) error {
 		current, err := uc.concertCandidateRepo.GetByID(ctx, id)
 		if err != nil {
 			return fmt.Errorf("get concert candidate: %w", err)

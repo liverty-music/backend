@@ -14,7 +14,6 @@ import (
 	"github.com/pannpers/go-apperr/apperr/codes"
 
 	"github.com/liverty-music/backend/internal/entity"
-	"github.com/liverty-music/backend/internal/usecase"
 )
 
 // SeriesImageRepository implements entity.SeriesImageRepository over the
@@ -105,7 +104,7 @@ func (r *SeriesImageRepository) ReplaceCover(ctx context.Context, seriesID, newS
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := tx.QueryRow(ctx, recordLocks[usecase.LockedSeries].query, seriesID).Scan(new(int)); err != nil {
+	if err := tx.QueryRow(ctx, lockSeriesQuery, seriesID).Scan(new(int)); err != nil {
 		return "", toAppErr(err, "failed to lock the series", slog.String("series_id", seriesID))
 	}
 	var oldSeriesImageID sql.NullString

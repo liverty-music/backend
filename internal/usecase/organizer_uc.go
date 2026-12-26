@@ -552,7 +552,7 @@ func (uc *organizerUseCase) ResolveCaller(ctx context.Context, providerOrganizer
 // what fn checks about its status still holds when fn writes. It fails with
 // NotFound when the Organizer does not exist.
 func (uc *organizerUseCase) lockOrganizer(ctx context.Context, organizerID string, fn func(ctx context.Context, org *entity.Organizer) error) error {
-	return uc.transactor.Run(ctx, LockOrganizer(organizerID), func(ctx context.Context) error {
+	return uc.transactor.LockOrganizer(ctx, organizerID, func(ctx context.Context) error {
 		org, err := uc.organizerRepo.Get(ctx, organizerID)
 		if err != nil {
 			return err

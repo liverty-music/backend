@@ -51,7 +51,7 @@ func NewOfficialSiteUseCase(artistRepo entity.ArtistRepository, transactor Trans
 // Create implements [OfficialSiteUseCase].
 func (uc *officialSiteUseCase) Create(ctx context.Context, artistID, url string) error {
 	locked := false
-	err := uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
+	err := uc.transactor.LockArtist(ctx, artistID, func(ctx context.Context) error {
 		locked = true
 		return uc.artistRepo.CreateOfficialSite(ctx, entity.NewOfficialSite(artistID, url, entity.OfficialSiteDecidedByAdmin))
 	})
@@ -63,7 +63,7 @@ func (uc *officialSiteUseCase) Create(ctx context.Context, artistID, url string)
 
 // Update implements [OfficialSiteUseCase].
 func (uc *officialSiteUseCase) Update(ctx context.Context, artistID, url string) error {
-	return uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
+	return uc.transactor.LockArtist(ctx, artistID, func(ctx context.Context) error {
 		return uc.artistRepo.UpdateOfficialSiteURL(ctx, artistID, url, entity.OfficialSiteDecidedByAdmin)
 	})
 }

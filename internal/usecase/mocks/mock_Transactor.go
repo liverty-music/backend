@@ -7,7 +7,7 @@ package mocks
 import (
 	"context"
 
-	"github.com/liverty-music/backend/internal/usecase"
+	"github.com/liverty-music/backend/internal/entity"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -104,45 +104,45 @@ func (_c *MockTransactor_Attempt_Call) RunAndReturn(run func(ctx context.Context
 	return _c
 }
 
-// Run provides a mock function for the type MockTransactor
-func (_mock *MockTransactor) Run(ctx context.Context, lock usecase.Lock, fn func(ctx context.Context) error) error {
-	ret := _mock.Called(ctx, lock, fn)
+// LockArtist provides a mock function for the type MockTransactor
+func (_mock *MockTransactor) LockArtist(ctx context.Context, id string, fn func(ctx context.Context) error) error {
+	ret := _mock.Called(ctx, id, fn)
 
 	if len(ret) == 0 {
-		panic("no return value specified for Run")
+		panic("no return value specified for LockArtist")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Lock, func(ctx context.Context) error) error); ok {
-		r0 = returnFunc(ctx, lock, fn)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(ctx context.Context) error) error); ok {
+		r0 = returnFunc(ctx, id, fn)
 	} else {
 		r0 = ret.Error(0)
 	}
 	return r0
 }
 
-// MockTransactor_Run_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Run'
-type MockTransactor_Run_Call struct {
+// MockTransactor_LockArtist_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LockArtist'
+type MockTransactor_LockArtist_Call struct {
 	*mock.Call
 }
 
-// Run is a helper method to define mock.On call
+// LockArtist is a helper method to define mock.On call
 //   - ctx context.Context
-//   - lock usecase.Lock
+//   - id string
 //   - fn func(ctx context.Context) error
-func (_e *MockTransactor_Expecter) Run(ctx any, lock any, fn any) *MockTransactor_Run_Call {
-	return &MockTransactor_Run_Call{Call: _e.mock.On("Run", ctx, lock, fn)}
+func (_e *MockTransactor_Expecter) LockArtist(ctx any, id any, fn any) *MockTransactor_LockArtist_Call {
+	return &MockTransactor_LockArtist_Call{Call: _e.mock.On("LockArtist", ctx, id, fn)}
 }
 
-func (_c *MockTransactor_Run_Call) Run(run func(ctx context.Context, lock usecase.Lock, fn func(ctx context.Context) error)) *MockTransactor_Run_Call {
+func (_c *MockTransactor_LockArtist_Call) Run(run func(ctx context.Context, id string, fn func(ctx context.Context) error)) *MockTransactor_LockArtist_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 usecase.Lock
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(usecase.Lock)
+			arg1 = args[1].(string)
 		}
 		var arg2 func(ctx context.Context) error
 		if args[2] != nil {
@@ -157,12 +157,264 @@ func (_c *MockTransactor_Run_Call) Run(run func(ctx context.Context, lock usecas
 	return _c
 }
 
-func (_c *MockTransactor_Run_Call) Return(err error) *MockTransactor_Run_Call {
+func (_c *MockTransactor_LockArtist_Call) Return(err error) *MockTransactor_LockArtist_Call {
 	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockTransactor_Run_Call) RunAndReturn(run func(ctx context.Context, lock usecase.Lock, fn func(ctx context.Context) error) error) *MockTransactor_Run_Call {
+func (_c *MockTransactor_LockArtist_Call) RunAndReturn(run func(ctx context.Context, id string, fn func(ctx context.Context) error) error) *MockTransactor_LockArtist_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// LockConcertCandidate provides a mock function for the type MockTransactor
+func (_mock *MockTransactor) LockConcertCandidate(ctx context.Context, id string, fn func(ctx context.Context) error) error {
+	ret := _mock.Called(ctx, id, fn)
+
+	if len(ret) == 0 {
+		panic("no return value specified for LockConcertCandidate")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(ctx context.Context) error) error); ok {
+		r0 = returnFunc(ctx, id, fn)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTransactor_LockConcertCandidate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LockConcertCandidate'
+type MockTransactor_LockConcertCandidate_Call struct {
+	*mock.Call
+}
+
+// LockConcertCandidate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - fn func(ctx context.Context) error
+func (_e *MockTransactor_Expecter) LockConcertCandidate(ctx any, id any, fn any) *MockTransactor_LockConcertCandidate_Call {
+	return &MockTransactor_LockConcertCandidate_Call{Call: _e.mock.On("LockConcertCandidate", ctx, id, fn)}
+}
+
+func (_c *MockTransactor_LockConcertCandidate_Call) Run(run func(ctx context.Context, id string, fn func(ctx context.Context) error)) *MockTransactor_LockConcertCandidate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 func(ctx context.Context) error
+		if args[2] != nil {
+			arg2 = args[2].(func(ctx context.Context) error)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTransactor_LockConcertCandidate_Call) Return(err error) *MockTransactor_LockConcertCandidate_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTransactor_LockConcertCandidate_Call) RunAndReturn(run func(ctx context.Context, id string, fn func(ctx context.Context) error) error) *MockTransactor_LockConcertCandidate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// LockOrganizer provides a mock function for the type MockTransactor
+func (_mock *MockTransactor) LockOrganizer(ctx context.Context, id string, fn func(ctx context.Context) error) error {
+	ret := _mock.Called(ctx, id, fn)
+
+	if len(ret) == 0 {
+		panic("no return value specified for LockOrganizer")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(ctx context.Context) error) error); ok {
+		r0 = returnFunc(ctx, id, fn)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTransactor_LockOrganizer_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LockOrganizer'
+type MockTransactor_LockOrganizer_Call struct {
+	*mock.Call
+}
+
+// LockOrganizer is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - fn func(ctx context.Context) error
+func (_e *MockTransactor_Expecter) LockOrganizer(ctx any, id any, fn any) *MockTransactor_LockOrganizer_Call {
+	return &MockTransactor_LockOrganizer_Call{Call: _e.mock.On("LockOrganizer", ctx, id, fn)}
+}
+
+func (_c *MockTransactor_LockOrganizer_Call) Run(run func(ctx context.Context, id string, fn func(ctx context.Context) error)) *MockTransactor_LockOrganizer_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 func(ctx context.Context) error
+		if args[2] != nil {
+			arg2 = args[2].(func(ctx context.Context) error)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTransactor_LockOrganizer_Call) Return(err error) *MockTransactor_LockOrganizer_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTransactor_LockOrganizer_Call) RunAndReturn(run func(ctx context.Context, id string, fn func(ctx context.Context) error) error) *MockTransactor_LockOrganizer_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// LockSeries provides a mock function for the type MockTransactor
+func (_mock *MockTransactor) LockSeries(ctx context.Context, id string, fn func(ctx context.Context) error) error {
+	ret := _mock.Called(ctx, id, fn)
+
+	if len(ret) == 0 {
+		panic("no return value specified for LockSeries")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, func(ctx context.Context) error) error); ok {
+		r0 = returnFunc(ctx, id, fn)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTransactor_LockSeries_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LockSeries'
+type MockTransactor_LockSeries_Call struct {
+	*mock.Call
+}
+
+// LockSeries is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - fn func(ctx context.Context) error
+func (_e *MockTransactor_Expecter) LockSeries(ctx any, id any, fn any) *MockTransactor_LockSeries_Call {
+	return &MockTransactor_LockSeries_Call{Call: _e.mock.On("LockSeries", ctx, id, fn)}
+}
+
+func (_c *MockTransactor_LockSeries_Call) Run(run func(ctx context.Context, id string, fn func(ctx context.Context) error)) *MockTransactor_LockSeries_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 func(ctx context.Context) error
+		if args[2] != nil {
+			arg2 = args[2].(func(ctx context.Context) error)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTransactor_LockSeries_Call) Return(err error) *MockTransactor_LockSeries_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTransactor_LockSeries_Call) RunAndReturn(run func(ctx context.Context, id string, fn func(ctx context.Context) error) error) *MockTransactor_LockSeries_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// LockUser provides a mock function for the type MockTransactor
+func (_mock *MockTransactor) LockUser(ctx context.Context, id entity.UserID, fn func(ctx context.Context) error) error {
+	ret := _mock.Called(ctx, id, fn)
+
+	if len(ret) == 0 {
+		panic("no return value specified for LockUser")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.UserID, func(ctx context.Context) error) error); ok {
+		r0 = returnFunc(ctx, id, fn)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTransactor_LockUser_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LockUser'
+type MockTransactor_LockUser_Call struct {
+	*mock.Call
+}
+
+// LockUser is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id entity.UserID
+//   - fn func(ctx context.Context) error
+func (_e *MockTransactor_Expecter) LockUser(ctx any, id any, fn any) *MockTransactor_LockUser_Call {
+	return &MockTransactor_LockUser_Call{Call: _e.mock.On("LockUser", ctx, id, fn)}
+}
+
+func (_c *MockTransactor_LockUser_Call) Run(run func(ctx context.Context, id entity.UserID, fn func(ctx context.Context) error)) *MockTransactor_LockUser_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 entity.UserID
+		if args[1] != nil {
+			arg1 = args[1].(entity.UserID)
+		}
+		var arg2 func(ctx context.Context) error
+		if args[2] != nil {
+			arg2 = args[2].(func(ctx context.Context) error)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTransactor_LockUser_Call) Return(err error) *MockTransactor_LockUser_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTransactor_LockUser_Call) RunAndReturn(run func(ctx context.Context, id entity.UserID, fn func(ctx context.Context) error) error) *MockTransactor_LockUser_Call {
 	_c.Call.Return(run)
 	return _c
 }
