@@ -44,7 +44,7 @@ func TestTicketAdmissibleParity(t *testing.T) {
 		_, err := db.Pool.Exec(ctx, `UPDATE tickets SET status = $2, admit_time = $3 WHERE id = $1`, string(s.tickets[i].ID), int16(c.status), c.admit)
 		require.NoError(t, err, c.name)
 		ticket := &entity.Ticket{Status: c.status, AdmitTime: c.admit}
-		want := ticket.IsAdmissible()
+		want := ticket.IsAdmissible(nil)
 
 		_, listErr := listings.Create(ctx, s.newListing(i, listingTime))
 		assert.Equal(t, want, listErr == nil, "listing check: "+c.name)
@@ -52,6 +52,32 @@ func TestTicketAdmissibleParity(t *testing.T) {
 		result, admitErr := tickets.Admit(ctx, s.tickets[i].ID, scanner.ID, admitAt.Add(time.Hour))
 		require.NoError(t, admitErr, c.name)
 		assert.Equal(t, want, result.Outcome == entity.AdmitOutcomeAdmitted, "admit guard: "+c.name)
+	}
+
+	// A listed Ticket is refused exactly while its listing is being sold.
+	for _, state := range []entity.ResaleEntryState{
+		0, entity.ResaleEntryStateEntered, entity.ResaleEntryStateWon, entity.ResaleEntryStateLost,
+		entity.ResaleEntryStateLapsed, entity.ResaleEntryStateWithdrawn,
+	} {
+		t.Run("listing allocated to an entry in state "+state.String(), func(t *testing.T) {
+			t.Parallel()
+			listed := seedSoldOutType(t, db, 1)
+			ticket := listed.tickets[0]
+			sc := seedScanner(t, db, listed.f.EventID)
+			listing := &entity.ResaleListing{TicketID: ticket.ID, Status: entity.ResaleListingStatusListed, ResaleEntryState: state}
+			if state == 0 {
+				listed.list(t, 0, listingTime)
+			} else {
+				entryID := seedBeingSold(t, db, ticket.ID)
+				listing.ResaleEntryID = entity.ResaleEntryID(entryID)
+				setResaleEntryState(t, db, listing.ResaleEntryID, state)
+			}
+
+			result, err := tickets.Admit(ctx, ticket.ID, sc.ID, admitAt)
+
+			require.NoError(t, err)
+			assert.Equal(t, ticket.IsAdmissible([]*entity.ResaleListing{listing}), result.Outcome == entity.AdmitOutcomeAdmitted)
+		})
 	}
 
 	for _, status := range []entity.ScannerStatus{entity.ScannerStatusUnused, entity.ScannerStatusInUse, entity.ScannerStatusRevoked} {

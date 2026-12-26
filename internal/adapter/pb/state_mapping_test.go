@@ -200,6 +200,7 @@ func TestRejectedScanReasonToProto(t *testing.T) {
 		entity.RejectedScanReasonOtherEvent:      entityv1.RejectedScanReason_REJECTED_SCAN_REASON_OTHER_EVENT,
 		entity.RejectedScanReasonVoided:          entityv1.RejectedScanReason_REJECTED_SCAN_REASON_VOIDED,
 		entity.RejectedScanReasonAlreadyAdmitted: entityv1.RejectedScanReason_REJECTED_SCAN_REASON_ALREADY_ADMITTED,
+		entity.RejectedScanReasonBeingSold:       entityv1.RejectedScanReason_REJECTED_SCAN_REASON_BEING_SOLD,
 	}
 	for reason, want := range tests {
 		assert.Equal(t, want, pb.FromRejectedScanReason(reason))

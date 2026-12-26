@@ -18,18 +18,24 @@ var (
 	// reDrawAt is a daily draw, 12:00 on 6 November, before the fixtures'
 	// event on 10 November.
 	reDrawAt = time.Date(2026, 11, 6, 12, 0, 0, 0, reJST)
-	// reLastDraw is the event's last draw, 12:00 on its day.
-	reLastDraw = time.Date(2026, 11, 10, 12, 0, 0, 0, reJST)
+	// reLastDraw is the event's last draw, its resale deadline: 15:00 on its day.
+	reLastDraw = time.Date(2026, 11, 10, 15, 0, 0, 0, reJST)
 )
 
 // newDrawFixture builds the use case with a fixed draw order source.
 func newDrawFixture(t *testing.T) *resaleEntryFixture {
 	t.Helper()
+	return newDrawFixtureAt(t, reNow)
+}
+
+// newDrawFixtureAt is newDrawFixture with the clock at now.
+func newDrawFixtureAt(t *testing.T, now time.Time) *resaleEntryFixture {
+	t.Helper()
 	f := newResaleEntryFixture(t)
 	f.uc = usecase.NewResaleEntryUseCaseWithRand(usecase.ResaleEntryDeps{
 		EntryRepo: f.entries, StockRepo: f.stocks, SaleRepo: f.sales, OrderRepo: f.orders, EventRepo: f.events,
 		EventState: f.eventState, IdentityVerificationRepo: f.identityVerification, UserRepo: f.users,
-		CardAuthorizations: f.cardAuthorizations, Clock: fixedClock(reNow), Logger: newTestLogger(t),
+		CardAuthorizations: f.cardAuthorizations, Clock: fixedClock(now), Logger: newTestLogger(t),
 	}, func() *mrand.Rand { return mrand.New(mrand.NewPCG(1, 2)) })
 	return f
 }
@@ -175,23 +181,39 @@ func TestResaleEntryUseCase_DrawStock(t *testing.T) {
 		assert.Equal(t, entity.ResaleEntryLostReasonConcertCancelled, decided.LostReason)
 	})
 
-	t.Run("last draw missed", func(t *testing.T) {
-		t.Parallel()
+	// The draws a stopped worker makes late: the last draw was at 15:00 and
+	// admission opens at 16:00.
+	missed := []struct {
+		name    string
+		at, now time.Time
+		wantWon int
+	}{
 		// @spec components/usecase/resale-entry/draw "Last draw missed"
-		// The worker was down at the deadline: the next run ends the entries
-		// and allocates none of the listings, which expired at the deadline.
-		f := newDrawFixture(t)
-		late := reLastDraw.Add(5 * time.Minute)
-		a, b := candidate("a", 1, week), candidate("b", 2, week)
-		decided := expectDraw(f, late, true, []*entity.ResaleEntry{a, b}, []entity.ResaleListingID{"l1", "l2", "l3"})
+		{"last draw missed", reLastDraw.Add(5 * time.Minute), reLastDraw.Add(5 * time.Minute), 2},
+		// @spec components/usecase/resale-entry/draw "Last draw missed until admission opened"
+		{"last draw missed until admission opened", reLastDraw.Add(time.Hour), reLastDraw.Add(time.Hour), 0},
+		// @spec components/usecase/resale-entry/draw "Last draw started on time but drawn late"
+		{"last draw started on time but drawn late", reLastDraw, reLastDraw.Add(time.Hour + time.Minute), 0},
+	}
+	for _, tt := range missed {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDrawFixtureAt(t, tt.now)
+			a, b := candidate("a", 1, week), candidate("b", 2, week)
+			decided := expectDraw(f, tt.at, true, []*entity.ResaleEntry{a, b}, []entity.ResaleListingID{"l1", "l2", "l3"})
 
-		_, err := f.uc.DrawStock(ctx, &inlineFlow{}, in(late))
+			_, err := f.uc.DrawStock(ctx, &inlineFlow{}, in(tt.at))
 
-		require.NoError(t, err)
-		assert.Empty(t, decided.Winners, "no expired listing is allocated")
-		assert.ElementsMatch(t, []*entity.ResaleEntry{a, b}, decided.Lost)
-		assert.Equal(t, entity.ResaleEntryLostReasonNoTicketLeft, decided.LostReason)
-	})
+			require.NoError(t, err)
+			require.Len(t, decided.Winners, tt.wantWon)
+			if tt.wantWon == 0 {
+				assert.ElementsMatch(t, []*entity.ResaleEntry{a, b}, decided.Lost, "no listing is allocated")
+				assert.Equal(t, entity.ResaleEntryLostReasonNoTicketLeft, decided.LostReason)
+				return
+			}
+			assert.Empty(t, decided.Lost)
+		})
+	}
 
 	t.Run("not a draw time of the event", func(t *testing.T) {
 		t.Parallel()
@@ -226,7 +248,7 @@ func TestResaleEntryUseCase_DrawResale(t *testing.T) {
 		n, err := f.uc.DrawResale(ctx, flow, reDrawAt)
 
 		require.NoError(t, err)
-		assert.Equal(t, 3, n, "the matinee on 6 November still has Entered entries, so its 11:00 last draw was missed and runs now")
+		assert.Equal(t, 3, n, "the matinee on 6 November still has Entered entries, so its 10:00 last draw was missed and runs now")
 		assert.Equal(t, []string{
 			usecase.DrawResaleStockWorkflowID("stock-s", reDrawAt),
 			usecase.DrawResaleStockWorkflowID("stock-a", reDrawAt),

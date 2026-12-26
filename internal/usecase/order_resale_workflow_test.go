@@ -74,7 +74,7 @@ func newResaleIssueFixtureOf(t *testing.T, now time.Time, count int) *resaleIssu
 		EventOrganizerRepo: eventOrganizer(t, "organizer-1"),
 		CardAuthorizations: f.cardAuthorizations,
 		EventState:         f.eventState,
-		Clock:              fixedClock(now),
+		Clock:              func() time.Time { return f.now },
 		Logger:             newTestLogger(t),
 	})
 	f.eventState.EXPECT().IsEventPublished(mock.Anything, "event-1").RunAndReturn(func(context.Context, string) (bool, error) {
@@ -83,7 +83,7 @@ func newResaleIssueFixtureOf(t *testing.T, now time.Time, count int) *resaleIssu
 	}).Maybe()
 	won := &entity.ResaleEntry{ID: "entry-1", OrderID: "order-1", State: entity.ResaleEntryStateWon, Order: f.pendingOrder(count)}
 	f.entries.EXPECT().Get(mock.Anything, entity.ResaleEntryID("entry-1")).Return(won, nil).Maybe()
-	f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), now).Return(soldOutStock("stock-s", reSeatS, true), nil).Maybe()
+	f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), mock.Anything).Return(soldOutStock("stock-s", reSeatS, true), nil).Maybe()
 	f.events.EXPECT().Get(mock.Anything, "event-1").Return(resaleEvent(), nil).Maybe()
 	f.organizers.EXPECT().Get(mock.Anything, "organizer-1").Return(&entity.Organizer{ID: "organizer-1", PlatformFeeRateBps: 500}, nil).Maybe()
 	f.sales.EXPECT().ListByEvent(mock.Anything, "event-1").Return([]*entity.TicketSale{{ID: "sale-1"}}, nil).Maybe()
@@ -133,10 +133,88 @@ func issueResale(f *resaleIssueFixture) (usecase.IssueResult, error) {
 	return f.uc.Issue(context.Background(), &inlineFlow{}, usecase.IssueRequest{ResaleEntryID: "entry-1"})
 }
 
+// optionFlow is an inlineFlow that records the options of each step it runs.
+type optionFlow struct {
+	inlineFlow
+	steps map[string]usecase.StepOptions
+}
+
+func newOptionFlow() *optionFlow { return &optionFlow{steps: map[string]usecase.StepOptions{}} }
+
+func (f *optionFlow) Step(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	f.steps[name] = usecase.NewStepOptions(opts...)
+	return f.inlineFlow.Step(ctx, name, fn)
+}
+
+func (f *optionFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
+	return f.Step(ctx, name, fn, opts...)
+}
+
+// Every step of the issue of a Won entry, before and after the charge, is
+// tried again at most 1 minute after the last try.
+func TestOrderUseCase_IssueResaleEntry_RetryInterval(t *testing.T) {
+	t.Parallel()
+	beforeOpening := time.Date(2026, 11, 10, 12, 30, 0, 0, reJST)
+
+	tests := []struct {
+		name  string
+		now   time.Time
+		setup func(t *testing.T, f *resaleIssueFixture)
+		steps []string
+	}{
+		{
+			// @spec components/usecase/order/issue "Provider reachable again before admission opens"
+			// @spec components/usecase/order/issue "Provider unreachable right after the charge"
+			name: "charged and issued", now: beforeOpening,
+			setup: func(t *testing.T, f *resaleIssueFixture) {
+				f.cardAuthorizations.EXPECT().Capture(mock.Anything, "ca-1").Return(nil).Once()
+				f.expectIssued(t)
+			},
+			steps: []string{"read", "capture", "read captured payment", "issue"},
+		},
+		{
+			name: "listing cancelled after the charge", now: beforeOpening,
+			setup: func(t *testing.T, f *resaleIssueFixture) {
+				f.cardAuthorizations.EXPECT().Capture(mock.Anything, "ca-1").Return(nil).Once()
+				f.expectIssue(listingCancelled)
+				f.orders.EXPECT().GetProviderChargeID(mock.Anything, "pi_1").Return("ch_1", nil)
+				f.orders.EXPECT().CreateRefund(mock.Anything, mock.Anything).Return("re_1", nil).Once()
+				f.entries.EXPECT().RevertWin(mock.Anything, entity.ResaleEntryID("entry-1"), entity.ResaleEntryLostReasonListingCancelled).Return(nil).Once()
+			},
+			steps: []string{"read", "capture", "read captured payment", "issue", "refund cancelled win", "revert win"},
+		},
+		{
+			name: "not charged when admission opens", now: entity.AdmissionOpenTime(reStart),
+			setup: func(_ *testing.T, f *resaleIssueFixture) {
+				f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(nil).Once()
+				f.entries.EXPECT().RevertWin(mock.Anything, entity.ResaleEntryID("entry-1"), entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow).Return(nil).Once()
+			},
+			steps: []string{"read", "capture", "release at the start time", "revert win"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newResaleIssueFixtureOf(t, tt.now, 1)
+			tt.setup(t, f)
+			flow := newOptionFlow()
+
+			_, err := f.uc.Issue(context.Background(), flow, usecase.IssueRequest{ResaleEntryID: "entry-1"})
+
+			require.NoError(t, err)
+			require.Len(t, flow.steps, len(tt.steps))
+			for _, step := range tt.steps {
+				assert.Equal(t, time.Minute, flow.steps[step].MaxInterval, step)
+			}
+		})
+	}
+}
+
 func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 	t.Parallel()
 	beforeShow := time.Date(2026, 11, 10, 12, 30, 0, 0, reJST)
-	atShow := reStart
+	// Admission to the 19:00 event opens at 16:00.
+	atOpening := entity.AdmissionOpenTime(reStart)
 
 	t.Run("won entry issued", func(t *testing.T) {
 		t.Parallel()
@@ -167,9 +245,9 @@ func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 	t.Run("provider unreachable until the show", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/order/issue "Provider unreachable until the show"
-		// The capture step's last retry runs at the start time and charges
+		// The capture step's last retry runs when admission opens and charges
 		// nothing; the release succeeds.
-		f := newResaleIssueFixture(t, atShow)
+		f := newResaleIssueFixture(t, atOpening)
 		f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(nil).Once()
 		f.entries.EXPECT().RevertWin(mock.Anything, entity.ResaleEntryID("entry-1"), entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow).Return(nil).Once()
 
@@ -183,16 +261,16 @@ func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 	t.Run("outcome unknown at the show", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/order/issue "Outcome unknown at the show"
-		// Before the show a capture ends with Unavailable: the step fails and
+		// Before admission opens a capture ends with Unavailable: the step fails and
 		// is retried; nothing is reverted.
 		f := newResaleIssueFixture(t, beforeShow)
 		f.cardAuthorizations.EXPECT().Capture(mock.Anything, "ca-1").Return(unavailable).Once()
 		_, err := issueResale(f)
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 
-		// At the show the release cannot reach the provider either: still
+		// When admission opens the release cannot reach the provider either: still
 		// retried, the entry stays Won.
-		g := newResaleIssueFixture(t, atShow)
+		g := newResaleIssueFixture(t, atOpening)
 		g.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(unavailable).Once()
 		_, err = issueResale(g)
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the release is tried again and an admin is told at the deadline")
@@ -204,7 +282,7 @@ func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 	t.Run("charged before the show after all", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/order/issue "Charged before the show after all"
-		f := newResaleIssueFixture(t, atShow)
+		f := newResaleIssueFixture(t, atOpening)
 		f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(apperr.New(codes.FailedPrecondition, "captured")).Once()
 		f.expectIssued(t)
 
@@ -212,6 +290,59 @@ func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.True(t, got.Paid, "the fan holds the tickets they paid for")
+		f.entries.AssertNotCalled(t, "RevertWin", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("issue resumed after admission opened", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/issue "Issue resumed after admission opened"
+		f := newResaleIssueFixture(t, beforeShow)
+		flow := newReplayFlow()
+		flow.stopAt = "capture"
+		_, err := f.uc.Issue(context.Background(), flow, usecase.IssueRequest{ResaleEntryID: "entry-1"})
+		require.ErrorIs(t, err, errStopped)
+
+		f.now = atOpening.Add(time.Minute)
+		flow.stopAt = ""
+		f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(nil).Once()
+		f.entries.EXPECT().RevertWin(mock.Anything, entity.ResaleEntryID("entry-1"), entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow).Return(nil).Once()
+		got, err := f.uc.Issue(context.Background(), flow, usecase.IssueRequest{ResaleEntryID: "entry-1"})
+
+		require.NoError(t, err)
+		assert.False(t, got.Paid)
+		f.cardAuthorizations.AssertNotCalled(t, "Capture", mock.Anything, mock.Anything)
+	})
+
+	t.Run("run recorded by the previous release", func(t *testing.T) {
+		t.Parallel()
+		// A run that stopped charging at the start time under the previous
+		// release: its step names and results replay to the end.
+		f := newResaleIssueFixture(t, reStart)
+		flow := newReplayFlow()
+		flow.recorded["read"] = []byte(`{"order_id":"order-1","card_authorization_id":"ca-1","event_id":"event-1","start_time":"2026-11-10T19:00:00+09:00"}`)
+		flow.recorded["capture"] = []byte(`{"charged":false,"too_late":true}`)
+		flow.recorded["release at the start time"] = []byte(`true`)
+		f.entries.EXPECT().RevertWin(mock.Anything, entity.ResaleEntryID("entry-1"), entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow).Return(nil).Once()
+
+		got, err := f.uc.Issue(context.Background(), flow, usecase.IssueRequest{ResaleEntryID: "entry-1"})
+
+		require.NoError(t, err)
+		assert.Equal(t, usecase.IssueResult{OrderID: "order-1"}, got)
+		f.cardAuthorizations.AssertNotCalled(t, "Release", mock.Anything, mock.Anything)
+	})
+
+	t.Run("listed ticket already admitted", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/issue "Listed ticket already admitted"
+		f := newResaleIssueFixtureOf(t, beforeShow, 1)
+		f.cardAuthorizations.EXPECT().Capture(mock.Anything, "ca-1").Return(nil).Once()
+		f.expectIssue(apperr.New(codes.FailedPrecondition, "a resold ticket is no longer Issued or was admitted"))
+
+		_, err := issueResale(f)
+
+		// A failure that is not tried again ends the workflow and tells an admin.
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		f.orders.AssertNotCalled(t, "CreateRefund", mock.Anything, mock.Anything)
 		f.entries.AssertNotCalled(t, "RevertWin", mock.Anything, mock.Anything, mock.Anything)
 	})
 

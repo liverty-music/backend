@@ -61,8 +61,12 @@ func setResaleEntryState(t *testing.T, db *rdb.Database, id entity.ResaleEntryID
 	if state == entity.ResaleEntryStateLost {
 		lostReason = int16(entity.ResaleEntryLostReasonNoTicketLeft)
 	}
-	_, err := db.Pool.Exec(ctx, `UPDATE resale_entries SET state = $2, draw_time = $3, lost_reason = $4 WHERE id = $1`,
-		string(id), int16(state), drawAt, lostReason)
+	var withdrawAt any
+	if state == entity.ResaleEntryStateWithdrawn {
+		withdrawAt = resaleApplyTime.Add(2 * time.Hour)
+	}
+	_, err := db.Pool.Exec(ctx, `UPDATE resale_entries SET state = $2, draw_time = $3, lost_reason = $4, withdraw_time = $5 WHERE id = $1`,
+		string(id), int16(state), drawAt, lostReason, withdrawAt)
 	require.NoError(t, err)
 	if state == entity.ResaleEntryStateLost || state == entity.ResaleEntryStateLapsed {
 		_, err = db.Pool.Exec(ctx, `UPDATE orders SET status = 5 WHERE id = (SELECT order_id FROM resale_entries WHERE id = $1)`, string(id))
@@ -154,7 +158,7 @@ func TestResaleEntryRepository_Create(t *testing.T) {
 	t.Run("after the resale deadline", func(t *testing.T) {
 		f := seedResaleStock(t, db, 2, 4)
 		e := newResaleEntry(db, f, newUserID(t, db), 1)
-		e.CreateTime = time.Date(2026, 12, 20, 12, 0, 0, 0, resaleJST)
+		e.CreateTime = time.Date(2026, 12, 20, 15, 0, 0, 0, resaleJST)
 
 		_, err := repo.Create(ctx, e)
 

@@ -18,10 +18,11 @@ import (
 )
 
 // The resale fixtures are about event-1, starting 2026-11-20 19:00 JST, so
-// its resale deadline, the last draw, is 12:00 that day.
+// its resale deadline, the last draw, is 15:00 that day and admission opens
+// at 16:00.
 var (
 	resaleEventStart = time.Date(2026, 11, 20, 19, 0, 0, 0, tsJST)
-	resaleDeadline   = time.Date(2026, 11, 20, 12, 0, 0, 0, tsJST)
+	resaleDeadline   = time.Date(2026, 11, 20, 15, 0, 0, 0, tsJST)
 	resaleWeekBefore = time.Date(2026, 11, 13, 12, 0, 0, 0, tsJST)
 )
 
@@ -133,7 +134,20 @@ func TestResaleListingUseCase_Create(t *testing.T) {
 	t.Run("admission has opened", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/resale-listing/create "Admission has opened"
-		f := newResaleFixture(t, resaleDeadline.Add(time.Minute))
+		f := newResaleFixture(t, resaleDeadline.Add(time.Hour+time.Minute))
+		f.expectTicketToListing(fanTicket(), true, "checkout")
+		f.state.EXPECT().IsEventPublished(mock.Anything, "event-1").Return(true, nil)
+		f.expectEvent()
+
+		_, err := f.uc.Create(ctx, "fan-1", "t-1")
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+
+	t.Run("resale has closed", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-listing/create "Resale has closed"
+		f := newResaleFixture(t, resaleDeadline)
 		f.expectTicketToListing(fanTicket(), true, "checkout")
 		f.state.EXPECT().IsEventPublished(mock.Anything, "event-1").Return(true, nil)
 		f.expectEvent()
@@ -338,6 +352,22 @@ func TestResaleListingUseCase_List(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.ResaleListingStatusExpired, got[0].Status)
+	})
+
+	t.Run("being sold after the close time", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-listing/list "Being sold after the close time"
+		f := newResaleFixture(t, resaleDeadline.Add(time.Minute))
+		listing := fanListing(entity.ResaleListingStatusListed)
+		listing.ResaleEntryID, listing.ResaleEntryState = "entry-9", entity.ResaleEntryStateWon
+		f.listings.EXPECT().ListByUser(mock.Anything, entity.UserID("fan-1")).Return([]*entity.ResaleListing{listing}, nil)
+		f.expectEvent()
+
+		got, err := f.uc.List(ctx, "fan-1")
+
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, entity.ResaleListingStatusListed, got[0].Status)
 	})
 
 	t.Run("sold and refunded", func(t *testing.T) {

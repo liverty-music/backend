@@ -147,7 +147,7 @@ type OrderUseCase interface {
 	// entry's change, as the consumer of its announcement: Issue for a Won
 	// entry's Order and ReleaseCardAuthorization for the Order of a Lapsed,
 	// Withdrawn or Lost entry, except a Lost entry whose payment was not
-	// completed before the show, which Issue released already. A repeated
+	// completed before admission opened, which Issue released already. A repeated
 	// announcement starts nothing new.
 	//
 	// # Possible errors

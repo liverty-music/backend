@@ -189,6 +189,9 @@ type StepOptions struct {
 	// MaxTries limits the tries, the first included; zero means no limit but
 	// the workflow's deadline. A stopped process starts counting again.
 	MaxTries int
+	// MaxInterval is the longest wait between two tries; zero takes the
+	// engine's default.
+	MaxInterval time.Duration
 }
 
 // StepOption sets one of the StepOptions.
@@ -197,6 +200,12 @@ type StepOption func(*StepOptions)
 // WithRetryInterval sets the wait before the first retry of the step.
 func WithRetryInterval(d time.Duration) StepOption {
 	return func(o *StepOptions) { o.RetryInterval = d }
+}
+
+// WithMaxInterval limits the wait between two tries of the step, which
+// otherwise grows up to the engine's limit (an hour).
+func WithMaxInterval(d time.Duration) StepOption {
+	return func(o *StepOptions) { o.MaxInterval = d }
 }
 
 // WithMaxTries limits the tries of the step, the first included.

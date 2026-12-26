@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -30,20 +31,33 @@ const (
 	ticketListByOrderQuery        = `SELECT ` + ticketSelectColumns + ` FROM tickets WHERE order_id = $1 ORDER BY issue_time, id`
 	ticketGetQuery                = `SELECT ` + ticketSelectColumns + ` FROM tickets WHERE id = $1`
 
-	// ticketAdmitQuery admits one ticket in a single statement: the
-	// conditional UPDATE on the ticket row is the per-ticket check-and-set (a
-	// concurrent admit blocks on the row lock, then re-checks admit_time and
-	// matches nothing), and the Admission is inserted from its RETURNING rows,
-	// so the admitted time and the Admission are stored together or not at
-	// all. The Scanner row is share-locked and must not be Revoked, so
-	// a Revoke either commits first (nothing is admitted) or waits until the
-	// admission is decided.
+	// ticketAdmitLockQuery takes the ticket's row lock, which a draw takes
+	// before it allocates a listing of the ticket and Issue before it voids
+	// it. Admit reads everything it decides on in later statements: under
+	// READ COMMITTED a statement that waited for the lock re-checks only the
+	// locked row, so its read of the listings would be from before the wait.
+	ticketAdmitLockQuery = `SELECT id FROM tickets WHERE id = $1 FOR UPDATE`
+
+	// ticketBeingSold is true when a listing of the ticket is being sold
+	// (entity.ResaleListing.IsBeingSold): Listed and allocated to a Won entry.
+	ticketBeingSold = `EXISTS (
+		SELECT 1 FROM resale_listings rl
+		JOIN resale_entries re ON re.id = rl.resale_entry_id
+		WHERE rl.ticket_id = $1 AND rl.status = 1 AND re.state = 2
+	)`
+
+	// ticketAdmitQuery admits the locked ticket, and the Admission is inserted
+	// from the UPDATE's RETURNING rows, so the admitted time and the Admission
+	// are stored together or not at all. The Scanner row is share-locked and
+	// must not be Revoked, so a Revoke either commits first (nothing is
+	// admitted) or waits until the admission is decided.
 	ticketAdmitQuery = `
 		WITH scanner AS (
 			SELECT id FROM scanners WHERE id = $2::uuid AND status <> 3 FOR SHARE
 		), admitted AS (
 			UPDATE tickets SET admit_time = $3
 			WHERE id = $1 AND status = 1 AND admit_time IS NULL AND EXISTS (SELECT 1 FROM scanner)
+				AND NOT ` + ticketBeingSold + `
 			RETURNING id, event_id, admit_time
 		), recorded AS (
 			INSERT INTO admissions (ticket_id, event_id, scanner_id, admit_time)
@@ -56,7 +70,8 @@ const (
 	// ticketAdmitStateQuery explains why ticketAdmitQuery admitted nothing.
 	ticketAdmitStateQuery = `
 		SELECT t.status, t.admit_time,
-		       EXISTS (SELECT 1 FROM scanners WHERE id = $2::uuid AND status <> 3)
+		       EXISTS (SELECT 1 FROM scanners WHERE id = $2::uuid AND status <> 3),
+		       ` + ticketBeingSold + `
 		FROM tickets t WHERE t.id = $1
 	`
 )
@@ -110,63 +125,63 @@ func (r *TicketRepository) ListByOrder(ctx context.Context, orderID entity.Order
 func (r *TicketRepository) Admit(ctx context.Context, ticketID entity.TicketID, scannerID entity.ScannerID, admittedTime time.Time) (entity.AdmitResult, error) {
 	attrs := []slog.Attr{slog.String("ticket_id", string(ticketID)), slog.String("scanner_id", string(scannerID))}
 
-	admitted, err := r.admitAndAnnounce(ctx, ticketID, scannerID, admittedTime, attrs)
-	if err != nil {
-		return entity.AdmitResult{}, err
-	}
-	if admitted {
-		return entity.AdmitResult{Outcome: entity.AdmitOutcomeAdmitted, AdmitTime: admittedTime}, nil
-	}
-
-	var (
-		status        int16
-		admittedAt    sql.NullTime
-		scannerUsable bool
-	)
-	if err := r.db.Pool.QueryRow(ctx, ticketAdmitStateQuery, string(ticketID), string(scannerID)).Scan(&status, &admittedAt, &scannerUsable); err != nil {
-		return entity.AdmitResult{}, toAppErr(err, "failed to read ticket admission state", attrs...)
-	}
-	ticket := &entity.Ticket{ID: ticketID, Status: entity.TicketStatus(status), AdmitTime: optionalTime(admittedAt)}
-	return ticket.AdmitOutcome(scannerUsable)
-}
-
-// admitAndAnnounce runs ticketAdmitQuery and, when it admitted the ticket,
-// records TICKET.admitted with the admitted Ticket, in one
-// transaction. It reports whether the ticket was admitted.
-func (r *TicketRepository) admitAndAnnounce(ctx context.Context, ticketID entity.TicketID, scannerID entity.ScannerID, admittedTime time.Time, attrs []slog.Attr) (bool, error) {
 	tx, err := r.db.Pool.Begin(ctx)
 	if err != nil {
-		return false, toAppErr(err, "failed to begin admit transaction", attrs...)
+		return entity.AdmitResult{}, toAppErr(err, "failed to begin admit transaction", attrs...)
 	}
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var locked string
+	if err := tx.QueryRow(ctx, ticketAdmitLockQuery, string(ticketID)).Scan(&locked); err != nil {
+		return entity.AdmitResult{}, toAppErr(err, "failed to lock the ticket", attrs...)
+	}
 	var admittedCount int
 	if err := tx.QueryRow(ctx, ticketAdmitQuery, string(ticketID), string(scannerID), admittedTime).Scan(&admittedCount); err != nil {
-		return false, toAppErr(err, "failed to admit ticket", attrs...)
+		return entity.AdmitResult{}, toAppErr(err, "failed to admit ticket", attrs...)
 	}
 	if admittedCount != 1 {
-		return false, nil
+		return refusedAdmission(ctx, tx, ticketID, scannerID, attrs)
 	}
+	if err := r.announceAdmitted(ctx, tx, ticketID, attrs); err != nil {
+		return entity.AdmitResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return entity.AdmitResult{}, toAppErr(err, "failed to commit admit transaction", attrs...)
+	}
+	return entity.AdmitResult{Outcome: entity.AdmitOutcomeAdmitted, AdmitTime: admittedTime}, nil
+}
+
+// refusedAdmission reads, inside tx and so under the ticket's lock, why the
+// ticket was not admitted.
+func refusedAdmission(ctx context.Context, tx pgx.Tx, ticketID entity.TicketID, scannerID entity.ScannerID, attrs []slog.Attr) (entity.AdmitResult, error) {
+	var (
+		status                   int16
+		admittedAt               sql.NullTime
+		scannerUsable, beingSold bool
+	)
+	if err := tx.QueryRow(ctx, ticketAdmitStateQuery, string(ticketID), string(scannerID)).Scan(&status, &admittedAt, &scannerUsable, &beingSold); err != nil {
+		return entity.AdmitResult{}, toAppErr(err, "failed to read ticket admission state", attrs...)
+	}
+	ticket := &entity.Ticket{ID: ticketID, Status: entity.TicketStatus(status), AdmitTime: optionalTime(admittedAt)}
+	return ticket.AdmitOutcome(scannerUsable, beingSold)
+}
+
+// announceAdmitted records TICKET.admitted with the admitted Ticket, inside tx.
+func (r *TicketRepository) announceAdmitted(ctx context.Context, tx pgx.Tx, ticketID entity.TicketID, attrs []slog.Attr) error {
 	rows, err := tx.Query(ctx, ticketGetQuery, string(ticketID))
 	if err != nil {
-		return false, toAppErr(err, "failed to read the admitted ticket", attrs...)
+		return toAppErr(err, "failed to read the admitted ticket", attrs...)
 	}
 	tickets, err := scanTickets(rows)
 	rows.Close()
 	if err != nil {
-		return false, err
+		return err
 	}
 	if len(tickets) != 1 {
-		return false, apperr.New(codes.Internal, "admitted ticket not found", attrs...)
+		return apperr.New(codes.Internal, "admitted ticket not found", attrs...)
 	}
-	if err := announce(ctx, r.announcer, tx, entity.SubjectTicketAdmitted, tickets[0]); err != nil {
-		return false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, toAppErr(err, "failed to commit admit transaction", attrs...)
-	}
-	return true, nil
+	return announce(ctx, r.announcer, tx, entity.SubjectTicketAdmitted, tickets[0])
 }
 
 // scanTickets maps a multi-row result into a slice of entity.Ticket; the slice

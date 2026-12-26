@@ -144,10 +144,10 @@ func (c resaleEntryEndedContent) lead(lang string) (subject, lead string, applyA
 	case c.reason == entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow:
 		if en {
 			return "[Liverty Music] Your official resale win was cancelled",
-				"Your official resale application won, but because of a problem at the payment provider the payment could not be completed before the show, so the win was cancelled.", false
+				"Your official resale application won, but because of a problem at the payment provider the payment could not be completed before admission opened, so the win was cancelled.", false
 		}
 		return "【Liverty Music】公式リセールの当選の取り消しのお知らせ",
-			"公式リセールに当選しましたが、決済事業者の障害により開演までに決済を完了できなかったため、当選を取り消しました。", false
+			"公式リセールに当選しましたが、決済事業者の障害により入場開始までに決済を完了できなかったため、当選を取り消しました。", false
 	case c.reason == entity.ResaleEntryLostReasonListingCancelled:
 		if en {
 			return "[Liverty Music] Your official resale win was cancelled",

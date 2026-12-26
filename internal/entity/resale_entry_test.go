@@ -41,56 +41,73 @@ func TestNewResaleEntry(t *testing.T) {
 	assert.NoError(t, order.ValidateSource())
 }
 
-func TestResaleDrawAt(t *testing.T) {
+func TestResaleDrawDue(t *testing.T) {
 	t.Parallel()
 
 	t.Run("day before the event", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/resale-entry "Day before the event"
-		draw, last := entity.ResaleDrawAt(novJST(9, 12), novJST(10, 19), jst)
-		assert.True(t, draw)
+		due, last := entity.ResaleDrawDue(novJST(9, 12), novJST(10, 19), jst)
+		assert.True(t, due)
 		assert.False(t, last)
 	})
 
 	t.Run("evening show", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/resale-entry "Evening show"
-		draw, last := entity.ResaleDrawAt(novJST(10, 12), novJST(10, 19), jst)
-		assert.True(t, draw)
+		due, last := entity.ResaleDrawDue(novJST(10, 15), novJST(10, 19), jst)
+		assert.True(t, due)
 		assert.True(t, last)
+		due, _ = entity.ResaleDrawDue(novJST(10, 12), novJST(10, 19), jst)
+		assert.False(t, due, "no draw at 12:00 that day")
 	})
 
 	t.Run("matinee", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/resale-entry "Matinee"
-		draw, last := entity.ResaleDrawAt(novJST(10, 11), novJST(10, 14), jst)
-		assert.True(t, draw)
+		due, last := entity.ResaleDrawDue(novJST(10, 10), novJST(10, 14), jst)
+		assert.True(t, due)
 		assert.True(t, last)
-		draw, _ = entity.ResaleDrawAt(novJST(10, 12), novJST(10, 14), jst)
-		assert.False(t, draw, "no draw at 12:00 that day")
+		due, _ = entity.ResaleDrawDue(novJST(10, 9), novJST(10, 14), jst)
+		assert.False(t, due)
+	})
+
+	t.Run("start shortly after midnight", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-entry "Start shortly after midnight"
+		start := novJST(10, 2)
+		due, last := entity.ResaleDrawDue(novJST(9, 12), start, jst)
+		assert.True(t, due)
+		assert.False(t, last)
+		due, last = entity.ResaleDrawDue(novJST(9, 22), start, jst)
+		assert.True(t, due)
+		assert.True(t, last)
 	})
 
 	t.Run("start time with seconds", func(t *testing.T) {
 		t.Parallel()
 		// The schedule runs on whole minutes: a start at 14:00:30 has its last
-		// draw at 11:00, not at 11:00:30, which no run would reach.
-		start := novJST(10, 14).Add(30 * time.Second)
-		draw, last := entity.ResaleDrawAt(novJST(10, 11), start, jst)
-		assert.True(t, draw)
+		// draw at 10:00, not at 10:00:30, which no run would reach.
+		due, last := entity.ResaleDrawDue(novJST(10, 10), novJST(10, 14).Add(30*time.Second), jst)
+		assert.True(t, due)
 		assert.True(t, last)
 	})
 
-	t.Run("other times", func(t *testing.T) {
+	t.Run("between draws", func(t *testing.T) {
 		t.Parallel()
-		draw, _ := entity.ResaleDrawAt(novJST(9, 13), novJST(10, 19), jst)
-		assert.False(t, draw)
-		draw, _ = entity.ResaleDrawAt(novJST(11, 12), novJST(10, 19), jst)
-		assert.False(t, draw, "after the last draw")
+		due, _ := entity.ResaleDrawDue(novJST(9, 13), novJST(10, 19), jst)
+		assert.False(t, due)
 	})
 
+	t.Run("past the deadline: the last draw was missed", func(t *testing.T) {
+		t.Parallel()
+		due, last := entity.ResaleDrawDue(novJST(10, 15).Add(time.Minute), novJST(10, 19), jst)
+		assert.True(t, due)
+		assert.True(t, last)
+	})
 }
 
-func TestResaleDrawAt_EventAbroad(t *testing.T) {
+func TestResaleDrawDue_EventAbroad(t *testing.T) {
 	t.Parallel()
 	// @spec components/entity/resale-entry "Event abroad"
 	london := wallZone(t, "Europe/London")
@@ -99,25 +116,18 @@ func TestResaleDrawAt_EventAbroad(t *testing.T) {
 
 	dayBefore := time.Date(2026, 11, 9, 12, 0, 0, 0, london)
 	assert.Equal(t, 21, dayBefore.In(jst).Hour(), "12:00 in London is 21:00 in Japan time")
-	draw, last := entity.ResaleDrawAt(dayBefore, start, london)
-	assert.True(t, draw)
+	due, last := entity.ResaleDrawDue(dayBefore, start, london)
+	assert.True(t, due)
 	assert.False(t, last)
 
-	draw, _ = entity.ResaleDrawAt(time.Date(2026, 11, 9, 12, 0, 0, 0, jst), start, london)
-	assert.False(t, draw, "noon in Japan time is not a draw of a London event")
+	due, _ = entity.ResaleDrawDue(time.Date(2026, 11, 9, 12, 0, 0, 0, jst), start, london)
+	assert.False(t, due, "noon in Japan time is not a draw of a London event")
 
-	deadline := time.Date(2026, 11, 10, 12, 0, 0, 0, london)
+	deadline := time.Date(2026, 11, 10, 15, 30, 0, 0, london)
 	assert.True(t, deadline.Equal(entity.ResaleDeadlineAt(start, london)))
-	draw, last = entity.ResaleDrawAt(deadline, start, london)
-	assert.True(t, draw)
+	due, last = entity.ResaleDrawDue(deadline, start, london)
+	assert.True(t, due)
 	assert.True(t, last)
-}
-
-func TestResaleLastDrawMissed(t *testing.T) {
-	t.Parallel()
-	assert.False(t, entity.ResaleLastDrawMissed(novJST(10, 12), novJST(10, 19), jst), "at the deadline the last draw runs")
-	assert.True(t, entity.ResaleLastDrawMissed(novJST(10, 12).Add(time.Minute), novJST(10, 19), jst))
-	assert.False(t, entity.ResaleLastDrawMissed(novJST(9, 12), novJST(10, 19), jst))
 }
 
 func TestNextResaleDrawTime(t *testing.T) {
@@ -129,9 +139,13 @@ func TestNextResaleDrawTime(t *testing.T) {
 
 	next, ok = entity.NextResaleDrawTime(time.Date(2026, 11, 10, 9, 0, 0, 0, jst), novJST(10, 14), jst)
 	require.True(t, ok)
-	assert.True(t, next.Equal(novJST(10, 11)), "the matinee's last draw")
+	assert.True(t, next.Equal(novJST(10, 10)), "the matinee's last draw")
 
-	_, ok = entity.NextResaleDrawTime(novJST(10, 11), novJST(10, 14), jst)
+	next, ok = entity.NextResaleDrawTime(time.Date(2026, 11, 9, 13, 0, 0, 0, jst), novJST(10, 19), jst)
+	require.True(t, ok)
+	assert.True(t, next.Equal(novJST(10, 15)), "no draw at 12:00 on the event's day")
+
+	_, ok = entity.NextResaleDrawTime(novJST(10, 10), novJST(10, 14), jst)
 	assert.False(t, ok, "resale closed")
 }
 
@@ -210,7 +224,7 @@ func TestResaleEntry_RevertWin(t *testing.T) {
 		e := entered(1, novJST(30, 0))
 		e.State = entity.ResaleEntryStateWon
 		listing := &entity.ResaleListing{Status: entity.ResaleListingStatusListed, ResaleEntryID: e.ID, ResaleEntryState: e.State}
-		require.False(t, listing.IsFreeForDrawAt(novJST(9, 13), novJST(10, 12)))
+		require.False(t, listing.IsFreeForDrawAt(novJST(9, 13), unusedTicket(), novJST(10, 16)))
 
 		require.NoError(t, e.RevertWin(entity.ResaleEntryLostReasonCardNotCharged))
 
@@ -218,7 +232,7 @@ func TestResaleEntry_RevertWin(t *testing.T) {
 		assert.Equal(t, entity.ResaleEntryLostReasonCardNotCharged, e.LostReason)
 		assert.Equal(t, entity.OrderStatusVoid, e.Order.Status)
 		listing.ResaleEntryState = e.State
-		assert.True(t, listing.IsFreeForDrawAt(novJST(9, 13), novJST(10, 12)), "its listings are free again")
+		assert.True(t, listing.IsFreeForDrawAt(novJST(9, 13), unusedTicket(), novJST(10, 16)), "its listings are free again")
 	})
 
 	t.Run("already lost", func(t *testing.T) {
@@ -255,38 +269,93 @@ func TestResaleEntry_IsWithdrawable(t *testing.T) {
 	})
 }
 
+// unusedTicket is an Issued Ticket that was not admitted.
+func unusedTicket() *entity.Ticket {
+	return &entity.Ticket{Status: entity.TicketStatusIssued}
+}
+
 func TestResaleListing_IsFreeForDrawAt(t *testing.T) {
 	t.Parallel()
-	at, deadline := novJST(9, 12), novJST(10, 12)
+	// Close time 15:00, admission opens at 16:00.
+	before, deadline, opens := novJST(9, 12), novJST(10, 15), novJST(10, 16)
 
 	t.Run("never allocated", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/resale-listing "Never allocated"
 		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed}
-		assert.True(t, l.IsFreeForDrawAt(at, deadline))
+		assert.True(t, l.IsFreeForDrawAt(before, unusedTicket(), opens))
+		assert.False(t, l.IsBeingSold())
 	})
 
 	t.Run("won by an entry being charged", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/resale-listing "Won by an entry being charged"
 		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed, ResaleEntryID: "e1", ResaleEntryState: entity.ResaleEntryStateWon}
-		assert.False(t, l.IsFreeForDrawAt(at, deadline))
-		assert.False(t, l.IsWithdrawableAt(at, deadline), "a listing being bought cannot be withdrawn")
+		assert.False(t, l.IsFreeForDrawAt(before, unusedTicket(), opens))
+		assert.False(t, l.IsWithdrawableAt(before, deadline, unusedTicket()), "a listing being bought cannot be withdrawn")
 	})
 
 	t.Run("winner could not be charged", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/resale-listing "Winner could not be charged"
 		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed, ResaleEntryID: "e1", ResaleEntryState: entity.ResaleEntryStateLost}
-		assert.True(t, l.IsFreeForDrawAt(at, deadline))
+		assert.True(t, l.IsFreeForDrawAt(before, unusedTicket(), opens))
 	})
 
-	t.Run("the last draw at the deadline", func(t *testing.T) {
+	t.Run("last draw running late", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/entity/resale-listing "Last draw running late"
 		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed}
-		assert.True(t, l.IsFreeForDrawAt(deadline, deadline), "the last draw still allocates it")
-		assert.False(t, l.IsWithdrawableAt(deadline, deadline), "but it can no longer be withdrawn")
-		assert.False(t, l.IsFreeForDrawAt(deadline.Add(time.Minute), deadline))
+		late := deadline.Add(20 * time.Minute)
+		assert.True(t, l.IsFreeForDrawAt(late, unusedTicket(), opens))
+		assert.False(t, l.IsWithdrawableAt(late, deadline, unusedTicket()))
+	})
+
+	t.Run("admission has opened", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Admission has opened"
+		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed}
+		assert.False(t, l.IsFreeForDrawAt(opens, unusedTicket(), opens))
+	})
+
+	t.Run("ticket admitted", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Ticket admitted"
+		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed}
+		admitted := &entity.Ticket{Status: entity.TicketStatusIssued, AdmitTime: &before}
+		assert.False(t, l.IsFreeForDrawAt(before, admitted, opens))
+		assert.False(t, l.IsWithdrawableAt(before, deadline, admitted))
+	})
+}
+
+func TestResaleListing_IsBeingSold(t *testing.T) {
+	t.Parallel()
+	listing := func(status entity.ResaleListingStatus, state entity.ResaleEntryState) *entity.ResaleListing {
+		return &entity.ResaleListing{Status: status, ResaleEntryID: "e1", ResaleEntryState: state}
+	}
+
+	t.Run("won entry being charged", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Won entry being charged"
+		assert.True(t, listing(entity.ResaleListingStatusListed, entity.ResaleEntryStateWon).IsBeingSold())
+	})
+
+	t.Run("never allocated", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Never allocated"
+		assert.False(t, (&entity.ResaleListing{Status: entity.ResaleListingStatusListed}).IsBeingSold())
+	})
+
+	t.Run("winner became Lost", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Winner became Lost"
+		assert.False(t, listing(entity.ResaleListingStatusListed, entity.ResaleEntryStateLost).IsBeingSold())
+	})
+
+	t.Run("sale completed", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Sale completed"
+		assert.False(t, listing(entity.ResaleListingStatusSold, entity.ResaleEntryStateWon).IsBeingSold())
 	})
 }
 
@@ -309,7 +378,8 @@ func TestResaleCharge(t *testing.T) {
 	t.Parallel()
 
 	start := time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC)
-	before, after := start.Add(-time.Minute), start.Add(time.Minute)
+	opens := start.Add(-3 * time.Hour)
+	before, after := opens.Add(-time.Minute), opens.Add(time.Minute)
 
 	t.Run("gate", func(t *testing.T) {
 		t.Parallel()
@@ -319,11 +389,11 @@ func TestResaleCharge(t *testing.T) {
 			now       time.Time
 			want      entity.ResaleChargeGate
 		}{
-			{"published before the start", true, before, entity.ResaleChargeGateOpen},
-			{"published at the start", true, start, entity.ResaleChargeGateShowBegan},
-			{"published after the start", true, after, entity.ResaleChargeGateShowBegan},
-			{"stopped before the start", false, before, entity.ResaleChargeGateConcertStopped},
-			{"stopped after the start: the concert comes first", false, after, entity.ResaleChargeGateConcertStopped},
+			{"published before admission opens", true, before, entity.ResaleChargeGateOpen},
+			{"published when admission opens", true, opens, entity.ResaleChargeGateAdmissionOpened},
+			{"published after admission opened", true, after, entity.ResaleChargeGateAdmissionOpened},
+			{"stopped before admission opens", false, before, entity.ResaleChargeGateConcertStopped},
+			{"stopped after admission opened: the concert comes first", false, after, entity.ResaleChargeGateConcertStopped},
 		}
 		for _, tt := range tests {
 			assert.Equal(t, tt.want, entity.ResaleChargeGateAt(tt.published, tt.now, start), tt.name)
@@ -343,8 +413,8 @@ func TestResaleCharge(t *testing.T) {
 			{"card cannot be charged", entity.ResaleChargeGateOpen, false, entity.ResaleChargeOutcomeCardNotCharged, entity.ResaleEntryLostReasonCardNotCharged},
 			{"stopped, already captured", entity.ResaleChargeGateConcertStopped, true, entity.ResaleChargeOutcomeCharged, entity.ResaleEntryLostReasonUnspecified},
 			{"stopped, nothing charged", entity.ResaleChargeGateConcertStopped, false, entity.ResaleChargeOutcomeConcertCancelled, entity.ResaleEntryLostReasonConcertCancelled},
-			{"show began", entity.ResaleChargeGateShowBegan, false, entity.ResaleChargeOutcomeShowBegan, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow},
-			{"show began, whatever the charge says", entity.ResaleChargeGateShowBegan, true, entity.ResaleChargeOutcomeShowBegan, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow},
+			{"admission opened", entity.ResaleChargeGateAdmissionOpened, false, entity.ResaleChargeOutcomeAdmissionOpened, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow},
+			{"admission opened, whatever the charge says", entity.ResaleChargeGateAdmissionOpened, true, entity.ResaleChargeOutcomeAdmissionOpened, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow},
 		}
 		for _, tt := range tests {
 			got := entity.ResaleChargeOutcomeAt(tt.gate, tt.charged)
@@ -357,7 +427,7 @@ func TestResaleCharge(t *testing.T) {
 func TestResaleEntry_CheckCreate(t *testing.T) {
 	t.Parallel()
 
-	start := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) // 18:00 JST; the deadline is noon JST
+	start := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) // 18:00 JST; the deadline is 14:00 JST
 	deadline := entity.ResaleDeadlineAt(start, jst)
 	tokyo := "Asia/Tokyo"
 	startTime := &entity.TimeOfDay{Hour: 18}
@@ -431,31 +501,6 @@ func TestResaleEntry_Drawn(t *testing.T) {
 	}
 	assert.Equal(t, entity.ResaleEntryStateEntered, entry.State, "the entry itself is not changed")
 	assert.Equal(t, entity.OrderStatusPending, entry.Order.Status)
-}
-
-func TestResaleDrawDue(t *testing.T) {
-	t.Parallel()
-
-	start := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) // 18:00 JST
-	deadline := entity.ResaleDeadlineAt(start, jst)
-	noon := time.Date(2026, 12, 18, 12, 0, 0, 0, time.FixedZone("JST", 9*3600))
-	tests := []struct {
-		name              string
-		at                time.Time
-		wantDue, wantLast bool
-		wantMissed        bool
-	}{
-		{"a daily draw at noon", noon, true, false, false},
-		{"between draws", noon.Add(time.Minute), false, false, false},
-		{"the last draw at the deadline", deadline, true, true, false},
-		{"past the deadline: the last draw was missed", deadline.Add(time.Minute), true, false, true},
-	}
-	for _, tt := range tests {
-		due, last, missed := entity.ResaleDrawDue(tt.at, start, jst)
-		assert.Equal(t, tt.wantDue, due, tt.name)
-		assert.Equal(t, tt.wantLast, last, tt.name)
-		assert.Equal(t, tt.wantMissed, missed, tt.name)
-	}
 }
 
 func TestShuffleDrawOrder_Resale(t *testing.T) {
