@@ -170,12 +170,20 @@ func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.Concer
 	// series, so each takes at most one found start time.
 	claimed := make(map[string]*entity.TimeOfDay)
 	tally := &ingestTally{}
+	// Every event the search listed: a second concert of a day is published
+	// only when the same search listed the other one too.
+	var listing []*entity.DiscoveredEvent
+	for _, series := range data.Series {
+		if series != nil {
+			listing = append(listing, series.Events...)
+		}
+	}
 	for _, series := range data.Series {
 		if !storable(series) {
 			uc.logSkippedSeries(ctx, data.ArtistID, series)
 			continue
 		}
-		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, places, claimed, tally); err != nil {
+		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, listing, places, claimed, tally); err != nil {
 			return *tally, err
 		}
 	}
@@ -221,6 +229,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 	ctx context.Context,
 	artistID string,
 	series *entity.DiscoveredSeries,
+	listing []*entity.DiscoveredEvent,
 	newPlaces map[string]*entity.VenuePlace,
 	claimed map[string]*entity.TimeOfDay,
 	tally *ingestTally,
@@ -238,7 +247,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 		return err
 	}
 
-	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, artistEvents: artistEvents, claimed: claimed, tally: tally}
+	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, listing: listing, artistEvents: artistEvents, claimed: claimed, tally: tally}
 	for _, p := range placed {
 		if err := uc.decideEvent(ctx, b, p); err != nil {
 			return err
@@ -436,6 +445,8 @@ type seriesBatch struct {
 	artistID string
 	seriesID string
 	series   *entity.DiscoveredSeries
+	// listing is every event the search listed.
+	listing []*entity.DiscoveredEvent
 	// artistEvents are the Artist's events on the series' dates, kept
 	// current with what the series filled, merged and plans to publish.
 	artistEvents []*entity.Concert
@@ -460,7 +471,7 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 	if err != nil {
 		return fmt.Errorf("find events at the venue of %q: %w", b.series.Title, err)
 	}
-	found := foundEvent{artistID: b.artistID, listedVenueName: ev.ListedVenueName, venueID: p.venueID, localDate: ev.LocalDate, startTime: ev.StartTime}
+	found := foundEvent{artistID: b.artistID, listedVenueName: ev.ListedVenueName, venueID: p.venueID, localDate: ev.LocalDate, startTime: ev.StartTime, listed: ev, listing: b.listing}
 	d := decideFoundEvent(found, b.artistEvents, venueEvents, b.claimed)
 	if d.outcome == outcomePublish || d.outcome == outcomeAddPerformer {
 		if planned := collidingPlanned(b.toPublish, found); planned != nil {
@@ -474,23 +485,16 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 		return nil
 	case outcomeFill:
 		return uc.fill(ctx, b, candidate, d.event, ev)
-	case outcomeMergeInto:
-		err := uc.concertRepo.Merge(ctx, d.source.ID, d.event.ID)
-		if errors.Is(err, apperr.ErrNotFound) || errors.Is(err, apperr.ErrFailedPrecondition) {
-			// Another run or an approval merged or removed one of them
-			// meanwhile, or the Artist's event is the last of a Series with
-			// ticket sales: an admin decides instead of the batch failing.
-			return uc.stage(ctx, b, candidate, &d.event.Event, "not merged")
+	case outcomeName:
+		// An Event only its Organizer knows takes this Series; one already in
+		// the catalog keeps its own.
+		seriesID := b.seriesID
+		if d.event.IsInCatalog() {
+			seriesID = d.event.SeriesID
 		}
-		if err != nil {
-			return fmt.Errorf("merge event %s into %s: %w", d.source.ID, d.event.ID, err)
-		}
-		b.artistEvents = append(b.artistEvents, d.event)
-		uc.logger.Info(ctx, "merged the artist's event into another artist's event at the same slot",
-			slog.String("artist_id", b.artistID),
-			slog.String("merged_event_id", d.source.ID),
-			slog.String("event_id", d.event.ID),
-		)
+		c := ev.ToConcertUnderSeries(b.artistID, seriesID, entity.NewID(), p.venueID)
+		c.NamedEventID = d.event.ID
+		b.plan(c)
 		return nil
 	case outcomeStage:
 		return uc.stage(ctx, b, candidate, &d.event.Event, "collision")
@@ -534,9 +538,9 @@ func collidingPlanned(toPublish []*entity.Concert, found foundEvent) *entity.Con
 	})
 }
 
-// fill fills the found start and open time onto the Artist's unknown-start
-// event. Another event taking the slot meanwhile (AlreadyExists) stages the
-// event instead of failing the batch.
+// fill fills the found start and open time onto the Artist's event, whose
+// start time fans do not know. Another event taking the slot meanwhile
+// (AlreadyExists) stages the event instead of failing the batch.
 func (uc *concertCreationUseCase) fill(ctx context.Context, b *seriesBatch, candidate *entity.ConcertCandidate, target *entity.Concert, ev *entity.DiscoveredEvent) error {
 	b.claimed[target.ID] = ev.StartTime
 	err := uc.concertRepo.FillEventStartTimes(ctx, []string{target.ID}, []*entity.TimeOfDay{ev.StartTime}, []*entity.TimeOfDay{ev.OpenTime})

@@ -105,6 +105,8 @@ func approveResolutionFromProto(r concertcandidatev1.Resolution) usecase.Approve
 		return usecase.ApproveResolutionKeepExisting
 	case concertcandidatev1.Resolution_RESOLUTION_ADOPT_CANDIDATE:
 		return usecase.ApproveResolutionAdoptCandidate
+	case concertcandidatev1.Resolution_RESOLUTION_PUBLISH_SEPARATELY:
+		return usecase.ApproveResolutionPublishSeparately
 	default:
 		return usecase.ApproveResolutionUnspecified
 	}
@@ -114,8 +116,9 @@ func approveResolutionFromProto(r concertcandidatev1.Resolution) usecase.Approve
 // the existing event's display fields plus the concert candidate preview.
 func duplicateConflictToProto(dc *usecase.DuplicateConflict) *concertcandidatev1.DuplicateConflict {
 	return &concertcandidatev1.DuplicateConflict{
-		Existing:         existingEventToProto(dc.Existing),
-		ConcertCandidate: pb.FromConcertCandidate(dc.ConcertCandidate, dc.ConcertCandidatePerformer),
+		Existing:             existingEventToProto(dc.Existing),
+		SeparateShowPossible: dc.SeparateShowPossible,
+		ConcertCandidate:     pb.FromConcertCandidate(dc.ConcertCandidate, dc.ConcertCandidatePerformer),
 	}
 }
 

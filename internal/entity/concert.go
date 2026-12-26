@@ -427,12 +427,28 @@ func FilterNewSeries(series []*DiscoveredSeries, existing []*Concert) []*Discove
 		known.mark(DateVenueKey(ex.LocalDate, *ex.ListedVenueName), StartKey(ex.StartTime))
 	}
 
+	// A known event is still handed on when the batch has a new one on its
+	// date, so that whoever decides about the new event sees that the same
+	// search listed both.
+	newDates := map[time.Time]bool{}
+	for _, series := range series {
+		if series == nil {
+			continue
+		}
+		for _, ev := range series.Events {
+			if ev != nil && ev.ListedVenueName != "" && !known.known(DateVenueKey(ev.LocalDate, ev.ListedVenueName), StartKey(ev.StartTime)) {
+				newDates[ev.LocalDate] = true
+			}
+		}
+	}
+	batch := knownSlots{}
+
 	var result []*DiscoveredSeries
 	for _, s := range series {
 		if s == nil {
 			continue
 		}
-		kept := known.keepNew(s.Events)
+		kept := keepNew(s.Events, known, batch, newDates)
 		if len(kept) == 0 {
 			continue
 		}
@@ -493,9 +509,10 @@ func (k knownSlots) mark(key, start string) {
 	k[key][start] = true
 }
 
-// keepNew returns the events not yet known, in order, and records each one
-// it keeps so that the events after it are compared against it.
-func (k knownSlots) keepNew(events []*DiscoveredEvent) []*DiscoveredEvent {
+// keepNew returns the events to hand on: every one not already in the batch
+// (kept) that is not known, or whose date has a new event. A kept event counts
+// as known for the events after it.
+func keepNew(events []*DiscoveredEvent, known, batch knownSlots, newDates map[time.Time]bool) []*DiscoveredEvent {
 	var kept []*DiscoveredEvent
 	for _, ev := range events {
 		// Drop blank-venue (TBA) events entirely. They have no natural-key
@@ -509,10 +526,10 @@ func (k knownSlots) keepNew(events []*DiscoveredEvent) []*DiscoveredEvent {
 		}
 		key := DateVenueKey(ev.LocalDate, ev.ListedVenueName)
 		start := StartKey(ev.StartTime)
-		if k.known(key, start) {
+		if batch.known(key, start) || (known.known(key, start) && !newDates[ev.LocalDate]) {
 			continue
 		}
-		k.mark(key, start)
+		batch.mark(key, start)
 		kept = append(kept, ev)
 	}
 	return kept
@@ -800,6 +817,17 @@ type ConcertRepository interface {
 	// nothing. An unknown event id and the id of an Organizer's event are a
 	// success that changes nothing.
 	UpdateEventListedVenueName(ctx context.Context, eventID string, listedVenueName string) error
+	// SetEventVenueAndTimes corrects the Venue of a discovered event, and its
+	// start and open time where one is given; a nil time stays as it is. The
+	// event keeps its id, so everything that refers to it stays with it.
+	//
+	// # Possible errors
+	//
+	//  - NotFound: no event in the catalog has the id.
+	//  - FailedPrecondition: the event is PUBLISHED or CANCELLED, the Venue
+	//    changes while the event has an EventDraft, or the change would break
+	//    the identity rule. Nothing changes.
+	SetEventVenueAndTimes(ctx context.Context, eventID, venueID string, startTime, openTime *TimeOfDay) error
 	// AddOtherListedVenueName adds the listed venue name, normalized
 	// ([NormalizeVenueName]), to the event's other listed venue names, leaving
 	// every other attribute unchanged. It changes nothing when the event is
