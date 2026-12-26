@@ -274,6 +274,34 @@ func setPerformers(ctx context.Context, tx pgx.Tx, eventID string, performerIDs 
 	return nil
 }
 
+// eventsOf returns the events of byID that ids name.
+func eventsOf(byID map[string]*entity.Event, ids []string) []*entity.Event {
+	events := make([]*entity.Event, 0, len(ids))
+	for _, id := range ids {
+		events = append(events, byID[id])
+	}
+	return events
+}
+
+// discardDrafts discards the EventDrafts of events. Those only their Organizer
+// knows go first: discarding one removes it, and a discovered event is judged
+// on the events the whole change leaves (entity.Event.Discarded). Judged
+// beside one that is about to go, it would take its EventDraft's start time and
+// show fans what was never published.
+func discardDrafts(ctx context.Context, tx pgx.Tx, events []*entity.Event) error {
+	for _, outsideCatalog := range []bool{true, false} {
+		for _, e := range events {
+			if e.OutsideCatalog != outsideCatalog {
+				continue
+			}
+			if err := discardDraft(ctx, tx, e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // discardDraft discards the event's EventDraft (components/entity/event-draft
 // "Discarding keeps what discovery found"), judged on the other events at its
 // Venue and date as tx has left them. No Scanner is removed: only a PUBLISHED
@@ -388,10 +416,8 @@ func (r *SeriesRepository) Update(ctx context.Context, series *entity.Series, ev
 	}
 	// Discards come last: whether an event can lose its EventDraft depends on
 	// where the other events now are.
-	for _, id := range plan.Removed {
-		if err := discardDraft(ctx, tx, locked.stored[id]); err != nil {
-			return err
-		}
+	if err := discardDrafts(ctx, tx, eventsOf(locked.stored, plan.Removed)); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -710,10 +736,8 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 			return nil, err
 		}
 	}
-	for _, id := range removed {
-		if err := discardDraft(ctx, tx, locked.stored[id]); err != nil {
-			return nil, err
-		}
+	if err := discardDrafts(ctx, tx, eventsOf(locked.stored, removed)); err != nil {
+		return nil, err
 	}
 	// The cover image link cascades; the SeriesImage row and its objects stay,
 	// as for any hard-deleted series (design D5).

@@ -73,6 +73,33 @@ func TestOrganizerRepository_RemoveSeries(t *testing.T) {
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM series WHERE id = $1`, o.seriesID), "series")
 	})
 
+	// The discovered event is discarded before the prepared one unless the
+	// order is chosen: its id is the smaller.
+	t.Run("shows fans no start time of a draft that was never published", func(t *testing.T) {
+		// Two shows of one day beside a discovered event need the identity
+		// constraint: the former unique index cannot say which time is unknown.
+		db := newTestDB(t)
+		applyEventIdentityConstraint(t, db)
+		repo := rdb.NewOrganizerRepository(db, testAnnouncer)
+		exec := func(t *testing.T, query string, args ...any) {
+			t.Helper()
+			_, err := db.Pool.Exec(ctx, query, args...)
+			require.NoError(t, err, query)
+		}
+		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
+		venueID := seedVenue(t, db, "two-shows-venue-"+uuid.NewV7().String())
+		discoveredSeries, discovered, prepared := entity.NewID(), entity.NewID(), entity.NewID()
+		exec(t, `INSERT INTO series (id, title, type) VALUES ($1, 'Found Tour', 'TOUR')`, discoveredSeries)
+		exec(t, `INSERT INTO events (id, series_id, venue_id, local_event_date, draft_series_id, draft_listed_venue_name, draft_local_start_time, draft_per_account_limit)
+			VALUES ($1, $2, $3, '2026-11-23', $4, 'Draft Hall', '14:00', 4)`, discovered, discoveredSeries, venueID, o.seriesID)
+		exec(t, `INSERT INTO events (id, venue_id, local_event_date, draft_series_id, draft_listed_venue_name, draft_local_start_time, draft_per_account_limit)
+			VALUES ($1, $2, '2026-11-23', $3, 'Draft Hall', '18:00', 4)`, prepared, venueID, o.seriesID)
+
+		require.NoError(t, repo.RemoveSeries(ctx, o.organizerID))
+
+		assert.True(t, rowExists(t, db, `SELECT 1 FROM events WHERE id = $1 AND local_start_time IS NULL`, discovered), "start time stays unknown")
+	})
+
 	t.Run("a purchase for a discovered event under another organizer's events is untouched", func(t *testing.T) {
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 		other := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)

@@ -578,12 +578,7 @@ func removeOrganizerEvents(ctx context.Context, tx pgx.Tx, eventIDs []string) er
 	if err := removeEvents(ctx, tx, published); err != nil {
 		return err
 	}
-	for _, e := range drafts {
-		if err := discardDraft(ctx, tx, e); err != nil {
-			return err
-		}
-	}
-	return nil
+	return discardDrafts(ctx, tx, drafts)
 }
 
 // SetBusinessDetails replaces the organizer's business details as a whole and
