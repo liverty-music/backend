@@ -24,8 +24,7 @@ const (
 // several can, and that a listening MBID still names one artist.
 func TestMigration_NullableArtistListeningMBID(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(nullableArtistListeningMBIDPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, nullableArtistListeningMBIDPrevious)
 
 	_, err := conn.Exec(ctx, `INSERT INTO artists (id, name, mbid, listening_mbid, mbid_status) VALUES ($1, 'Lisa', $2, $2, 'verified')`, id(960), id(1060))
 	require.NoError(t, err)

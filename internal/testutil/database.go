@@ -79,31 +79,47 @@ func NewDatabase(t testing.TB) TestDatabase {
 }
 
 // NewEmptyDatabase returns an empty database of the test's own on the
-// integration-test PostgreSQL, for tests that apply migrations themselves
-// (for example only up to one revision), so they cannot use the template copy
-// of [NewDatabase]. Its name is random, so tests of any process may run at the
+// integration-test PostgreSQL, for tests that must apply every migration
+// themselves (for example while roles exist that the migrations grant to), so
+// they can use the template copy of neither [NewDatabase] nor
+// [NewDatabaseAt]. Its name is random, so tests of any process may run at the
 // same time. The database is dropped when the test ends, whether it passes or
 // not, so a test that holds server-wide objects (roles) can drop them after.
 func NewEmptyDatabase(t testing.TB) TestDatabase {
 	t.Helper()
-	db := TestDatabase{
-		Port: DatabasePort(),
-		Name: "empty_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
-	}
-	admin, err := sql.Open("pgx", TestDatabase{Port: db.Port, Name: "postgres"}.URL(""))
+	return createDatabase(t, connectAdmin(t), "empty_"+randomHex(), "template1")
+}
+
+// connectAdmin returns a connection pool to the server's postgres database,
+// where databases are created and dropped; it is closed when the test ends.
+func connectAdmin(t testing.TB) *sql.DB {
+	t.Helper()
+	admin, err := sql.Open("pgx", TestDatabase{Port: DatabasePort(), Name: "postgres"}.URL(""))
 	if err != nil {
 		t.Fatalf("connect to the test server: %v", err)
 	}
 	t.Cleanup(func() { _ = admin.Close() })
-	if _, err := admin.ExecContext(context.Background(), `CREATE DATABASE "`+db.Name+`"`); err != nil {
-		t.Fatalf("create database %s: %v", db.Name, err)
+	return admin
+}
+
+// createDatabase creates the database as a copy of template and drops it when
+// the test ends.
+func createDatabase(t testing.TB, admin *sql.DB, name, template string) TestDatabase {
+	t.Helper()
+	if _, err := admin.ExecContext(context.Background(), `CREATE DATABASE "`+name+`" TEMPLATE "`+template+`"`); err != nil {
+		t.Fatalf("create database %s: %v", name, err)
 	}
 	t.Cleanup(func() {
-		if _, err := admin.ExecContext(context.Background(), `DROP DATABASE "`+db.Name+`" WITH (FORCE)`); err != nil {
-			t.Errorf("drop database %s: %v", db.Name, err)
+		if _, err := admin.ExecContext(context.Background(), `DROP DATABASE "`+name+`" WITH (FORCE)`); err != nil {
+			t.Errorf("drop database %s: %v", name, err)
 		}
 	})
-	return db
+	return TestDatabase{Port: DatabasePort(), Name: name}
+}
+
+// randomHex returns 32 random hexadecimal digits for a database name.
+func randomHex() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")
 }
 
 // DatabasePort returns the port of the integration-test PostgreSQL:
@@ -208,6 +224,13 @@ func (m templateMigrator) Migrate(ctx context.Context, db *sql.DB, conf pgtestdb
 	if err := m.applyReferenceData(ctx, db); err != nil {
 		return err
 	}
+	return dropIAMPrivileges(ctx, db)
+}
+
+// dropIAMPrivileges removes every privilege a role named like an IAM service
+// account holds in the database, so that no copy of it carries one and the
+// role can be dropped.
+func dropIAMPrivileges(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, `SELECT rolname FROM pg_roles WHERE rolname LIKE '%@%.iam'`)
 	if err != nil {
 		return fmt.Errorf("list IAM roles: %w", err)

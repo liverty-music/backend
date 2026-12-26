@@ -26,8 +26,7 @@ const (
 // 20261013002947_migrate_discovered_sales.sql and checks every row.
 func TestMigration_MigrateDiscoveredSales(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(migrateDiscoveredSalesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, migrateDiscoveredSalesPrevious)
 
 	var (
 		venueID         = id(1)

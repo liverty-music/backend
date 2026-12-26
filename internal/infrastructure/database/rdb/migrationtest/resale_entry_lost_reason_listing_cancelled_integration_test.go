@@ -19,8 +19,7 @@ const listingCancelledVersion = "20261106120000"
 // and stored after it, and that a reason above 5 is still rejected.
 func TestMigration_ResaleEntryLostReasonListingCancelled(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(resaleEntriesVersion)
+	conn, apply := setupScratchDatabase(t, ctx, resaleEntriesVersion)
 
 	var (
 		venueID    = id(1)

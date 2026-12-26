@@ -43,8 +43,7 @@ func id(n int) string {
 // checks the rows in their new tables and columns.
 func TestMigration_UnifyTicketSales(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(unifyTicketSalesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, unifyTicketSalesPrevious)
 
 	var (
 		venueID                = id(1)
@@ -324,34 +323,30 @@ func TestMigration_UnifyTicketSales(t *testing.T) {
 	})
 }
 
-// setupScratchDatabase gives the test an empty database of its own and returns
-// a connection to it, with search_path=app as the Atlas Operator connects
+// setupScratchDatabase gives the test a database of its own that holds the
+// migrations up to fromVersion ([testutil.NewDatabaseAt]). It returns a
+// connection to it, with search_path=app as the Atlas Operator connects
 // (k8s/atlas/base/atlas-migration.yaml), and a function that applies the
-// migrations up to a version ("" for all). The database is dropped when the
-// test passes.
-func setupScratchDatabase(t *testing.T, ctx context.Context) (*pgx.Conn, func(toVersion string)) {
+// migrations after fromVersion up to a version. The database is dropped when
+// the test ends.
+func setupScratchDatabase(t *testing.T, ctx context.Context, fromVersion string) (*pgx.Conn, func(toVersion string)) {
 	t.Helper()
 
-	atlasPath, err := exec.LookPath("atlas")
-	require.NoError(t, err, "atlas CLI is required to apply migrations")
 	migrationsDir, err := filepath.Abs("../../../../../k8s/atlas/base/migrations")
 	require.NoError(t, err)
 
-	dsn := testutil.NewEmptyDatabase(t).URL("app")
+	dsn := testutil.NewDatabaseAt(t, fromVersion).URL("app")
 	conn, err := pgx.Connect(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close(context.Background())) })
 
 	apply := func(toVersion string) {
 		t.Helper()
-		args := []string{"migrate", "apply", "--url", dsn, "--dir", "file://" + migrationsDir}
-		if toVersion != "" {
-			args = append(args, "--to-version", toVersion)
-		}
 		// The grant migrations grant to every fake IAM role another test
 		// holds at this moment; the lock keeps them apart.
 		unlock := testutil.LockMigrations(t)
-		out, err := exec.CommandContext(ctx, atlasPath, args...).CombinedOutput()
+		out, err := exec.CommandContext(ctx, "atlas", "migrate", "apply",
+			"--url", dsn, "--dir", "file://"+migrationsDir, "--to-version", toVersion).CombinedOutput()
 		unlock()
 		require.NoError(t, err, "atlas migrate apply: %s", out)
 	}

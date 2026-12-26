@@ -23,8 +23,7 @@ const notificationSubjectVersion = "20261107120000"
 // are now rejected.
 func TestMigration_NotificationSubject(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(notificationSubjectPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, notificationSubjectPrevious)
 
 	var (
 		seriesID       = id(1)

@@ -19,8 +19,7 @@ const oneNamePerConceptVersion = "20261012000000"
 // names, so every rename keeps its data.
 func TestMigration_OneNamePerConcept(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(unifyTicketSalesVersion)
+	conn, apply := setupScratchDatabase(t, ctx, unifyTicketSalesVersion)
 
 	var (
 		venueID                = id(1)

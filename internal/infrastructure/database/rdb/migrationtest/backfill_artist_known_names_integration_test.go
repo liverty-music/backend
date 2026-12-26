@@ -18,8 +18,7 @@ const backfillArtistKnownNamesVersion = "20261128142253"
 // first is given its name.
 func TestMigration_BackfillArtistKnownNames(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(addArtistKnownNamesVersion)
+	conn, apply := setupScratchDatabase(t, ctx, addArtistKnownNamesVersion)
 
 	empty, aliased := id(940), id(941)
 	_, err := conn.Exec(ctx, `INSERT INTO artists (id, name, mbid, listening_mbid) VALUES ($1, 'Saucy　Dog', $2, $2)`, empty, id(942))

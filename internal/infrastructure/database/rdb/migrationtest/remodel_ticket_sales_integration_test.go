@@ -28,8 +28,7 @@ const remodelTicketSalesVersion = "20261029015006"
 // of 4 and the discovered one none, and the new tables are empty.
 func TestMigration_RemodelTicketSales(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(remodelTicketSalesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, remodelTicketSalesPrevious)
 
 	var (
 		organizerID          = id(1)

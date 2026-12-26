@@ -25,8 +25,7 @@ const (
 // constraints.
 func TestMigration_CompleteVenueAreas(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(completeVenueAreasPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, completeVenueAreasPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()

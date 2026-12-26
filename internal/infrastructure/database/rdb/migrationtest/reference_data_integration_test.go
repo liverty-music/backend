@@ -14,8 +14,8 @@ import (
 	"github.com/liverty-music/backend/internal/testutil"
 )
 
-// TestReferenceData applies every schema migration and then the reference
-// data directory the way the backend-reference-data AtlasMigration does
+// TestReferenceData takes a database with every schema migration and applies the
+// reference data directory to it the way the backend-reference-data AtlasMigration does
 // (database-scoped, its own revisions schema, the baseline version), and
 // checks that the seed lands, that applying the directory again does
 // nothing, and that running the seed file a second time changes no row.
@@ -23,12 +23,10 @@ func TestReferenceData(t *testing.T) {
 	ctx := context.Background()
 	atlasPath, err := exec.LookPath("atlas")
 	require.NoError(t, err, "atlas CLI is required to apply migrations")
-	migrationsDir, err := filepath.Abs("../../../../../k8s/atlas/base/migrations")
-	require.NoError(t, err)
 	referenceDir, err := filepath.Abs("../../../../../k8s/atlas/base/reference-data")
 	require.NoError(t, err)
 
-	db := testutil.NewEmptyDatabase(t)
+	db := testutil.NewDatabaseAt(t, testutil.LatestMigration(t))
 	atlas := func(args ...string) string {
 		t.Helper()
 		unlock := testutil.LockMigrations(t)
@@ -37,7 +35,6 @@ func TestReferenceData(t *testing.T) {
 		require.NoError(t, err, "atlas %v: %s", args, out)
 		return string(out)
 	}
-	atlas("migrate", "apply", "--url", db.URL("app"), "--dir", "file://"+migrationsDir)
 	applyReference := func() string {
 		return atlas("migrate", "apply", "--url", db.URL(""), "--dir", "file://"+referenceDir,
 			"--revisions-schema", "atlas_reference_data", "--baseline", "20261124120000")

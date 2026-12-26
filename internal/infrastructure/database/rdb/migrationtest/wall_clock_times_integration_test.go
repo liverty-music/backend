@@ -23,8 +23,7 @@ const (
 // and the sale convergence key hold.
 func TestMigration_WallClockTimes(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(wallClockTimesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, wallClockTimesPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()

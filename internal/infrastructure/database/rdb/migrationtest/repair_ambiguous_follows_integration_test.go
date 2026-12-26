@@ -71,8 +71,7 @@ func officialSiteCount(t *testing.T, ctx context.Context, conn *pgx.Conn) (n int
 // Verified, and another Ambiguous artist is not touched.
 func TestMigration_RepairAmbiguousFollows(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(repairAmbiguousFollowsPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, repairAmbiguousFollowsPrevious)
 	other := loadRepairArtists(t, ctx, conn)
 
 	apply(repairAmbiguousFollowsVersion)
@@ -102,8 +101,7 @@ func TestMigration_RepairAmbiguousFollows(t *testing.T) {
 // taken the namesake's MBID, and Redman when its MBID or status is no longer what was read.
 func TestMigration_RepairAmbiguousFollowsLeavesChangedArtists(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(repairAmbiguousFollowsPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, repairAmbiguousFollowsPrevious)
 	loadRepairArtists(t, ctx, conn)
 	_, err := conn.Exec(ctx, `INSERT INTO artists (id, name, mbid, listening_mbid) VALUES ($1, 'Ado', $2, $2)`, id(973), repairAdoNamesake)
 	require.NoError(t, err)
@@ -127,8 +125,7 @@ func TestMigration_RepairAmbiguousFollowsLeavesChangedArtists(t *testing.T) {
 // with the MBID the migration replaces: an Ado an admin already moved to the namesake keeps the site found for it.
 func TestMigration_RepairAmbiguousFollowsKeepsSiteOfCorrectedArtist(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(repairAmbiguousFollowsPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, repairAmbiguousFollowsPrevious)
 	loadRepairArtists(t, ctx, conn)
 	_, err := conn.Exec(ctx, `UPDATE artists SET mbid = $2, mbid_status = 'verified', mbid_candidates = NULL WHERE id = $1`,
 		repairAdoID, repairAdoNamesake)

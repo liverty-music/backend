@@ -8,8 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// areaReferenceDataVersion is 20261124100811_add_area_reference_data.sql.
-const areaReferenceDataVersion = "20261124100811"
+const (
+	// areaReferenceDataPrevious is the last migration before
+	// 20261124100811_add_area_reference_data.sql.
+	areaReferenceDataPrevious = "20261119100000"
+	// areaReferenceDataVersion is 20261124100811_add_area_reference_data.sql.
+	areaReferenceDataVersion = "20261124100811"
+)
 
 // TestMigration_AreaReferenceData applies
 // 20261124100811_add_area_reference_data.sql to an empty schema and checks
@@ -19,7 +24,7 @@ const areaReferenceDataVersion = "20261124100811"
 // country.
 func TestMigration_AreaReferenceData(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
+	conn, apply := setupScratchDatabase(t, ctx, areaReferenceDataPrevious)
 	apply(areaReferenceDataVersion)
 
 	mustExec := func(sql string, args ...any) {

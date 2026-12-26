@@ -24,8 +24,7 @@ const (
 // their status.
 func TestMigration_ResetAmbiguousMBIDStatus(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(resetAmbiguousMBIDStatusPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, resetAmbiguousMBIDStatusPrevious)
 
 	statuses := map[int]string{950: "ambiguous", 951: "ambiguous", 952: "verified", 953: "unverified"}
 	for n, status := range statuses {

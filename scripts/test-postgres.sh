@@ -63,9 +63,12 @@ clean() {
   # DRY_RUN=1 prints the statements instead of running them.
   local EXEC_META='\gexec'
   [[ -z "${DRY_RUN:-}" ]] || EXEC_META=';'
-  # Databases are dropped only when they have no session. Templates and the
-  # copies of failed tests (kept for inspection) are named testdb_tpl_<hash>
-  # and testdb_tpl_<hash>_inst_<id>; the creation time is the modification
+  # Databases are dropped only when they have no session. Templates (of
+  # testutil.NewDatabase and, one per migration version, NewDatabaseAt) are
+  # named testdb_tpl_<hash> and their copies testdb_tpl_<hash>_inst_<id>. A
+  # copy remains when its test failed (NewDatabase keeps it for inspection) or
+  # was killed; a killed test also leaves the empty_<id> database of
+  # testutil.NewEmptyDatabase. The creation time is the modification
   # time of the database's PG_VERSION file. A template is stale when it and
   # all its copies are older than a day; it is rebuilt by the next test.
   # The advisory lock is held for the whole session, so a template that a
@@ -77,21 +80,21 @@ CREATE TEMP VIEW test_dbs AS
          (pg_stat_file('base/' || d.oid || '/PG_VERSION')).modification AS created,
          (SELECT count(*) FROM pg_stat_activity a WHERE a.datname = d.datname) AS sessions
   FROM pg_database d
-  WHERE d.datname LIKE 'testdb\_tpl\_%';
+  WHERE d.datname LIKE 'testdb\_tpl\_%' OR d.datname LIKE 'empty\_%';
 SELECT stmt FROM (
-  -- copies of failed tests
+  -- copies and empty databases that failed or killed tests left
   SELECT 1 AS step, datname, format('DROP DATABASE %I', datname) AS stmt FROM test_dbs c
-    WHERE c.datname LIKE '%\_inst\_%' AND c.created < now() - interval '1 day' AND c.sessions = 0
+    WHERE (c.datname LIKE '%\_inst\_%' OR c.datname LIKE 'empty\_%') AND c.created < now() - interval '1 day' AND c.sessions = 0
   UNION ALL
   -- stale templates: a template is flagged datistemplate, which must be
   -- cleared before it can be dropped
   SELECT 2, datname, format('ALTER DATABASE %I WITH is_template false', datname) FROM test_dbs t
-    WHERE t.datname NOT LIKE '%\_inst\_%' AND t.sessions = 0 AND t.created < now() - interval '1 day'
+    WHERE t.datname LIKE 'testdb\_tpl\_%' AND t.datname NOT LIKE '%\_inst\_%' AND t.sessions = 0 AND t.created < now() - interval '1 day'
       AND NOT EXISTS (SELECT 1 FROM test_dbs c WHERE c.datname LIKE t.datname || '\_inst\_%'
                       AND (c.sessions > 0 OR c.created >= now() - interval '1 day'))
   UNION ALL
   SELECT 3, datname, format('DROP DATABASE %I', datname) FROM test_dbs t
-    WHERE t.datname NOT LIKE '%\_inst\_%' AND t.sessions = 0 AND t.created < now() - interval '1 day'
+    WHERE t.datname LIKE 'testdb\_tpl\_%' AND t.datname NOT LIKE '%\_inst\_%' AND t.sessions = 0 AND t.created < now() - interval '1 day'
       AND NOT EXISTS (SELECT 1 FROM test_dbs c WHERE c.datname LIKE t.datname || '\_inst\_%'
                       AND (c.sessions > 0 OR c.created >= now() - interval '1 day'))
 ) s ORDER BY step, datname

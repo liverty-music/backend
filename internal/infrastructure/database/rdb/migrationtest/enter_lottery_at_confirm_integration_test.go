@@ -26,8 +26,7 @@ const enterLotteryAtConfirmVersion = "20261027043053"
 // authorization.
 func TestMigration_EnterLotteryAtConfirm(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(enterLotteryAtConfirmPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, enterLotteryAtConfirmPrevious)
 
 	var (
 		venueID           = id(1)
