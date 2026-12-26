@@ -156,7 +156,7 @@ func (uc *followUseCase) resolveAndPersistOfficialSite(ctx context.Context, arti
 	}
 
 	stored := false
-	err = uc.transactor.Run(ctx, LockArtist(artistID), func(ctx context.Context) error {
+	err = uc.transactor.LockArtist(ctx, artistID, func(ctx context.Context) error {
 		current, err := uc.artistRepo.Get(ctx, artistID)
 		if err != nil {
 			return err

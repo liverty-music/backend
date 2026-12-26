@@ -753,16 +753,10 @@ func (noWorkflows) Start(context.Context, string, string, any, ...usecase.StartO
 	return errNoWorkflows
 }
 
-// Send fails with FailedPrecondition.
-func (noWorkflows) Send(context.Context, string, string, any) error { return errNoWorkflows }
-
 // Await fails with FailedPrecondition.
 func (noWorkflows) Await(context.Context, string, time.Duration, any) error { return errNoWorkflows }
 
-// Cancel fails with FailedPrecondition.
-func (noWorkflows) Cancel(context.Context, string) (bool, error) { return false, errNoWorkflows }
-
-// provideWorkflows returns the client a workload starts, signals and awaits
+// provideWorkflows returns the client a workload starts and awaits
 // workflows through; the workflow worker runs them. It closes in the
 // external phase, before the database.
 func provideWorkflows(ctx context.Context, db *rdb.Database, logger *logging.Logger) (*workflow.Client, error) {

@@ -115,8 +115,8 @@ func newApprovalTestDeps(t *testing.T, artist *entity.Artist) *approvalTestDeps 
 		logger,
 	)
 	transactor := ucmocks.NewMockTransactor(t)
-	transactor.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
+	transactor.EXPECT().LockConcertCandidate(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ string, fn func(context.Context) error) error {
 			if err := fn(ctx); err != nil {
 				return err
 			}

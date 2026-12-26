@@ -104,8 +104,8 @@ func (d *followPlanTestDeps) workflowsRun(t *testing.T) {
 // lockRuns lets the Transactor run its function on the same context, as the
 // store does inside its transaction.
 func (d *followPlanTestDeps) lockRuns(userID string) {
-	d.transactor.EXPECT().Run(mock.Anything, usecase.LockUser(entity.UserID(userID)), mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error { return fn(ctx) })
+	d.transactor.EXPECT().LockUser(mock.Anything, entity.UserID(userID), mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ entity.UserID, fn func(context.Context) error) error { return fn(ctx) })
 }
 
 func paidPlan(userID string, tier entity.FollowPlanTier, subscriptionID string) *entity.FollowPlan {
@@ -278,8 +278,8 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		// first stored.
 		d := newFollowPlanTestDeps(t)
 		var inLock atomic.Bool
-		d.transactor.EXPECT().Run(mock.Anything, usecase.LockUser("user-1"), mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
+		d.transactor.EXPECT().LockUser(mock.Anything, entity.UserID("user-1"), mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ entity.UserID, fn func(context.Context) error) error {
 				inLock.Store(true)
 				defer inLock.Store(false)
 				return fn(ctx)

@@ -40,6 +40,16 @@ func SetClock(r *Runtime, now func() time.Time) {
 	r.admin.now = now
 }
 
+// SendSignal sends message to the workflow id under topic, for its Recv. No
+// process but a test sends a signal.
+func SendSignal(c *Client, id, topic, message string) error {
+	raw, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	return dbos.Send(c.c, id, raw, topic)
+}
+
 // TriggerSchedule runs the named schedule now instead of at its next tick and
 // returns the run's workflow id.
 func TriggerSchedule(c *Client, name string) (string, error) {

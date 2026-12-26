@@ -16,28 +16,23 @@ type stateNumber interface {
 	~int8 | ~int16
 }
 
-// applyTransition moves the row id of table to t.To with a compare-and-set,
+// applyTransition moves the row id of table to t.To with query, a
+// compare-and-set the repository declares,
 //
-//	UPDATE table SET column = $2[, extraSet] WHERE id = $1 AND column = ANY($3)
+//	UPDATE table SET column = $2[, ...] WHERE id = $1 AND column = ANY($3)
 //
 // so a row a concurrent writer already moved out of t.From is not
 // overwritten. Zero rows affected is the lost race and fails with
 // FailedPrecondition; the caller rolls its transaction back. A transition that
 // changes nothing is not applied.
 //
-// table, column and extraSet are SQL text written in the repository, never
-// input. extraSet sets further columns of the same row and numbers its
-// placeholders from $4, in the order of extraArgs ("lost_reason = $4").
-func applyTransition[S stateNumber](ctx context.Context, tx pgx.Tx, table, column, id string, t entity.Transition[S], extraSet string, extraArgs ...any) error {
+// table names the row in errors. A query that sets further columns numbers
+// their placeholders from $4, in the order of extraArgs ("lost_reason = $4").
+func applyTransition[S stateNumber](ctx context.Context, tx pgx.Tx, query, table, id string, t entity.Transition[S], extraArgs ...any) error {
 	if !t.Changed() {
 		return nil
 	}
 	from := statesOf(t.From)
-	set := column + " = $2"
-	if extraSet != "" {
-		set += ", " + extraSet
-	}
-	query := "UPDATE " + table + " SET " + set + " WHERE id = $1 AND " + column + " = ANY($3)"
 	tag, err := tx.Exec(ctx, query, append([]any{id, int16(t.To), from}, extraArgs...)...)
 	if err != nil {
 		return toAppErr(err, "failed to apply the state transition", slog.String("table", table), slog.String("id", id))

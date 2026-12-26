@@ -132,7 +132,7 @@ func TestArtistChangedDuringALookup(t *testing.T) {
 		<-read
 		<-read
 		// Waits for the background transaction: it holds the artist's lock.
-		require.NoError(t, rdb.NewTransactor(db).Run(ctx, usecase.LockArtist(id), func(context.Context) error { return nil }))
+		require.NoError(t, rdb.NewTransactor(db).LockArtist(ctx, id, func(context.Context) error { return nil }))
 
 		_, err := repo.GetOfficialSite(ctx, id)
 		assert.ErrorIs(t, err, apperr.ErrNotFound)

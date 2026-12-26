@@ -186,7 +186,7 @@ func TestSeriesLock_RequirementSetWhileTheSaleIsMovedToNow(t *testing.T) {
 
 	moving, moved := make(chan struct{}), make(chan error, 1)
 	go func() {
-		moved <- rdb.NewTransactor(db).Run(s.ctx, usecase.LockSeries(seriesID), func(ctx context.Context) error {
+		moved <- rdb.NewTransactor(db).LockSeries(s.ctx, seriesID, func(ctx context.Context) error {
 			close(moving)
 			// Let the change of the requirement reach the lock.
 			time.Sleep(200 * time.Millisecond)

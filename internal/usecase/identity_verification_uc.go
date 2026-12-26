@@ -216,7 +216,7 @@ func (uc *identityVerificationUseCase) Create(
 	}
 
 	var created *entity.IdentityVerification
-	err = uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+	err = uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 		created, err = uc.record(ctx, userID, result)
 		return err
 	})
@@ -283,7 +283,7 @@ func (uc *identityVerificationUseCase) Recheck(ctx context.Context, userID strin
 
 	var current *entity.IdentityVerification
 	flagged := false
-	err = uc.transactor.Run(ctx, LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+	err = uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 		current, err = uc.currentToRecheck(ctx, userID)
 		if err != nil {
 			return err

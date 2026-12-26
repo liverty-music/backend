@@ -71,3 +71,48 @@ BEGIN
   END LOOP;
 END
 $$;
+
+-- The process roles of 20261226094609 hold what the code of this change uses:
+-- the writes of one Event row (save, publish, merge, removal) and the deletion
+-- of an Organizer by the workflow worker. internal/testutil/dbprivilege fails
+-- when they differ. A REVOKE takes back what only the former code used; no
+-- database user is a member of a role yet.
+-- admin-console-api
+GRANT DELETE ON app.concert_artists TO admin_console_api;
+GRANT SELECT, INSERT, DELETE ON app.event_draft_artists TO admin_console_api;
+GRANT UPDATE (draft_listed_venue_name, draft_local_open_time, draft_local_start_time, draft_per_account_limit, draft_series_id, local_event_date, per_account_limit, publish_state, series_id, venue_id) ON app.events TO admin_console_api;
+GRANT UPDATE (event_id) ON app.scanners TO admin_console_api;
+GRANT DELETE ON app.ticket_journeys TO admin_console_api;
+GRANT DELETE ON app.ticket_sale_events TO admin_console_api;
+GRANT UPDATE (event_id) ON app.ticket_stocks TO admin_console_api;
+REVOKE SELECT ON app.concerts FROM admin_console_api;
+REVOKE DELETE ON app.organizers FROM admin_console_api;
+REVOKE SELECT ON app.payout_accounts FROM admin_console_api;
+REVOKE DELETE ON app.series_images FROM admin_console_api;
+REVOKE UPDATE (id) ON app.ticket_stocks FROM admin_console_api;
+
+-- organizer-console-api
+GRANT SELECT, INSERT, DELETE ON app.event_draft_artists TO organizer_console_api;
+GRANT UPDATE (draft_listed_venue_name, draft_local_open_time, draft_local_start_time, draft_per_account_limit, draft_series_id, other_listed_venue_names) ON app.events TO organizer_console_api;
+GRANT UPDATE (event_id) ON app.scanners TO organizer_console_api;
+GRANT UPDATE (event_id) ON app.ticket_stocks TO organizer_console_api;
+
+-- workflow-worker
+GRANT EXECUTE ON FUNCTION app.delete_ticket_stock TO workflow_worker;
+GRANT DELETE ON app.admissions TO workflow_worker;
+GRANT DELETE ON app.card_authorizations TO workflow_worker;
+GRANT DELETE ON app.checkouts TO workflow_worker;
+GRANT DELETE ON app.disputes TO workflow_worker;
+GRANT SELECT, INSERT, DELETE ON app.event_draft_artists TO workflow_worker;
+GRANT UPDATE (draft_listed_venue_name, draft_local_open_time, draft_local_start_time, draft_per_account_limit, draft_series_id, listed_venue_name, local_event_date, per_account_limit, publish_state, series_id, venue_id) ON app.events TO workflow_worker;
+GRANT DELETE ON app.lottery_entries TO workflow_worker;
+GRANT DELETE ON app.orders TO workflow_worker;
+GRANT UPDATE (id), DELETE ON app.organizers TO workflow_worker;
+GRANT SELECT, DELETE ON app.rejected_scans TO workflow_worker;
+GRANT DELETE ON app.resale_entries TO workflow_worker;
+GRANT DELETE ON app.resale_listings TO workflow_worker;
+GRANT DELETE ON app.scanners TO workflow_worker;
+GRANT DELETE ON app.settlements TO workflow_worker;
+GRANT DELETE ON app.ticket_sales TO workflow_worker;
+GRANT DELETE ON app.tickets TO workflow_worker;
+REVOKE SELECT ON app.concerts FROM workflow_worker;

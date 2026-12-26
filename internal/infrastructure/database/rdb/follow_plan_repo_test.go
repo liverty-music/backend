@@ -13,7 +13,6 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
-	"github.com/liverty-music/backend/internal/usecase"
 )
 
 // seedFollows makes the user follow n new artists through the repository and
@@ -157,7 +156,7 @@ func TestFollowRepository_Follow_Limits(t *testing.T) {
 		var syncErr error
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			syncErr = rdb.NewTransactor(db).Run(ctx, usecase.LockUser(entity.UserID(userID)), func(ctx context.Context) error {
+			syncErr = rdb.NewTransactor(db).LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 				close(syncStarted)
 				// Let the follow reach the lock before the plan drops.
 				time.Sleep(200 * time.Millisecond)

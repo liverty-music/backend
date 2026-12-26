@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 
-	"github.com/liverty-music/backend/internal/usecase"
+	"github.com/liverty-music/backend/internal/entity"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
@@ -16,10 +16,13 @@ import (
 func runsAnyLock(t *testing.T) *ucmocks.MockTransactor {
 	t.Helper()
 	m := ucmocks.NewMockTransactor(t)
-	m.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error {
-			return fn(ctx)
-		}).Maybe()
+	run := func(ctx context.Context, _ string, fn func(context.Context) error) error { return fn(ctx) }
+	m.EXPECT().LockSeries(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(run).Maybe()
+	m.EXPECT().LockUser(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ entity.UserID, fn func(context.Context) error) error { return fn(ctx) }).Maybe()
+	m.EXPECT().LockOrganizer(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(run).Maybe()
+	m.EXPECT().LockArtist(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(run).Maybe()
+	m.EXPECT().LockConcertCandidate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(run).Maybe()
 	m.EXPECT().Attempt(mock.Anything, mock.Anything).
 		RunAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }).Maybe()
 	return m

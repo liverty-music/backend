@@ -3,7 +3,6 @@ package rdb_test
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -319,8 +318,7 @@ func TestSeriesRepository_EventsBeingPrepared(t *testing.T) {
 		assert.Equal(t, []string{f.artistID}, f.performers(ids[0]))
 	})
 
-	// The organizer console runs these writes under its own database role,
-	// whose rights the migration grant test pins to organizerWrites.
+	// The organizer console runs these writes under its own database role.
 	t.Run("an organizer-console-api role can prepare, merge, publish and discard", func(t *testing.T) {
 		f := newAuthoredFixture(t, db)
 		found, _ := f.discovered(authoredFirstDate, nil)
@@ -365,8 +363,8 @@ func seedStockForDraft(t *testing.T, db *rdb.Database, eventID string) string {
 }
 
 // connectAsOrganizerRole returns a connection to the test database as a new
-// role holding what organizer-console-api holds: SELECT on every app table and
-// the writes of organizerWrites.
+// user that is a member of organizer_console_api, the role organizer-console-api
+// runs as.
 func connectAsOrganizerRole(t *testing.T, db *rdb.Database) *rdb.Database {
 	t.Helper()
 	ctx := context.Background()
@@ -378,27 +376,8 @@ func connectAsOrganizerRole(t *testing.T, db *rdb.Database) *rdb.Database {
 		_, err := db.Pool.Exec(ctx, query)
 		require.NoError(t, err, query)
 	}
-	exec("CREATE ROLE " + role + " LOGIN")
-	t.Cleanup(func() {
-		exec("DROP OWNED BY " + role)
-		exec("DROP ROLE " + role)
-	})
-	exec("GRANT USAGE ON SCHEMA app TO " + role)
-	exec("GRANT SELECT ON ALL TABLES IN SCHEMA app TO " + role)
-	for table, writes := range organizerWrites {
-		target := " ON app." + table + " TO " + role
-		if writes.insert {
-			exec("GRANT INSERT" + target)
-		}
-		if writes.delete {
-			exec("GRANT DELETE" + target)
-		}
-		if len(writes.updateColumns) > 0 {
-			exec("GRANT UPDATE (" + joinColumns(writes.updateColumns) + ")" + target)
-		}
-	}
-	exec("GRANT EXECUTE ON FUNCTION app.delete_ticket_stock(uuid) TO " + role)
-	exec("GRANT EXECUTE ON FUNCTION app.record_announcements(text, timestamptz, jsonb, text[], text[], text[]) TO " + role)
+	exec("CREATE ROLE " + role + " LOGIN IN ROLE organizer_console_api")
+	t.Cleanup(func() { exec("DROP ROLE " + role) })
 
 	logger, err := logging.New()
 	require.NoError(t, err)
@@ -411,15 +390,6 @@ func connectAsOrganizerRole(t *testing.T, db *rdb.Database) *rdb.Database {
 	// Closed before the role is dropped: cleanups run last first.
 	t.Cleanup(func() { _ = roleDB.Close() })
 	return roleDB
-}
-
-// joinColumns quotes the columns for a column-level grant.
-func joinColumns(columns []string) string {
-	quoted := make([]string, len(columns))
-	for i, c := range columns {
-		quoted[i] = pgx.Identifier{c}.Sanitize()
-	}
-	return strings.Join(quoted, ", ")
 }
 
 // Two Organizers who confirm the same discovered concert at the same time:
