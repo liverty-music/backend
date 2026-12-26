@@ -34,13 +34,16 @@ const (
 	// RejectedScanReasonAlreadyAdmitted means the presented Ticket was let in
 	// earlier.
 	RejectedScanReasonAlreadyAdmitted RejectedScanReason = 6
+	// RejectedScanReasonBeingSold means a listing of the presented Ticket is
+	// being sold to another fan.
+	RejectedScanReasonBeingSold RejectedScanReason = 7
 )
 
 // IsValid reports whether r is a recognized, persistable reason.
 func (r RejectedScanReason) IsValid() bool {
 	switch r {
 	case RejectedScanReasonForged, RejectedScanReasonExpired, RejectedScanReasonOtherEvent,
-		RejectedScanReasonVoided, RejectedScanReasonAlreadyAdmitted:
+		RejectedScanReasonVoided, RejectedScanReasonAlreadyAdmitted, RejectedScanReasonBeingSold:
 		return true
 	default:
 		return false

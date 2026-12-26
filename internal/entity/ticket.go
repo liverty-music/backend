@@ -2,6 +2,7 @@ package entity
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -115,37 +116,48 @@ func (t *Ticket) BelongsTo(userID UserID) bool {
 	return t.UserID == userID
 }
 
-// IsAdmissible reports whether the ticket can be admitted: it is Issued and
-// has no admitted time. A Voided ticket is never admissible, and an admitted
-// ticket is never admissible again.
-func (t *Ticket) IsAdmissible() bool {
+// IsAdmissible reports whether the ticket can be admitted: it is Issued, has
+// no admit time and none of its listings is being sold
+// ([ResaleListing.IsBeingSold]). listings are ResaleListings that include every
+// one of this ticket; those of other tickets are ignored. A Voided ticket is
+// never admissible, and an admitted ticket is never admissible again.
+func (t *Ticket) IsAdmissible(listings []*ResaleListing) bool {
+	return t.isUnused() && !slices.ContainsFunc(listings, func(l *ResaleListing) bool {
+		return l.TicketID == t.ID && l.IsBeingSold()
+	})
+}
+
+// isUnused reports whether the ticket is Issued and was never admitted.
+func (t *Ticket) isUnused() bool {
 	return t.Status == TicketStatusIssued && t.AdmitTime == nil
 }
 
 // CheckListable fails with FailedPrecondition when the ticket may not be
 // listed for resale: its Order is disputed (orderDisputed, an open or
 // unsettled Dispute, [IsDisputed]), since a resale would refund the fan from
-// the payment the Dispute claims back; or it is not Issued or was admitted
-// ([Ticket.IsAdmissible]). A caller that does not hold the Order's lock, and
+// the payment the Dispute claims back; or it is not Issued or was admitted. A
+// ticket that is being sold already has a Listed listing, which refuses a
+// second one. A caller that does not hold the Order's lock, and
 // so cannot read its Disputes for the listing, passes false;
 // [ResaleListingRepository.Create] asks again with them.
 func (t *Ticket) CheckListable(orderDisputed bool) error {
 	if orderDisputed {
 		return apperr.New(codes.FailedPrecondition, "the ticket's payment is disputed")
 	}
-	if !t.IsAdmissible() {
+	if !t.isUnused() {
 		return apperr.New(codes.FailedPrecondition, "the ticket is voided or was admitted")
 	}
 	return nil
 }
 
 // AdmitOutcome decides the outcome of an admission that admitted nothing, from
-// the ticket and whether the Scanner is usable, as read after the attempt: an
-// unusable Scanner is PermissionDenied; a ticket with an admit time was
-// AlreadyAdmitted, at that time; a Voided one is Voided. An Issued, unadmitted
-// ticket through a usable Scanner is always admitted, so reaching here with
-// one is an Internal error.
-func (t *Ticket) AdmitOutcome(scannerUsable bool) (AdmitResult, error) {
+// the ticket, whether the Scanner is usable and whether one of the ticket's
+// listings is being sold, as read after the attempt: an unusable Scanner is
+// PermissionDenied; a ticket with an admit time was AlreadyAdmitted, at that
+// time; a Voided one is Voided; one being sold is BeingSold. Any other ticket
+// through a usable Scanner is always admitted, so reaching here with one is an
+// Internal error.
+func (t *Ticket) AdmitOutcome(scannerUsable, beingSold bool) (AdmitResult, error) {
 	switch {
 	case !scannerUsable:
 		return AdmitResult{}, apperr.New(codes.PermissionDenied, "scanner not usable")
@@ -153,6 +165,8 @@ func (t *Ticket) AdmitOutcome(scannerUsable bool) (AdmitResult, error) {
 		return AdmitResult{Outcome: AdmitOutcomeAlreadyAdmitted, AdmitTime: *t.AdmitTime}, nil
 	case t.Status == TicketStatusVoided:
 		return AdmitResult{Outcome: AdmitOutcomeVoided}, nil
+	case beingSold:
+		return AdmitResult{Outcome: AdmitOutcomeBeingSold}, nil
 	}
 	return AdmitResult{}, apperr.New(codes.Internal, "ticket was admissible but not admitted")
 }
@@ -169,14 +183,17 @@ const (
 	// AdmitOutcomeVoided means the ticket is Voided and was never admitted;
 	// nothing changed.
 	AdmitOutcomeVoided
+	// AdmitOutcomeBeingSold means a listing of the ticket is being sold to
+	// another fan, whose payment is not completed yet; nothing changed.
+	AdmitOutcomeBeingSold
 )
 
 // AdmitResult is what [TicketRepository.Admit] reports.
 type AdmitResult struct {
-	// Outcome is Admitted, AlreadyAdmitted or Voided.
+	// Outcome is Admitted, AlreadyAdmitted, Voided or BeingSold.
 	Outcome AdmitOutcome
 	// AdmitTime is the ticket's admitted time: the given time when
-	// Admitted, the earlier one when AlreadyAdmitted, zero when Voided.
+	// Admitted, the earlier one when AlreadyAdmitted, zero otherwise.
 	AdmitTime time.Time
 }
 
@@ -217,7 +234,10 @@ type TicketRepository interface {
 	// update, never a table lock) and reports Admitted; of any number of
 	// concurrent calls for one ticket exactly one reports Admitted. A ticket
 	// with an admitted time reports AlreadyAdmitted with that time; a Voided
-	// ticket without one reports Voided. The Scanner must still be usable
+	// ticket without one reports Voided; an Issued one without an admit time
+	// whose listing is being sold reports BeingSold. The ticket is locked
+	// before any of that is read, so a draw allocating its listing and an
+	// admission never both succeed. The Scanner must still be usable
 	// when the ticket is admitted, so a Scanner revoked mid-scan admits nothing
 	// more.
 	//

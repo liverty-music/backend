@@ -453,7 +453,9 @@ func TestResaleEntryRepository_Withdraw(t *testing.T) {
 // TestResaleEntryRepository_FreeListingsParity checks that the query behind a
 // draw's free listings returns exactly the listings
 // entity.ResaleListing.IsFreeForDrawAt accepts, for every combination of the
-// listing's status and the state of the entry it is allocated to.
+// listing's status, the state of the entry it is allocated to and the status
+// and admit time of its Ticket. Whether admission has opened is the draw's
+// caller's to decide, so every listing is checked before it.
 func TestResaleEntryRepository_FreeListingsParity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -474,47 +476,57 @@ func TestResaleEntryRepository_FreeListingsParity(t *testing.T) {
 	}
 	want := map[entity.ResaleListingID]bool{}
 	var accepted, all int
+	tickets := []entity.Ticket{
+		{Status: entity.TicketStatusIssued},
+		{Status: entity.TicketStatusIssued, AdmitTime: &resaleDrawTime},
+		{Status: entity.TicketStatusVoided},
+	}
 	for _, status := range statuses {
 		for _, state := range states {
-			id := seedListing(t, db, f)
-			var entryID any
-			if state != 0 {
-				orderID := insertOrder(t, db, f, orderSeed{user: newUserID(t, db), status: entity.OrderStatusPending})
-				id2 := entity.NewID()
-				var drawAt, withdrawAt, lostReason any
-				switch state {
-				case entity.ResaleEntryStateWon, entity.ResaleEntryStateLost, entity.ResaleEntryStateLapsed:
-					drawAt = resaleApplyTime.Add(time.Hour)
-				case entity.ResaleEntryStateWithdrawn:
+			for _, ticket := range tickets {
+				id := seedListing(t, db, f)
+				_, err := db.Pool.Exec(ctx, `UPDATE tickets SET status = $2, admit_time = $3 WHERE id = (SELECT ticket_id FROM resale_listings WHERE id = $1)`,
+					string(id), int16(ticket.Status), ticket.AdmitTime)
+				require.NoError(t, err)
+				var entryID any
+				if state != 0 {
+					orderID := insertOrder(t, db, f, orderSeed{user: newUserID(t, db), status: entity.OrderStatusPending})
+					id2 := entity.NewID()
+					var drawAt, withdrawAt, lostReason any
+					switch state {
+					case entity.ResaleEntryStateWon, entity.ResaleEntryStateLost, entity.ResaleEntryStateLapsed:
+						drawAt = resaleApplyTime.Add(time.Hour)
+					case entity.ResaleEntryStateWithdrawn:
+						withdrawAt = resaleApplyTime.Add(time.Hour)
+					}
+					if state == entity.ResaleEntryStateLost {
+						lostReason = int16(entity.ResaleEntryLostReasonNoTicketLeft)
+					}
+					_, err := db.Pool.Exec(ctx, `INSERT INTO resale_entries (id, order_id, state, draw_time, withdraw_time, lost_reason, create_time) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+						id2, string(orderID), int16(state), drawAt, withdrawAt, lostReason, resaleApplyTime)
+					require.NoError(t, err)
+					entryID = id2
+				}
+				var soldAt, withdrawAt any
+				switch status {
+				case entity.ResaleListingStatusSold:
+					soldAt = resaleApplyTime.Add(time.Hour)
+				case entity.ResaleListingStatusWithdrawn:
 					withdrawAt = resaleApplyTime.Add(time.Hour)
 				}
-				if state == entity.ResaleEntryStateLost {
-					lostReason = int16(entity.ResaleEntryLostReasonNoTicketLeft)
-				}
-				_, err := db.Pool.Exec(ctx, `INSERT INTO resale_entries (id, order_id, state, draw_time, withdraw_time, lost_reason, create_time) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-					id2, string(orderID), int16(state), drawAt, withdrawAt, lostReason, resaleApplyTime)
-				require.NoError(t, err)
-				entryID = id2
-			}
-			var soldAt, withdrawAt any
-			switch status {
-			case entity.ResaleListingStatusSold:
-				soldAt = resaleApplyTime.Add(time.Hour)
-			case entity.ResaleListingStatusWithdrawn:
-				withdrawAt = resaleApplyTime.Add(time.Hour)
-			}
-			_, err := db.Pool.Exec(ctx, `UPDATE resale_listings SET status = $2, resale_entry_id = $3, sell_time = $4, withdraw_time = $5 WHERE id = $1`,
-				string(id), int16(status), entryID, soldAt, withdrawAt)
-			require.NoError(t, err, "status %s, entry state %s", status, state)
+				_, err = db.Pool.Exec(ctx, `UPDATE resale_listings SET status = $2, resale_entry_id = $3, sell_time = $4, withdraw_time = $5 WHERE id = $1`,
+					string(id), int16(status), entryID, soldAt, withdrawAt)
+				require.NoError(t, err, "status %s, entry state %s", status, state)
 
-			listing := &entity.ResaleListing{Status: status, ResaleEntryState: state}
-			if state != 0 {
-				listing.ResaleEntryID = entity.ResaleEntryID("allocated")
-			}
-			want[id] = listing.IsFreeForDrawAt(resaleDrawTime, resaleDrawTime.Add(time.Hour))
-			all++
-			if want[id] {
-				accepted++
+				listing := &entity.ResaleListing{Status: status, ResaleEntryState: state}
+				if state != 0 {
+					listing.ResaleEntryID = entity.ResaleEntryID("allocated")
+				}
+				want[id] = listing.IsFreeForDrawAt(resaleDrawTime, &ticket, resaleDrawTime.Add(time.Hour))
+				all++
+				if want[id] {
+					accepted++
+				}
 			}
 		}
 	}
@@ -534,6 +546,6 @@ func TestResaleEntryRepository_FreeListingsParity(t *testing.T) {
 		assert.Equal(t, isFree, got[id], "listing %s", id)
 	}
 	assert.Len(t, free, accepted)
-	assert.Equal(t, len(statuses)*len(states), all)
+	assert.Equal(t, len(statuses)*len(states)*len(tickets), all)
 	assert.Positive(t, accepted, "some combination is free")
 }

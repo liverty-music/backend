@@ -53,24 +53,18 @@ const (
 const ResaleFeePercent = 10
 
 // ResaleDeadlineLead is how long before its event's start time a listing's
-// deadline falls at the latest. It equals the admission window's lead, so
-// resale is closed when admission opens.
-const ResaleDeadlineLead = admissionWindowLead
+// deadline falls. It is an hour more than the admission window's lead, so the
+// fans who win at the last draw are charged before anyone is admitted.
+const ResaleDeadlineLead = 4 * time.Hour
 
 // ResaleDeadlineAt returns the resale deadline of an event starting at the
-// instant start at a Venue in venueZone, which is also its last resale draw:
-// 12:00 on the event's day in venueZone, or 3 hours before the start time,
-// when admission opens, if that is earlier.
+// instant start, which is also its last resale draw: [ResaleDeadlineLead]
+// before the start time.
 // It is on a whole minute, rounded down from a start time with seconds: the
 // draw schedule runs on whole minutes, and a deadline between two of them
 // would never be drawn.
 func ResaleDeadlineAt(start time.Time, venueZone *time.Location) time.Time {
-	local := start.In(venueZone)
-	noon := time.Date(local.Year(), local.Month(), local.Day(), ResaleDrawHour, 0, 0, 0, venueZone)
-	if beforeAdmission := start.Add(-ResaleDeadlineLead).Truncate(time.Minute); beforeAdmission.Before(noon) {
-		return beforeAdmission
-	}
-	return noon
+	return start.Add(-ResaleDeadlineLead).Truncate(time.Minute).In(venueZone)
 }
 
 // ResaleDeadlineOf returns the resale deadline of the event
@@ -184,9 +178,10 @@ func (l *ResaleListing) IsOpenAt(t, deadline time.Time) bool {
 }
 
 // StatusAt returns the listing's status as of t: a Listed listing at or after
-// its close time is Expired; any other status is returned as stored.
+// its close time that is not being sold is Expired; any other status is
+// returned as stored.
 func (l *ResaleListing) StatusAt(t, deadline time.Time) ResaleListingStatus {
-	if l.Status == ResaleListingStatusListed && !l.IsOpenAt(t, deadline) {
+	if l.Status == ResaleListingStatusListed && !l.IsOpenAt(t, deadline) && !l.IsBeingSold() {
 		return ResaleListingStatusExpired
 	}
 	return l.Status
@@ -203,19 +198,30 @@ func (l *ResaleListing) NeedsRefund() (bool, error) {
 	return l.RefundTime == nil, nil
 }
 
-// IsFreeForDrawAt reports whether a draw at t may allocate the listing: it is
-// Listed, t is not after its close time (the last draw runs at the deadline),
-// and no ResaleEntry is allocated to it, or the entry allocated to it is Lost.
-func (l *ResaleListing) IsFreeForDrawAt(t, deadline time.Time) bool {
-	return l.Status == ResaleListingStatusListed && !t.After(deadline) &&
+// IsFreeForDrawAt reports whether a draw at t may allocate the listing, given
+// its Ticket and when admission to the event opens ([AdmissionOpenTime]): it
+// is Listed; no ResaleEntry is allocated to it, or the entry allocated to it
+// is Lost; its Ticket is Issued and has no admit time; and t is before the
+// opening of admission, so the last draw can still allocate it when it runs
+// late.
+func (l *ResaleListing) IsFreeForDrawAt(t time.Time, ticket *Ticket, admissionOpen time.Time) bool {
+	return l.isUnallocated() && ticket.isUnused() && t.Before(admissionOpen)
+}
+
+// isUnallocated reports whether the listing is Listed and held by no entry
+// that could still buy it.
+func (l *ResaleListing) isUnallocated() bool {
+	return l.Status == ResaleListingStatusListed &&
 		(l.ResaleEntryID == "" || l.ResaleEntryState == ResaleEntryStateLost)
 }
 
-// IsWithdrawableAt reports whether the fan can withdraw the listing at t: it
-// is open at t and free for a draw, so a listing allocated to an entry being
-// charged cannot be withdrawn.
-func (l *ResaleListing) IsWithdrawableAt(t, deadline time.Time) bool {
-	return l.IsOpenAt(t, deadline) && l.IsFreeForDrawAt(t, deadline)
+// IsWithdrawableAt reports whether the fan can withdraw the listing at t, given
+// its Ticket: it is open at t and free for a draw, so a listing allocated to an
+// entry being charged, or of an admitted Ticket, cannot be withdrawn. The
+// deadline is before the opening of admission, so an open listing is always
+// before it.
+func (l *ResaleListing) IsWithdrawableAt(t, deadline time.Time, ticket *Ticket) bool {
+	return l.IsOpenAt(t, deadline) && l.isUnallocated() && ticket.isUnused()
 }
 
 // IsBeingSold reports whether a sale of the listing is being completed: it is

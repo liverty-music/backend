@@ -58,7 +58,7 @@ func TestResaleDeadlineOf(t *testing.T) {
 		// @spec components/entity/resale-listing "Event with an open time"
 		got, ok := entity.ResaleDeadlineOf(&entity.Event{LocalDate: date, OpenTime: hm(18), StartTime: hm(19), Venue: atTokyo})
 		require.True(t, ok)
-		assert.True(t, got.Equal(on(12)), "12:00 that day, earlier than 3 hours before the start")
+		assert.True(t, got.Equal(on(15)), "4 hours before the start")
 	})
 
 	t.Run("event without an open time", func(t *testing.T) {
@@ -66,7 +66,15 @@ func TestResaleDeadlineOf(t *testing.T) {
 		// @spec components/entity/resale-listing "Event without an open time"
 		got, ok := entity.ResaleDeadlineOf(&entity.Event{LocalDate: date, StartTime: hm(14), Venue: atTokyo})
 		require.True(t, ok)
-		assert.True(t, got.Equal(on(11)), "3 hours before a 14:00 start, earlier than 12:00")
+		assert.True(t, got.Equal(on(10)))
+	})
+
+	t.Run("start shortly after midnight", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Start shortly after midnight"
+		got, ok := entity.ResaleDeadlineOf(&entity.Event{LocalDate: date, StartTime: hm(2), Venue: atTokyo})
+		require.True(t, ok)
+		assert.True(t, got.Equal(time.Date(2026, 11, 19, 22, 0, 0, 0, jst)), "22:00 on the day before")
 	})
 
 	t.Run("event without a start time has no deadline", func(t *testing.T) {
@@ -83,23 +91,24 @@ func TestResaleDeadlineOf(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("event in Europe/London", func(t *testing.T) {
+	t.Run("event abroad", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/entity/resale-listing "Event abroad"
 		london := "Europe/London"
 		loc := wallZone(t, london)
 		got, ok := entity.ResaleDeadlineOf(&entity.Event{LocalDate: date, StartTime: &entity.TimeOfDay{Hour: 19, Minute: 30}, Venue: &entity.Venue{TimeZone: &london}})
 		require.True(t, ok)
-		assert.True(t, got.Equal(time.Date(2026, 11, 20, 12, 0, 0, 0, loc)), "12:00 London time that day")
+		assert.True(t, got.Equal(time.Date(2026, 11, 20, 15, 30, 0, 0, loc)), "15:30 London time that day")
 	})
 
-	t.Run("resale is closed when admission opens", func(t *testing.T) {
+	t.Run("the deadline is before the opening of admission", func(t *testing.T) {
 		t.Parallel()
 		event := &entity.Event{LocalDate: date, OpenTime: hm(13), StartTime: hm(14), Venue: atTokyo}
 		deadline, ok := entity.ResaleDeadlineOf(event)
 		require.True(t, ok)
 		window, ok := entity.AdmissionWindowOf(event)
 		require.True(t, ok)
-		assert.False(t, deadline.After(window.OpenTime))
+		assert.True(t, deadline.Before(window.OpenTime))
 	})
 }
 
@@ -142,6 +151,14 @@ func TestResaleListing_IsOpenAt(t *testing.T) {
 			assert.Equal(t, tt.wantStatus, l.StatusAt(tt.at, deadline))
 		})
 	}
+
+	t.Run("being sold after the close time", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/resale-listing "Being sold after the close time"
+		l := &entity.ResaleListing{Status: entity.ResaleListingStatusListed, ResaleEntryID: "e1", ResaleEntryState: entity.ResaleEntryStateWon}
+		assert.False(t, l.IsOpenAt(at(16, 5, 0), deadline))
+		assert.Equal(t, entity.ResaleListingStatusListed, l.StatusAt(at(16, 5, 0), deadline), "not expired")
+	})
 }
 
 func TestResaleListing_IsWithdrawableAt(t *testing.T) {
@@ -152,12 +169,12 @@ func TestResaleListing_IsWithdrawableAt(t *testing.T) {
 
 	t.Run("open listing", func(t *testing.T) {
 		t.Parallel()
-		assert.True(t, listed.IsWithdrawableAt(at(12, 0, 0), deadline))
+		assert.True(t, listed.IsWithdrawableAt(at(12, 0, 0), deadline, unusedTicket()))
 	})
 
 	t.Run("expired listing", func(t *testing.T) {
 		t.Parallel()
-		assert.False(t, listed.IsWithdrawableAt(deadline, deadline))
+		assert.False(t, listed.IsWithdrawableAt(deadline, deadline, unusedTicket()))
 	})
 }
 

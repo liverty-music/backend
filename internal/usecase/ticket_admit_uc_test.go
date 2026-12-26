@@ -457,6 +457,31 @@ func TestTicketUseCase_Admit_Tickets(t *testing.T) {
 		assert.Nil(t, got.RejectedTickets[0].EarlierAdmitTime)
 	})
 
+	t.Run("ticket being sold", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/ticket/admit "Ticket being sold"
+		f := newAdmitFixture(t)
+		f.expectScannerAndEvent()
+		f.expectFanKey()
+		f.expectAppend()
+		tickets := f.heldTickets(2)
+		f.tickets.EXPECT().ListByUserAndEvent(mock.Anything, f.fanID, f.event.ID).Return(tickets, nil)
+		f.tickets.EXPECT().Admit(mock.Anything, tickets[0].ID, f.scanner.ID, now).
+			Return(entity.AdmitResult{Outcome: entity.AdmitOutcomeAdmitted, AdmitTime: now}, nil)
+		f.tickets.EXPECT().Admit(mock.Anything, tickets[1].ID, f.scanner.ID, now).
+			Return(entity.AdmitResult{Outcome: entity.AdmitOutcomeBeingSold}, nil)
+
+		got, err := f.admit(f.staff, f.code(f.event.ID, now, ids(tickets)...), now)
+
+		require.NoError(t, err)
+		assert.Equal(t, 1, got.AdmittedTicketCount)
+		require.Len(t, got.RejectedTickets, 1)
+		assert.Equal(t, entity.RejectedScanReasonBeingSold, got.RejectedTickets[0].Reason)
+		require.Len(t, f.appended, 1)
+		assert.Equal(t, entity.RejectedScanReasonBeingSold, f.appended[0].Reason)
+		assert.Equal(t, tickets[1].ID, f.appended[0].TicketID)
+	})
+
 	t.Run("result of a group scan", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/ticket/admit "Result of a group scan"

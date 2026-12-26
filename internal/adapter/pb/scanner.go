@@ -106,6 +106,8 @@ func FromRejectedScanReason(r entity.RejectedScanReason) entityv1.RejectedScanRe
 		return entityv1.RejectedScanReason_REJECTED_SCAN_REASON_VOIDED
 	case entity.RejectedScanReasonAlreadyAdmitted:
 		return entityv1.RejectedScanReason_REJECTED_SCAN_REASON_ALREADY_ADMITTED
+	case entity.RejectedScanReasonBeingSold:
+		return entityv1.RejectedScanReason_REJECTED_SCAN_REASON_BEING_SOLD
 	default:
 		return entityv1.RejectedScanReason_REJECTED_SCAN_REASON_UNSPECIFIED
 	}

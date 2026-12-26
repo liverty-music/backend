@@ -88,3 +88,6 @@ func ToAppErr(err error, msg string) error { return toAppErr(err, msg) }
 func ScheduledTimeout(scheduled time.Time, timeout time.Duration, now time.Time) time.Duration {
 	return scheduledTimeout(scheduled, timeout, now)
 }
+
+// RetryDelay is retryDelay.
+var RetryDelay = retryDelay

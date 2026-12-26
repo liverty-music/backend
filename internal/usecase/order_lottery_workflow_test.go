@@ -62,9 +62,16 @@ func TestOrderUseCase_Issue(t *testing.T) {
 		cardAuthorizations.EXPECT().Capture(mock.Anything, "pi_won_1").Return(nil).Once()
 		uc := newLotteryIssuanceUC(t, lotteryIssuanceDeps{issuanceRepo: issuanceRepo, eventOrganizerRepo: organizerRepo, cardAuthorizations: cardAuthorizations, clock: fixedClock(now)})
 
-		got, err := issueEntry(uc)
+		flow := newOptionFlow()
+
+		got, err := uc.Issue(context.Background(), flow, usecase.IssueRequest{LotteryEntryID: "entry-1"})
 
 		require.NoError(t, err)
+		// Only the issue of a Won resale entry shortens the wait between tries.
+		require.NotEmpty(t, flow.steps)
+		for step, options := range flow.steps {
+			assert.Zero(t, options.MaxInterval, step)
+		}
 		assert.Equal(t, usecase.IssueResult{OrderID: "order-entry-1", Paid: true}, got)
 		require.NotNil(t, issuedOrder)
 		assert.Equal(t, entity.OrderStatusPaid, issuedOrder.Status)

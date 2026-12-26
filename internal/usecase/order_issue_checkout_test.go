@@ -157,9 +157,16 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		f.capturesPI1()
 		order, tickets, settlement := f.recordsIssue()
 
-		got, err := issueCheckout(f.uc)
+		flow := newOptionFlow()
+
+		got, err := f.uc.Issue(context.Background(), flow, usecase.IssueRequest{CheckoutID: "checkout-1"})
 
 		require.NoError(t, err)
+		// Only the issue of a Won resale entry shortens the wait between tries.
+		require.NotEmpty(t, flow.steps)
+		for step, options := range flow.steps {
+			assert.Zero(t, options.MaxInterval, step)
+		}
 		assert.Equal(t, usecase.IssueResult{OrderID: "order-1", Paid: true}, got)
 		assert.Equal(t, entity.OrderStatusPaid, order.Status)
 		assert.Equal(t, entity.CheckoutID("checkout-1"), order.CheckoutID)

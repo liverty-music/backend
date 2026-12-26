@@ -127,7 +127,10 @@ var organizerWrites = map[string]organizerTableWrites{
 // table. updateColumns lists the only columns it may UPDATE; table-level
 // UPDATE is never granted.
 type receptionTableAccess struct {
-	selects       bool
+	selects bool
+	// selectColumns lists the only columns it may SELECT when it may not
+	// read the whole table.
+	selectColumns []string
 	insert        bool
 	updateColumns []string
 }
@@ -147,6 +150,10 @@ var receptionAccess = map[string]receptionTableAccess{
 	"tickets":            {selects: true, updateColumns: []string{"admit_time"}},
 	"admissions":         {selects: true, insert: true},
 	"rejected_scans":     {insert: true},
+	// 20261226094951_refuse_being_sold_tickets.sql: Ticket.Admit refuses a
+	// ticket whose listing is being sold.
+	"resale_entries":  {selectColumns: []string{"id", "state"}},
+	"resale_listings": {selectColumns: []string{"ticket_id", "status", "resale_entry_id"}},
 }
 
 // TestMigrationGrants_IAMRoles applies every Atlas migration to a scratch
@@ -262,6 +269,9 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 				assert.False(t, hasTablePrivilege(t, ctx, conn, grantsReceptionRole, table, privilege), "table-level %s on %s", privilege, table)
 			}
 			for _, column := range listColumns(t, ctx, conn, table) {
+				assert.Equal(t, want.selects || slices.Contains(want.selectColumns, column),
+					hasColumnPrivilege(t, ctx, conn, grantsReceptionRole, table, column, "SELECT"),
+					"SELECT on %s.%s", table, column)
 				assert.Equal(t, slices.Contains(want.updateColumns, column),
 					hasColumnPrivilege(t, ctx, conn, grantsReceptionRole, table, column, "UPDATE"),
 					"UPDATE on %s.%s", table, column)

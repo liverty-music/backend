@@ -12,11 +12,18 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
+// resaleIssueMaxRetryInterval is the longest wait between two tries of any
+// step of the issue of a Won resale entry, before and after the charge: the
+// listed Tickets admit no one until it ends, so a recovered payment provider
+// or database is noticed within a minute.
+const resaleIssueMaxRetryInterval = time.Minute
+
 // resaleIssuePlan is what the issue of a Won resale entry reads before the
 // charge, as its step records it.
 type resaleIssuePlan struct {
 	issuePlan
-	// StartTime is the event's start time, after which nothing is charged.
+	// StartTime is the event's start time; nothing is charged once admission
+	// to the event has opened ([entity.AdmissionOpenTime]).
 	StartTime time.Time `json:"start_time"`
 }
 
@@ -25,8 +32,7 @@ type resaleIssuePlan struct {
 type resaleCapture struct {
 	// Charged is true when the card authorization was captured.
 	Charged bool `json:"charged"`
-	// TooLate is true when the event's start time came before a charge
-	// succeeded; nothing more is tried.
+	// TooLate is true when admission opened before a charge succeeded; nothing more is tried.
 	TooLate bool `json:"too_late"`
 	// ConcertCancelled is true when the event was no longer PUBLISHED before
 	// the charge, so nothing was charged.
@@ -35,8 +41,8 @@ type resaleCapture struct {
 
 // issueResaleEntry charges a Won resale entry's Order and issues it with its
 // listings. A concert that is no longer PUBLISHED, or a card authorization
-// that can no longer be charged, makes the entry Lost without a charge; at the
-// event's start time it stops charging, releases the card authorization and
+// that can no longer be charged, makes the entry Lost without a charge; when
+// admission to the event opens it stops charging, releases the card authorization and
 // makes the entry Lost only once the payment provider confirms nothing was
 // charged, or issues the Order when an earlier attempt did charge it. When a
 // listing allocated to the entry was cancelled after the charge, it refunds
@@ -45,9 +51,10 @@ type resaleCapture struct {
 // refunded.
 func (uc *orderUseCase) issueResaleEntry(ctx context.Context, f Flow, entryID entity.ResaleEntryID) (IssueResult, error) {
 	attrs := slog.String("resale_entry_id", string(entryID))
+	soon := WithMaxInterval(resaleIssueMaxRetryInterval)
 	plan, err := Step(ctx, f, "read", func(ctx context.Context) (resaleIssuePlan, error) {
 		return uc.planResaleIssue(ctx, entryID)
-	})
+	}, soon)
 	if err != nil {
 		return IssueResult{}, err
 	}
@@ -56,12 +63,12 @@ func (uc *orderUseCase) issueResaleEntry(ctx context.Context, f Flow, entryID en
 	}
 
 	// The step is retried while the payment provider cannot be reached; each
-	// try first checks the event and the clock, so the retries end at the
-	// start time. The event is checked inside this step, so a resumed run
+	// try first checks the event and the clock, so the retries end when
+	// admission opens. The event is checked inside this step, so a resumed run
 	// does not check it again after a capture that happened.
 	outcome, err := Step(ctx, f, "capture", func(ctx context.Context) (resaleCapture, error) {
 		return uc.captureResaleCharge(ctx, plan)
-	})
+	}, soon)
 	if err != nil {
 		return IssueResult{}, err
 	}
@@ -81,16 +88,18 @@ func (uc *orderUseCase) issueResaleEntry(ctx context.Context, f Flow, entryID en
 		return IssueResult{OrderID: plan.OrderID}, nil
 	}
 
-	// The show has begun without a successful charge. Releasing tells whether
+	// Admission has opened without a successful charge. Releasing tells whether
 	// an attempt that ended unknown did charge the card; while the provider
 	// cannot be reached the release is retried and the entry stays Won.
+	// The step keeps the name it had when the charge stopped at the start
+	// time: a running workflow finds its recorded steps by name and order.
 	released, err := Step(ctx, f, "release at the start time", func(ctx context.Context) (bool, error) {
 		err := uc.cardAuthorizations.Release(ctx, plan.CardAuthorizationID)
 		if errors.Is(err, apperr.ErrFailedPrecondition) {
 			return false, nil
 		}
 		return err == nil, err
-	})
+	}, soon)
 	if err != nil {
 		return IssueResult{}, err
 	}
@@ -101,7 +110,7 @@ func (uc *orderUseCase) issueResaleEntry(ctx context.Context, f Flow, entryID en
 	if err := uc.revertResaleWin(ctx, f, entryID, result.LostReason()); err != nil {
 		return IssueResult{}, err
 	}
-	uc.logger.Info(ctx, "resale win reverted: the payment was not completed before the show", attrs,
+	uc.logger.Info(ctx, "resale win reverted: the payment was not completed before admission opened", attrs,
 		slog.String("order_id", string(plan.OrderID)))
 	return IssueResult{OrderID: plan.OrderID}, nil
 }
@@ -139,7 +148,7 @@ func (uc *orderUseCase) captureResaleCharge(ctx context.Context, plan resaleIssu
 func resaleCaptureOf(outcome entity.ResaleChargeOutcome) resaleCapture {
 	return resaleCapture{
 		Charged:          outcome == entity.ResaleChargeOutcomeCharged,
-		TooLate:          outcome == entity.ResaleChargeOutcomeShowBegan,
+		TooLate:          outcome == entity.ResaleChargeOutcomeAdmissionOpened,
 		ConcertCancelled: outcome == entity.ResaleChargeOutcomeConcertCancelled,
 	}
 }
@@ -150,7 +159,7 @@ func (c resaleCapture) chargeOutcome() entity.ResaleChargeOutcome {
 	case c.Charged:
 		return entity.ResaleChargeOutcomeCharged
 	case c.TooLate:
-		return entity.ResaleChargeOutcomeShowBegan
+		return entity.ResaleChargeOutcomeAdmissionOpened
 	case c.ConcertCancelled:
 		return entity.ResaleChargeOutcomeConcertCancelled
 	}
@@ -163,7 +172,8 @@ func (c resaleCapture) chargeOutcome() entity.ResaleChargeOutcome {
 // until the refund succeeds, and then makes the entry Lost with the lost
 // reason "listing cancelled". No card authorization is released for it.
 func (uc *orderUseCase) issueChargedResaleEntry(ctx context.Context, f Flow, entryID entity.ResaleEntryID, plan issuePlan) (IssueResult, error) {
-	result, listingCancelled, err := uc.issueCaptured(ctx, f, plan)
+	soon := WithMaxInterval(resaleIssueMaxRetryInterval)
+	result, listingCancelled, err := uc.issueCaptured(ctx, f, plan, soon)
 	if err != nil || !listingCancelled {
 		return result, err
 	}
@@ -171,7 +181,7 @@ func (uc *orderUseCase) issueChargedResaleEntry(ctx context.Context, f Flow, ent
 	// workflow's deadline, after which an admin is told.
 	if _, err := Step(ctx, f, "refund cancelled win", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.refundWholeCharge(ctx, plan.OrderID, plan.CardAuthorizationID)
-	}); err != nil {
+	}, soon); err != nil {
 		return IssueResult{}, err
 	}
 	if err := uc.revertResaleWin(ctx, f, entryID, entity.ResaleEntryLostReasonListingCancelled); err != nil {
@@ -212,7 +222,7 @@ func (uc *orderUseCase) refundWholeCharge(ctx context.Context, orderID entity.Or
 func (uc *orderUseCase) revertResaleWin(ctx context.Context, f Flow, entryID entity.ResaleEntryID, reason entity.ResaleEntryLostReason) error {
 	_, err := Transaction(ctx, f, "revert win", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.resaleEntryRepo.RevertWin(ctx, entryID, reason)
-	})
+	}, WithMaxInterval(resaleIssueMaxRetryInterval))
 	return err
 }
 

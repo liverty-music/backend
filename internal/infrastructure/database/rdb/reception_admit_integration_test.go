@@ -43,6 +43,10 @@ const (
 	// announcementsMigration ends with the grant of the function through which
 	// Ticket.Admit records its announcement.
 	announcementsMigration = "../../../../k8s/atlas/base/migrations/20261223150000_create_record_announcements.sql"
+
+	// beingSoldMigration ends with the grant of the reads by which
+	// Ticket.Admit refuses a ticket whose listing is being sold.
+	beingSoldMigration = "../../../../k8s/atlas/base/migrations/20261226094951_refuse_being_sold_tickets.sql"
 )
 
 // connectAsReceptionRole returns a connection to the test database as a role
@@ -83,9 +87,10 @@ func connectAsReceptionRole(t *testing.T, db *rdb.Database) *rdb.Database {
 	_, err = db.Pool.Exec(ctx, grants)
 	require.NoError(t, err)
 	// The grant block that ends the wall-clock migration gives the role the
-	// read of venues, and the one that ends the announcements migration the
-	// function; the rest of both changes the schema.
-	for _, path := range []string{wallClockMigration, announcementsMigration} {
+	// read of venues, the one that ends the announcements migration the
+	// function, and the one that ends the being-sold migration the reads of
+	// resale listings and entries; the rest of them changes the schema.
+	for _, path := range []string{wallClockMigration, announcementsMigration, beingSoldMigration} {
 		migration, err := os.ReadFile(path)
 		require.NoError(t, err)
 		last := strings.LastIndex(string(migration), "\nDO $$")
@@ -246,6 +251,50 @@ func TestTicketUseCase_Admit_Integration(t *testing.T) {
 			`SELECT reason, scanner_id FROM rejected_scans WHERE ticket_id = $1`, string(s.tickets[0])).Scan(&reason, &scannerID))
 		assert.Equal(t, int16(entity.RejectedScanReasonAlreadyAdmitted), reason)
 		assert.Equal(t, string(s.scanners[1].ID), scannerID)
+	})
+
+	t.Run("ticket being sold", func(t *testing.T) {
+		// @spec components/usecase/ticket/admit "Ticket being sold"
+		// @spec components/usecase/ticket/admit "Sale ended without a charge"
+		s := setup(t, 2)
+		entryID := seedBeingSold(t, db, s.tickets[0])
+		now := nov20(18, 32)
+		scan := func(i int, ids []entity.TicketID, at time.Time) *usecase.AdmitResult {
+			t.Helper()
+			got, err := admit(t, s, i, s.fan.SignCode(t, &entity.AdmissionCode{UserID: s.fanID, EventID: s.eventID, TicketIDs: ids, SignTime: at}), at)
+			require.NoError(t, err)
+			return got
+		}
+
+		got := scan(0, s.tickets, now)
+
+		assert.Equal(t, 1, got.AdmittedTicketCount, "the other Ticket is admitted")
+		require.Len(t, got.RejectedTickets, 1)
+		assert.Equal(t, entity.RejectedScanReasonBeingSold, got.RejectedTickets[0].Reason)
+		var reason int16
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			`SELECT reason FROM rejected_scans WHERE ticket_id = $1`, string(s.tickets[0])).Scan(&reason))
+		assert.Equal(t, int16(entity.RejectedScanReasonBeingSold), reason)
+
+		_, err := db.Pool.Exec(ctx, `UPDATE resale_entries SET state = 3, lost_reason = 4 WHERE id = $1`, entryID)
+		require.NoError(t, err)
+
+		got = scan(1, s.tickets[:1], now.Add(time.Minute))
+
+		assert.Equal(t, 1, got.AdmittedTicketCount, "admitted once the sale ended without a charge")
+	})
+
+	t.Run("without the reads of the being-sold grant nothing is admitted", func(t *testing.T) {
+		s := setup(t, 1)
+		role := pgx.Identifier{receptionTestRole}.Sanitize()
+		_, err := db.Pool.Exec(ctx, "REVOKE SELECT (id, state) ON resale_entries FROM "+role)
+		require.NoError(t, err)
+		_, err = db.Pool.Exec(ctx, "REVOKE SELECT (ticket_id, status, resale_entry_id) ON resale_listings FROM "+role)
+		require.NoError(t, err)
+
+		_, err = rdb.NewTicketRepository(receptionDB, testAnnouncer).Admit(ctx, s.tickets[0], s.scanners[0].ID, nov20(18, 32))
+
+		require.ErrorContains(t, err, "permission denied")
 	})
 }
 
