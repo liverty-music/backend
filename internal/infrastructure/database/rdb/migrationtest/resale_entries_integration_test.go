@@ -28,8 +28,7 @@ const resaleEntriesVersion = "20261105130000"
 // authorization.
 func TestMigration_ResaleEntriesAndCardAuthorizations(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(resaleEntriesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, resaleEntriesPrevious)
 
 	var (
 		venueID      = id(1)

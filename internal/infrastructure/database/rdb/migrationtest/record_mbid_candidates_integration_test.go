@@ -23,8 +23,7 @@ const (
 // candidates is live.
 func TestMigration_RecordMBIDCandidates(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(recordMBIDCandidatesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, recordMBIDCandidatesPrevious)
 
 	statuses := map[int]string{940: "ambiguous", 941: "verified", 942: "unverified"}
 	for n, status := range statuses {

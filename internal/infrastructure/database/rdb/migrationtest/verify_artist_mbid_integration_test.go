@@ -24,8 +24,7 @@ const (
 // Unverified, except the test artist, which is Verified.
 func TestMigration_VerifyArtistMBID(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(verifyArtistMBIDPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, verifyArtistMBIDPrevious)
 
 	const (
 		penthouseMBID          = "9604bb00-65c5-4b67-a174-c46c063ba794"

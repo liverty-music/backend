@@ -74,8 +74,8 @@ test:
 	scripts/test-postgres.sh up
 	go test ./...
 
-## test-db-clean: drop the test templates and kept copies of failed tests that
-## have been unused for a day (run it when no test is running)
+## test-db-clean: drop the test templates and the databases that failed or killed
+## tests left, unused for a day (run it when no test is running)
 test-db-clean:
 	scripts/test-postgres.sh clean
 

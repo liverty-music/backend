@@ -25,8 +25,7 @@ const eventPublishStateVersion = "20261013000000"
 // publish state on each event.
 func TestMigration_EventPublishState(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(eventPublishStatePrevious)
+	conn, apply := setupScratchDatabase(t, ctx, eventPublishStatePrevious)
 
 	var (
 		venueID        = id(1)

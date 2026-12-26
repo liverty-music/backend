@@ -16,8 +16,9 @@ import (
 // A test that creates a database under a name it chose shares that database
 // with every other run of itself: another worktree, another agent session or
 // another package's process on the same local PostgreSQL. Tests get their
-// databases from [testutil.NewDatabase] or [testutil.NewEmptyDatabase], which
-// name them at random; this test keeps the rest of the code from creating one.
+// databases from [testutil.NewDatabase], [testutil.NewDatabaseAt] or
+// [testutil.NewEmptyDatabase], which name them at random; this test keeps the
+// rest of the code from creating one.
 func TestOnlyTestutilCreatesDatabases(t *testing.T) {
 	t.Parallel()
 
@@ -59,5 +60,5 @@ func TestOnlyTestutilCreatesDatabases(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	require.Empty(t, offenders, "create a test database with testutil.NewDatabase or testutil.NewEmptyDatabase, never by a name of your own")
+	require.Empty(t, offenders, "create a test database with testutil.NewDatabase, testutil.NewDatabaseAt or testutil.NewEmptyDatabase, never by a name of your own")
 }

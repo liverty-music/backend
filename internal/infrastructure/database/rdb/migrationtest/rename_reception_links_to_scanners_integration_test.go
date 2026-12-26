@@ -26,8 +26,7 @@ const (
 // its key across the rename.
 func TestMigration_RenameReceptionLinksToScanners(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(renameReceptionLinksPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, renameReceptionLinksPrevious)
 
 	var (
 		venueID   = id(1)

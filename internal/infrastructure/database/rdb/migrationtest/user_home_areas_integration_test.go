@@ -25,8 +25,7 @@ const (
 // that deleting a user deletes its home.
 func TestMigration_UserHomeAreas(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(userHomeAreasPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, userHomeAreasPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()

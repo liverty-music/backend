@@ -45,8 +45,7 @@ const (
 // and the reviewed areas.
 func TestMigration_BackfillVenueAreas(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(backfillVenueAreasPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, backfillVenueAreasPrevious)
 	mustExec := func(sql string, args ...any) {
 		t.Helper()
 		_, err := conn.Exec(ctx, sql, args...)
