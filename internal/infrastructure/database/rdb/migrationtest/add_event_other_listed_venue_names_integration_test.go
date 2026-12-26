@@ -23,8 +23,7 @@ const (
 // stored with some.
 func TestMigration_AddEventOtherListedVenueNames(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(otherListedNamesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, otherListedNamesPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()

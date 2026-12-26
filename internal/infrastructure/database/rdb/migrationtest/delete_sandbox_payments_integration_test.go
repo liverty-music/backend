@@ -95,8 +95,7 @@ func runSandboxPaymentsMigration(t *testing.T, ctx context.Context, conn *pgx.Co
 // Series and the fan's follow stay.
 func TestMigration_DeleteSandboxPayments(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(deleteSandboxPaymentsPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, deleteSandboxPaymentsPrevious)
 	loadSandboxPayments(t, ctx, conn, sandboxE2EOrganizerID)
 	for _, table := range sandboxPaymentTables {
 		require.Equal(t, 1, countRows(t, ctx, conn, table), "loaded: %s", table)
@@ -116,8 +115,7 @@ func TestMigration_DeleteSandboxPayments(t *testing.T) {
 // Organizer, such as dev, keeps its purchases and FollowPlans.
 func TestMigration_DeleteSandboxPaymentsKeepsOtherDatabases(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(deleteSandboxPaymentsPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, deleteSandboxPaymentsPrevious)
 	loadSandboxPayments(t, ctx, conn, id(20))
 
 	apply(deleteSandboxPaymentsVersion)
@@ -131,8 +129,7 @@ func TestMigration_DeleteSandboxPaymentsKeepsOtherDatabases(t *testing.T) {
 // belongs to another Organizer.
 func TestMigration_DeleteSandboxPaymentsAborts(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(deleteSandboxPaymentsPrevious)
+	conn, _ := setupScratchDatabase(t, ctx, deleteSandboxPaymentsPrevious)
 	loadSandboxPayments(t, ctx, conn, sandboxE2EOrganizerID)
 	_, err := conn.Exec(ctx, `INSERT INTO organizers (id, name, owner_email, status, short_name)
 		VALUES ($1, 'Another', 'another@example.com', 2, 'another')`, id(21))

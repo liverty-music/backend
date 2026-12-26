@@ -23,8 +23,7 @@ const (
 // known by its name, normalized as entity.NewKnownNames normalizes it.
 func TestMigration_AddArtistKnownNames(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(addArtistKnownNamesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, addArtistKnownNamesPrevious)
 
 	names := []string{"Ｓａｕｃｙ　Dog", "  back \t  number ", "ヨルシカ", "ﾖﾙｼｶ", "Mr.Children"}
 	for i, name := range names {

@@ -24,8 +24,7 @@ const (
 // the others keep their status.
 func TestMigration_ResetAmbiguousForNamesakeChoice(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(resetAmbiguousForNamesakeChoicePrevious)
+	conn, apply := setupScratchDatabase(t, ctx, resetAmbiguousForNamesakeChoicePrevious)
 
 	statuses := map[int]string{970: "ambiguous", 971: "ambiguous", 972: "verified", 973: "unverified"}
 	for n, status := range statuses {

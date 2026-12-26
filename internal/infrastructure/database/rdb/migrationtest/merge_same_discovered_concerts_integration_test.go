@@ -40,8 +40,7 @@ const (
 // and start date.
 func TestMigration_MergeSameDiscoveredConcerts(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(mergeSameConcertsPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, mergeSameConcertsPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()

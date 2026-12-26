@@ -24,8 +24,7 @@ const (
 // names it had, and that an artist the catalog copy lacks is left as it was.
 func TestMigration_BackfillArtistKnownNamesAliases(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(backfillArtistKnownNamesAliasesPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, backfillArtistKnownNamesAliasesPrevious)
 
 	withAliases, renamed, unlisted := id(950), id(951), id(952)
 	mbidWith, mbidRenamed, mbidUnlisted := id(953), id(954), id(955)

@@ -27,8 +27,7 @@ const (
 // migration runs it again afterwards.
 func TestMigration_DropReplacedColumns(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx)
-	apply(dropReplacedPrevious)
+	conn, apply := setupScratchDatabase(t, ctx, dropReplacedPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()
