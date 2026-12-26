@@ -60,7 +60,7 @@ require (
 	github.com/pannpers/go-logging v1.3.0
 	github.com/peterldowns/pgtestdb v0.1.1
 	github.com/peterldowns/pgtestdb/migrators/atlasmigrator v0.1.1
-	github.com/posthog/posthog-go/v2 v2.21.3
+	github.com/posthog/posthog-go/v2 v2.24.0
 	github.com/rs/cors v1.11.1
 	github.com/stretchr/testify v1.12.1
 	github.com/stripe/stripe-go/v87 v87.2.0
