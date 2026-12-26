@@ -74,6 +74,7 @@ import (
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
 	infrawebpush "github.com/liverty-music/backend/internal/infrastructure/webpush"
 	"github.com/liverty-music/backend/internal/infrastructure/wikidata"
+	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/infrastructure/zitadel/route"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/cache"
@@ -1047,7 +1048,7 @@ func (w *apiWiring) webhookServer() *server.WebhookServer {
 	})
 }
 
-// newAPIWiring builds the repositories, the workflow client, the business
+// newAPIWiring builds the repositories, the client of the workflows, the business
 // metrics and the usecases of the API server.
 func newAPIWiring(ctx context.Context, cfg *config.ServerConfig, db *rdb.Database, logger *logging.Logger) (*apiWiring, error) {
 	w := &apiWiring{ctx: ctx, cfg: cfg, db: db, logger: logger, apiRepos: newAPIRepos(db, cfg, logger)}
@@ -1059,11 +1060,9 @@ func newAPIWiring(ctx context.Context, cfg *config.ServerConfig, db *rdb.Databas
 	w.businessMetrics = infratelemetry.NewBusinessMetrics()
 
 	// Use Cases
-	var err error
-	w.workflows, err = provideAPIWorkflows(ctx, cfg, db, logger)
-	if err != nil {
-		return nil, err
-	}
+	// Which workflows the process may start is what its database role is
+	// granted.
+	w.workflows = workflow.NewProcessClient(db)
 	for _, build := range []func() error{
 		w.buildFollowPlanSubscriptions, w.buildCatalogue, w.buildOrganizer, w.buildCardAuthorizations, w.buildEntries,
 		w.buildTicketing, w.buildPayments,
@@ -1076,20 +1075,30 @@ func newAPIWiring(ctx context.Context, cfg *config.ServerConfig, db *rdb.Databas
 	return w, nil
 }
 
-// assemble builds the servers and the webhook listener, registers the shutdown
-// phases and returns the App.
+// assemble builds the listeners of the workload, registers the shutdown phases
+// and returns the App.
 func (w *apiWiring) assemble(telemetryCloser io.Closer) *App {
 	ctx, cfg, logger := w.ctx, w.cfg, w.logger
-	srv := w.consumerServer()
-	adminSrv := w.adminServer()
-	organizerSrv := w.organizerServer()
-	receptionSrv := w.receptionServer()
-	webhookSrv := w.webhookServer()
+	build := map[string]func() Listener{
+		consumerListener:  func() Listener { return w.consumerServer() },
+		adminListener:     func() Listener { return w.adminServer() },
+		organizerListener: func() Listener { return w.organizerServer() },
+		receptionListener: func() Listener { return w.receptionServer() },
+		webhookListener:   func() Listener { return w.webhookServer() },
+	}
+	var servers []Listener
+	for _, name := range listenersOf(cfg.Workload) {
+		servers = append(servers, build[name]())
+	}
 
 	// Register shutdown phases.
 	// Drain: health → NOT_SERVING, then servers drain in-flight requests,
 	// then cache cleanup goroutine stops.
-	shutdown.AddDrainPhase(w.healthChecker, srv, adminSrv, organizerSrv, receptionSrv, webhookSrv, w.rateLimiter, w.artistCache)
+	drain := []io.Closer{w.healthChecker}
+	for _, srv := range servers {
+		drain = append(drain, srv)
+	}
+	shutdown.AddDrainPhase(append(drain, w.rateLimiter, w.artistCache)...)
 	// jwtValidator owns the JWKS cache's refresh goroutines.
 	shutdown.AddExternalPhase(append(w.externals, w.jwtValidator)...)
 	shutdown.AddObservePhase(telemetryCloser)
@@ -1099,11 +1108,7 @@ func (w *apiWiring) assemble(telemetryCloser io.Closer) *App {
 	startGoroutineLeakDetection(ctx, cfg.GoroutineLeak, cfg.Telemetry.ServiceName, logger)
 
 	return &App{
-		Server:          srv,
-		AdminServer:     adminSrv,
-		OrganizerServer: organizerSrv,
-		ReceptionServer: receptionSrv,
-		WebhookServer:   webhookSrv,
+		Servers:         servers,
 		Logger:          logger,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 	}

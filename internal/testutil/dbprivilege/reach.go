@@ -45,10 +45,21 @@ type Copy struct {
 	Func  string
 }
 
+// Start is one workflow a process can start.
+type Start struct {
+	Workflow string
+	Func     string
+}
+
 // Reach is what a process can do in the database.
 type Reach struct {
-	Statements []Statement
-	Copies     []Copy
+	// Starts are the workflows the process can start through
+	// usecase.Workflows, and UnknownStarts the calls whose workflow name
+	// cannot be worked out.
+	Starts        []Start
+	UnknownStarts []string
+	Statements    []Statement
+	Copies        []Copy
 	// Unknown names the calls whose statement cannot be worked out.
 	Unknown []string
 }
@@ -255,7 +266,7 @@ type collector struct {
 func (w *walk) collect() Reach {
 	funcs := make([]*ssa.Function, 0, len(w.seen))
 	for f := range w.seen {
-		if !isDatabaseWrapper(f) {
+		if !isDatabaseWrapper(f) && !isWorkflowStarter(f) {
 			funcs = append(funcs, f)
 		}
 	}
@@ -267,7 +278,7 @@ func (w *walk) collect() Reach {
 		for _, block := range f.Blocks {
 			for _, instr := range block.Instrs {
 				if call, ok := instr.(ssa.CallInstruction); ok {
-					c.call(name, call.Common())
+					c.call(name, f.Synthetic != "" && f.Signature.Recv() != nil, call.Common())
 				}
 			}
 		}
@@ -276,7 +287,11 @@ func (w *walk) collect() Reach {
 }
 
 // call records what the call of the function name hands to pgx, if anything.
-func (c *collector) call(name string, call *ssa.CallCommon) {
+func (c *collector) call(name string, forwarder bool, call *ssa.CallCommon) {
+	if arg, ok := startCall(call); ok && !forwarder {
+		c.start(name, arg)
+		return
+	}
 	kind, arg, ok := databaseCall(call)
 	if !ok {
 		return
@@ -302,6 +317,37 @@ func (c *collector) call(name string, call *ssa.CallCommon) {
 			c.reach.Statements = append(c.reach.Statements, Statement{SQL: sql, Func: name})
 		}
 	}
+}
+
+// start records the workflows the call of the function name can start.
+func (c *collector) start(name string, arg ssa.Value) {
+	workflows, ok := c.w.text(arg, nil, map[ssa.Value]bool{})
+	if !ok {
+		message := name + ": the name of a workflow cannot be worked out"
+		if c.first("unknown start " + message) {
+			c.reach.UnknownStarts = append(c.reach.UnknownStarts, message)
+		}
+		return
+	}
+	for _, workflow := range workflows {
+		if c.first("start " + workflow) {
+			c.reach.Starts = append(c.reach.Starts, Start{Workflow: workflow, Func: name})
+		}
+	}
+}
+
+// startCall reports whether call starts a workflow, and returns the argument
+// that names it. It is told by the shape of usecase.Workflows.Start, so a call
+// through any interface of the module with that method counts as well.
+func startCall(call *ssa.CallCommon) (ssa.Value, bool) {
+	name, sig, args, ok := methodCall(call)
+	if !ok || name != "Start" || !sig.Variadic() || sig.Params().Len() != 5 {
+		return nil, false
+	}
+	if !strings.HasSuffix(sig.Params().At(4).Type().String(), "/internal/usecase.StartOption") {
+		return nil, false
+	}
+	return args[1], true
 }
 
 func (c *collector) unknown(message string) {
@@ -345,6 +391,17 @@ const (
 	queryCall callKind = iota
 	copyCall
 )
+
+// isWorkflowStarter reports whether f is the method that starts a workflow
+// through its database function. The text of its statement holds the name of
+// the workflow, which [Reach.Starts] reads where the workflow is started.
+func isWorkflowStarter(f *ssa.Function) bool {
+	return f.String() == "(*"+workflowClient+").Start"
+}
+
+// workflowClient is the type, below the module, that starts workflows outside
+// the worker.
+const workflowClient = "github.com/liverty-music/backend/internal/infrastructure/workflow.ProcessClient"
 
 // databaseCall reports whether call hands a statement to pgx, and returns the
 // argument that names it: the SQL text of Exec, Query, QueryRow, Queue and

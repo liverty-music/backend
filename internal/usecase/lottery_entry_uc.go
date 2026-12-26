@@ -237,7 +237,6 @@ func newLotteryUseCase(d LotteryEntryDeps, newRand func() *mrand.Rand) *lotteryE
 		newRand:                  newRand,
 		logger:                   d.Logger,
 		confirmation: entryConfirmation{
-			workflow:           WorkflowConfirmLotteryEntry,
 			workflows:          d.Workflows,
 			cardAuthorizations: d.CardAuthorizations,
 			clock:              d.Clock,
@@ -395,7 +394,7 @@ func (uc *lotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID 
 		return nil, apperr.New(codes.FailedPrecondition,
 			"the card authorization is not authorized; card authentication must complete first", attrs)
 	}
-	if err := uc.confirmation.decide(ctx, cardAuthorizationID); err != nil {
+	if err := uc.confirmation.decide(ctx, WorkflowConfirmLotteryEntry, cardAuthorizationID); err != nil {
 		return nil, err
 	}
 	return uc.entryRepo.GetByCardAuthorizationID(ctx, cardAuthorizationID)
@@ -403,12 +402,12 @@ func (uc *lotteryEntryUseCase) Confirm(ctx context.Context, cardAuthorizationID 
 
 // StartConfirm implements [LotteryEntryUseCase].
 func (uc *lotteryEntryUseCase) StartConfirm(ctx context.Context, cardAuthorizationID string) error {
-	return uc.confirmation.start(ctx, cardAuthorizationID)
+	return uc.confirmation.start(ctx, WorkflowConfirmLotteryEntry, cardAuthorizationID)
 }
 
 // RunConfirm implements [LotteryEntryUseCase].
 func (uc *lotteryEntryUseCase) RunConfirm(ctx context.Context, f Flow, in ConfirmRequest) (ConfirmResult, error) {
-	return uc.confirmation.run(ctx, f, in, uc.makeEntry)
+	return uc.confirmation.run(ctx, f, WorkflowConfirmLotteryEntry, in, uc.makeEntry)
 }
 
 // makeEntry makes the lottery entry and its Pending Order for the card

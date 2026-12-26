@@ -130,6 +130,7 @@ func toAppErr(err error, msg string) error {
 	if err == nil {
 		return nil
 	}
+	err = restored(err)
 	if _, ok := errors.AsType[*apperr.AppErr](err); ok {
 		return err
 	}

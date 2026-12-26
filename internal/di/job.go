@@ -8,6 +8,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
+	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -41,10 +42,7 @@ func provideJobConcertUseCase(ctx context.Context, cfg *config.JobConfig, db *rd
 	rejectedConcertRepo := rdb.NewRejectedConcertRepository(db)
 
 	// Each search is started as a search-concerts workflow.
-	workflows, err := provideWorkflows(ctx, db, logger)
-	if err != nil {
-		return nil, err
-	}
+	workflows := workflow.NewProcessClient(db)
 
 	return usecase.NewConcertUseCase(artistRepo, concertRepo, venueRepo, seriesRepo, organizerRepo, concertSearchRepo, concertCandidateRepo, rejectedConcertRepo, nil, rdb.NewAreaRepository(db), workflows, infratelemetry.NewBusinessMetrics(), nil, searchFreshness(&cfg.GCP), time.Now, logger), nil
 }

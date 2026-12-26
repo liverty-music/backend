@@ -29,3 +29,6 @@ func Receivers() []usecase.Receiver {
 	h := &receiverHandlers{ticketJourneyTracking: &event.TicketJourneyTrackingConsumer{}}
 	return h.receivers(nil)
 }
+
+// ListenersOf is listenersOf.
+var ListenersOf = listenersOf

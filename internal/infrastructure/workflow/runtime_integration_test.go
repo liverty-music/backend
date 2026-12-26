@@ -12,6 +12,7 @@ import (
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
@@ -461,19 +462,18 @@ func TestRuntime_APIServerRestarts(t *testing.T) {
 			return "finished", nil
 		})
 	}
-	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "slow", slow) })
+	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, usecase.WorkflowRefundOrder, slow) })
 
 	// The API server that starts the workflow goes away while it runs.
-	logger, _ := newLogger(t)
-	server, err := workflow.NewClient(ctx, newPool(t, dsn), logger)
-	require.NoError(t, err)
-	require.NoError(t, server.Start(ctx, "slow", "outlives-its-starter", "", usecase.WithTimeout(time.Hour)))
+	pool := asRole(t, dsn, "admin_console_api")
+	server := workflow.NewProcessClient(&rdb.Database{Pool: rdb.NewTracedPool(pool, "test-db", "localhost")})
+	require.NoError(t, server.Start(ctx, usecase.WorkflowRefundOrder, "outlives-its-starter", "", usecase.WithTimeout(time.Hour)))
 	waitFor(t, started, "the workflow to run")
-	require.NoError(t, server.Close())
+	pool.Close()
 	close(release)
 
 	var got string
-	require.NoError(t, newClient(t, dsn).Await(ctx, "outlives-its-starter", waitLimit, &got))
+	require.NoError(t, processClient(t, dsn, "admin_console_api").Await(ctx, "outlives-its-starter", waitLimit, &got))
 	assert.Equal(t, "finished", got, "the workflow keeps running in the worker")
 }
 

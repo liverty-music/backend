@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -57,10 +58,7 @@ func InitializeSalesRemindersJobApp(ctx context.Context) (*SalesRemindersJobApp,
 	// Each due reminder is started as a deliver-reminder workflow, which the
 	// workflow worker runs.
 	shutdown.Init(logger)
-	workflows, err := provideWorkflows(ctx, db, logger)
-	if err != nil {
-		return nil, err
-	}
+	workflows := workflow.NewProcessClient(db)
 
 	salesReminderUC := usecase.NewTicketSaleReminderUseCase(
 		ticketSaleRepo,
