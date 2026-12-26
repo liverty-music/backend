@@ -126,7 +126,7 @@ func (r *ResaleListingRepository) Create(ctx context.Context, listing *entity.Re
 		return nil, toAppErr(err, "failed to lock the ticket's order", attrs...)
 	}
 	var disputed bool
-	if err := tx.QueryRow(ctx, `SELECT `+disputedOrderCondition("$1"), orderID).Scan(&disputed); err != nil {
+	if err := tx.QueryRow(ctx, orderDisputedQuery, orderID).Scan(&disputed); err != nil {
 		return nil, toAppErr(err, "failed to read the ticket's order disputes", attrs...)
 	}
 	if err := tx.QueryRow(ctx, resaleListingLockTicketQuery, string(listing.TicketID)).Scan(&status, &admitAt); err != nil {

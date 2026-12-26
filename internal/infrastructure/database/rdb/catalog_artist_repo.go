@@ -62,16 +62,6 @@ const (
 	`
 )
 
-// catalogDeleteQueries remove one batch of artists, by MBID, from every table
-// that holds rows of an artist.
-var catalogDeleteQueries = []string{
-	`DELETE FROM musicbrainz.artist_aliases WHERE mbid = ANY($1)`,
-	`DELETE FROM musicbrainz.artist_homepage_links WHERE mbid = ANY($1)`,
-	`DELETE FROM artist_markets WHERE mbid = ANY($1)`,
-	`DELETE FROM artist_search_terms WHERE mbid = ANY($1)`,
-	`DELETE FROM musicbrainz.artists WHERE mbid = ANY($1)`,
-}
-
 // GetAppliedDump implements [entity.CatalogArtistRepository].
 func (r *CatalogArtistRepository) GetAppliedDump(ctx context.Context) (*entity.AppliedCatalogDump, error) {
 	return appliedDumpOf(ctx, r.db.Pool)
@@ -240,12 +230,25 @@ func writeCatalogArtists(ctx context.Context, tx pgx.Tx, artists []entity.Market
 }
 
 // deleteCatalogArtists removes the artists with their rows in every table.
+// Each statement is written out, so the privileges the job needs can be read
+// from its text.
 func deleteCatalogArtists(ctx context.Context, tx pgx.Tx, mbids []string) error {
+	const msg = "failed to remove artists from the catalog copy"
 	for batch := range slices.Chunk(mbids, catalogDeleteBatch) {
-		for _, q := range catalogDeleteQueries {
-			if _, err := tx.Exec(ctx, q, batch); err != nil {
-				return toAppErr(err, "failed to remove artists from the catalog copy")
-			}
+		if _, err := tx.Exec(ctx, `DELETE FROM musicbrainz.artist_aliases WHERE mbid = ANY($1)`, batch); err != nil {
+			return toAppErr(err, msg)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM musicbrainz.artist_homepage_links WHERE mbid = ANY($1)`, batch); err != nil {
+			return toAppErr(err, msg)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM artist_markets WHERE mbid = ANY($1)`, batch); err != nil {
+			return toAppErr(err, msg)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM artist_search_terms WHERE mbid = ANY($1)`, batch); err != nil {
+			return toAppErr(err, msg)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM musicbrainz.artists WHERE mbid = ANY($1)`, batch); err != nil {
+			return toAppErr(err, msg)
 		}
 	}
 	return nil
@@ -562,59 +565,59 @@ func fingerprintOf(a *entity.MarketedCatalogArtist, searchName string, begin, en
 	return sha256.Sum256(buf.Bytes())
 }
 
-// copyCatalogRows copies the rows of the artists into every table.
+// copyCatalogRows copies the rows of the artists into every table. Each call
+// names its table where it copies, so the privileges the job needs can be read
+// from the code.
 func copyCatalogRows(ctx context.Context, tx pgx.Tx, written []catalogRows) error {
-	tables := []struct {
-		name    pgx.Identifier
-		columns []string
-		rowsOf  func(catalogRows) [][]any
-	}{
-		{
-			pgx.Identifier{"musicbrainz", "artists"},
-			[]string{"mbid", "name", "search_name", "disambiguation", "country", "begin_date", "end_date", "activity_ended", "has_knowledge_base_entry", "fingerprint"},
-			func(r catalogRows) [][]any { return [][]any{r.artist} },
-		},
-		{
-			pgx.Identifier{"musicbrainz", "artist_aliases"},
-			[]string{"mbid", "position", "name", "search_name", "locale", "type", "is_primary"},
-			func(r catalogRows) [][]any { return r.aliases },
-		},
-		{
-			pgx.Identifier{"musicbrainz", "artist_homepage_links"},
-			[]string{"mbid", "position", "url", "credit", "ended"},
-			func(r catalogRows) [][]any { return r.links },
-		},
-		{
-			pgx.Identifier{"artist_markets"},
-			[]string{"mbid", "market"},
-			func(r catalogRows) [][]any { return r.markets },
-		},
-		{
-			pgx.Identifier{"artist_search_terms"},
-			[]string{"mbid", "term"},
-			func(r catalogRows) [][]any { return r.terms },
-		},
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"musicbrainz", "artists"},
+		[]string{"mbid", "name", "search_name", "disambiguation", "country", "begin_date", "end_date", "activity_ended", "has_knowledge_base_entry", "fingerprint"},
+		copySourceOf(written, func(r catalogRows) [][]any { return [][]any{r.artist} })); err != nil {
+		return copyError(err, "musicbrainz.artists")
 	}
-	for _, table := range tables {
-		var (
-			artist  int
-			pending [][]any
-		)
-		next := func() ([]any, error) {
-			for len(pending) == 0 {
-				if artist == len(written) {
-					return nil, nil
-				}
-				pending = table.rowsOf(written[artist])
-				artist++
-			}
-			row := pending[0]
-			pending = pending[1:]
-			return row, nil
-		}
-		if _, err := tx.CopyFrom(ctx, table.name, table.columns, pgx.CopyFromFunc(next)); err != nil {
-			return toAppErr(err, "failed to copy rows into the catalog copy", slog.String("table", table.name.Sanitize()))
-		}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"musicbrainz", "artist_aliases"},
+		[]string{"mbid", "position", "name", "search_name", "locale", "type", "is_primary"},
+		copySourceOf(written, func(r catalogRows) [][]any { return r.aliases })); err != nil {
+		return copyError(err, "musicbrainz.artist_aliases")
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"musicbrainz", "artist_homepage_links"},
+		[]string{"mbid", "position", "url", "credit", "ended"},
+		copySourceOf(written, func(r catalogRows) [][]any { return r.links })); err != nil {
+		return copyError(err, "musicbrainz.artist_homepage_links")
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"artist_markets"},
+		[]string{"mbid", "market"},
+		copySourceOf(written, func(r catalogRows) [][]any { return r.markets })); err != nil {
+		return copyError(err, "artist_markets")
+	}
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"artist_search_terms"},
+		[]string{"mbid", "term"},
+		copySourceOf(written, func(r catalogRows) [][]any { return r.terms })); err != nil {
+		return copyError(err, "artist_search_terms")
 	}
 	return nil
+}
+
+// copySourceOf streams the rows rowsOf takes from each artist, one artist at a
+// time.
+func copySourceOf(written []catalogRows, rowsOf func(catalogRows) [][]any) pgx.CopyFromSource {
+	var (
+		artist  int
+		pending [][]any
+	)
+	return pgx.CopyFromFunc(func() ([]any, error) {
+		for len(pending) == 0 {
+			if artist == len(written) {
+				return nil, nil
+			}
+			pending = rowsOf(written[artist])
+			artist++
+		}
+		row := pending[0]
+		pending = pending[1:]
+		return row, nil
+	})
+}
+
+func copyError(err error, table string) error {
+	return toAppErr(err, "failed to copy rows into the catalog copy", slog.String("table", table))
 }

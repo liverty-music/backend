@@ -51,6 +51,10 @@ const lotteryEntrySelect = `
 const lotteryEntryCreateTimeout = "10s"
 
 const (
+	// lotteryEntryLoseQuery and orderTransitionQuery are the compare-and-sets
+	// of applyTransition.
+	lotteryEntryLoseQuery = `UPDATE lottery_entries SET state = $2, lost_reason = $4 WHERE id = $1 AND state = ANY($3)`
+	orderTransitionQuery  = `UPDATE orders SET status = $2 WHERE id = $1 AND status = ANY($3)`
 	// lotteryEntryCreateLockQuery serializes every Create for one card
 	// authorization: a transaction-scoped advisory lock keyed on its id,
 	// released at commit or rollback.
@@ -592,10 +596,10 @@ func (r *LotteryEntryRepository) RevertWin(ctx context.Context, id entity.Lotter
 		// Already Lost: nothing changes and nothing is announced again.
 		return nil
 	}
-	if err := applyTransition(ctx, tx, "lottery_entries", "state", string(id), entryChange, "lost_reason = $4", int16(reason)); err != nil {
+	if err := applyTransition(ctx, tx, lotteryEntryLoseQuery, "lottery_entries", string(id), entryChange, int16(reason)); err != nil {
 		return err
 	}
-	if err := applyTransition(ctx, tx, "orders", "status", string(entry.OrderID), orderChange, ""); err != nil {
+	if err := applyTransition(ctx, tx, orderTransitionQuery, "orders", string(entry.OrderID), orderChange); err != nil {
 		return err
 	}
 	if err := announce(ctx, r.announcer, tx, entity.SubjectLotteryEntryLost, entry); err != nil {

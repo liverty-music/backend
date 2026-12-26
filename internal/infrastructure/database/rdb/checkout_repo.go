@@ -57,6 +57,8 @@ const (
 	checkoutUserLockQuery   = `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`
 	checkoutEventLimitQuery = `SELECT per_account_limit FROM events WHERE id = $1`
 	checkoutEndHeldQuery    = `UPDATE checkouts SET status = $2 WHERE id = $1 AND status = 1`
+	// checkoutTransitionQuery is the compare-and-set of applyTransition.
+	checkoutTransitionQuery = `UPDATE checkouts SET status = $2 WHERE id = $1 AND status = ANY($3)`
 	// orderVoidQuery makes a Pending order Void.
 	orderVoidQuery          = `UPDATE orders SET status = 5 WHERE id = $1 AND status = 4`
 	orderInsertPendingQuery = `
@@ -255,7 +257,7 @@ func checkApplicationFits(ctx context.Context, tx pgx.Tx, userID entity.UserID, 
 func (r *CheckoutRepository) endReplaced(ctx context.Context, tx pgx.Tx, ends []entity.CheckoutEnd, attrs []slog.Attr) error {
 	for _, end := range ends {
 		c := end.Checkout
-		if err := applyTransition(ctx, tx, "checkouts", "status", string(c.ID), end.Transition, ""); err != nil {
+		if err := applyTransition(ctx, tx, checkoutTransitionQuery, "checkouts", string(c.ID), end.Transition); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, orderVoidQuery, string(c.OrderID)); err != nil {

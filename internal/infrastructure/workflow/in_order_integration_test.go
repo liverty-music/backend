@@ -160,8 +160,8 @@ func newSyncStory(t *testing.T, get func(context.Context, string) (*entity.Follo
 	users := entitymocks.NewMockUserRepository(t)
 	users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1"}, nil)
 	transactor := ucmocks.NewMockTransactor(t)
-	transactor.EXPECT().Run(mock.Anything, mock.Anything, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ usecase.Lock, fn func(context.Context) error) error { return fn(ctx) })
+	transactor.EXPECT().LockUser(mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ entity.UserID, fn func(context.Context) error) error { return fn(ctx) })
 	subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
 	subscriptions.EXPECT().GetSubscription(mock.Anything, "sub_1").RunAndReturn(get)
 

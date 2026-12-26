@@ -170,10 +170,10 @@ const resaleEntryLockListedTicketsQuery = `
 // oldest first, leaving out those of a disputed Order: the listed ones whose
 // Ticket is Issued and not admitted. A draw runs it after it has locked the
 // Tickets. Whether admission has opened is the caller's to decide.
-var resaleEntryFreeListingsQuery = `
+const resaleEntryFreeListingsQuery = `
 	SELECT rl.id ` + resaleEntryListedCondition + `
 	  AND listed.status = 1 AND listed.admit_time IS NULL
-	  AND NOT ` + disputedOrderCondition("listed.order_id") + `
+	  AND NOT ` + disputedListedCondition + `
 	ORDER BY rl.create_time, rl.id
 `
 

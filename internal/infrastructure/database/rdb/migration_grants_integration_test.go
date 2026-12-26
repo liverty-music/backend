@@ -78,90 +78,12 @@ var grantsReadWriteRoles = []string{
 	grantsWorkerRole,
 }
 
-// organizerTableWrites is the write set of one app table for the
-// organizer-console-api role. updateColumns lists the only columns it may
-// UPDATE; table-level UPDATE is never granted.
-type organizerTableWrites struct {
-	insert        bool
-	delete        bool
-	updateColumns []string
-}
-
-// organizerWrites is every write the organizer server performs (see
-// 20261008020000_restrict_organizer_console_api_and_zitadel_app_grants.sql,
-// 20261009120000_grant_reception_api_and_restrict_organizer_console_api.sql,
-// 20261010010000_grant_organizer_console_api_ticket_sales.sql,
-// 20261011000000_unify_ticket_sales.sql and
-// 20261013000100_grant_organizer_console_api_event_lifecycle.sql;
-// 20261012000000_one_name_per_concept.sql and
-// 20261012220000_rename_reception_links_to_scanners.sql rename the tables and
-// columns, and the privileges follow them; 20261013000000_event_publish_state.sql
-// drops the draft tables and the series state columns with their privileges;
-// 20261029015006_remodel_ticket_sales.sql drops ticket_types with its
-// privileges and grants the seat type, ticket stock and sale event writes;
-// 20261126103923_drop_replaced_time_home_and_place_columns.sql drops the
-// instant columns of events and ticket_sales with their privileges).
-// Any other app table is SELECT-only for the role.
-var organizerWrites = map[string]organizerTableWrites{
-	"series": {insert: true, delete: true, updateColumns: []string{
-		"title", "type", "source_url", "description", "visibility", "unlisted_token",
-	}},
-	"venues": {insert: true},
-	"events": {insert: true, delete: true, updateColumns: []string{
-		"series_id", "publish_state", "venue_id", "listed_venue_name", "local_event_date", "local_start_time", "local_open_time", "per_account_limit",
-	}},
-	"concert_artists":    {insert: true, delete: true},
-	"ticket_journeys":    {insert: true},
-	"concerts":           {insert: true},
-	"concert_candidates": {delete: true},
-	"series_images":      {insert: true},
-	"payout_accounts":    {insert: true, updateColumns: []string{"provider_account_id", "status", "status_sync_time"}},
-	"scanners":           {insert: true, updateColumns: []string{"status", "link_token", "revoke_time"}},
-	"ticket_sales":       {insert: true, updateColumns: []string{"time_zone", "local_start_time", "local_end_time", "verification_requirement"}},
-	"seat_types":         {insert: true, delete: true},
-	"ticket_stocks":      {insert: true},
-	"ticket_sale_events": {insert: true},
-}
-
-// receptionTableAccess is the access of the reception-api role to one app
-// table. updateColumns lists the only columns it may UPDATE; table-level
-// UPDATE is never granted.
-type receptionTableAccess struct {
-	selects bool
-	// selectColumns lists the only columns it may SELECT when it may not
-	// read the whole table.
-	selectColumns []string
-	insert        bool
-	updateColumns []string
-}
-
-// receptionAccess is every read and write the reception server performs (see
-// 20261009120000_grant_reception_api_and_restrict_organizer_console_api.sql;
-// 20261012220000_rename_reception_links_to_scanners.sql renames reception_links
-// to scanners and token to link_token, and the privileges follow them).
-// The role has no privilege on any other app table.
-var receptionAccess = map[string]receptionTableAccess{
-	"scanners": {selects: true, updateColumns: []string{"status", "bound_public_key", "bind_time", "link_token"}},
-	"events":   {selects: true},
-	// 20261126060405_wall_clock_times.sql: an event's times are read in its
-	// venue's time zone.
-	"venues":             {selects: true},
-	"wallet_public_keys": {selects: true},
-	"tickets":            {selects: true, updateColumns: []string{"admit_time"}},
-	"admissions":         {selects: true, insert: true},
-	"rejected_scans":     {insert: true},
-	// 20261226094951_refuse_being_sold_tickets.sql: Ticket.Admit refuses a
-	// ticket whose listing is being sold.
-	"resale_entries":  {selectColumns: []string{"id", "state"}},
-	"resale_listings": {selectColumns: []string{"ticket_id", "status", "resale_entry_id"}},
-}
-
 // TestMigrationGrants_IAMRoles applies every Atlas migration to a scratch
 // database in which the IAM service-account roles already exist, then checks
-// the privileges each role ends up with on schema app. It fails when a
-// migration (for example a generic `%@%.iam` grant loop) widens the
-// organizer-console-api write set or the reception-api access, or gives
-// zitadel or a retired consumer any app privilege.
+// what they and the humans' users end up with. It fails when a migration (for
+// example a generic `%@%.iam` grant loop) gives zitadel or a retired consumer
+// an app privilege. What each process's own role holds is compared with its
+// code by internal/testutil/dbprivilege.
 func TestMigrationGrants_IAMRoles(t *testing.T) {
 	// Parallel with the other tests: its roles and its database are named
 	// for this run, and it holds the migration lock while its roles exist.
@@ -172,32 +94,6 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 
 	tables := listAppTables(t, ctx, conn)
 	require.Contains(t, tables, grantsProbeTable)
-	for table := range organizerWrites {
-		require.Contains(t, tables, table, "organizer write table missing from schema app")
-	}
-	for table := range receptionAccess {
-		require.Contains(t, tables, table, "reception table missing from schema app")
-	}
-
-	t.Run("organizer-console-api reads every table and writes only its write set", func(t *testing.T) {
-		assert.True(t, hasSchemaUsage(t, ctx, conn, grantsOrganizerRole))
-		for _, table := range tables {
-			want := organizerWrites[table]
-			assert.True(t, hasTablePrivilege(t, ctx, conn, grantsOrganizerRole, table, "SELECT"), "SELECT on %s", table)
-			assert.Equal(t, want.insert, hasTablePrivilege(t, ctx, conn, grantsOrganizerRole, table, "INSERT"), "INSERT on %s", table)
-			assert.Equal(t, want.delete, hasTablePrivilege(t, ctx, conn, grantsOrganizerRole, table, "DELETE"), "DELETE on %s", table)
-			assert.False(t, hasTablePrivilege(t, ctx, conn, grantsOrganizerRole, table, "UPDATE"), "table-level UPDATE on %s", table)
-			for _, privilege := range []string{"TRUNCATE", "REFERENCES", "TRIGGER"} {
-				assert.False(t, hasTablePrivilege(t, ctx, conn, grantsOrganizerRole, table, privilege), "%s on %s", privilege, table)
-			}
-			for _, column := range listColumns(t, ctx, conn, table) {
-				assert.Equal(t, slices.Contains(want.updateColumns, column),
-					hasColumnPrivilege(t, ctx, conn, grantsOrganizerRole, table, column, "UPDATE"),
-					"UPDATE on %s.%s", table, column)
-			}
-		}
-		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsOrganizerRole), "sequence privilege")
-	})
 
 	t.Run("no IAM role or app_writer changes the Atlas migration history", func(t *testing.T) {
 		require.Contains(t, tables, grantsRevisionTable)
@@ -205,13 +101,6 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 			for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
 				assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsRevisionTable, privilege), "%s on the revision table by %s", privilege, role)
 			}
-		}
-	})
-
-	t.Run("organizer-console-api cannot alter evidence or fan records", func(t *testing.T) {
-		for _, table := range []string{"admissions", "rejected_scans", "orders", "users", "identity_verifications"} {
-			assert.False(t, hasAnyColumnPrivilege(t, ctx, conn, grantsOrganizerRole, table, "UPDATE"), "UPDATE on %s", table)
-			assert.False(t, hasTablePrivilege(t, ctx, conn, grantsOrganizerRole, table, "DELETE"), "DELETE on %s", table)
 		}
 	})
 
@@ -257,27 +146,6 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		} {
 			assert.ErrorContains(t, as(t, sql), "permission denied", sql)
 		}
-	})
-
-	t.Run("reception-api holds only the reception reads and writes", func(t *testing.T) {
-		assert.True(t, hasSchemaUsage(t, ctx, conn, grantsReceptionRole))
-		for _, table := range tables {
-			want := receptionAccess[table]
-			assert.Equal(t, want.selects, hasTablePrivilege(t, ctx, conn, grantsReceptionRole, table, "SELECT"), "SELECT on %s", table)
-			assert.Equal(t, want.insert, hasTablePrivilege(t, ctx, conn, grantsReceptionRole, table, "INSERT"), "INSERT on %s", table)
-			for _, privilege := range []string{"UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
-				assert.False(t, hasTablePrivilege(t, ctx, conn, grantsReceptionRole, table, privilege), "table-level %s on %s", privilege, table)
-			}
-			for _, column := range listColumns(t, ctx, conn, table) {
-				assert.Equal(t, want.selects || slices.Contains(want.selectColumns, column),
-					hasColumnPrivilege(t, ctx, conn, grantsReceptionRole, table, column, "SELECT"),
-					"SELECT on %s.%s", table, column)
-				assert.Equal(t, slices.Contains(want.updateColumns, column),
-					hasColumnPrivilege(t, ctx, conn, grantsReceptionRole, table, column, "UPDATE"),
-					"UPDATE on %s.%s", table, column)
-			}
-		}
-		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsReceptionRole), "sequence privilege")
 	})
 
 	// 20261205081444_grant_human_iam_users_readonly_all_schemas.sql
@@ -337,29 +205,10 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.True(t, options.set, "the user can assume the role")
 	})
 
-	// 20261201150000_grant_artist_hero_mirror_app_schema.sql
-	t.Run("artist-hero-mirror reads artists and updates only hero_fanart_image_id", func(t *testing.T) {
-		role := grantsArtistHeroMirrorRole
-		assert.True(t, hasSchemaUsage(t, ctx, conn, role))
-		for _, table := range tables {
-			assert.Equal(t, table == "artists", hasTablePrivilege(t, ctx, conn, role, table, "SELECT"), "SELECT on %s", table)
-			for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
-				assert.False(t, hasTablePrivilege(t, ctx, conn, role, table, privilege), "table-level %s on %s", privilege, table)
-			}
-			for _, column := range listColumns(t, ctx, conn, table) {
-				assert.Equal(t, table == "artists" && column == "hero_fanart_image_id",
-					hasColumnPrivilege(t, ctx, conn, role, table, column, "UPDATE"),
-					"UPDATE on %s.%s", table, column)
-			}
-		}
-		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, role), "sequence privilege")
-		assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsProbeTable, "SELECT"), "default privileges reach a table created later")
-	})
-
-	// The job's own queries run under its role: a column or table the role
-	// cannot read fails here, not in production (the other repository tests
+	// The job's own queries run under its process role: a column or table the
+	// role cannot read fails here, not in production (the other repository tests
 	// run as a superuser).
-	t.Run("artist-hero-mirror runs the job's repository calls under its role", func(t *testing.T) {
+	t.Run("artist-hero-mirror runs the job's repository calls under its process role", func(t *testing.T) {
 		const artistID = "0192f6a0-0000-7000-8000-0000000000aa"
 		_, err := conn.Exec(ctx, `INSERT INTO app.artists (id, name, mbid, fanart)
 			VALUES ($1, 'Hero Role', '5b11f448-2d57-455b-8292-629df8357062', '{"artistbackground":[{"id":"10361","url":"https://assets.fanart.tv/a.jpg","likes":"1","lang":""}]}')`, artistID)
@@ -369,7 +218,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		require.NoError(t, err)
 		cfg.MaxConns = 1
 		cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
-			_, err := c.Exec(ctx, "SET ROLE "+pgx.Identifier{grantsArtistHeroMirrorRole}.Sanitize())
+			_, err := c.Exec(ctx, "SET ROLE artist_hero_mirror")
 			return err
 		}
 		pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -583,17 +432,6 @@ func listTables(t *testing.T, ctx context.Context, conn *pgx.Conn, schema string
 	return tables
 }
 
-func listColumns(t *testing.T, ctx context.Context, conn *pgx.Conn, table string) []string {
-	t.Helper()
-	rows, err := conn.Query(ctx,
-		`SELECT column_name FROM information_schema.columns WHERE table_schema = 'app' AND table_name = $1 ORDER BY ordinal_position`,
-		table)
-	require.NoError(t, err)
-	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
-	return columns
-}
-
 func hasSchemaUsage(t *testing.T, ctx context.Context, conn *pgx.Conn, role string) bool {
 	t.Helper()
 	var ok bool
@@ -633,13 +471,6 @@ func hasAnyColumnPrivilege(t *testing.T, ctx context.Context, conn *pgx.Conn, ro
 	t.Helper()
 	var ok bool
 	require.NoError(t, conn.QueryRow(ctx, `SELECT has_any_column_privilege($1, 'app.' || $2, $3)`, role, table, privilege).Scan(&ok))
-	return ok
-}
-
-func hasColumnPrivilege(t *testing.T, ctx context.Context, conn *pgx.Conn, role, table, column, privilege string) bool {
-	t.Helper()
-	var ok bool
-	require.NoError(t, conn.QueryRow(ctx, `SELECT has_column_privilege($1, 'app.' || $2, $3, $4)`, role, table, column, privilege).Scan(&ok))
 	return ok
 }
 

@@ -259,7 +259,7 @@ func (r *RefundRepository) CommitRefund(ctx context.Context, commit entity.Refun
 // the commit.
 func orderDisputed(ctx context.Context, tx pgx.Tx, orderID entity.OrderID, attrs slog.Attr) (bool, error) {
 	var disputed bool
-	if err := tx.QueryRow(ctx, `SELECT `+disputedOrderCondition("$1"), string(orderID)).Scan(&disputed); err != nil {
+	if err := tx.QueryRow(ctx, orderDisputedQuery, string(orderID)).Scan(&disputed); err != nil {
 		return false, toAppErr(err, "failed to check the order's disputes in refund tx", attrs)
 	}
 	return disputed, nil

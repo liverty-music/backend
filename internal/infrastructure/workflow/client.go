@@ -17,13 +17,12 @@ import (
 
 var _ usecase.Workflows = (*Client)(nil)
 
-// Client starts, signals and awaits workflows without running them. API
+// Client starts and awaits workflows without running them. API
 // servers and jobs use it; it never calls Launch, so no
 // process but the worker recovers or runs a workflow, and cancelling a request
 // context can never cancel a workflow.
 type Client struct {
-	c    dbos.Client
-	pool *pgxpool.Pool
+	c dbos.Client
 }
 
 // NewClient connects a DBOS client to the system tables over pool, the
@@ -39,7 +38,7 @@ func NewClient(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger) 
 	if err != nil {
 		return nil, toAppErr(err, "connect the workflow client")
 	}
-	return &Client{c: c, pool: pool}, nil
+	return &Client{c: c}, nil
 }
 
 // Close releases the client and closes the database pool NewClient was given
@@ -115,15 +114,6 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	return toAppErr(err, "start workflow "+workflow)
 }
 
-// Send sends message, JSON-encoded, to the workflow id under topic.
-func (c *Client) Send(ctx context.Context, id, topic string, message any) error {
-	raw, err := json.Marshal(message)
-	if err != nil {
-		return apperr.Wrap(err, codes.InvalidArgument, "encode the workflow message")
-	}
-	return toAppErr(dbos.Send(c.c, id, raw, topic), "send to workflow "+id)
-}
-
 // Await waits up to timeout for the workflow id to end and decodes its result
 // into out.
 func (c *Client) Await(ctx context.Context, id string, timeout time.Duration, out any) error {
@@ -145,24 +135,6 @@ func (c *Client) Await(ctx context.Context, id string, timeout time.Duration, ou
 		return apperr.Wrap(err, codes.Internal, "decode the result of workflow "+id)
 	}
 	return nil
-}
-
-// cancelNotStartedQuery deletes a workflow that is still waiting to start, in
-// one statement, so a queue runner that dequeues it at the same moment either
-// sees it gone or has already moved it to PENDING. DBOS's CancelWorkflow also
-// stops running workflows and leaves them CANCELLED, which the admin report
-// would page about; a workflow that never started has nothing to report.
-const cancelNotStartedQuery = `DELETE FROM dbos.workflow_status
-WHERE workflow_uuid = $1 AND status IN ('ENQUEUED', 'DELAYED')`
-
-// Cancel deletes the workflow id if it has not started yet and reports
-// whether it did. Starting the id again afterwards starts a new run.
-func (c *Client) Cancel(ctx context.Context, id string) (bool, error) {
-	tag, err := c.pool.Exec(ctx, cancelNotStartedQuery, id)
-	if err != nil {
-		return false, apperr.Wrap(err, codes.Internal, "cancel workflow "+id)
-	}
-	return tag.RowsAffected() == 1, nil
 }
 
 // List returns the workflows in the given statuses (all when none), newest

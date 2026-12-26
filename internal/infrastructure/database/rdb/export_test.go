@@ -18,6 +18,9 @@ var (
 // ApplyTransitionOfLotteryEntry exposes applyTransition for the entry state.
 var ApplyTransitionOfLotteryEntry = applyTransition[entity.LotteryEntryState]
 
+// LotteryEntryLoseQuery is the query ApplyTransitionOfLotteryEntry is used with.
+const LotteryEntryLoseQuery = lotteryEntryLoseQuery
+
 // The publish-state SQL fragments, exposed for their parity tests.
 const (
 	FanVisibleCondition      = fanVisibleCondition

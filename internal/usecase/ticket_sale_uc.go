@@ -209,7 +209,7 @@ func errNotOwnSeries() error {
 // not the Organizer's; fn checks the owner.
 func lockSeries(ctx context.Context, transactor Transactor, seriesID string, fn func(ctx context.Context) error) error {
 	locked := false
-	err := transactor.Run(ctx, LockSeries(seriesID), func(ctx context.Context) error {
+	err := transactor.LockSeries(ctx, seriesID, func(ctx context.Context) error {
 		locked = true
 		return fn(ctx)
 	})
