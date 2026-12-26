@@ -334,6 +334,16 @@ type routedCards struct {
 	// afterCapture, when set, runs after a capture succeeds, as what happens
 	// between the charge and the issue of an Order.
 	afterCapture func(ctx context.Context)
+	// outage, when set, makes the next capture fail Unavailable after it
+	// runs, as what happens while the provider cannot be reached.
+	outage func(ctx context.Context)
+}
+
+// failNextCapture makes the next capture fail Unavailable, running fn first.
+func (r *routedCards) failNextCapture(fn func(ctx context.Context)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.outage = fn
 }
 
 // onCapture sets what runs after the next captures; nil runs nothing.
@@ -366,6 +376,14 @@ func (r *routedCards) Get(ctx context.Context, id string) (*entity.CardAuthoriza
 
 // Capture charges the card authorization at the provider that holds it.
 func (r *routedCards) Capture(ctx context.Context, id string) error {
+	r.mu.Lock()
+	outage := r.outage
+	r.outage = nil
+	r.mu.Unlock()
+	if outage != nil {
+		outage(ctx)
+		return apperr.New(codes.Unavailable, "the payment provider cannot be reached")
+	}
 	if err := r.pick(id).Capture(ctx, id); err != nil {
 		return err
 	}

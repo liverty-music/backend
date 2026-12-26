@@ -89,8 +89,8 @@ const (
 	ResaleEntryLostReasonCardNotCharged ResaleEntryLostReason = 3
 
 	// ResaleEntryLostReasonPaymentNotCompletedBeforeShow means the entry won
-	// but its payment could not be completed before its event's start time,
-	// so its card authorization was released without a charge.
+	// but its payment could not be completed before admission to its event
+	// opened, so its card authorization was released without a charge.
 	ResaleEntryLostReasonPaymentNotCompletedBeforeShow ResaleEntryLostReason = 4
 
 	// ResaleEntryLostReasonListingCancelled means the entry won and its card
@@ -281,27 +281,28 @@ func (e *ResaleEntry) RevertWin(reason ResaleEntryLostReason) error {
 type ResaleChargeGate int8
 
 const (
-	// ResaleChargeGateOpen means the concert is published and the show has not
-	// begun: the card authorization is charged.
+	// ResaleChargeGateOpen means the concert is published and admission has not
+	// opened: the card authorization is charged.
 	ResaleChargeGateOpen ResaleChargeGate = iota
 	// ResaleChargeGateConcertStopped means the event is no longer published:
 	// nothing is charged, except that an earlier try may have charged the card
 	// authorization with its outcome unknown ([CardAuthorization.CountsAsCharged]).
 	ResaleChargeGateConcertStopped
-	// ResaleChargeGateShowBegan means the event's start time has come: no
-	// charge is tried any more.
-	ResaleChargeGateShowBegan
+	// ResaleChargeGateAdmissionOpened means admission to the event has opened:
+	// no charge is tried any more, since the listing fan may be admitted from
+	// then on.
+	ResaleChargeGateAdmissionOpened
 )
 
 // ResaleChargeGateAt decides whether a Won entry's card authorization may be
-// charged at now for an event starting at start. A concert no longer
+// charged at now for an event starting at start ([AdmissionOpenTime]). A concert no longer
 // published stops the charge before the clock does.
 func ResaleChargeGateAt(published bool, now, start time.Time) ResaleChargeGate {
 	switch {
 	case !published:
 		return ResaleChargeGateConcertStopped
-	case !now.Before(start):
-		return ResaleChargeGateShowBegan
+	case !now.Before(AdmissionOpenTime(start)):
+		return ResaleChargeGateAdmissionOpened
 	}
 	return ResaleChargeGateOpen
 }
@@ -319,19 +320,19 @@ const (
 	// ResaleChargeOutcomeCardNotCharged means the card authorization can no
 	// longer be charged.
 	ResaleChargeOutcomeCardNotCharged
-	// ResaleChargeOutcomeShowBegan means the show began without a successful
-	// charge; the entry is Lost only once the payment provider confirms
-	// nothing was charged.
-	ResaleChargeOutcomeShowBegan
+	// ResaleChargeOutcomeAdmissionOpened means admission opened without a
+	// successful charge; the entry is Lost only once the payment provider
+	// confirms nothing was charged.
+	ResaleChargeOutcomeAdmissionOpened
 )
 
 // ResaleChargeOutcomeAt returns how the charge ended at gate: charged tells
 // whether the card authorization was charged (for a stopped concert, whether
-// it counts as charged). A show that began leaves the charge open.
+// it counts as charged). Admission having opened leaves the charge open.
 func ResaleChargeOutcomeAt(gate ResaleChargeGate, charged bool) ResaleChargeOutcome {
 	switch {
-	case gate == ResaleChargeGateShowBegan:
-		return ResaleChargeOutcomeShowBegan
+	case gate == ResaleChargeGateAdmissionOpened:
+		return ResaleChargeOutcomeAdmissionOpened
 	case charged:
 		return ResaleChargeOutcomeCharged
 	case gate == ResaleChargeGateConcertStopped:
@@ -348,7 +349,7 @@ func (o ResaleChargeOutcome) LostReason() ResaleEntryLostReason {
 		return ResaleEntryLostReasonConcertCancelled
 	case ResaleChargeOutcomeCardNotCharged:
 		return ResaleEntryLostReasonCardNotCharged
-	case ResaleChargeOutcomeShowBegan:
+	case ResaleChargeOutcomeAdmissionOpened:
 		return ResaleEntryLostReasonPaymentNotCompletedBeforeShow
 	}
 	return ResaleEntryLostReasonUnspecified
@@ -363,42 +364,27 @@ const ResaleDrawHour = 12
 // retries, within this time.
 const ResaleLapseLead = 24 * time.Hour
 
-// ResaleDrawAt reports whether a resale draw of the event starting at the
+// ResaleDrawDue decides whether a resale draw of the event starting at the
 // instant start at a Venue in venueZone runs at t, and whether it is the
-// event's last: 12:00 in venueZone on every day before the event's day, and the
-// event's resale deadline on its day, which is the last draw
-// ([ResaleDeadlineAt]).
-func ResaleDrawAt(t, start time.Time, venueZone *time.Location) (draw, last bool) {
-	deadline := ResaleDeadlineAt(start, venueZone)
-	if t.Equal(deadline) {
+// event's last. Draws are scheduled at 12:00 in venueZone on every day before
+// the event's day, as long as that is before the event's resale deadline, and
+// at the deadline, which is the last one ([ResaleDeadlineAt]). After the
+// deadline the last draw is still due: a stock that still has Entered entries
+// then missed it (the worker was down, and the schedule does not backfill).
+func ResaleDrawDue(t, start time.Time, venueZone *time.Location) (due, last bool) {
+	if !t.Before(ResaleDeadlineAt(start, venueZone)) {
 		return true, true
 	}
-	if !t.Before(deadline) {
-		return false, false
-	}
 	local := t.In(venueZone)
-	return local.Hour() == ResaleDrawHour && local.Minute() == 0 && local.Second() == 0 && local.Nanosecond() == 0, false
+	noon := local.Hour() == ResaleDrawHour && local.Minute() == 0 && local.Second() == 0 && local.Nanosecond() == 0
+	return noon && beforeEventDay(local, start), false
 }
 
-// ResaleLastDrawMissed reports whether t is after the resale deadline of the
-// event starting at start. A stock that still has Entered entries then
-// missed its last draw (the worker was down at the deadline, and the
-// schedule does not backfill): the next run ends them as the last draw
-// would have, except that it allocates no listing, since every listing
-// expired at the deadline.
-func ResaleLastDrawMissed(t, start time.Time, venueZone *time.Location) bool {
-	return t.After(ResaleDeadlineAt(start, venueZone))
-}
-
-// ResaleDrawDue decides whether a resale draw of the event starting at start
-// runs at t: draw is true at a scheduled draw time ([ResaleDrawAt]), last when
-// that draw is the event's last, and missed when t is past the deadline, so
-// the last draw was missed ([ResaleLastDrawMissed]). due is draw or missed:
-// a stock that still has Entered entries past its deadline is drawn now.
-func ResaleDrawDue(t, start time.Time, venueZone *time.Location) (due, last, missed bool) {
-	draw, last := ResaleDrawAt(t, start, venueZone)
-	missed = ResaleLastDrawMissed(t, start, venueZone)
-	return draw || missed, last, missed
+// beforeEventDay reports whether the day of t is before the day of the event
+// starting at start, both in t's zone.
+func beforeEventDay(t, start time.Time) bool {
+	event := start.In(t.Location())
+	return t.Format(time.DateOnly) < event.Format(time.DateOnly)
 }
 
 // NextResaleDrawTime returns the first resale draw of the event starting at
@@ -413,7 +399,7 @@ func NextResaleDrawTime(now, start time.Time, venueZone *time.Location) (time.Ti
 	if !next.After(now) {
 		next = next.AddDate(0, 0, 1)
 	}
-	if next.Before(deadline) {
+	if next.Before(deadline) && beforeEventDay(next, start) {
 		return next, true
 	}
 	return deadline, true
@@ -594,8 +580,12 @@ type ResaleEntryRepository interface {
 	// draw time and its listings are allocated to it, every lapsing entry
 	// becomes Lapsed and every loser Lost with the outcome's lost reason, both
 	// with the draw time and their Orders Void. Every entry must still be
-	// Entered and every listing still Listed and allocated to no entry or to
-	// a Lost one; otherwise nothing is recorded.
+	// Entered and every listing still Listed, allocated to no entry or to a
+	// Lost one, and of a Ticket that is Issued and has no admit time;
+	// otherwise nothing is recorded. The draw holds the row locks of those
+	// Tickets, which Ticket.Admit takes, so of a draw and an admission at the
+	// same moment either the Ticket is admitted and not allocated, or it is
+	// allocated and Admit reports BeingSold.
 	//
 	// # Possible errors
 	//

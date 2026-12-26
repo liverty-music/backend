@@ -207,6 +207,8 @@ func (uc *ticketUseCase) admitTickets(ctx context.Context, scanner *entity.Scann
 			reject(ticketID, uc.alreadyAdmitted(ctx, ticketID, admitted.AdmitTime))
 		case entity.AdmitOutcomeVoided:
 			reject(ticketID, RejectedTicket{Reason: entity.RejectedScanReasonVoided})
+		case entity.AdmitOutcomeBeingSold:
+			reject(ticketID, RejectedTicket{Reason: entity.RejectedScanReasonBeingSold})
 		}
 	}
 	uc.appendRejections(ctx, rejections)

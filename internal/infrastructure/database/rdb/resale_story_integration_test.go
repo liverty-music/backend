@@ -43,7 +43,7 @@ func (s *firstComeStory) assertValidForEntry(fan entity.UserID, count int) {
 	require.Len(s.t, tickets, count)
 	for _, tk := range tickets {
 		assert.Equal(s.t, entity.TicketStatusIssued, tk.Status)
-		assert.True(s.t, tk.IsAdmissible(), "the Ticket stays valid for entry")
+		assert.True(s.t, tk.IsAdmissible(nil), "the Ticket stays valid for entry")
 	}
 }
 

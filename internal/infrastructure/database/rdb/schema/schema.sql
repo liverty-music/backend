@@ -1174,7 +1174,7 @@ CREATE TABLE IF NOT EXISTS resale_listings (
     CONSTRAINT chk_resale_listings_provider_refund_id_not_empty CHECK (provider_refund_id IS NULL OR provider_refund_id <> '')
 );
 
-COMMENT ON TABLE resale_listings IS 'A fan''s offer of one ticket for official resale (公式リセール) at face value. Status 1=Listed, 2=Sold, 3=Withdrawn, 4=Cancelled; Expired is derived when read (Listed at or after 3 hours before the event start) and never stored. The resale fee (10% of price, rounded down) and the refund amount (price minus fee) are derived from price.';
+COMMENT ON TABLE resale_listings IS 'A fan''s offer of one ticket for official resale (公式リセール) at face value. Status 1=Listed, 2=Sold, 3=Withdrawn, 4=Cancelled. A Listed listing allocated to a Won resale entry is being sold: its ticket admits no one. Expired is derived when read (Listed at or after 4 hours before the event start and not being sold) and never stored. The resale fee (10% of price, rounded down) and the refund amount (price minus fee) are derived from price.';
 COMMENT ON COLUMN resale_listings.id IS 'Unique listing identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN resale_listings.ticket_id IS 'The ticket offered; its order (tickets.order_id) is the one whose charge the user is refunded from';
 COMMENT ON COLUMN resale_listings.user_id IS 'The fan offering it: the ticket''s user (no FK, as for checkouts.user_id)';
@@ -1432,16 +1432,16 @@ CREATE TABLE IF NOT EXISTS rejected_scans (
     reason            SMALLINT    NOT NULL,
     scan_time        TIMESTAMPTZ NOT NULL,
     CONSTRAINT chk_rejected_scans_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
-    CONSTRAINT chk_rejected_scans_reason CHECK (reason IN (1, 2, 3, 5, 6)),
+    CONSTRAINT chk_rejected_scans_reason CHECK (reason IN (1, 2, 3, 5, 6, 7)),
     CONSTRAINT chk_rejected_scans_ticket_unless_forged CHECK ((reason = 1) = (ticket_id IS NULL))
 );
 
-COMMENT ON TABLE rejected_scans IS 'Append-only note of a refused scan (Forged, Expired, OtherEvent) or of one refused ticket in it (Voided, AlreadyAdmitted). Reason 1=Forged, 2=Expired, 3=OtherEvent, 5=Voided, 6=AlreadyAdmitted (4 is retired).';
+COMMENT ON TABLE rejected_scans IS 'Append-only note of a refused scan (Forged, Expired, OtherEvent) or of one refused ticket in it (Voided, AlreadyAdmitted, BeingSold). Reason 1=Forged, 2=Expired, 3=OtherEvent, 5=Voided, 6=AlreadyAdmitted, 7=BeingSold (4 is retired).';
 COMMENT ON COLUMN rejected_scans.id IS 'Unique rejected scan identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN rejected_scans.event_id IS 'The event of the scanner that scanned';
 COMMENT ON COLUMN rejected_scans.scanner_id IS 'The scanner that scanned';
 COMMENT ON COLUMN rejected_scans.ticket_id IS 'The presented ticket the refusal is about; NULL exactly when the reason is Forged. No FK: a genuine code may present an id that is no ticket';
-COMMENT ON COLUMN rejected_scans.reason IS 'Why it was refused: 1=Forged, 2=Expired, 3=OtherEvent, 5=Voided, 6=AlreadyAdmitted';
+COMMENT ON COLUMN rejected_scans.reason IS 'Why it was refused: 1=Forged, 2=Expired, 3=OtherEvent, 5=Voided, 6=AlreadyAdmitted, 7=BeingSold (the ticket''s listing is being sold to another fan)';
 COMMENT ON COLUMN rejected_scans.scan_time IS 'When the scan was decided';
 
 CREATE INDEX IF NOT EXISTS idx_rejected_scans_event_id ON rejected_scans(event_id);

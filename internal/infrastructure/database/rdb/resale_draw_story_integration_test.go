@@ -522,3 +522,107 @@ func TestResaleDrawStory_ConcertCancelledWhileTheSaleIsCompleted(t *testing.T) {
 	require.NotNil(t, order.Refund)
 	assert.Equal(t, int64(5000), order.Refund.Amount)
 }
+
+// resaleDay is a resale story whose event starts 8 days after the first-come
+// sale opens, with the seller's one listing, the buyer's Entered entry and a
+// Scanner of the event.
+type resaleDay struct {
+	*resaleStory
+
+	start   time.Time
+	stock   *entity.TicketStock
+	listed  entity.TicketID
+	buyer   entity.UserID
+	won     *entity.ResaleEntry
+	scanner *entity.Scanner
+}
+
+func newResaleDay(t *testing.T, db *rdb.Database) *resaleDay {
+	t.Helper()
+	s := newResaleStory(t, db)
+	start := storyWindowStart.Add(8 * 24 * time.Hour)
+	_, err := db.Pool.Exec(s.ctx, `UPDATE events SET local_start_time = $2::text::time, local_event_date = $3 WHERE id = $1`,
+		s.eventID, start.In(storyJST).Format("15:04"), start.In(storyJST).Format(time.DateOnly))
+	require.NoError(t, err)
+	stock, seller := s.soldOutTo(2)
+	listed := s.listOne(seller)
+	buyer := s.newFan()
+	entry := s.apply(stock.ID, buyer, 1, "pm_card_visa")
+	return &resaleDay{
+		resaleStory: s, start: start, stock: stock, listed: listed.Listing.TicketID,
+		buyer: buyer, won: entry, scanner: seedScanner(t, db, s.eventID),
+	}
+}
+
+// lastDraw runs the event's last draw and what follows it.
+func (s *resaleDay) lastDraw() {
+	s.t.Helper()
+	s.draw(entity.ResaleDeadlineAt(s.start, storyJST), s.stock.ID)
+}
+
+// admit scans the Ticket at the venue at the time.
+func (s *resaleDay) admit(ticketID entity.TicketID, at time.Time) (entity.AdmitOutcome, error) {
+	got, err := rdb.NewTicketRepository(s.db, testAnnouncer).Admit(context.Background(), ticketID, s.scanner.ID, at)
+	return got.Outcome, err
+}
+
+// assertAdmits scans the Ticket and expects the outcome.
+func (s *resaleDay) assertAdmits(want entity.AdmitOutcome, ticketID entity.TicketID, at time.Time) {
+	s.t.Helper()
+	got, err := s.admit(ticketID, at)
+	require.NoError(s.t, err)
+	assert.Equal(s.t, want, got)
+}
+
+func TestResaleDrawStory_WonAndChargedBeforeAdmissionOpens(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	// @spec stories/resell-a-ticket "Won and charged before admission opens"
+	// @spec stories/enter-a-venue-with-a-ticket "Sale completed"
+	s := newResaleDay(t, db)
+	var during entity.AdmitOutcome
+	var duringErr error
+	s.checkoutCards.onCapture(func(context.Context) {
+		s.checkoutCards.onCapture(nil)
+		during, duringErr = s.admit(s.listed, s.now)
+	})
+
+	s.lastDraw()
+
+	require.NoError(t, duringErr)
+	assert.Equal(t, entity.AdmitOutcomeBeingSold, during, "refused while the winner is being charged")
+	won := s.eventTickets(s.buyer)
+	require.Len(t, won, 1)
+	opens := entity.AdmissionOpenTime(s.start)
+	s.assertAdmits(entity.AdmitOutcomeAdmitted, won[0].ID, opens)
+	s.assertAdmits(entity.AdmitOutcomeVoided, s.listed, opens)
+}
+
+func TestResaleDrawStory_ChargeNotPossibleBeforeAdmissionOpens(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	// @spec stories/resell-a-ticket "Charge not possible before admission opens"
+	// @spec stories/resell-a-ticket "Listing fan arrives while the outcome is unknown"
+	// @spec stories/enter-a-venue-with-a-ticket "Sale ends without a charge"
+	s := newResaleDay(t, db)
+	opens := entity.AdmissionOpenTime(s.start)
+	var during entity.AdmitOutcome
+	var duringErr error
+	// The provider cannot be reached at the last draw and answers again after
+	// admission opened; the listing fan is scanned in between.
+	s.checkoutCards.failNextCapture(func(ctx context.Context) {
+		s.now = opens.Add(10 * time.Minute)
+		during, duringErr = s.admit(s.listed, s.now)
+	})
+
+	s.lastDraw()
+
+	require.NoError(t, duringErr)
+	assert.Equal(t, entity.AdmitOutcomeBeingSold, during, "staff see that the ticket is being resold")
+	lost := s.entry(s.won.ID)
+	assert.Equal(t, entity.ResaleEntryStateLost, lost.State)
+	assert.Equal(t, entity.ResaleEntryLostReasonPaymentNotCompletedBeforeShow, lost.LostReason)
+	assert.Equal(t, stripe.PaymentIntentStatusCanceled, s.intentStatus(lost), "nothing was charged")
+	assert.Len(t, s.emailsTo(s.buyer), 1, "the winning fan is told")
+	s.assertAdmits(entity.AdmitOutcomeAdmitted, s.listed, s.now.Add(time.Minute))
+}

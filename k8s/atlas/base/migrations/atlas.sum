@@ -1,4 +1,4 @@
-h1:4/RxV14rfgdc/q2suQQmzrxa+n2sM1CQEG83e2CcRfQ=
+h1:Muz+keu+qDeltANkTAEso7pkk3uo2pI61KSYzxnxuE8=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -194,4 +194,5 @@ h1:4/RxV14rfgdc/q2suQQmzrxa+n2sM1CQEG83e2CcRfQ=
 20261223150000_create_record_announcements.sql h1:Pqtq79e7ZSFMd7i9kIt9gVCUAMJ9LlibHhvtW1uSnOI=
 20261224082203_drop_events_outbox.sql h1:GIpWwCrK0VElVmDFNH+52O6fUSoxxxyhDouwS1EVXMI=
 20261226094609_create_process_roles.sql h1:By6TKujUbJqEQ+cFoAKzv1gQKPGxPZdXhihkpitVwtI=
-20261226094643_prepare_events_in_place.sql h1:9/+bltgHCyZfPICzMBtSK9sVhQmqav19Efb7PAgndvc=
+20261226094951_refuse_being_sold_tickets.sql h1:Y0KYRH3Ol0rLnW1tAfNuho0r8GxIoYkTBrwsDzte+xk=
+20261226150000_prepare_events_in_place.sql h1:9rAC5ZVf0RwTeUdgIeovRnCniGt5WllkKG3ykWCeoAE=

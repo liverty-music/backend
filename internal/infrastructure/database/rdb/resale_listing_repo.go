@@ -45,9 +45,9 @@ const (
 	resaleListingTicketStockQuery = `SELECT ticket_stock_id FROM resale_listings WHERE id = $1`
 	// resaleListingLockedQuery reads the listing under its row lock, with its
 	// event's local date and start time and its Venue's time zone for the
-	// deadline.
+	// deadline, and its Ticket's status and admit time.
 	resaleListingLockedQuery = `
-		SELECT ` + resaleListingColumns + `, e.local_event_date, e.local_start_time::text, v.time_zone` + resaleListingFrom + `
+		SELECT ` + resaleListingColumns + `, e.local_event_date, e.local_start_time::text, v.time_zone, t.status, t.admit_time` + resaleListingFrom + `
 		JOIN events e ON e.id = t.event_id
 		JOIN venues v ON v.id = e.venue_id
 		WHERE rl.id = $1
@@ -181,8 +181,10 @@ func (r *ResaleListingRepository) Withdraw(ctx context.Context, id entity.Resale
 		eventDate time.Time
 		startAt   *string
 		zone      string
+		status    int16
+		admitAt   sql.NullTime
 	)
-	l, err := scanResaleListing(tx.QueryRow(ctx, resaleListingLockedQuery, string(id)), &eventDate, &startAt, &zone)
+	l, err := scanResaleListing(tx.QueryRow(ctx, resaleListingLockedQuery, string(id)), &eventDate, &startAt, &zone, &status, &admitAt)
 	if err != nil {
 		return toAppErr(err, "failed to lock resale listing", attrs)
 	}
@@ -190,8 +192,9 @@ func (r *ResaleListingRepository) Withdraw(ctx context.Context, id entity.Resale
 		return nil
 	}
 	deadline, ok := entity.ResaleDeadlineOf(&entity.Event{LocalDate: eventDate, StartTime: timeOfDayFromText(startAt), Venue: &entity.Venue{TimeZone: &zone}})
-	if !ok || !l.IsWithdrawableAt(now, deadline) {
-		return apperr.New(codes.FailedPrecondition, "the listing is sold, cancelled, expired or allocated to a resale entry being charged", attrs)
+	ticket := &entity.Ticket{ID: l.TicketID, Status: entity.TicketStatus(status), AdmitTime: optionalTime(admitAt)}
+	if !ok || !l.IsWithdrawableAt(now, deadline, ticket) {
+		return apperr.New(codes.FailedPrecondition, "the listing is sold, cancelled, expired, allocated to a resale entry being charged or of a voided or admitted ticket", attrs)
 	}
 	if _, err := tx.Exec(ctx, resaleListingWithdrawQuery, string(id), now); err != nil {
 		return toAppErr(err, "failed to withdraw resale listing", attrs)

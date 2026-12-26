@@ -83,12 +83,16 @@ func stepOptions(name string, o usecase.StepOptions) []dbos.StepOption {
 	if o.MaxTries > 0 {
 		maxRetries = o.MaxTries - 1
 	}
+	maxInterval := stepMaxInterval
+	if o.MaxInterval > 0 {
+		maxInterval = o.MaxInterval
+	}
 	return []dbos.StepOption{
 		dbos.WithStepName(name),
 		dbos.WithStepRetryPredicate(isTransient),
 		dbos.WithStepBaseInterval(baseInterval),
 		dbos.WithStepBackoffFactor(stepBackoffFactor),
-		dbos.WithStepMaxInterval(stepMaxInterval),
+		dbos.WithStepMaxInterval(maxInterval),
 		dbos.WithStepMaxRetries(maxRetries),
 	}
 }
@@ -100,13 +104,17 @@ func retryDelay(o usecase.StepOptions, try int) time.Duration {
 	if o.RetryInterval > 0 {
 		delay = o.RetryInterval
 	}
+	maxInterval := stepMaxInterval
+	if o.MaxInterval > 0 {
+		maxInterval = o.MaxInterval
+	}
 	for range try - 1 {
-		if delay >= stepMaxInterval {
+		if delay >= maxInterval {
 			break
 		}
 		delay = time.Duration(float64(delay) * stepBackoffFactor)
 	}
-	return min(delay, stepMaxInterval)
+	return min(delay, maxInterval)
 }
 
 // isTransient reports whether a failed step is tried again.

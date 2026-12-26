@@ -93,14 +93,33 @@ const (
 		UPDATE orders SET status = 5 FROM ended WHERE orders.id = ended.order_id AND orders.status = 4
 		RETURNING orders.id
 	`
+	// resaleEntryLockEnteredQuery and resaleEntryLockEnteredOrdersQuery lock
+	// the stock's Entered entries and then their Orders, each in id order,
+	// before a draw locks any Ticket.
+	resaleEntryLockEnteredQuery = `
+		SELECT re.id FROM resale_entries re
+		JOIN orders o ON o.id = re.order_id
+		WHERE o.ticket_stock_id = $1 AND re.state = 1
+		ORDER BY re.id
+		FOR UPDATE OF re
+	`
+	resaleEntryLockEnteredOrdersQuery = `
+		SELECT o.id FROM orders o
+		JOIN resale_entries re ON re.order_id = o.id
+		WHERE o.ticket_stock_id = $1 AND re.state = 1
+		ORDER BY o.id
+		FOR UPDATE OF o
+	`
 	// resaleEntryAllocateQuery allocates the listings $2 of the stock $3 to
-	// the entry $1 when each is Listed and allocated to no entry or to a Lost
-	// one, and returns the listings it allocated.
+	// the entry $1 when each is Listed, allocated to no entry or to a Lost
+	// one and of an Issued Ticket without an admit time, and returns the
+	// listings it allocated. It runs under the Tickets' row locks.
 	resaleEntryAllocateQuery = `
 		UPDATE resale_listings rl SET resale_entry_id = $1
 		WHERE rl.id = ANY($2::uuid[]) AND rl.ticket_stock_id = $3 AND rl.status = 1
 		  AND (rl.resale_entry_id IS NULL
 		       OR EXISTS (SELECT 1 FROM resale_entries x WHERE x.id = rl.resale_entry_id AND x.state = 3))
+		  AND EXISTS (SELECT 1 FROM tickets t WHERE t.id = rl.ticket_id AND t.status = 1 AND t.admit_time IS NULL)
 		RETURNING rl.id
 	`
 	// resaleEntryStockQuery reads the stock of the entry's Order; no row when
@@ -127,14 +146,33 @@ const (
 	`
 )
 
-// resaleEntryFreeListingsQuery lists the stock's listings free for a draw,
-// oldest first: Listed, allocated to no entry or a Lost one, and of an Order
-// that is not disputed.
-const resaleEntryFreeListingsQuery = `
-	SELECT rl.id FROM resale_listings rl
+// resaleEntryListedCondition selects the stock's listings that are Listed and
+// allocated to no entry or a Lost one.
+const resaleEntryListedCondition = `
+	FROM resale_listings rl
 	JOIN tickets listed ON listed.id = rl.ticket_id
 	LEFT JOIN resale_entries x ON x.id = rl.resale_entry_id
 	WHERE rl.ticket_stock_id = $1 AND rl.status = 1 AND (rl.resale_entry_id IS NULL OR x.state = 3)
+`
+
+// resaleEntryLockListedTicketsQuery locks, in id order, the Tickets of those
+// listings, the lock Ticket.Admit takes. It includes the listings of disputed
+// Orders: a Dispute that closes before the free listings are read must not
+// leave one of them unlocked.
+const resaleEntryLockListedTicketsQuery = `
+	SELECT t.id FROM tickets t
+	WHERE t.id IN (SELECT rl.ticket_id ` + resaleEntryListedCondition + `)
+	ORDER BY t.id
+	FOR UPDATE
+`
+
+// resaleEntryFreeListingsQuery lists the stock's listings free for a draw,
+// oldest first, leaving out those of a disputed Order: the listed ones whose
+// Ticket is Issued and not admitted. A draw runs it after it has locked the
+// Tickets. Whether admission has opened is the caller's to decide.
+const resaleEntryFreeListingsQuery = `
+	SELECT rl.id ` + resaleEntryListedCondition + `
+	  AND listed.status = 1 AND listed.admit_time IS NULL
 	  AND NOT ` + disputedListedCondition + `
 	ORDER BY rl.create_time, rl.id
 `
@@ -354,6 +392,13 @@ func (r *ResaleEntryRepository) draw(ctx context.Context, stockID entity.TicketS
 
 	if _, err := tx.Exec(ctx, ticketStockLockQuery, string(stockID)); err != nil {
 		return entity.ResaleDrawOutcome{}, toAppErr(err, "failed to lock the ticket stock", attrs...)
+	}
+	// Each lock is its own statement, so the draw reads the Tickets only after
+	// an admission that held one of them committed.
+	for _, query := range []string{resaleEntryLockEnteredQuery, resaleEntryLockEnteredOrdersQuery, resaleEntryLockListedTicketsQuery} {
+		if _, err := tx.Exec(ctx, query, string(stockID)); err != nil {
+			return entity.ResaleDrawOutcome{}, toAppErr(err, "failed to lock the rows of a resale draw", slog.String("ticket_stock_id", string(stockID)))
+		}
 	}
 	outcome, err := outcomeOf(tx)
 	if err != nil {

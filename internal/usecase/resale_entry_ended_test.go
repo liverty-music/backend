@@ -259,7 +259,7 @@ func TestNotificationUseCase_SendResaleEntryEnded(t *testing.T) {
 		require.NoError(t, f.run(flow))
 		pushOf(t, flow, entity.NotificationTypeResaleEntryLost)
 
-		assert.Contains(t, mail.TextBody, "決済事業者の障害により開演までに決済を完了できなかった")
+		assert.Contains(t, mail.TextBody, "決済事業者の障害により入場開始までに決済を完了できなかった")
 		assert.Contains(t, mail.TextBody, "カードへの請求はありません")
 		assert.Contains(t, mail.TextBody, "受付は終了しました")
 	})

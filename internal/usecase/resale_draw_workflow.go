@@ -48,7 +48,7 @@ func (uc *resaleEntryUseCase) DrawResale(ctx context.Context, f Flow, at time.Ti
 			}
 			// A stock listed here still has Entered entries, so one past its
 			// deadline missed its last draw and is drawn now.
-			if due, _, _ := entity.ResaleDrawDue(at, *s.StartTime, s.VenueZone); due {
+			if due, _ := entity.ResaleDrawDue(at, *s.StartTime, s.VenueZone); due {
 				ids = append(ids, s.StockID)
 			}
 		}
@@ -82,7 +82,7 @@ func (uc *resaleEntryUseCase) DrawStock(ctx context.Context, f Flow, in ResaleSt
 		if !ok {
 			return resaleDrawCounts{}, nil
 		}
-		due, last, missed := entity.ResaleDrawDue(in.At, start, event.Location())
+		due, last := entity.ResaleDrawDue(in.At, start, event.Location())
 		if !due {
 			return resaleDrawCounts{}, nil
 		}
@@ -92,9 +92,10 @@ func (uc *resaleEntryUseCase) DrawStock(ctx context.Context, f Flow, in ResaleSt
 		}
 		rnd := uc.newRand()
 		recorded, err := uc.entryRepo.DrawUnderLock(ctx, in.StockID, in.At, func(entries []*entity.ResaleEntry, free []entity.ResaleListingID) entity.ResaleDrawOutcome {
-			if missed {
-				// Every listing expired at the deadline: the missed last
-				// draw only ends the entries.
+			// The clock, not the scheduled time: a draw can be executed long
+			// after it. Once admission has opened the listing fans may be
+			// admitted, so nothing is allocated and the entries are ended.
+			if !uc.clock().Before(entity.AdmissionOpenTime(start)) {
 				return entity.DrawResale(entries, nil, in.At, true, !published)
 			}
 			shuffled := entity.ShuffleDrawOrder(entries, rnd)

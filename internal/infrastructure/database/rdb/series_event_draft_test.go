@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/entity"
@@ -390,6 +391,39 @@ func connectAsOrganizerRole(t *testing.T, db *rdb.Database) *rdb.Database {
 	// Closed before the role is dropped: cleanups run last first.
 	t.Cleanup(func() { _ = roleDB.Close() })
 	return roleDB
+}
+
+// A purchase locks a TicketStock and then its Event. A save that moves a
+// PUBLISHED event onto a discovered one takes them in the same order, so the
+// two never deadlock.
+func TestSeriesRepository_Update_WaitsForAPurchaseWithoutADeadlock(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	f := newAuthoredFixture(t, db)
+	seriesID, ids := f.series(entity.PublishStatePublished)
+	f.exec(`UPDATE events SET local_start_time = '13:00' WHERE series_id = $1`, seriesID)
+	stock := seedStockForEvent(t, db, ids[0], entity.TicketSaleMethodFirstCome, 10, 4)
+	discovered, _ := f.discovered(authoredFirstDate, hourAt(18))
+	s, events := f.edit(seriesID)
+	events[0].StartTime = hourAt(18)
+	events[0].NamedEventID = discovered
+
+	purchase, err := db.Pool.Begin(f.ctx)
+	require.NoError(t, err)
+	defer func() { _ = purchase.Rollback(f.ctx) }()
+	var pid int32
+	require.NoError(t, purchase.QueryRow(f.ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+	_, err = purchase.Exec(f.ctx, `SELECT 1 FROM ticket_stocks WHERE id = $1 FOR UPDATE`, string(stock.ID))
+	require.NoError(t, err)
+
+	saved := make(chan error, 1)
+	go func() { saved <- f.repo.Update(f.ctx, s, events, []string{f.artistID}) }()
+	require.Eventually(t, backendBlocking(t, db, uint32(pid)), 10*time.Second, 20*time.Millisecond, "the save waits for the purchase")
+
+	_, err = purchase.Exec(f.ctx, `SELECT 1 FROM events WHERE id = $1 FOR SHARE`, ids[0])
+	require.NoError(t, err, "the purchase reads its event")
+	require.NoError(t, purchase.Commit(f.ctx))
+	require.NoError(t, <-saved)
 }
 
 // Two Organizers who confirm the same discovered concert at the same time:

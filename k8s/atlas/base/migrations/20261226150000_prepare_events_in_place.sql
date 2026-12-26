@@ -10,8 +10,10 @@ BEGIN
 END
 $$;
 -- One Event row per concert (OpenSpec change keep-one-event-per-concert,
--- design "Migration Plan" step 1, expand). The former backend goes on working:
--- it writes no draft column.
+-- design "Migration Plan" step 1, expand). The former backend goes on working
+-- as long as no Organizer saves an EventDraft until every process runs the new
+-- release: it writes no draft column and cannot read an event without a
+-- series_id.
 
 -- The exclusion constraint of the next step compares a uuid and a date for
 -- equality in a GiST index. Installed into the search path's first schema, as

@@ -41,7 +41,7 @@ const (
 	ScannerCallDomain = "liverty-music.scanner.v1"
 
 	// admissionWindowLead is how long before the start time the admission
-	// window opens. It is also the resale deadline's lead.
+	// window opens.
 	admissionWindowLead = 3 * time.Hour
 	// admissionWindowCloseHour is the hour (at the Venue) on the day after the
 	// event's local date at which the admission window closes.
@@ -199,6 +199,13 @@ func (w AdmissionWindow) Contains(t time.Time) bool {
 	return !t.Before(w.OpenTime) && t.Before(w.CloseTime)
 }
 
+// AdmissionOpenTime returns when admission opens for an event starting at the
+// instant start: 3 hours before it. From then on no resale listing is
+// allocated and no won resale entry is charged.
+func AdmissionOpenTime(start time.Time) time.Time {
+	return start.Add(-admissionWindowLead)
+}
+
 // AdmissionWindowOf derives the admission window from the event's current
 // local date and start time, in the time zone of the event's Venue: it opens
 // 3 hours before the start time and closes at 04:00 on the day after the local
@@ -215,7 +222,7 @@ func AdmissionWindowOf(event *Event) (window AdmissionWindow, ok bool) {
 	}
 	y, m, d := event.LocalDate.Date()
 	return AdmissionWindow{
-		OpenTime:  start.Add(-admissionWindowLead),
+		OpenTime:  AdmissionOpenTime(start),
 		CloseTime: time.Date(y, m, d+1, admissionWindowCloseHour, 0, 0, 0, event.Location()),
 	}, true
 }

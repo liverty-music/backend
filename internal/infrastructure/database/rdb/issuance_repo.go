@@ -115,7 +115,10 @@ const (
 	// Issued. It runs under the order's settlement lock, so a concurrent
 	// resale of the same order has either committed its voids or not started.
 	issuanceIssuedTicketsQuery = `SELECT count(*)::int FROM tickets WHERE order_id = $1 AND status = 1`
-	issuanceVoidTicketsQuery   = `UPDATE tickets SET status = 2 WHERE id = ANY($1::uuid[]) AND status = 1`
+	// issuanceVoidTicketsQuery voids the resold tickets. An admitted one is
+	// left, so a seat whose Ticket was admitted is never issued to another
+	// fan.
+	issuanceVoidTicketsQuery = `UPDATE tickets SET status = 2 WHERE id = ANY($1::uuid[]) AND status = 1 AND admit_time IS NULL`
 	// issuanceLockSettlementQuery locks the settlement of an original order.
 	issuanceLockSettlementQuery = `SELECT id, status FROM settlements WHERE order_id = $1 FOR UPDATE`
 	issuanceSplitsQuery         = `
@@ -395,7 +398,7 @@ func voidResoldTickets(ctx context.Context, tx pgx.Tx, ticketIDs []string, resol
 		return toAppErr(err, "failed to void resold tickets", attrs)
 	}
 	if int(tag.RowsAffected()) != len(ticketIDs) {
-		return apperr.New(codes.FailedPrecondition, "a resold ticket is no longer Issued", attrs)
+		return apperr.New(codes.FailedPrecondition, "a resold ticket is no longer Issued or was admitted", attrs)
 	}
 	for i, id := range orderIDs {
 		if err := giveUpResoldShare(ctx, tx, settlements[i], id, resold[id], issued[i]); err != nil {

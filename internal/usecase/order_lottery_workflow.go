@@ -134,8 +134,8 @@ func (uc *orderUseCase) StartDrawnEntryWorkflow(ctx context.Context, entry *enti
 // [OrderUseCase.ReleaseCardAuthorization] for the Order of a Lapsed,
 // Withdrawn or Lost entry, on [PaymentQueue] with a 24-hour deadline, each
 // named after the Order so a repeated announcement starts nothing new. A
-// Lost entry whose payment was not completed before the show was released by
-// Issue already, and one whose listing was cancelled after the charge was
+// Lost entry whose payment was not completed before admission opened was
+// released by Issue already, and one whose listing was cancelled after the charge was
 // charged and refunded; neither starts anything, as an Entered entry does
 // not.
 //
@@ -274,7 +274,7 @@ type issued struct {
 // with Order.Issue, as the steps after the charge of any source. It reports
 // listingCancelled, issuing nothing, when a listing allocated to the Order's
 // Won resale entry was Cancelled ([entity.ErrResaleListingCancelled]).
-func (uc *orderUseCase) issueCaptured(ctx context.Context, f Flow, plan issuePlan) (result IssueResult, listingCancelled bool, err error) {
+func (uc *orderUseCase) issueCaptured(ctx context.Context, f Flow, plan issuePlan, opts ...StepOption) (result IssueResult, listingCancelled bool, err error) {
 	facets, err := Step(ctx, f, "read captured payment", func(ctx context.Context) (capturedFacets, error) {
 		captured, err := uc.capturedPayment(ctx, plan.CardAuthorizationID)
 		if err != nil {
@@ -282,7 +282,7 @@ func (uc *orderUseCase) issueCaptured(ctx context.Context, f Flow, plan issuePla
 		}
 		return capturedFacets{Provider: captured.Provider, CardBrand: captured.CardBrand, CardLast4: captured.CardLast4,
 			ProviderPaymentID: captured.ProviderPaymentID}, nil
-	})
+	}, opts...)
 	if err != nil {
 		return IssueResult{}, false, err
 	}
@@ -310,7 +310,7 @@ func (uc *orderUseCase) issueCaptured(ctx context.Context, f Flow, plan issuePla
 			return issued{ListingCancelled: true}, nil
 		}
 		return issued{}, err
-	})
+	}, opts...)
 	if err != nil {
 		return IssueResult{}, false, err
 	}

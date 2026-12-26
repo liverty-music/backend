@@ -36,12 +36,12 @@ const (
 		SELECT visibility::text, unlisted_token FROM series WHERE id = $1
 	`
 
-	// lockSeriesDraftStocksQuery locks the TicketStocks of the events the
-	// series is preparing: a stock is locked before its event, and discarding
-	// an EventDraft removes them.
-	lockSeriesDraftStocksQuery = `
+	// lockSeriesStocksQuery locks the TicketStocks of every event of the
+	// series: a save that moves a PUBLISHED event onto a discovered one takes
+	// the published stocks, which must be locked before the events.
+	lockSeriesStocksQuery = `
 		SELECT 1 FROM ticket_stocks s JOIN events e ON e.id = s.event_id
-		WHERE e.draft_series_id = $1 ORDER BY s.id FOR UPDATE OF s
+		WHERE e.draft_series_id = $1 OR e.series_id = $1 ORDER BY s.id FOR UPDATE OF s
 	`
 
 	// lockSeriesEventsQuery reads and locks every event of the series, those
@@ -387,7 +387,7 @@ func (r *SeriesRepository) Update(ctx context.Context, series *entity.Series, ev
 	if err := lockFirstPartySeries(ctx, tx, series.ID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, lockSeriesDraftStocksQuery, series.ID); err != nil {
+	if _, err := tx.Exec(ctx, lockSeriesStocksQuery, series.ID); err != nil {
 		return toAppErr(err, "failed to lock the draft ticket stocks", slog.String("series_id", series.ID))
 	}
 	locked, err := lockSeriesEvents(ctx, tx, series.ID)
@@ -704,7 +704,7 @@ func (r *SeriesRepository) CancelEvents(ctx context.Context, seriesID string, ev
 	if _, err := lockSeriesForWrite(ctx, tx, seriesID); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, lockSeriesDraftStocksQuery, seriesID); err != nil {
+	if _, err := tx.Exec(ctx, lockSeriesStocksQuery, seriesID); err != nil {
 		return nil, toAppErr(err, "failed to lock the draft ticket stocks", slog.String("series_id", seriesID))
 	}
 	locked, err := lockSeriesEvents(ctx, tx, seriesID)

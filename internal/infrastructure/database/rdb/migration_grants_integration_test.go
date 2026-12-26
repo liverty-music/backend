@@ -106,7 +106,7 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 
 	// The organizer server discards EventDrafts, and so does the workflow
 	// worker when it deletes an Organizer
-	// (20261226094643_prepare_events_in_place.sql).
+	// (20261226150000_prepare_events_in_place.sql).
 	t.Run("only organizer-console-api and workflow-worker execute delete_ticket_stock", func(t *testing.T) {
 		assert.True(t, canExecute(t, ctx, conn, grantsOrganizerRole, "app.delete_ticket_stock(uuid)"))
 		assert.True(t, canExecute(t, ctx, conn, grantsWorkerRole, "app.delete_ticket_stock(uuid)"))
