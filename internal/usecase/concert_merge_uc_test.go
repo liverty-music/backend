@@ -17,7 +17,7 @@ var mergeDay = time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 
 // discoveredAt is a discovered Concert of the artists on mergeDay.
 func discoveredAt(id, venueID string, start *entity.TimeOfDay, artistIDs ...string) *entity.Concert {
-	c := &entity.Concert{Event: entity.Event{ID: id, SeriesID: "series-" + id, VenueID: venueID, LocalDate: mergeDay, StartTime: start}}
+	c := &entity.Concert{ID: id, SeriesID: "series-" + id, VenueID: venueID, LocalDate: mergeDay, StartTime: start}
 	for _, a := range artistIDs {
 		c.Artists = append(c.Artists, &entity.Artist{ID: a})
 	}

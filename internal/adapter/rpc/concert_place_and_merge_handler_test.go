@@ -44,7 +44,7 @@ func TestOrganizerConcertHandler_ListByPlace(t *testing.T) {
 		organizerUC.EXPECT().ResolveCaller(mock.Anything, "org").Return(&entity.Organizer{ID: "o"}, nil).Once()
 		concertUC.EXPECT().ListByPlace(mock.Anything, "place", time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)).
 			Return([]*entity.Concert{{
-				Event:   entity.Event{ID: "e", SeriesID: "s"},
+				ID: "e", SeriesID: "s",
 				Series:  &entity.Series{ID: "s", Title: "Tour"},
 				Artists: []*entity.Artist{{ID: "a", Name: "Band"}},
 			}}, nil).Once()

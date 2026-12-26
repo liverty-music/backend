@@ -112,8 +112,7 @@ func TestEventWriters_AtOnce(t *testing.T) {
 					succeeded[name]++
 					return
 				}
-				var pgErr *pgconn.PgError
-				if errors.As(err, &pgErr) {
+				if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 					assert.NotEqual(t, "40P01", pgErr.Code, "round %d, %s deadlocked: %v", round, name, err)
 				}
 				var appErr *apperr.AppErr

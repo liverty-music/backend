@@ -55,7 +55,7 @@ func (f *visibilityFixture) prepare(eventID, start string) string {
 func concertAt(seriesID, venueID string, start *entity.TimeOfDay, artistID string) *entity.Concert {
 	listed := "Listed Hall"
 	return &entity.Concert{
-		Event:  entity.Event{ID: entity.NewID(), SeriesID: seriesID, VenueID: venueID, ListedVenueName: &listed, LocalDate: slotDate, StartTime: start},
+		ID: entity.NewID(), SeriesID: seriesID, VenueID: venueID, ListedVenueName: &listed, LocalDate: slotDate, StartTime: start,
 		Series: &entity.Series{ID: seriesID}, Artists: []*entity.Artist{{ID: artistID}},
 	}
 }
