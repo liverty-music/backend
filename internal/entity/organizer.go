@@ -359,29 +359,29 @@ type OrganizerRepository interface {
 	//   - NotFound: no organizer with the id exists.
 	SetPlatformFeeRate(ctx context.Context, id string, rateBps int) error
 
-	// Delete permanently removes, in one transaction, a deactivated Organizer
-	// together with its first-party Series with their SeatTypes and
-	// TicketSales, and their Events (with each Event's TicketStocks, ticket
-	// journeys, performers, Scanners, admissions and rejected scans), the Void
-	// and Refunded Orders for those Events with their lottery entries,
-	// Checkouts, resale entries, card authorizations and Tickets, the Tickets'
-	// ResaleListings and the Orders'
-	// Reversed Settlements, its SeriesImage records, its artist associations
-	// and its payout-account record. It removes nothing when the Organizer is
-	// not deactivated, when any of its Events has a Paid Order, a Settlement
-	// that is not Reversed, or a purchase in progress (a Pending Order), or
-	// when the Organizer has a payout-account record.
-	//
-	// With dryRun it runs the same checks and removes nothing, so a caller can
-	// learn whether deletion is blocked before removing anything kept outside
-	// the database.
+	// RemoveSeries removes a deactivated Organizer's Series, their Events and
+	// the purchases that ended with them, all together or not at all. It
+	// discards the Organizer's EventDrafts, so a discovered Event it only
+	// prepared stays. It keeps the Organizer and its SeriesImage records, and
+	// removes nothing when the Organizer has no Series.
 	//
 	// # Possible errors
 	//
 	//  - NotFound: no organizer with the id exists.
-	//  - FailedPrecondition: the organizer is not deactivated, or a purchase or
-	//    payout account blocks deletion.
-	Delete(ctx context.Context, id string, dryRun bool) error
+	//  - FailedPrecondition: the organizer is not deactivated, an Event has a
+	//    Paid Order, a Settlement that is not Reversed, a purchase in progress
+	//    or an open or unsettled Dispute, or the organizer has a payout-account
+	//    record. Nothing is removed.
+	RemoveSeries(ctx context.Context, id string) error
+	// Delete permanently removes a deactivated Organizer and every record kept
+	// for it: what RemoveSeries removes, its SeriesImage records, its Artist
+	// associations and the Organizer itself, all together or not at all.
+	//
+	// # Possible errors
+	//
+	//  - NotFound: no organizer with the id exists.
+	//  - FailedPrecondition: as RemoveSeries.
+	Delete(ctx context.Context, id string) error
 }
 
 // SignInLinkSender sends the email that carries the organizer console

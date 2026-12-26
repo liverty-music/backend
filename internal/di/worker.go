@@ -13,6 +13,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	gcsstorage "github.com/liverty-music/backend/internal/infrastructure/gcp/storage"
+	"github.com/liverty-music/backend/internal/infrastructure/identity"
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
@@ -20,6 +21,7 @@ import (
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
 	infrawebpush "github.com/liverty-music/backend/internal/infrastructure/webpush"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	infrazitadel "github.com/liverty-music/backend/internal/infrastructure/zitadel"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -446,15 +448,37 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	passkeys := usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, announcer), rdb.NewUserRepository(db, announcer), workflows, time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowRecordPasskeyChange, passkeys.RunRecordChange)
 
+	return registerOrganizerWorkflows(ctx, rt, cfg, db, announcer, logger)
+}
+
+// registerOrganizerWorkflows registers the workflows of an Organizer.
+func registerOrganizerWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) error {
 	// The organizer API starts send-sign-in-links; the worker reads the
 	// Organizers the address owns and sends their links.
 	signInLinks, err := newSignInLinkSender(cfg.Postmark, cfg.ZitadelDomain, logger)
 	if err != nil {
 		return err
 	}
+	// An Organizer's deletion removes its image files and its Organization. A
+	// local worker has no image storage, and without the identity service it
+	// skips the Organization.
+	storer, err := provideImageStorer(ctx, cfg.IsLocal(), logger)
+	if err != nil {
+		return err
+	}
+	var images usecase.ImageStorer
+	if storer != nil {
+		images = storer
+	}
+	var organizations entity.OrganizationRepository = infrazitadel.NewNoopOrganizationRepository(logger)
+	if cfg.IdentityServiceURL != "" {
+		organizations = identity.NewOrganizationClient(cfg.IdentityServiceURL)
+	}
 	organizers := usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, announcer), signInLinks, nil, newEmailUseCase(db, cfg.Postmark, logger),
-		nil, nil, nil, nil, usecase.StorageBuckets{}, nil, rdb.NewTransactor(db), time.Now, logger)
+		nil, organizations, rdb.NewSeriesImageRepository(db, announcer), images,
+		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, nil, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowSendSignInLinks, organizers.RunSendSignInLinks)
+	workflow.Register(rt, usecase.WorkflowDeleteOrganizer, organizers.RunDelete)
 	return nil
 }
 

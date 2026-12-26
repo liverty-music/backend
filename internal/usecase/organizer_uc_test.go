@@ -126,12 +126,14 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 			*calls = append(*calls, "deactivate")
 		}).Return(nil).Once()
 		d.orgRepo.EXPECT().Get(mock.Anything, "org-1").Return(deactivated, nil).Once()
-		d.orgRepo.EXPECT().Delete(mock.Anything, "org-1", true).Return(nil).Once()
+		runsDeleteOrganizer(t, d, "org-1")
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, "org-1").Return(nil).Once()
+		d.orgRepo.EXPECT().Get(mock.Anything, "org-1").Return(deactivated, nil).Once()
 		d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, "org-1").Return(nil, nil).Once()
 		d.organizationRepo.EXPECT().Delete(mock.Anything, "zitadel-org-1").Run(func(context.Context, string) {
 			*calls = append(*calls, "delete-org")
 		}).Return(nil).Once()
-		d.orgRepo.EXPECT().Delete(mock.Anything, "org-1", false).Run(func(context.Context, string, bool) {
+		d.orgRepo.EXPECT().Delete(mock.Anything, "org-1").Run(func(context.Context, string) {
 			*calls = append(*calls, "delete-row")
 		}).Return(deleteErr).Once()
 	}
@@ -1256,6 +1258,28 @@ func TestOrganizerUseCase_ReconcileProvisioning(t *testing.T) {
 	})
 }
 
+// runsDeleteOrganizer makes d.workflows run delete-organizer as the worker
+// does: Start runs it to its end and Await returns what it returned.
+func runsDeleteOrganizer(t *testing.T, d *organizerTestDeps, orgID string) {
+	t.Helper()
+	var result usecase.DeleteOrganizerResult
+	var runErr error
+	d.workflows.EXPECT().Start(mock.Anything, usecase.WorkflowDeleteOrganizer, mock.Anything, usecase.DeleteOrganizerRequest{OrganizerID: orgID}, mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _, _ string, _ any, opts ...usecase.StartOption) error {
+			assert.Equal(t, orgID, usecase.NewStartOptions(opts...).PartitionKey, "one deletion of an Organizer at a time")
+			result, runErr = d.uc.RunDelete(ctx, &inlineFlow{}, usecase.DeleteOrganizerRequest{OrganizerID: orgID})
+			return nil
+		}).Once()
+	d.workflows.EXPECT().Await(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _ string, _ time.Duration, out any) error {
+			if runErr != nil {
+				return runErr
+			}
+			*out.(*usecase.DeleteOrganizerResult) = result
+			return nil
+		}).Once()
+}
+
 func TestOrganizerUseCase_Delete(t *testing.T) {
 	t.Parallel()
 
@@ -1263,186 +1287,236 @@ func TestOrganizerUseCase_Delete(t *testing.T) {
 	const orgID = "org-delete"
 	deactivated := &entity.Organizer{ID: orgID, ShortName: "label-delete", ProviderOrganizerID: "zitadel-org-delete", Status: entity.OrganizerStatusDeactivated}
 	seriesImage := []*entity.SeriesImage{{ID: "image-cover", OrganizerID: orgID}, {ID: "image-unused", OrganizerID: orgID}}
-	errOrganization := apperr.New(codes.Internal, "remove organization")
 
-	// expectRemoval expects every removal step of a deactivated organizer and
-	// appends each step to calls as it runs.
-	expectRemoval := func(d *organizerTestDeps, org *entity.Organizer, calls *[]string, organizationErr error) {
-		d.orgRepo.EXPECT().Get(ctx, orgID).Return(org, nil).Once()
-		d.orgRepo.EXPECT().Delete(ctx, orgID, true).Run(func(context.Context, string, bool) {
-			*calls = append(*calls, "check")
+	t.Run("answers from the workflow", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name    string
+			await   func(out any) error
+			wantErr error
+		}{
+			{
+				name: "its refusal",
+				await: func(out any) error {
+					out.(*usecase.DeleteOrganizerResult).Refusal = &usecase.Refusal{Code: codes.FailedPrecondition, Message: "a paid order"}
+					return nil
+				},
+				wantErr: apperr.ErrFailedPrecondition,
+			},
+			{
+				name:    "Unavailable while it is still going on",
+				await:   func(any) error { return apperr.New(codes.DeadlineExceeded, "still running") },
+				wantErr: apperr.ErrUnavailable,
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				d := newOrganizerTestDeps(t)
+				d.orgRepo.EXPECT().Get(ctx, orgID).Return(deactivated, nil).Once()
+				d.workflows.EXPECT().Start(ctx, usecase.WorkflowDeleteOrganizer, mock.Anything, usecase.DeleteOrganizerRequest{OrganizerID: orgID}, mock.Anything, mock.Anything).Return(nil).Once()
+				d.workflows.EXPECT().Await(ctx, mock.Anything, mock.Anything, mock.Anything).
+					RunAndReturn(func(_ context.Context, _ string, _ time.Duration, out any) error { return tt.await(out) }).Once()
+
+				assert.ErrorIs(t, d.uc.Delete(ctx, orgID), tt.wantErr)
+			})
+		}
+	})
+
+	t.Run("starts no deletion", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name    string
+			org     *entity.Organizer
+			getErr  error
+			wantErr error
+		}{
+			{
+				// @spec components/usecase/organizer/delete "Active Organizer"
+				name:    "of an active organizer",
+				org:     &entity.Organizer{ID: orgID, Status: entity.OrganizerStatusActive},
+				wantErr: apperr.ErrFailedPrecondition,
+			},
+			{
+				// @spec components/usecase/organizer/delete "Unknown Organizer"
+				name:    "of an unknown organizer",
+				getErr:  apperr.New(codes.NotFound, "organizer not found"),
+				wantErr: apperr.ErrNotFound,
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				d := newOrganizerTestDeps(t)
+				d.orgRepo.EXPECT().Get(ctx, orgID).Return(tt.org, tt.getErr).Once()
+
+				assert.ErrorIs(t, d.uc.Delete(ctx, orgID), tt.wantErr)
+			})
+		}
+	})
+
+	// The workflow's steps, each external effect appended to calls.
+	type effects struct {
+		calls []string
+		// removedSeries counts RemoveSeries.
+		removedSeries int
+	}
+	expectDeletion := func(d *organizerTestDeps, org *entity.Organizer) *effects {
+		e := &effects{}
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Run(func(context.Context, string) {
+			e.removedSeries++
+			e.calls = append(e.calls, "series")
 		}).Return(nil).Once()
-		d.seriesImageRepo.EXPECT().ListByOrganizer(ctx, orgID).Return(seriesImage, nil).Once()
+		d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, orgID).Return(seriesImage, nil).Once()
 		for _, m := range seriesImage {
-			d.imageStorer.EXPECT().DeleteOriginal(ctx, testInternalBucket, orgID, m.ID).Run(func(context.Context, string, string, string) {
-				*calls = append(*calls, "original:"+m.ID)
+			d.imageStorer.EXPECT().DeleteOriginal(mock.Anything, testInternalBucket, orgID, m.ID).Run(func(context.Context, string, string, string) {
+				e.calls = append(e.calls, "original:"+m.ID)
 			}).Return(nil).Once()
-			d.imageStorer.EXPECT().DeleteVariants(ctx, testServedBucket, orgID, m.ID).Run(func(context.Context, string, string, string) {
-				*calls = append(*calls, "variants:"+m.ID)
+			d.imageStorer.EXPECT().DeleteVariants(mock.Anything, testServedBucket, orgID, m.ID).Run(func(context.Context, string, string, string) {
+				e.calls = append(e.calls, "variants:"+m.ID)
 			}).Return(nil).Once()
 		}
+		d.orgRepo.EXPECT().Get(mock.Anything, orgID).Return(org, nil).Once()
 		if org.ProviderOrganizerID != "" {
-			d.organizationRepo.EXPECT().Delete(ctx, org.ProviderOrganizerID).Run(func(context.Context, string) {
-				*calls = append(*calls, "organization")
-			}).Return(organizationErr).Once()
+			d.organizationRepo.EXPECT().Delete(mock.Anything, org.ProviderOrganizerID).Run(func(context.Context, string) {
+				e.calls = append(e.calls, "organization")
+			}).Return(nil).Once()
 		} else {
 			// No recorded link: the Organization is searched by short name and absent.
-			d.organizationRepo.EXPECT().GetByName(ctx, org.ShortName).Return("", apperr.New(codes.NotFound, "organization not found")).Once()
+			d.organizationRepo.EXPECT().GetByName(mock.Anything, org.ShortName).Return("", apperr.New(codes.NotFound, "organization not found")).Once()
 		}
-		if organizationErr == nil {
-			d.orgRepo.EXPECT().Delete(ctx, orgID, false).Run(func(context.Context, string, bool) {
-				*calls = append(*calls, "records")
-			}).Return(nil).Once()
-		}
+		d.orgRepo.EXPECT().Delete(mock.Anything, orgID).Run(func(context.Context, string) {
+			e.calls = append(e.calls, "organizer")
+		}).Return(nil).Once()
+		return e
 	}
-	filesThen := func(tail ...string) []string {
-		return append([]string{"check",
-			"original:image-cover", "variants:image-cover",
-			"original:image-unused", "variants:image-unused",
-		}, tail...)
-	}
+	files := []string{"original:image-cover", "variants:image-cover", "original:image-unused", "variants:image-unused"}
+	all := append(append([]string{"series"}, files...), "organization", "organizer")
 
-	tests := []struct {
-		name string
-		// noStorage builds the usecase without an image storer or buckets.
-		noStorage bool
-		setup     func(d *organizerTestDeps, calls *[]string)
-		wantCalls []string
-		wantErr   error
-	}{
-		{
-			// @spec components/usecase/organizer/delete "Deactivated test Organizer"
-			name: "removes the image files, then the Organization, then the records",
-			setup: func(d *organizerTestDeps, calls *[]string) {
-				expectRemoval(d, deactivated, calls, nil)
-			},
-			wantCalls: filesThen("organization", "records"),
-		},
-		{
-			// @spec components/usecase/organizer/delete "Refunded order"
-			name: "removes an organizer whose only order is refunded, as the record check passes",
-			setup: func(d *organizerTestDeps, calls *[]string) {
-				expectRemoval(d, deactivated, calls, nil)
-			},
-			wantCalls: filesThen("organization", "records"),
-		},
-		{
-			// @spec components/usecase/organizer/delete "Organizer without an Organization"
-			name: "skips the Organization when the organizer has no Organization link",
-			setup: func(d *organizerTestDeps, calls *[]string) {
-				noOrganization := *deactivated
-				noOrganization.ProviderOrganizerID = ""
-				expectRemoval(d, &noOrganization, calls, nil)
-			},
-			wantCalls: filesThen("records"),
-		},
-		{
-			name: "removes an Organization whose link was never recorded, found by its name",
-			setup: func(d *organizerTestDeps, calls *[]string) {
-				// A provisioning Organizer from before the org id was recorded
-				// early, deactivated by the admin: its org must not be orphaned.
-				unlinked := *deactivated
-				unlinked.ProviderOrganizerID = ""
-				d.orgRepo.EXPECT().Get(ctx, orgID).Return(&unlinked, nil).Once()
-				d.orgRepo.EXPECT().Delete(ctx, orgID, true).Return(nil).Once()
-				d.seriesImageRepo.EXPECT().ListByOrganizer(ctx, orgID).Return(nil, nil).Once()
-				d.organizationRepo.EXPECT().GetByName(ctx, "label-delete").Return("394277002850336802", nil).Once()
-				d.organizationRepo.EXPECT().Delete(ctx, "394277002850336802").Run(func(context.Context, string) {
-					*calls = append(*calls, "organization")
-				}).Return(nil).Once()
-				d.orgRepo.EXPECT().Delete(ctx, orgID, false).Run(func(context.Context, string, bool) {
-					*calls = append(*calls, "records")
-				}).Return(nil).Once()
-			},
-			wantCalls: []string{"organization", "records"},
-		},
-		{
-			name: "keeps the records when the unrecorded Organization cannot be searched",
-			setup: func(d *organizerTestDeps, _ *[]string) {
-				unlinked := *deactivated
-				unlinked.ProviderOrganizerID = ""
-				d.orgRepo.EXPECT().Get(ctx, orgID).Return(&unlinked, nil).Once()
-				d.orgRepo.EXPECT().Delete(ctx, orgID, true).Return(nil).Once()
-				d.seriesImageRepo.EXPECT().ListByOrganizer(ctx, orgID).Return(nil, nil).Once()
-				d.organizationRepo.EXPECT().GetByName(ctx, "label-delete").Return("", apperr.ErrInternal).Once()
-			},
-			wantErr: apperr.ErrInternal,
-		},
-		{
-			// @spec components/usecase/organizer/delete "Active Organizer"
-			name: "refuses an active organizer and removes nothing",
-			setup: func(d *organizerTestDeps, _ *[]string) {
-				d.orgRepo.EXPECT().Get(ctx, orgID).Return(&entity.Organizer{ID: orgID, ProviderOrganizerID: "zitadel-org-delete", Status: entity.OrganizerStatusActive}, nil).Once()
-			},
-			wantErr: apperr.ErrFailedPrecondition,
-		},
-		{
-			// @spec components/usecase/organizer/delete "Unknown Organizer"
-			name: "returns NotFound for an unknown organizer",
-			setup: func(d *organizerTestDeps, _ *[]string) {
-				d.orgRepo.EXPECT().Get(ctx, orgID).Return(nil, apperr.New(codes.NotFound, "organizer not found")).Once()
-			},
-			wantErr: apperr.ErrNotFound,
-		},
-		{
-			// @spec components/usecase/organizer/delete "Paid order"
-			name: "refuses before any file or the Organization is removed when the record check is blocked",
-			setup: func(d *organizerTestDeps, _ *[]string) {
-				d.orgRepo.EXPECT().Get(ctx, orgID).Return(deactivated, nil).Once()
-				d.orgRepo.EXPECT().Delete(ctx, orgID, true).Return(apperr.New(codes.FailedPrecondition, "order not refunded")).Once()
-			},
-			wantErr: apperr.ErrFailedPrecondition,
-		},
-		{
-			name:      "returns Internal before removing anything when image storage is not configured",
-			noStorage: true,
-			setup: func(d *organizerTestDeps, _ *[]string) {
-				d.orgRepo.EXPECT().Get(ctx, orgID).Return(deactivated, nil).Once()
-				d.orgRepo.EXPECT().Delete(ctx, orgID, true).Return(nil).Once()
-				d.seriesImageRepo.EXPECT().ListByOrganizer(ctx, orgID).Return(seriesImage, nil).Once()
-			},
-			wantErr: apperr.ErrInternal,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			d := newOrganizerTestDeps(t)
-			if tt.noStorage {
-				d.uc = usecase.NewOrganizerUseCase(d.orgRepo, d.signInLinks, d.workflows, d.email.uc, d.artistRepo, d.organizationRepo, d.seriesImageRepo, nil,
-					usecase.StorageBuckets{}, d.metrics, runsAnyLock(t), time.Now, newTestLogger(t))
-			}
-			var calls []string
-			tt.setup(d, &calls)
-
-			err := d.uc.Delete(ctx, orgID)
-
-			if tt.wantErr != nil {
-				assert.ErrorIs(t, err, tt.wantErr)
-				return
-			}
-			assert.NoError(t, err)
-			assert.Equal(t, tt.wantCalls, calls)
-		})
-	}
-
-	// @spec components/usecase/organizer/delete "Organization removal fails"
-	t.Run("a failed Organization removal leaves the records and a second call completes the deletion", func(t *testing.T) {
+	// @spec components/usecase/organizer/delete "Deactivated test Organizer"
+	// @spec components/usecase/organizer/delete "Refunded order"
+	t.Run("removes the Series, the image files, the Organization, then the Organizer", func(t *testing.T) {
 		t.Parallel()
 		d := newOrganizerTestDeps(t)
-		var calls []string
-		expectRemoval(d, deactivated, &calls, errOrganization)
+		d.orgRepo.EXPECT().Get(ctx, orgID).Return(deactivated, nil).Once()
+		runsDeleteOrganizer(t, d, orgID)
+		e := expectDeletion(d, deactivated)
 
-		err := d.uc.Delete(ctx, orgID)
+		require.NoError(t, d.uc.Delete(ctx, orgID))
+		assert.Equal(t, all, e.calls)
+	})
+
+	// @spec components/usecase/organizer/delete "Organizer without an Organization"
+	t.Run("skips the Organization of an organizer without one", func(t *testing.T) {
+		t.Parallel()
+		d := newOrganizerTestDeps(t)
+		noOrganization := *deactivated
+		noOrganization.ProviderOrganizerID = ""
+		e := expectDeletion(d, &noOrganization)
+
+		got, err := d.uc.RunDelete(ctx, &inlineFlow{}, usecase.DeleteOrganizerRequest{OrganizerID: orgID})
+
+		require.NoError(t, err)
+		assert.Nil(t, got.Refusal)
+		assert.Equal(t, append(append([]string{"series"}, files...), "organizer"), e.calls)
+	})
+
+	t.Run("a run that stopped after any step goes on without repeating one", func(t *testing.T) {
+		t.Parallel()
+		for _, stopAt := range []string{"delete-series-images", "delete-organization", "delete-organizer"} {
+			t.Run(stopAt, func(t *testing.T) {
+				t.Parallel()
+				d := newOrganizerTestDeps(t)
+				e := expectDeletion(d, deactivated)
+				flow := newReplayFlow()
+				flow.stopAt = stopAt
+				in := usecase.DeleteOrganizerRequest{OrganizerID: orgID}
+
+				_, err := d.uc.RunDelete(ctx, flow, in)
+				require.ErrorIs(t, err, errStopped)
+
+				flow.stopAt = ""
+				_, err = d.uc.RunDelete(ctx, flow, in)
+				require.NoError(t, err)
+				assert.Equal(t, all, e.calls)
+				assert.Equal(t, 1, e.removedSeries)
+			})
+		}
+	})
+
+	t.Run("a last step run again after its commit succeeds", func(t *testing.T) {
+		t.Parallel()
+		d := newOrganizerTestDeps(t)
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Return(nil).Once()
+		d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, orgID).Return(nil, nil).Once()
+		d.orgRepo.EXPECT().Get(mock.Anything, orgID).Return(deactivated, nil).Once()
+		d.organizationRepo.EXPECT().Delete(mock.Anything, deactivated.ProviderOrganizerID).Return(nil).Once()
+		d.orgRepo.EXPECT().Delete(mock.Anything, orgID).Return(apperr.New(codes.NotFound, "organizer not found")).Once()
+
+		_, err := d.uc.RunDelete(ctx, &inlineFlow{}, usecase.DeleteOrganizerRequest{OrganizerID: orgID})
+
+		assert.NoError(t, err)
+	})
+
+	// @spec components/usecase/organizer/delete "Paid order"
+	t.Run("a refusal is the result, not an error, and removes nothing else", func(t *testing.T) {
+		t.Parallel()
+		d := newOrganizerTestDeps(t)
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Return(apperr.New(codes.FailedPrecondition, "a paid order")).Once()
+
+		got, err := d.uc.RunDelete(ctx, &inlineFlow{}, usecase.DeleteOrganizerRequest{OrganizerID: orgID})
+
+		require.NoError(t, err)
+		require.NotNil(t, got.Refusal)
+		assert.Equal(t, codes.FailedPrecondition, got.Refusal.Code)
+	})
+
+	t.Run("an unrecorded Organization is found by its name", func(t *testing.T) {
+		t.Parallel()
+		d := newOrganizerTestDeps(t)
+		unlinked := *deactivated
+		unlinked.ProviderOrganizerID = ""
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Return(nil).Once()
+		d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, orgID).Return(nil, nil).Once()
+		d.orgRepo.EXPECT().Get(mock.Anything, orgID).Return(&unlinked, nil).Once()
+		d.organizationRepo.EXPECT().GetByName(mock.Anything, "label-delete").Return("394277002850336802", nil).Once()
+		d.organizationRepo.EXPECT().Delete(mock.Anything, "394277002850336802").Return(nil).Once()
+		d.orgRepo.EXPECT().Delete(mock.Anything, orgID).Return(nil).Once()
+
+		_, err := d.uc.RunDelete(ctx, &inlineFlow{}, usecase.DeleteOrganizerRequest{OrganizerID: orgID})
+
+		assert.NoError(t, err)
+	})
+
+	// @spec components/usecase/organizer/delete "Organization removal fails"
+	t.Run("a failed Organization removal keeps the Organizer, and a second call completes the deletion", func(t *testing.T) {
+		t.Parallel()
+		d := newOrganizerTestDeps(t)
+		d.orgRepo.EXPECT().Get(mock.Anything, orgID).Return(deactivated, nil)
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Return(nil).Twice()
+		d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, orgID).Return(nil, nil).Twice()
+		d.organizationRepo.EXPECT().Delete(mock.Anything, deactivated.ProviderOrganizerID).Return(apperr.New(codes.Internal, "remove organization")).Once()
+
+		runsDeleteOrganizer(t, d, orgID)
+		assert.ErrorIs(t, d.uc.Delete(ctx, orgID), apperr.ErrInternal)
+
+		d.organizationRepo.EXPECT().Delete(mock.Anything, deactivated.ProviderOrganizerID).Return(nil).Once()
+		d.orgRepo.EXPECT().Delete(mock.Anything, orgID).Return(nil).Once()
+		runsDeleteOrganizer(t, d, orgID)
+		assert.NoError(t, d.uc.Delete(ctx, orgID))
+	})
+
+	t.Run("without image storage, a deletion with images to remove stops", func(t *testing.T) {
+		t.Parallel()
+		d := newOrganizerTestDeps(t)
+		d.uc = usecase.NewOrganizerUseCase(d.orgRepo, d.signInLinks, d.workflows, d.email.uc, d.artistRepo, d.organizationRepo, d.seriesImageRepo, nil,
+			usecase.StorageBuckets{}, d.metrics, runsAnyLock(t), time.Now, newTestLogger(t))
+		d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Return(nil).Once()
+		d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, orgID).Return(seriesImage, nil).Once()
+
+		_, err := d.uc.RunDelete(ctx, &inlineFlow{}, usecase.DeleteOrganizerRequest{OrganizerID: orgID})
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
-		assert.Equal(t, filesThen("organization"), calls, "the records must remain after the Organization removal fails")
-
-		calls = nil
-		expectRemoval(d, deactivated, &calls, nil)
-
-		assert.NoError(t, d.uc.Delete(ctx, orgID))
-		assert.Equal(t, filesThen("organization", "records"), calls)
 	})
 }
 
@@ -1469,22 +1543,21 @@ func TestOrganizerUseCase_CleanUpStuckProvisioningOrganizer(t *testing.T) {
 
 	assert.NoError(t, d.uc.Deactivate(ctx, orgID))
 
-	// Delete: the blocker check runs first, then the Organization found by name
-	// is removed, then the records.
+	// Delete: the Organization found by name is removed before the Organizer.
+	stuck := &entity.Organizer{ID: orgID, ShortName: "stuck-label", Status: entity.OrganizerStatusDeactivated}
 	var calls []string
-	d.orgRepo.EXPECT().Get(ctx, orgID).Return(&entity.Organizer{ID: orgID, ShortName: "stuck-label", Status: entity.OrganizerStatusDeactivated}, nil).Once()
-	d.orgRepo.EXPECT().Delete(ctx, orgID, true).Run(func(context.Context, string, bool) {
-		calls = append(calls, "check")
-	}).Return(nil).Once()
-	d.seriesImageRepo.EXPECT().ListByOrganizer(ctx, orgID).Return(nil, nil).Once()
-	d.organizationRepo.EXPECT().GetByName(ctx, "stuck-label").Return(providerOrganizerID, nil).Once()
-	d.organizationRepo.EXPECT().Delete(ctx, providerOrganizerID).Run(func(context.Context, string) {
+	d.orgRepo.EXPECT().Get(mock.Anything, orgID).Return(stuck, nil).Twice()
+	runsDeleteOrganizer(t, d, orgID)
+	d.orgRepo.EXPECT().RemoveSeries(mock.Anything, orgID).Return(nil).Once()
+	d.seriesImageRepo.EXPECT().ListByOrganizer(mock.Anything, orgID).Return(nil, nil).Once()
+	d.organizationRepo.EXPECT().GetByName(mock.Anything, "stuck-label").Return(providerOrganizerID, nil).Once()
+	d.organizationRepo.EXPECT().Delete(mock.Anything, providerOrganizerID).Run(func(context.Context, string) {
 		calls = append(calls, "organization")
 	}).Return(nil).Once()
-	d.orgRepo.EXPECT().Delete(ctx, orgID, false).Run(func(context.Context, string, bool) {
-		calls = append(calls, "records")
+	d.orgRepo.EXPECT().Delete(mock.Anything, orgID).Run(func(context.Context, string) {
+		calls = append(calls, "organizer")
 	}).Return(nil).Once()
 
 	assert.NoError(t, d.uc.Delete(ctx, orgID))
-	assert.Equal(t, []string{"check", "organization", "records"}, calls)
+	assert.Equal(t, []string{"organization", "organizer"}, calls)
 }

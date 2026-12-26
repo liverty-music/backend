@@ -892,7 +892,7 @@ func TestEventRemoval_Disputes(t *testing.T) {
 
 		err := rdb.NewConcertRepository(db, testAnnouncer).Delete(ctx, e.eventID)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		err = rdb.NewOrganizerRepository(db, testAnnouncer).Delete(ctx, e.organizerID, false)
+		err = rdb.NewOrganizerRepository(db, testAnnouncer).Delete(ctx, e.organizerID)
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.True(t, rowExists(t, db, `SELECT 1 FROM events WHERE id = $1`, e.eventID))
 	})
@@ -915,7 +915,7 @@ func TestEventRemoval_Disputes(t *testing.T) {
 		e := seedRemovableEvent(t, db, entity.OrganizerStatusDeactivated)
 		id := seedDispute(t, db, entity.OrderID(e.lottery.orderID), entity.DisputeStatusLost, disputeOpenTime, true)
 
-		require.NoError(t, rdb.NewOrganizerRepository(db, testAnnouncer).Delete(ctx, e.organizerID, false))
+		require.NoError(t, rdb.NewOrganizerRepository(db, testAnnouncer).Delete(ctx, e.organizerID))
 
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM disputes WHERE id = $1`, string(id)))
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM organizers WHERE id = $1`, e.organizerID))
