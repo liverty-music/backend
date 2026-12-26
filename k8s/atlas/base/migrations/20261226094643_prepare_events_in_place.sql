@@ -1,3 +1,14 @@
+-- A DRAFT row was stored before an EventDraft lived on the event itself and has
+-- no draft columns, which this backend cannot read. No Organizer has one in
+-- production (OpenSpec change keep-one-event-per-concert, design.md "Migration
+-- Plan"); stop instead of leaving one behind.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "app"."events" WHERE "publish_state" = 'DRAFT') THEN
+    RAISE EXCEPTION 'events holds DRAFT rows: convert them into event drafts before this migration';
+  END IF;
+END
+$$;
 -- One Event row per concert (OpenSpec change keep-one-event-per-concert,
 -- design "Migration Plan" step 1, expand). The former backend goes on working:
 -- it writes no draft column.

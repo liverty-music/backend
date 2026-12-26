@@ -64,12 +64,12 @@ const (
 	// the sale's Series ($3); another event inserts no row.
 	ticketSaleEventInsertQuery = `
 		INSERT INTO ticket_sale_events (ticket_sale_id, event_id)
-		SELECT $1, e.id FROM events e WHERE e.id = $2 AND COALESCE(e.draft_series_id, e.series_id) = $3
+		SELECT $1, e.id FROM events e WHERE e.id = $2 AND e.series_id = $3
 	`
 	// ticketSaleEventsLockQuery reads the events in $1 that still exist with
 	// their series, and locks them so none is deleted before the sale commits.
 	// The order is by id, as Concert.Merge locks its events, so lockers cannot deadlock.
-	ticketSaleEventsLockQuery  = `SELECT id, COALESCE(draft_series_id, series_id) FROM events WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`
+	ticketSaleEventsLockQuery  = `SELECT id, COALESCE(series_id::text, '') FROM events WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE`
 	ticketSaleEventExistsQuery = `SELECT EXISTS (SELECT 1 FROM events WHERE id = $1)`
 	ticketSaleGetQuery         = `SELECT ` + ticketSaleColumns + ` FROM ticket_sales ts WHERE ts.id = $1`
 	// ticketSaleListByEventQuery returns each sale naming the event once,

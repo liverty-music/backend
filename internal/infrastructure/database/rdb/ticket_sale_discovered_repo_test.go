@@ -900,3 +900,29 @@ func assertAppErrCode(t *testing.T, err error, want codes.Code) {
 	require.ErrorAs(t, err, &ae)
 	assert.Equal(t, want, ae.Code, "got error: %v", err)
 }
+
+// An event an Organizer prepares is still an event of its discovered series
+// for that series' sales: discovery must neither fail on it nor see the
+// Organizer's preparation.
+func TestTicketSaleRepository_UpsertDiscovered_EventBeingPrepared(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	f := newAuthoredFixture(t, db)
+	discovered, _ := f.discovered(authoredFirstDate, hourAt(18))
+	var seriesID string
+	require.NoError(t, db.Pool.QueryRow(f.ctx, `SELECT series_id FROM events WHERE id = $1`, discovered).Scan(&seriesID))
+	f.prepare(discovered, authoredFirstDate, hourAt(18))
+	repo := rdb.NewTicketSaleRepository(db, testAnnouncer)
+	now := time.Now().Truncate(time.Minute)
+
+	id, _, err := repo.UpsertDiscovered(f.ctx, &entity.DiscoveredTicketSale{
+		SeriesID: seriesID, Name: "FC先行", Method: entity.TicketSaleMethodLottery, TimeZone: "Asia/Tokyo",
+		SaleStartTime: now.Add(24 * time.Hour), SaleEndTime: now.Add(48 * time.Hour),
+		EventIDs: []string{discovered},
+	}, now)
+
+	require.NoError(t, err)
+	sale, err := repo.Get(f.ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{discovered}, sale.EventIDs)
+}
