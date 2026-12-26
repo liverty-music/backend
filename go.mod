@@ -55,7 +55,7 @@ require (
 	github.com/jwx-go/jwkfetch/v4 v4.0.4
 	github.com/kelseyhightower/envconfig v1.4.0
 	github.com/lestrrat-go/httprc/v3 v3.0.6
-	github.com/lestrrat-go/jwx/v4 v4.7.2
+	github.com/lestrrat-go/jwx/v4 v4.8.0
 	github.com/pannpers/go-apperr v1.3.1
 	github.com/pannpers/go-logging v1.3.0
 	github.com/peterldowns/pgtestdb v0.1.1
@@ -235,9 +235,9 @@ require (
 	golang.org/x/exp v0.0.0-20261128033645-f63ec7c7eed0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/telemetry v0.0.0-20261116191925-e77a43154acb // indirect
+	golang.org/x/telemetry v0.0.0-20261209163622-71384a4e5764 // indirect
 	golang.org/x/term v0.49.0 // indirect
-	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
+	golang.org/x/tools v0.54.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	mvdan.cc/gofumpt v0.12.0 // indirect
