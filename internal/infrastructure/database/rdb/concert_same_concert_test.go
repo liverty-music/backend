@@ -480,10 +480,10 @@ func TestConcertRepository_Merge(t *testing.T) {
 		source := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, artists: []string{a}})
 		target := f.store(slotEvent{series: f.firstPartySeries(entity.SeriesVisibilityPublic), venue: v, date: slotDate, start: "18:00", state: "CANCELLED", artists: []string{b}})
 
-		err := f.repo.Merge(f.ctx, source, target)
-		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		assert.True(t, f.read(source).exists)
-		assert.Equal(t, []string{b}, f.read(target).performers)
+		require.NoError(t, f.repo.Merge(f.ctx, source, target))
+
+		assert.False(t, f.read(source).exists)
+		assert.Equal(t, []string{b}, f.read(target).performers, "a cancelled event's performers are unchanged")
 	})
 
 	t.Run("Last event of a series with a ticket sale", func(t *testing.T) {

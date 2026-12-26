@@ -15,58 +15,6 @@ func storedEvent(id string, state entity.PublishState, start *entity.TimeOfDay) 
 	return &entity.Event{ID: id, PublishState: &state, StartTime: start}
 }
 
-func TestEvent_SlotMergePlan(t *testing.T) {
-	t.Parallel()
-
-	e := &entity.Event{ID: "e-1"}
-	organizer := "org-1"
-
-	merge, err := e.SlotMergePlan(nil)
-	require.NoError(t, err)
-	assert.Nil(t, merge, "a free slot merges nothing")
-
-	holder := &entity.SlotHolder{EventID: "disc-1", SeriesID: "s-disc"}
-	merge, err = e.SlotMergePlan(holder)
-	require.NoError(t, err)
-	assert.Same(t, holder, merge, "a discovered event at the slot is merged into the event")
-
-	_, err = e.SlotMergePlan(&entity.SlotHolder{EventID: "e-2", SeriesID: "s-2", OrganizerID: &organizer})
-	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "an event of another first-party series is never merged")
-}
-
-func TestEvent_ClaimSlotPlan(t *testing.T) {
-	t.Parallel()
-
-	draft := &entity.Event{ID: "d-1"}
-	organizer := "org-1"
-	cancelled, published := entity.PublishStateCancelled, entity.PublishStatePublished
-	tests := []struct {
-		name    string
-		holder  *entity.SlotHolder
-		want    entity.SlotClaim
-		wantErr bool
-	}{
-		{"free slot", nil, entity.SlotClaimPublish, false},
-		{"held by a cancelled event", &entity.SlotHolder{EventID: "h", SeriesID: "s-1", State: &cancelled, OrganizerID: &organizer}, 0, true},
-		{"held by a cancelled event of another series", &entity.SlotHolder{EventID: "h", SeriesID: "s-2", State: &cancelled}, 0, true},
-		{"held by a published event of the same series", &entity.SlotHolder{EventID: "h", SeriesID: "s-1", State: &published, OrganizerID: &organizer}, entity.SlotClaimExisting, false},
-		{"held by another first-party series", &entity.SlotHolder{EventID: "h", SeriesID: "s-2", State: &published, OrganizerID: &organizer}, 0, true},
-		{"held by a discovered event", &entity.SlotHolder{EventID: "h", SeriesID: "s-disc"}, entity.SlotClaimDiscovered, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := draft.ClaimSlotPlan("s-1", tt.holder)
-			if tt.wantErr {
-				assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
 func TestPlanSeriesUpdate(t *testing.T) {
 	t.Parallel()
 

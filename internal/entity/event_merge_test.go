@@ -55,19 +55,67 @@ func TestEvent_CheckMergeInto(t *testing.T) {
 		// @spec components/entity/event "Different venue"
 		source := discovered(testVenueA, dec19, nil)
 		target := discovered(testVenueB, dec19, nil)
-		assert.ErrorIs(t, source.CheckMergeInto(target, notLast), apperr.ErrInvalidArgument)
+		assert.NoError(t, source.CheckMergeInto(target, notLast))
 	})
+
+	published, cancelled := entity.PublishStatePublished, entity.PublishStateCancelled
+	draft := func() *entity.EventDraft { return &entity.EventDraft{SeriesID: entity.NewID()} }
+	organizers := func(state entity.PublishState) *entity.Event {
+		e := discovered(testVenueA, dec19, nil)
+		e.PublishState = &state
+		return e
+	}
+	preparedOnly := func() *entity.Event {
+		e := discovered(testVenueA, dec19, nil)
+		e.Draft, e.OutsideCatalog = draft(), true
+		return e
+	}
 
 	t.Run("First-party event", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/event "First-party event"
-		cancelled := entity.PublishStateCancelled
-		source := discovered(testVenueA, dec19, nil)
-		target := discovered(testVenueA, dec19, nil)
-		target.PublishState = &cancelled
+		for _, state := range []entity.PublishState{published, cancelled} {
+			var called bool
+			err := organizers(state).CheckMergeInto(discovered(testVenueA, dec19, nil), asked(&called, false))
+			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+			assert.False(t, called, "the store fact is not asked for a refused merge")
+		}
+	})
+
+	t.Run("Discovered event into a published one", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Discovered event into a published one"
 		var called bool
-		assert.ErrorIs(t, source.CheckMergeInto(target, asked(&called, false)), apperr.ErrFailedPrecondition)
-		assert.False(t, called, "the store fact is not asked for a first-party event")
+		assert.NoError(t, discovered(testVenueA, dec19, nil).CheckMergeInto(organizers(published), asked(&called, true)))
+		assert.NoError(t, discovered(testVenueA, dec19, nil).CheckMergeInto(organizers(cancelled), asked(&called, true)))
+		assert.False(t, called, "a sale stays with its series")
+	})
+
+	t.Run("Last event of a series into one only its Organizer knows", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Last event of a series into one only its Organizer knows"
+		var called bool
+		assert.NoError(t, discovered(testVenueA, dec19, nil).CheckMergeInto(preparedOnly(), asked(&called, true)))
+		assert.False(t, called)
+	})
+
+	t.Run("Only one of the two is being prepared", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Only one of the two is being prepared"
+		source := discovered(testVenueA, dec19, nil)
+		source.Draft = draft()
+		assert.NoError(t, source.CheckMergeInto(discovered(testVenueA, dec19, &testAt18), notLast))
+		assert.ErrorIs(t, source.CheckMergeInto(discovered(testVenueB, dec19, nil), notLast), apperr.ErrFailedPrecondition,
+			"prepared details do not move to another venue")
+		assert.ErrorIs(t, source.CheckMergeInto(organizers(published), notLast), apperr.ErrFailedPrecondition)
+	})
+
+	t.Run("Two EventDrafts", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/event "Two EventDrafts"
+		source := discovered(testVenueA, dec19, nil)
+		source.Draft = draft()
+		assert.ErrorIs(t, source.CheckMergeInto(preparedOnly(), notLast), apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("Last event of a series with a ticket sale", func(t *testing.T) {

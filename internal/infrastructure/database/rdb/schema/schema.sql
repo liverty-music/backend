@@ -260,7 +260,7 @@ COMMENT ON COLUMN series.unlisted_token IS 'Backend-only HMAC-derived share toke
 -- Events table
 CREATE TABLE IF NOT EXISTS events (
     id UUID PRIMARY KEY,
-    series_id UUID NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+    series_id UUID REFERENCES series(id) ON DELETE CASCADE,
     venue_id UUID NOT NULL REFERENCES venues(id) ON DELETE CASCADE,
     listed_venue_name TEXT,
     other_listed_venue_names TEXT[] NOT NULL DEFAULT '{}',
@@ -269,15 +269,30 @@ CREATE TABLE IF NOT EXISTS events (
     local_open_time TIME,
     publish_state event_publish_state,
     per_account_limit INTEGER,
+    draft_series_id UUID REFERENCES series(id),
+    draft_local_start_time TIME,
+    draft_local_open_time TIME,
+    draft_listed_venue_name TEXT,
+    draft_per_account_limit INTEGER,
+    CONSTRAINT chk_events_has_series CHECK (series_id IS NOT NULL OR draft_series_id IS NOT NULL),
+    CONSTRAINT chk_events_outside_catalog CHECK (series_id IS NOT NULL OR (publish_state IS NULL AND listed_venue_name IS NULL AND local_start_time IS NULL AND local_open_time IS NULL)),
+    CONSTRAINT chk_events_draft_excludes_publish_state CHECK (draft_series_id IS NULL OR publish_state IS NULL),
+    CONSTRAINT chk_events_draft_columns CHECK (
+        (draft_series_id IS NOT NULL AND draft_listed_venue_name IS NOT NULL AND draft_per_account_limit IS NOT NULL) OR
+        (draft_series_id IS NULL AND draft_listed_venue_name IS NULL AND draft_per_account_limit IS NULL AND draft_local_start_time IS NULL AND draft_local_open_time IS NULL)
+    ),
+    CONSTRAINT chk_events_draft_local_times_whole_minutes CHECK (extract(second FROM draft_local_start_time) = 0 AND extract(second FROM draft_local_open_time) = 0),
+    CONSTRAINT chk_events_draft_listed_venue_name CHECK (char_length(draft_listed_venue_name) BETWEEN 1 AND 255),
+    CONSTRAINT chk_events_draft_per_account_limit CHECK (draft_per_account_limit BETWEEN 1 AND 10),
     CONSTRAINT chk_events_local_times_whole_minutes CHECK (extract(second FROM local_start_time) = 0 AND extract(second FROM local_open_time) = 0),
     CONSTRAINT chk_events_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_events_per_account_limit CHECK (per_account_limit BETWEEN 1 AND 10),
     CONSTRAINT chk_events_per_account_limit_first_party CHECK ((publish_state IS NULL) = (per_account_limit IS NULL))
 );
 
-COMMENT ON TABLE events IS 'A single performance occurring on a specific date at a specific venue. Belongs to exactly one parent series.';
+COMMENT ON TABLE events IS 'A single performance on a specific date at a specific venue, one row per concert. It is in the catalog (series_id set), is being prepared by an Organizer (draft_series_id set, its EventDraft), or both.';
 COMMENT ON COLUMN events.id IS 'Unique event identifier (UUIDv7, application-generated)';
-COMMENT ON COLUMN events.series_id IS 'Reference to the parent series that aggregates this event with any sibling events. Not part of the natural key — series is a grouping parent, not a component of event identity.';
+COMMENT ON COLUMN events.series_id IS 'The series the event belongs to in the catalog, which fans see; NULL for an event only its Organizer knows. Series is a grouping parent, not a component of event identity.';
 COMMENT ON COLUMN events.venue_id IS 'Reference to the venue hosting the event';
 COMMENT ON COLUMN events.listed_venue_name IS 'Raw venue name as scraped from the source, preserved separately from the normalized venue record';
 COMMENT ON COLUMN events.other_listed_venue_names IS 'Other venue names, normalized, that the event is also listed under: names an admin did not choose when resolving a duplicate, names replaced by another, and names of events merged into this one. A later discovery under one of them is a re-discovery of this event.';
@@ -285,7 +300,15 @@ COMMENT ON COLUMN events.local_event_date IS 'Date of the event';
 COMMENT ON COLUMN events.local_start_time IS 'Wall-clock time the event starts at its venue, a time of day in whole minutes on local_event_date, read in the venue''s time_zone; NULL when not announced. The instant is computed by the application from the date, this time and the zone';
 COMMENT ON COLUMN events.local_open_time IS 'Wall-clock time the doors open at the venue, read like local_start_time; NULL when not announced';
 COMMENT ON COLUMN events.publish_state IS 'Publish lifecycle of an event of a first-party series (DRAFT / PUBLISHED / CANCELLED). NULL exactly for an event of a discovered series; the series repository, the only writer of first-party events, always sets it. A DRAFT event is not a concert and holds no slot of uq_events_natural_key.';
+COMMENT ON COLUMN events.draft_series_id IS 'The first-party series the EventDraft will be published in; set exactly when the event has an EventDraft, which fans never see';
+COMMENT ON COLUMN events.draft_local_start_time IS 'Start time of the EventDraft, read like local_start_time; NULL when unknown';
+COMMENT ON COLUMN events.draft_local_open_time IS 'Doors-open time of the EventDraft, read like local_start_time; NULL when unknown';
+COMMENT ON COLUMN events.draft_listed_venue_name IS 'Venue name of the EventDraft as the Organizer member saw it, 1 to 255 characters';
+COMMENT ON COLUMN events.draft_per_account_limit IS 'Per-account limit of the EventDraft, 1 to 10';
 COMMENT ON COLUMN events.per_account_limit IS 'Most tickets one account may hold for the event across every ticket sale, seat type and official resale of it: 1 to 10 (one AdmissionCode presents at most 10 tickets), 4 when the Organizer gives none. Set exactly on an event of a first-party series; fixed once the event is PUBLISHED (checked by the application)';
+
+CREATE INDEX IF NOT EXISTS idx_events_draft_series_id ON events (draft_series_id) WHERE draft_series_id IS NOT NULL;
+COMMENT ON INDEX idx_events_draft_series_id IS 'Finds the events a first-party series is preparing';
 
 -- Physical identity of every event that is not DRAFT. A partial unique index,
 -- not a constraint, so DRAFT rows stay out of the key space.
@@ -312,6 +335,17 @@ CREATE TABLE IF NOT EXISTS concert_artists (
 COMMENT ON TABLE concert_artists IS 'M:N relation between concerts and performing artists. Supports festival lineups, co-headliners, and support acts.';
 COMMENT ON COLUMN concert_artists.event_id IS 'Reference to the concert (its event id)';
 COMMENT ON COLUMN concert_artists.artist_id IS 'Reference to the performing artist';
+
+-- Performers of EventDrafts
+CREATE TABLE IF NOT EXISTS event_draft_artists (
+    event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    artist_id UUID NOT NULL REFERENCES artists(id) ON DELETE CASCADE,
+    PRIMARY KEY (event_id, artist_id)
+);
+
+COMMENT ON TABLE event_draft_artists IS 'The artists who will perform at an event as its EventDraft has them; rows exist only while the event has an EventDraft';
+COMMENT ON COLUMN event_draft_artists.event_id IS 'The event being prepared';
+COMMENT ON COLUMN event_draft_artists.artist_id IS 'The performing artist';
 
 -- Series images: images an organizer uploaded for one of its Series. The row
 -- id is a UUIDv7 that serves as both the creation-time source and the

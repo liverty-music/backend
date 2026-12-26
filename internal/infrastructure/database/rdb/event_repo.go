@@ -2,7 +2,6 @@ package rdb
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -23,36 +22,21 @@ func NewEventRepository(db *Database) *EventRepository {
 }
 
 const getEventQuery = `
-	SELECT e.id, e.series_id, e.venue_id, e.listed_venue_name, e.local_event_date, e.local_start_time::text, e.local_open_time::text,
-	       e.publish_state, e.per_account_limit, v.time_zone
+	SELECT ` + eventColumnsWithoutDraftPerformers + `, v.time_zone
 	FROM events e JOIN venues v ON v.id = e.venue_id WHERE e.id = $1
 `
 
-// Get implements [entity.EventRepository].
+// Get implements [entity.EventRepository]. An event an Organizer prepares is
+// returned as the Organizer sees it ([entity.Event.AsPrepared]), so it reads
+// as DRAFT wherever tickets are sold.
 func (r *EventRepository) Get(ctx context.Context, id string) (*entity.Event, error) {
-	var (
-		e          entity.Event
-		listedName sql.NullString
-		startAt    *string
-		openAt     *string
-		state      sql.NullString
-		limit      sql.NullInt32
-		zone       string
-	)
-	if err := r.db.Pool.QueryRow(ctx, getEventQuery, id).Scan(
-		&e.ID, &e.SeriesID, &e.VenueID, &listedName, &e.LocalDate, &startAt, &openAt, &state, &limit, &zone,
-	); err != nil {
+	var zone string
+	stored, err := scanEventRow(r.db.Pool.QueryRow(ctx, getEventQuery, id).Scan, &zone)
+	if err != nil {
 		return nil, toAppErr(err, "failed to get event", slog.String("event_id", id))
 	}
-	if listedName.Valid {
-		name := listedName.String
-		e.ListedVenueName = &name
-	}
-	e.StartTime = timeOfDayFromText(startAt)
-	e.OpenTime = timeOfDayFromText(openAt)
+	e := stored.AsPrepared()
 	// Only the Venue's time zone is read: the one thing an instant needs.
 	e.Venue = &entity.Venue{ID: e.VenueID, TimeZone: &zone}
-	e.PublishState = nullPublishState(state)
-	e.PerAccountLimit = optionalInt(limit)
 	return &e, nil
 }

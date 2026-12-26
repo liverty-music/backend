@@ -11,7 +11,7 @@ import (
 
 // Event represents a single occurrence on a specific date at a specific venue.
 //
-// Every Event belongs to a parent [Series] that owns metadata shared across multiple
+// Every Event in the catalog belongs to a parent [Series] that owns metadata shared across multiple
 // events of the same engagement (tour title, source URL, classification). Series-level
 // fields are intentionally absent from Event to avoid duplication when one series owns
 // several events. Event is generic: a kind of event embeds it and adds its own data,
@@ -23,7 +23,8 @@ import (
 type Event struct {
 	// ID is the unique identifier for the event (UUIDv7).
 	ID string
-	// SeriesID is the foreign key reference to the parent [Series].
+	// SeriesID is the id of the parent [Series]; empty for an Event that is not
+	// in the catalog and is read without its EventDraft applied.
 	SeriesID string
 	// VenueID is the ID of the venue where the event takes place.
 	VenueID string
@@ -64,6 +65,22 @@ type Event struct {
 	// Set for an Event of a first-party series; nil for an Event of a
 	// discovered series.
 	PerAccountLimit *int
+	// Draft is what an Organizer has prepared for the Event and no fan sees
+	// yet; nil when nobody prepares it.
+	Draft *EventDraft
+	// OutsideCatalog is true for an Event that fans do not see at all: one
+	// that only its Organizer knows. An Event of a discovered series and a
+	// PUBLISHED or CANCELLED one is in the catalog.
+	OutsideCatalog bool
+	// StartTimeHidden is true when StartTime is the identifying start time
+	// ([Event.IdentifyingStartTime]) and fans do not see it, because only the
+	// EventDraft has it. Set by the reads that decide whether two records are
+	// one concert.
+	StartTimeHidden bool
+	// NamedEventID is the id of the stored Event this one says it is: the
+	// discovered Event a date being saved names, or the Event a Concert being
+	// created is to be stored in. Empty when none is named.
+	NamedEventID string
 }
 
 const (
@@ -90,8 +107,9 @@ type HeldTickets struct {
 	SeatTypeID *SeatTypeID
 }
 
-// NewAuthoredEvent returns a new Event of a first-party series. It starts
-// DRAFT: it holds no slot and is not a [Concert] until it is published. A nil
+// NewAuthoredEvent returns a new Event of a first-party series as its
+// Organizer sees it. It starts DRAFT: it is not in the catalog, so not a
+// [Concert], until it is published. A nil
 // perAccountLimit means none was given, and the limit is
 // [EventDefaultPerAccountLimit].
 func NewAuthoredEvent(seriesID, venueID string, listedVenueName *string, localDate time.Time, startTime, openTime *TimeOfDay, perAccountLimit *int) *Event {
@@ -110,6 +128,7 @@ func NewAuthoredEvent(seriesID, venueID string, listedVenueName *string, localDa
 		OpenTime:        openTime,
 		PublishState:    &state,
 		PerAccountLimit: &limit,
+		OutsideCatalog:  true,
 	}
 }
 
@@ -225,18 +244,21 @@ func (e *Event) MergeDiscovered(incoming *Event) (start, open *TimeOfDay) {
 	return start, open
 }
 
-// IsInCatalog reports whether the event is a concert of the catalog: any event
-// that is not DRAFT, discovered ones included. A DRAFT event is not a concert,
-// holds no slot and is never matched, merged, filled or removed by a Concert
-// operation.
+// IsInCatalog reports whether the event is a concert of the catalog: it
+// belongs to a discovered series, or it is PUBLISHED or CANCELLED. An event
+// outside the catalog is not a concert: no operation that lists or reads the
+// catalog returns it.
 func (e *Event) IsInCatalog() bool {
-	return !e.HasPublishState(PublishStateDraft)
+	return !e.OutsideCatalog
 }
 
 // IsPubliclyVisible reports whether the event appears on fan-facing public and
 // follower surfaces. An Event of a discovered series always does. An Event of a
 // first-party series does only when it is PUBLISHED and the series is PUBLIC.
 func (e *Event) IsPubliclyVisible(series *Series) bool {
+	if e.OutsideCatalog {
+		return false
+	}
 	if !series.IsFirstParty() {
 		return true
 	}
@@ -294,28 +316,37 @@ func (e *Event) ListedUnder(name string) bool {
 // that fails decides:
 //
 //  1. the two are the same Event: InvalidArgument;
-//  2. they are at different Venues or on different local dates:
-//     InvalidArgument;
-//  3. either has a publish state, so is an Event of a first-party Series:
-//     FailedPrecondition;
-//  4. the source is the last Event of a Series that has a TicketSale:
-//     FailedPrecondition.
+//  2. they are on different local dates: InvalidArgument;
+//  3. the source is PUBLISHED or CANCELLED: FailedPrecondition;
+//  4. the source has an EventDraft and the target has one too, is PUBLISHED or
+//     CANCELLED, or is at another Venue: FailedPrecondition;
+//  5. the target is a discovered Event (in the catalog with no publish state)
+//     and the source is the last Event of a discovered Series that has a
+//     TicketSale, whose sales would be left on a Series without Events:
+//     FailedPrecondition. A PUBLISHED or CANCELLED target keeps such a sale
+//     where it is (the Organizer's own sales are the ones fans need there), and
+//     a target outside the catalog joins the source's Series.
 //
-// lastOfSeriesWithSale reports the fact of check 4, which only the store
+// lastOfSeriesWithSale reports the fact of check 5, which only the store
 // knows; it is called only once the checks before it pass, so a caller that
 // must lock to answer it locks only for a merge that may go ahead. Its error
-// is returned as it is. Start times play no part. A discovered TicketSale
-// that names the source as its only event is not a reason to refuse: it is
-// left for no event and stays not series-wide.
+// is returned as it is. Venues and start times play no other part: one
+// concert may be listed at two Venues.
 func (e *Event) CheckMergeInto(target *Event, lastOfSeriesWithSale func() (bool, error)) error {
 	if e.ID == target.ID {
 		return apperr.New(codes.InvalidArgument, "an event cannot be merged into itself")
 	}
-	if e.VenueID != target.VenueID || !e.LocalDate.Equal(target.LocalDate) {
-		return apperr.New(codes.InvalidArgument, "merged events must be at the same venue and date")
+	if !e.LocalDate.Equal(target.LocalDate) {
+		return apperr.New(codes.InvalidArgument, "merged events must be on the same date")
 	}
-	if e.PublishState != nil || target.PublishState != nil {
-		return apperr.New(codes.FailedPrecondition, "an Organizer's event is never merged")
+	if e.PublishState != nil {
+		return apperr.New(codes.FailedPrecondition, "a published or cancelled event is never merged into another")
+	}
+	if e.Draft != nil && (target.Draft != nil || target.PublishState != nil || e.VenueID != target.VenueID) {
+		return apperr.New(codes.FailedPrecondition, "the prepared details of the merged event cannot move to the target")
+	}
+	if target.PublishState != nil || target.OutsideCatalog {
+		return nil
 	}
 	last, err := lastOfSeriesWithSale()
 	if err != nil {

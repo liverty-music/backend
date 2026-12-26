@@ -77,7 +77,7 @@ func (f *visibilityFixture) eventOn(seriesID, venueID string, date time.Time, st
 	f.t.Helper()
 	id := entity.NewID()
 	var st *string
-	if state != "" {
+	if state != "" && state != "DRAFT" {
 		st = &state
 	}
 	f.exec(`INSERT INTO events (id, series_id, venue_id, local_event_date, publish_state, per_account_limit) VALUES ($1, $2, $3, $4, $5::event_publish_state, CASE WHEN $5::event_publish_state IS NULL THEN NULL ELSE 4 END)`,
@@ -85,6 +85,9 @@ func (f *visibilityFixture) eventOn(seriesID, venueID string, date time.Time, st
 	f.exec(`INSERT INTO concerts (event_id) VALUES ($1)`, id)
 	for _, a := range artistIDs {
 		f.exec(`INSERT INTO concert_artists (event_id, artist_id) VALUES ($1, $2)`, id, a)
+	}
+	if state == "DRAFT" {
+		turnIntoDraft(f.t, f.db, id)
 	}
 	return id
 }
@@ -160,15 +163,17 @@ func TestConcertReads_NoDraftOrCancelledLeak(t *testing.T) {
 	unlistedPub := f.event(unlisted, venueID, 12, "PUBLISHED", artistID)
 	draft := f.event(public, venueID, 13, "DRAFT", artistID)
 	cancelled := f.event(public, venueID, 14, "CANCELLED", artistID)
-	draftAtSlot := f.event(public, venueID, 10, "DRAFT", artistID)
 
-	all := []string{discovered, published, unlistedPub, draft, cancelled, draftAtSlot}
+	all := []string{discovered, published, unlistedPub, draft, cancelled}
 	dates := make([]time.Time, 0, 5)
 	for day := 10; day <= 14; day++ {
 		dates = append(dates, f.today.AddDate(0, 0, day))
 	}
 	fanVisible := []string{discovered, published}
 	catalog := []string{discovered, published, unlistedPub, cancelled}
+	// The reads that decide whether two records are one concert also see the
+	// events only their Organizer knows.
+	found := []string{discovered, published, unlistedPub, cancelled, draft}
 
 	reads := map[string]struct {
 		read func(t *testing.T) []string
@@ -222,12 +227,12 @@ func TestConcertReads_NoDraftOrCancelledLeak(t *testing.T) {
 			got, err := f.repo.FindEventsByVenueAndDate(f.ctx, venues, dates)
 			require.NoError(t, err)
 			return concertIDs(got)
-		}, catalog},
+		}, found},
 		"FindEventsByArtistAndDate": {func(t *testing.T) []string {
 			got, err := f.repo.FindEventsByArtistAndDate(f.ctx, artistID, dates)
 			require.NoError(t, err)
 			return concertIDs(got)
-		}, catalog},
+		}, found},
 		"ListEventsBySeries": {func(t *testing.T) []string {
 			got, err := f.repo.ListEventsBySeries(f.ctx, public)
 			require.NoError(t, err)
@@ -254,7 +259,7 @@ func TestConcertReads_NoDraftOrCancelledLeak(t *testing.T) {
 				}
 			}
 			return ids
-		}, []string{published, unlistedPub, draft, cancelled, draftAtSlot}},
+		}, []string{published, unlistedPub, draft, cancelled}},
 	}
 
 	t.Run("every read method of the Concert repository and the event publish port is covered", func(t *testing.T) {
@@ -279,51 +284,38 @@ func TestConcertReads_NoDraftOrCancelledLeak(t *testing.T) {
 		})
 	}
 
-	t.Run("Draft not returned by id", func(t *testing.T) {
-		// @spec components/entity/concert "Draft not returned by id"
+	t.Run("Prepared event not returned by id", func(t *testing.T) {
+		// @spec components/entity/concert "Prepared event not returned by id"
 		got, err := f.repo.ListByIDs(f.ctx, []string{draft})
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
-	t.Run("Discovery ignores a draft at the same slot", func(t *testing.T) {
-		// @spec components/entity/concert "Discovery ignores a draft at the same slot"
+	t.Run("Discovery finds a prepared event", func(t *testing.T) {
+		// @spec components/entity/concert "Discovery finds a prepared event"
 		g := newVisibilityFixture(t, db)
 		v := g.venue("JP-13", nil, nil)
 		a := g.artist()
-		draftOnly := g.event(g.firstPartySeries(entity.SeriesVisibilityPublic), v, 20, "DRAFT", a)
-		found := g.discoveredSeries()
+		prepared := g.event(g.firstPartySeries(entity.SeriesVisibilityPublic), v, 20, "DRAFT", a)
 		start := timeOfDayAt(9, 0)
+		g.exec(`UPDATE events SET draft_local_start_time = '09:00' WHERE id = $1`, prepared)
+		found := g.discoveredSeries()
 
 		_, err := g.repo.Create(g.ctx, &entity.Concert{
 			ID: entity.NewID(), SeriesID: found, VenueID: v, LocalDate: g.today.AddDate(0, 0, 20), StartTime: &start,
-			Series: &entity.Series{ID: found}, Artists: []*entity.Artist{{ID: g.artist()}},
+			Series: &entity.Series{ID: found}, Artists: []*entity.Artist{{ID: a}},
 		})
 		require.NoError(t, err)
 
 		events, err := g.repo.FindEventsByVenueAndDate(g.ctx, []string{v}, []time.Time{g.today.AddDate(0, 0, 20)})
 		require.NoError(t, err)
-		require.Len(t, events, 1, "discovery adds its own event beside the draft")
-		assert.NotEqual(t, draftOnly, events[0].ID)
-		var draftStart *string
-		require.NoError(t, db.Pool.QueryRow(g.ctx, `SELECT local_start_time::text FROM events WHERE id = $1`, draftOnly).Scan(&draftStart))
-		assert.Nil(t, draftStart, "the draft is left unchanged")
-		assert.Equal(t, []string{a}, sorted(performersOf(t, db, g.ctx, draftOnly)))
+		require.Len(t, events, 1, "no second event is stored")
+		assert.Equal(t, prepared, events[0].ID)
+		assert.Equal(t, found, events[0].SeriesID, "it is now in the catalog")
+		var draftSeries *string
+		require.NoError(t, db.Pool.QueryRow(g.ctx, `SELECT draft_series_id::text FROM events WHERE id = $1`, prepared).Scan(&draftSeries))
+		assert.NotNil(t, draftSeries, "the Organizer's preparation is kept")
 	})
-}
-
-func performersOf(t *testing.T, db *rdb.Database, ctx context.Context, eventID string) []string {
-	t.Helper()
-	rows, err := db.Pool.Query(ctx, `SELECT artist_id FROM concert_artists WHERE event_id = $1`, eventID)
-	require.NoError(t, err)
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		ids = append(ids, id)
-	}
-	return ids
 }
 
 func TestConcertRepository_List_PublishState(t *testing.T) {

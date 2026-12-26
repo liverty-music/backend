@@ -1364,7 +1364,7 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 
 			eventID := newTestID(t)
 			_, err = db.Pool.Exec(ctx,
-				"INSERT INTO events (id, series_id, venue_id, local_event_date, publish_state, per_account_limit) VALUES ($1, $2, $3, $4, $5, CASE WHEN $5::event_publish_state IS NULL THEN NULL ELSE 4 END)",
+				"INSERT INTO events (id, series_id, venue_id, local_event_date, publish_state, per_account_limit) VALUES ($1, $2, $3, $4, NULLIF($5, 'DRAFT')::event_publish_state, CASE WHEN $5 = 'DRAFT' THEN NULL ELSE 4 END)",
 				eventID, seriesID, venueID, date, publishState,
 			)
 			require.NoError(t, err)
@@ -1375,6 +1375,9 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 				eventID, artistID,
 			)
 			require.NoError(t, err)
+			if publishState == string(entity.PublishStateDraft) {
+				turnIntoDraft(t, db, eventID)
+			}
 			return seriesID
 		}
 

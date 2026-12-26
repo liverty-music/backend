@@ -48,6 +48,9 @@ type DraftEventInput struct {
 	// [entity.EventDefaultPerAccountLimit]; a PUBLISHED or CANCELLED event
 	// keeps its own.
 	PerAccountLimit *int
+	// DiscoveredEventID is the discovered Event the member confirmed to be the
+	// same concert as this date; nil when none is.
+	DiscoveredEventID *string
 }
 
 // SeriesUseCase defines the organizer-facing authoring surface for
@@ -389,6 +392,9 @@ func newDraftEvent(seriesID, eventID string, inp *DraftEventInput, venueID strin
 	lvn := inp.VenueName
 	event := entity.NewAuthoredEvent(seriesID, venueID, &lvn, inp.LocalDate, inp.StartTime, inp.OpenTime, inp.PerAccountLimit)
 	event.ID = eventID
+	if inp.DiscoveredEventID != nil {
+		event.NamedEventID = *inp.DiscoveredEventID
+	}
 	return event
 }
 

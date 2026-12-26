@@ -208,6 +208,7 @@ configMapGenerator:
   - migrations/20261223110000_grant_workflow_worker.sql
   - migrations/20261223150000_create_record_announcements.sql
   - migrations/20261224082203_drop_events_outbox.sql
+  - migrations/20261226094643_prepare_events_in_place.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

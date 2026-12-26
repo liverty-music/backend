@@ -149,6 +149,7 @@ func seedRemovableEvent(t *testing.T, db *rdb.Database, status entity.OrganizerS
 
 	e := removableEvent{deletableOrganizer: seedDeletableOrganizer(t, db, status)}
 	exec(`UPDATE events SET publish_state = 'CANCELLED' WHERE id = $1`, e.eventID)
+	exec(`INSERT INTO event_draft_artists (event_id, artist_id) SELECT event_id, artist_id FROM concert_artists WHERE event_id = $1`, e.eventID)
 	e.lottery = seedPurchase(t, db, e.deletableOrganizer, entity.OrderStatusRefunded, entity.SettlementStatusReversed, true)
 	// A settled Dispute of the Order is removed with it.
 	seedDispute(t, db, entity.OrderID(e.lottery.orderID), entity.DisputeStatusLost, disputeOpenTime, true)

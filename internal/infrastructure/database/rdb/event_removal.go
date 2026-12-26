@@ -30,7 +30,10 @@ const eventOrderIDsSubquery = `
 // then seen by the later statements and the blocker check; one that inserts
 // after waits and then fails on the removed rows.
 var eventRemovalLockQueries = []string{
-	`SELECT 1 FROM series WHERE id IN (SELECT series_id FROM events WHERE id = ANY($1::uuid[])) ORDER BY id FOR UPDATE`,
+	`SELECT 1 FROM series WHERE id IN (
+		SELECT series_id FROM events WHERE id = ANY($1::uuid[])
+		UNION SELECT draft_series_id FROM events WHERE id = ANY($1::uuid[])
+	) ORDER BY id FOR UPDATE`,
 	`SELECT 1 FROM ticket_stocks WHERE event_id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
 	`SELECT 1 FROM checkouts c JOIN orders o ON o.id = c.order_id JOIN ticket_stocks s ON s.id = o.ticket_stock_id
 	 WHERE s.event_id = ANY($1::uuid[]) ORDER BY c.id FOR UPDATE OF c`,
@@ -72,7 +75,8 @@ const (
 		SELECT DISTINCT ticket_sale_id FROM ticket_sale_events WHERE event_id = ANY($1::uuid[])
 	`
 	selectEventSeriesIDsQuery = `
-		SELECT DISTINCT series_id FROM events WHERE id = ANY($1::uuid[])
+		SELECT DISTINCT s FROM events e, unnest(ARRAY[e.series_id, e.draft_series_id]) AS s
+		WHERE e.id = ANY($1::uuid[]) AND s IS NOT NULL
 	`
 	removeEventAdmissionsQuery     = `DELETE FROM admissions WHERE event_id = ANY($1::uuid[])`
 	removeEventRejectedScansQuery  = `DELETE FROM rejected_scans WHERE event_id = ANY($1::uuid[])`
@@ -137,14 +141,14 @@ const (
 	selectEmptiedSeriesQuery = `
 		SELECT s.id, s.organizer_id FROM series s
 		WHERE s.id = ANY($1::uuid[])
-		  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id)
+		  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id OR e.draft_series_id = s.id)
 	`
 	// removeEmptiedSeriesQuery removes the Series bound to $1, with their seat
 	// types, that still have no event.
 	removeEmptiedSeriesQuery = `
 		DELETE FROM series s
 		WHERE s.id = ANY($1::uuid[])
-		  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id)
+		  AND NOT EXISTS (SELECT 1 FROM events e WHERE e.series_id = s.id OR e.draft_series_id = s.id)
 	`
 )
 

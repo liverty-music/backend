@@ -335,6 +335,9 @@ func StartKey(t *TimeOfDay) string {
 // (`(venue_id, local_event_date, local_start_time) NULLS NOT DISTINCT`; see
 // [StartKey]). Two events with the same key are the same show.
 func (c *Concert) NaturalKey() string {
+	if c.NamedEventID != "" {
+		return c.NamedEventID
+	}
 	return c.VenueID + "|" + c.LocalDate.Format("2006-01-02") + "|" + StartKey(c.StartTime)
 }
 
