@@ -62,7 +62,6 @@ var AdminConsoleAPIProcedures = []string{
 	backendorganizationv1connect.OrganizationServiceGetProcedure,
 	backendorganizationv1connect.OrganizationServiceProvisionProcedure,
 	backendorganizationv1connect.OrganizationServiceDeactivateIdentitiesProcedure,
-	backendorganizationv1connect.OrganizationServiceDeleteProcedure,
 }
 
 // FanAPIProcedures are the identity-service procedures the fan API may call:

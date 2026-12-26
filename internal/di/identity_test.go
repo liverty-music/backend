@@ -199,6 +199,21 @@ func TestIdentityListeners(t *testing.T) {
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	})
 
+	// Only the workflow that deletes an Organizer removes its Organization.
+	// @spec components/infrastructure/backend/process/identity-provider-credentials "Admin console API asks to delete an Organization"
+	t.Run("the admin console API listener refuses the Organization removal and removes nothing", func(t *testing.T) {
+		t.Parallel()
+		orgs := ucmocks.NewMockIdentityOrganizations(t) // no expectation: a call fails the test
+		ts := identityListener(t, di.AdminConsoleAPIProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), orgs)
+		client := backendorganizationv1connect.NewOrganizationServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
+
+		_, err := client.Delete(context.Background(), &backendorganizationv1.DeleteRequest{
+			ProviderOrganizerId: &entityv1.Organizer_ProviderOrganizerId{Value: "org-1"},
+		})
+
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	})
+
 	// @spec components/infrastructure/backend/process/identity-provider-credentials "Fan deletes their account"
 	// @spec components/infrastructure/backend/process/identity-provider-credentials "Admin deletes a fan"
 	t.Run("the workflow worker listener serves DeleteIdentity", func(t *testing.T) {
