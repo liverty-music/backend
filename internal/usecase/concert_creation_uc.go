@@ -169,6 +169,8 @@ func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.Concer
 	// Unknown-start events the batch has filled or matched, across all its
 	// series, so each takes at most one found start time.
 	claimed := make(map[string]*entity.TimeOfDay)
+	// Events the batch stores a found event in by name: each takes one show.
+	named := make(map[string]*entity.TimeOfDay)
 	tally := &ingestTally{}
 	// Every event the search listed: a second concert of a day is published
 	// only when the same search listed the other one too.
@@ -183,7 +185,7 @@ func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.Concer
 			uc.logSkippedSeries(ctx, data.ArtistID, series)
 			continue
 		}
-		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, listing, places, claimed, tally); err != nil {
+		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, listing, places, claimed, named, tally); err != nil {
 			return *tally, err
 		}
 	}
@@ -231,7 +233,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 	series *entity.DiscoveredSeries,
 	listing []*entity.DiscoveredEvent,
 	newPlaces map[string]*entity.VenuePlace,
-	claimed map[string]*entity.TimeOfDay,
+	claimed, named map[string]*entity.TimeOfDay,
 	tally *ingestTally,
 ) error {
 	artistEvents, err := uc.findArtistEvents(ctx, artistID, series.Events)
@@ -247,7 +249,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 		return err
 	}
 
-	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, listing: listing, artistEvents: artistEvents, claimed: claimed, tally: tally}
+	b := &seriesBatch{artistID: artistID, seriesID: seriesID, series: series, listing: listing, artistEvents: artistEvents, claimed: claimed, named: named, tally: tally}
 	for _, p := range placed {
 		if err := uc.decideEvent(ctx, b, p); err != nil {
 			return err
@@ -453,6 +455,9 @@ type seriesBatch struct {
 	// claimed maps each unknown-start event the batch already filled or
 	// matched to the start time it took, shared by all its series.
 	claimed map[string]*entity.TimeOfDay
+	// named maps each event the batch already stores a found event in by name
+	// to that event's start time, shared by all its series.
+	named map[string]*entity.TimeOfDay
 	// toPublish are the Concerts stored together in one Concert.Create call.
 	toPublish []*entity.Concert
 	tally     *ingestTally
@@ -486,6 +491,12 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 	case outcomeFill:
 		return uc.fill(ctx, b, candidate, d.event, ev)
 	case outcomeName:
+		// An event takes one show: another start time of the batch for it
+		// would be dropped by Concert.Create, so an admin decides.
+		if start, ok := b.named[d.event.ID]; ok && !entity.SameTimeOfDay(start, ev.StartTime) {
+			return uc.stage(ctx, b, candidate, &d.event.Event, "the event already takes another show of the batch")
+		}
+		b.named[d.event.ID] = ev.StartTime
 		// An Event only its Organizer knows takes this Series; one already in
 		// the catalog keeps its own.
 		seriesID := b.seriesID

@@ -504,6 +504,7 @@ func TestConcertCandidateUseCase_Approve_Reconciliation(t *testing.T) {
 
 	t.Run("unresolved duplicate returns a conflict and does not mutate", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "First approval of a duplicate"
 		d := newApprovalTestDeps(t, artist)
 		sc := seedConflict(d, artist.ID)
 		d.seriesRepo.EXPECT().Get(mock.Anything, "series-1").Return(&entity.Series{ID: "series-1", Title: "Existing Title"}, nil).Once()

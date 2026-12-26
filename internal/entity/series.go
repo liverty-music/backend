@@ -419,8 +419,10 @@ type SeriesRepository interface {
 	// [SeriesRepository.CreateDraft] adds it; a DRAFT one takes the given
 	// venue, listed venue name, date and times, and when it names a discovered
 	// event its EventDraft, TicketStocks and Scanners move there; a PUBLISHED
-	// one takes the given start and open times and keeps its venue and date; a
-	// CANCELLED one is left unchanged. The given performers become the
+	// one takes the given start and open times and keeps its venue and date,
+	// and a discovered event it names is first merged into it, which adds that
+	// event's performers to the given ones and removes it; a CANCELLED one is
+	// left unchanged. The given performers become the
 	// performers of every given DRAFT and PUBLISHED date. Every DRAFT date of
 	// the series that is not given is discarded ([EventDraft.Discarded]).
 	//

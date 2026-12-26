@@ -704,6 +704,11 @@ func (uc *seriesUseCase) correctedEvent(ctx context.Context, current *entity.Eve
 	if err := current.CheckChange(&next, onSale); err != nil {
 		return nil, err
 	}
+	// A new start time may be that of a discovered event the member says is
+	// this concert, which the save merges into the published one.
+	if inp.DiscoveredEventID != nil && current.HasPublishState(entity.PublishStatePublished) && !current.HasStartTime(inp.StartTime) {
+		next.NamedEventID = *inp.DiscoveredEventID
+	}
 	// A change that passes keeps the Venue, so the corrected times must exist
 	// in its zone.
 	if err := checkTimesExist(current.Location(), inp); err != nil {

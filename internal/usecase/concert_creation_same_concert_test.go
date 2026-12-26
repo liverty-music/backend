@@ -572,3 +572,28 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		require.Len(t, h.staged, 1)
 	})
 }
+
+func TestCreateFromDiscovered_TwoShowsBesideAPreparedEvent(t *testing.T) {
+	t.Parallel()
+	// @spec components/usecase/concert/create-from-discovered "Two shows beside a prepared event without a start time"
+	const a = "artist-a"
+	dec31 := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	h := newCreationHarness(t)
+	prepared := concertAt(entity.Event{ID: "event-p", VenueID: "venue-v", LocalDate: dec31, ListedVenueName: new("Hall V"), PublishState: new(entity.PublishStateDraft)}, a)
+	prepared.OutsideCatalog = true
+	prepared.Draft = &entity.EventDraft{ArtistIDs: []string{a}}
+	h.findsArtistEvents(a, prepared)
+	h.createsSeries(1)
+	h.venueHolds("venue-v", dec31, prepared)
+	h.venueHolds("venue-v", dec31, prepared)
+	h.stages(1)
+	h.publishes(1)
+
+	require.NoError(t, h.uc.CreateFromDiscovered(context.Background(),
+		discovered(a, "Countdown", entity.SeriesTypeSingle, found("Hall V", dec31, todAt(13, 0)), found("Hall V", dec31, todAt(18, 0)))))
+
+	require.Len(t, h.createdConcerts, 1, "the first show is stored in the prepared event")
+	assert.Equal(t, "event-p", h.createdConcerts[0].NamedEventID)
+	require.Len(t, h.staged, 1, "the second is kept for review, not dropped")
+	assert.Equal(t, todAt(18, 0), h.staged[0].StartTime)
+}

@@ -513,6 +513,31 @@ func TestSeriesUseCase_Update_Lifecycle(t *testing.T) {
 		assert.Equal(t, lifecycleVenueID, given[0].VenueID)
 	})
 
+	t.Run("merge the discovered event a PUBLISHED date names when its start time changes", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/series/update "Member confirms the discovered concert"
+		const discovered = "019a0000-0000-7000-8000-0000000000e9"
+		d := newAuthoringDeps(t)
+		representsArtists(d, authoringArtistID)
+		pub := lifecycleEvent(pubID, entity.PublishStatePublished, date, nil)
+		s := lifecycleSeries(entity.SeriesVisibilityPublic)
+		inp := inputFor(pub)
+		inp.StartTime, inp.DiscoveredEventID = at(date, 18), new(discovered)
+
+		var given []*entity.Event
+		d.seriesRepo.EXPECT().GetAuthored(mock.Anything, lifecycleSeriesID).Return(s, concertsOf([]*entity.Event{pub}, nil), nil)
+		d.ticketSales.EXPECT().ListByEvent(mock.Anything, pubID).Return(nil, nil)
+		d.seriesRepo.EXPECT().Update(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+			Run(func(_ context.Context, _ *entity.Series, events []*entity.Event, _ []string) { given = events }).
+			Return(nil).Once()
+
+		_, _, err := d.uc.Update(ctx, authoringOrgID, lifecycleSeriesID, editOf(s), []*usecase.DraftEventInput{inp}, []string{authoringArtistID})
+
+		require.NoError(t, err)
+		require.Len(t, given, 1)
+		assert.Equal(t, discovered, given[0].NamedEventID)
+	})
+
 	t.Run("refuse a new date without a place id", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/series/update "New date without a place id"

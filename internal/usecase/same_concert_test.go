@@ -188,6 +188,13 @@ func TestDecideFoundEvent(t *testing.T) {
 			wantOutcome:  "stage", wantEvent: "e9",
 		},
 		{
+			// @spec components/usecase/concert/create-from-discovered "Same time at two halls listed together"
+			name:         "same Artist at another venue at the same time, listed by the same search: stage",
+			found:        listing(found("Hall", at19), "Arena", at19),
+			artistEvents: []*entity.Concert{stored("e9", other, "19:00", "Arena", nil, "", a)},
+			wantOutcome:  "stage", wantEvent: "e9",
+		},
+		{
 			// @spec components/usecase/concert/create-from-discovered "Renamed hall without a start time"
 			name:         "renamed hall without a start time: stage",
 			found:        found("クロコくんホール", nil),

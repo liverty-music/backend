@@ -107,6 +107,20 @@ func TestConcertCandidateUseCase_Approve_Collision(t *testing.T) {
 		require.NotNil(t, result.Conflict)
 		assert.Equal(t, "event-g", result.Conflict.Existing.EventID)
 	})
+
+	t.Run("Same artist elsewhere without a start time", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Same artist elsewhere without a start time"
+		d := newApprovalTestDeps(t, artist)
+		elsewhere := concertAt(entity.Event{ID: "event-g", SeriesID: "series-g", VenueID: "venue-other", LocalDate: aug1, StartTime: at18, ListedVenueName: new("Other Hall")}, artist.ID)
+		sc := approvalAt(d, "Hall", aug1, nil, nil, []*entity.Concert{elsewhere})
+		d.showsConflict("series-g")
+
+		result, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		require.NoError(t, err)
+		require.NotNil(t, result.Conflict)
+		assert.Equal(t, "event-g", result.Conflict.Existing.EventID)
+	})
 }
 
 func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {

@@ -1124,3 +1124,18 @@ func TestDropPending(t *testing.T) {
 		assert.Equal(t, series, entity.DropPending(series, nil))
 	})
 }
+
+func TestFilterNewSeries_BothShowsOfADay(t *testing.T) {
+	t.Parallel()
+	// @spec components/entity/discovered-series/filter-new-series "Both shows of a day listed"
+	date := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	matinee := &entity.DiscoveredEvent{LocalDate: date, ListedVenueName: "Zepp Tokyo", StartTime: tod(13, 0)}
+	evening := &entity.DiscoveredEvent{LocalDate: date, ListedVenueName: "Zepp Tokyo", StartTime: tod(18, 0)}
+
+	got := entity.FilterNewSeries(
+		[]*entity.DiscoveredSeries{{Title: "Day", Events: []*entity.DiscoveredEvent{matinee, evening}}},
+		[]*entity.Concert{startingAt(date, "Zepp Tokyo", tod(13, 0))})
+
+	require.Len(t, got, 1)
+	assert.Equal(t, []*entity.DiscoveredEvent{matinee, evening}, got[0].Events)
+}

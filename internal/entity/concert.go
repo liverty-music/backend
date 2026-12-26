@@ -840,7 +840,7 @@ type ConcertRepository interface {
 	AddOtherListedVenueName(ctx context.Context, eventID, listedVenueName string) error
 	// Merge merges the source event into the target event of the same date,
 	// all together or not at all ([Event.CheckMergeInto] says which pairs):
-	// the source's performers, EventDraft, TicketStocks and Scanners move to
+	// the source's performers (not to a CANCELLED target), EventDraft, TicketStocks and Scanners move to
 	// the target; every fan's TicketJourney moves, except that a fan who
 	// already has one for the target keeps that one; the source's links to
 	// TicketSales move, except that a discovered TicketSale whose Series is

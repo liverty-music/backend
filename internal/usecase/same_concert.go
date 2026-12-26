@@ -216,10 +216,11 @@ func elsewhere(found foundEvent, artistEvents []*entity.Concert) []*entity.Conce
 
 // unlisted returns the first of the other events that is not evidenced as a
 // second concert: the same search did not list it with its start time under a
-// name it is listed under, or one of the two has no start time.
+// name it is listed under, one of the two has no start time, or both have the
+// same one, at which an Artist plays only once.
 func (f foundEvent) unlisted(others []*entity.Concert) *entity.Concert {
 	return firstOf(others, func(o *entity.Concert) bool {
-		if f.startTime == nil || o.StartTime == nil {
+		if f.startTime == nil || o.StartTime == nil || o.HasStartTime(f.startTime) {
 			return true
 		}
 		return !slices.ContainsFunc(f.listing, func(ev *entity.DiscoveredEvent) bool {
