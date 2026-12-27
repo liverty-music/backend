@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,4 +154,63 @@ func TestMigration_OneEventPerConcert_KeepsASalesLastEvent(t *testing.T) {
 	var events int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events))
 	assert.Equal(t, 2, events)
+}
+
+// TestMigration_OneEventPerConcert_WaitsForAJourneyBeingWritten runs the
+// migration while a fan's ticket journey for a source is being written, and
+// checks that the journey ends up on the target instead of going with the
+// source.
+func TestMigration_OneEventPerConcert_WaitsForAJourneyBeingWritten(t *testing.T) {
+	ctx := context.Background()
+	conn, _ := setupScratchDatabase(t, ctx, oneEventPrevious)
+	migration, err := os.ReadFile("../../../../../k8s/atlas/base/migrations/" + oneEventVersion + "_one_event_per_concert.sql")
+	require.NoError(t, err)
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := conn.Exec(ctx, sql, args...)
+		require.NoError(t, err, sql)
+	}
+	// The venue's area is reference data a scratch database does not hold.
+	mustExec(`SET session_replication_role = replica`)
+	mustExec(`INSERT INTO venues (id, name, admin_area, admin_area_first_level, time_zone)
+		VALUES ($1, 'Zepp', 'JP-01', TRUE, 'Asia/Tokyo')`, id(1))
+	mustExec(`INSERT INTO users (id, provider_user_id, email, name, preferred_language)
+		VALUES ($1, 'fan', 'fan@example.com', 'Fan', 'ja')`, id(5))
+	for n, eventID := range []string{unknownSource, unknownTarget} {
+		mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, id(1000+n))
+		mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date, local_start_time)
+			VALUES ($1, $2, $3, '2026-10-16', $4::time)`, eventID, id(1000+n), id(1), []*string{nil, new("19:00")}[n])
+	}
+	mustExec(`SET session_replication_role = origin`)
+
+	connect := func() *pgx.Conn {
+		t.Helper()
+		c, err := pgx.ConnectConfig(ctx, conn.Config().Copy())
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, c.Close(context.Background())) })
+		return c
+	}
+	fan, watcher := connect(), connect()
+	writing, err := fan.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = writing.Rollback(ctx) }()
+	_, err = writing.Exec(ctx, `INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, id(5), unknownSource)
+	require.NoError(t, err)
+
+	migrated := make(chan error, 1)
+	go func() {
+		_, err := conn.Exec(ctx, string(migration))
+		migrated <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := watcher.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		return err == nil && waiting == 1
+	}, 4*time.Second, 20*time.Millisecond, "the migration waits for the journey")
+	require.NoError(t, writing.Commit(ctx))
+	require.NoError(t, <-migrated)
+
+	var journeys int
+	require.NoError(t, watcher.QueryRow(ctx, `SELECT count(*) FROM ticket_journeys WHERE event_id = $1`, unknownTarget).Scan(&journeys))
+	assert.Equal(t, 1, journeys)
 }

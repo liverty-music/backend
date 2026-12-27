@@ -26,6 +26,13 @@ BEGIN
     ) AS p(source, target)
     WHERE (SELECT count(*) FROM events e WHERE e.id IN (p.source::uuid, p.target::uuid)) = 2
   LOOP
+    -- The pair is locked as Concert.Merge locks it, Series before events: a
+    -- ticket sale, journey or performer written meanwhile is then waited for
+    -- and moved, or fails, instead of going with the source.
+    PERFORM 1 FROM series WHERE id IN (SELECT e.series_id FROM events e WHERE e.id IN (pair.source, pair.target))
+      ORDER BY id FOR UPDATE;
+    PERFORM 1 FROM events WHERE id IN (pair.source, pair.target) ORDER BY id FOR UPDATE;
+
     -- A discovered event has no EventDraft, publish state or tickets.
     IF EXISTS (
       SELECT 1 FROM events e WHERE e.id IN (pair.source, pair.target)
