@@ -60,8 +60,7 @@ func trackOrderPaid(t *testing.T, client usecase.AnalyticsClient, logger *loggin
 
 // @spec components/infrastructure/backend/process/event-delivery "Product analytics unreachable for an hour"
 func TestReceiver_AnalyticsUnreachable(t *testing.T) {
-	restore := workflow.ShortenStepRetries(10*time.Millisecond, 20*time.Millisecond)
-	defer restore()
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	logger, _ := newLogger(t)
 	box := newInbox()
@@ -80,7 +79,7 @@ func TestReceiver_AnalyticsUnreachable(t *testing.T) {
 		recorded = append(recorded, e)
 		return nil
 	})
-	startDeliveries(t, dsn, box.receiver("confirm", entity.SubjectOrderPaid), trackOrderPaid(t, client, logger))
+	startDeliveriesWith(t, dsn, shortRetries(10*time.Millisecond, 20*time.Millisecond), box.receiver("confirm", entity.SubjectOrderPaid), trackOrderPaid(t, client, logger))
 	announce(t, pool, entity.SubjectOrderPaid, paidOrder())
 
 	box.waitFor(t, "confirm", 1)
@@ -109,6 +108,7 @@ func TestReceiver_AnalyticsUnreachable(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/event-delivery "Product analytics refuses an event"
 func TestReceiver_AnalyticsRefuses(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	logger, _ := newLogger(t)
 	box := newInbox()
@@ -130,6 +130,7 @@ func TestReceiver_AnalyticsRefuses(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/structured-logging "Normal shutdown"
 func TestReceiver_StoppedWhileItWaitsForAnalytics(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	logger, receiverLogs := newLogger(t)
 	box := newInbox()
@@ -168,8 +169,7 @@ func TestReceiver_StoppedWhileItWaitsForAnalytics(t *testing.T) {
 }
 
 func TestReceiver_ArtistImage(t *testing.T) {
-	restore := workflow.ShortenStepRetries(10*time.Millisecond, 20*time.Millisecond)
-	defer restore()
+	t.Parallel()
 	const mbid = "11111111-1111-1111-1111-111111111111"
 	newArtist := messaging.Announcement{Payload: &entityv1.Artist{Id: &entityv1.ArtistId{Value: "artist-1"}, Mbid: &entityv1.Mbid{Value: mbid}}}
 	// start returns the worker's log and the id of the receiver's workflow, whose
@@ -181,6 +181,7 @@ func TestReceiver_ArtistImage(t *testing.T) {
 		box := newInbox()
 		images := event.NewArtistImageConsumer(usecase.NewArtistImageSyncUseCase(artists, resolver, time.Now, logger), logger)
 		_, logs = startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) {
+			workflow.ShortenStepRetries(rt, 10*time.Millisecond, 20*time.Millisecond)
 			require.NoError(t, di.RegisterReceivers(rt, []usecase.Receiver{
 				box.receiver("other", entity.SubjectArtistCreated),
 				{Name: "image", Subjects: []string{entity.SubjectArtistCreated}, Queue: usecase.ArtistLookupQueue, Receive: images.Receive},

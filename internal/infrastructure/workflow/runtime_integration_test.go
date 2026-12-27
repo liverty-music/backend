@@ -116,6 +116,12 @@ func startWorkerUntil(ctx context.Context, t *testing.T, dsn string, register fu
 	return rt, logs
 }
 
+// shortRetries makes the failed steps of a worker retry after base, at most
+// maxInterval apart.
+func shortRetries(base, maxInterval time.Duration) func(*workflow.Runtime) {
+	return func(rt *workflow.Runtime) { workflow.ShortenStepRetries(rt, base, maxInterval) }
+}
+
 // newClient returns a client as an API server builds it.
 func newClient(t *testing.T, dsn string) *workflow.Client {
 	t.Helper()
@@ -151,6 +157,7 @@ func waitFor(t *testing.T, ch <-chan struct{}, what string) {
 
 // @spec components/infrastructure/backend/process/durable-workflows "Worker stops between two steps"
 func TestRuntime_WorkerStopsBetweenTwoSteps(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -204,6 +211,7 @@ func TestRuntime_WorkerStopsBetweenTwoSteps(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/durable-workflows "Worker stops while a step runs"
 func TestRuntime_WorkerStopsWhileAStepRuns(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -248,7 +256,7 @@ func TestRuntime_WorkerStopsWhileAStepRuns(t *testing.T) {
 // A step waiting to be retried is not running, so the stop does not wait out
 // its interval.
 func TestRuntime_WorkerStopsWhileAStepWaitsToBeRetried(t *testing.T) {
-	defer workflow.ShortenStepRetries(time.Hour, time.Hour)()
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -259,7 +267,10 @@ func TestRuntime_WorkerStopsWhileAStepWaitsToBeRetried(t *testing.T) {
 			return "", apperr.New(codes.Unavailable, "not reachable")
 		})
 	}
-	register := func(rt *workflow.Runtime) { workflow.Register(rt, "failing", failing) }
+	register := func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, time.Hour, time.Hour)
+		workflow.Register(rt, "failing", failing)
+	}
 
 	rt := startWorker(t, dsn, register)
 	client := newClient(t, dsn)
@@ -281,6 +292,7 @@ func TestRuntime_WorkerStopsWhileAStepWaitsToBeRetried(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/durable-workflows "Worker redeployed"
 func TestRuntime_WorkerSignalledWhileAWorkflowWaits(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -328,6 +340,7 @@ func TestRuntime_WorkerSignalledWhileAWorkflowWaits(t *testing.T) {
 // takes up to 5 minutes.
 // @spec components/infrastructure/backend/process/structured-logging "Waiting for the database"
 func TestNewRuntime_SignalledWhileTheDatabaseIsUnreachable(t *testing.T) {
+	t.Parallel()
 	// Nothing listens on port 1.
 	pool := newPool(t, "postgres://app@127.0.0.1:1/app?sslmode=disable&connect_timeout=1")
 	logger, logs := newLogger(t)
@@ -347,6 +360,7 @@ func TestNewRuntime_SignalledWhileTheDatabaseIsUnreachable(t *testing.T) {
 // @spec components/infrastructure/backend/process/durable-workflows "Same workflow started twice"
 // @spec components/infrastructure/backend/process/event-delivery "Same request twice"
 func TestRuntime_SameWorkflowStartedTwice(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -391,7 +405,7 @@ func needsAdmin(status string) bool {
 // @spec components/infrastructure/backend/process/durable-workflows "Payment provider unavailable for 10 minutes"
 // @spec components/infrastructure/backend/process/structured-logging "Workflow step tried again"
 func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
-	defer workflow.ShortenStepRetries(10*time.Millisecond, 200*time.Millisecond)()
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -409,7 +423,10 @@ func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
 		}
 		return usecase.Step(ctx, f, "after", func(context.Context) (string, error) { return paid + "-then-issued", nil })
 	}
-	_, logs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "charge", charge) })
+	_, logs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, 10*time.Millisecond, 200*time.Millisecond)
+		workflow.Register(rt, "charge", charge)
+	})
 	client := newClient(t, dsn)
 
 	require.NoError(t, client.Start(ctx, "charge", "provider-back", "", usecase.WithTimeout(time.Hour)))
@@ -427,7 +444,7 @@ func TestRuntime_ProviderUnavailableThenBack(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/durable-workflows "Deadline passed"
 func TestRuntime_DeadlinePassed(t *testing.T) {
-	defer workflow.ShortenStepRetries(10*time.Millisecond, 100*time.Millisecond)()
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -436,7 +453,10 @@ func TestRuntime_DeadlinePassed(t *testing.T) {
 			return "", apperr.New(codes.Unavailable, "still unavailable")
 		})
 	}
-	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "stuck", stuck) })
+	startWorker(t, dsn, func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, 10*time.Millisecond, 100*time.Millisecond)
+		workflow.Register(rt, "stuck", stuck)
+	})
 	client := newClient(t, dsn)
 
 	require.NoError(t, client.Start(ctx, "stuck", "deadline-passed", "", usecase.WithDeadline(time.Now().Add(2*time.Second))))
@@ -450,6 +470,7 @@ func TestRuntime_DeadlinePassed(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/durable-workflows "API server restarts"
 func TestRuntime_APIServerRestarts(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -479,6 +500,7 @@ func TestRuntime_APIServerRestarts(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/durable-workflows "Replayed after a deadline"
 func TestRuntime_ReplayedAfterTheDeadlineOfAStartedWorkflow(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 

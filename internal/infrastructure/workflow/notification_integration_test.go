@@ -24,6 +24,7 @@ import (
 //
 // @spec components/usecase/notification/deliver "One send refused"
 func TestDeliverNotification_OneSendRefused(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	client := newClient(t, dsn)
 

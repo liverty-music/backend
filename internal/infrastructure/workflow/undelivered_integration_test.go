@@ -68,6 +68,7 @@ func startReceiver(t *testing.T, pool *pgxpool.Pool, receiver, announcementID, s
 }
 
 func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Millisecond)
 	const known = usecase.ReceiverWorkflowPrefix + "send-push"
@@ -176,6 +177,7 @@ func TestAdmin_ReportsTheOldestDeliveryNotStarted(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/durable-workflows "Report beside 30 days of ended workflows"
 func TestAdmin_ReportDoesNotReadTheEndedWorkflows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	pool := emptyPool(t)
 	// Half of them ended a draw's deliveries, which their queue counted.

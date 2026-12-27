@@ -59,23 +59,29 @@ const (
 // DBOS's default of 1 s would add up to that to every answer a person waits for.
 const awaitPollingInterval = 200 * time.Millisecond
 
+// retryIntervals are the waits between the tries of a failed step: base,
+// then doubling up to max.
+type retryIntervals struct {
+	base, max time.Duration
+}
+
 // Step defaults: a step that fails with Unavailable or DeadlineExceeded is
 // tried again after 1 s, then at doubling intervals of at most 1 h. The limit
 // is the workflow's deadline, not the count, because the in-memory count
 // restarts when the worker does; the count is only high enough never to be
-// reached first (design "Failure classification"). They are variables only so
-// that tests can shorten the intervals (export_test.go).
-var (
-	stepBaseInterval  = time.Second
+// reached first (design "Failure classification"). Each Runtime holds the
+// intervals so that a test can shorten its own (export_test.go).
+var defaultRetryIntervals = retryIntervals{base: time.Second, max: time.Hour}
+
+const (
 	stepBackoffFactor = 2.0
-	stepMaxInterval   = time.Hour
 	stepMaxRetries    = 10000
 )
 
 // stepOptions are the options of a step a usecase runs: the defaults above,
 // changed by the step's own settings.
-func stepOptions(name string, o usecase.StepOptions) []dbos.StepOption {
-	baseInterval := stepBaseInterval
+func stepOptions(name string, o usecase.StepOptions, intervals retryIntervals) []dbos.StepOption {
+	baseInterval := intervals.base
 	if o.RetryInterval > 0 {
 		baseInterval = o.RetryInterval
 	}
@@ -83,7 +89,7 @@ func stepOptions(name string, o usecase.StepOptions) []dbos.StepOption {
 	if o.MaxTries > 0 {
 		maxRetries = o.MaxTries - 1
 	}
-	maxInterval := stepMaxInterval
+	maxInterval := intervals.max
 	if o.MaxInterval > 0 {
 		maxInterval = o.MaxInterval
 	}
@@ -99,12 +105,12 @@ func stepOptions(name string, o usecase.StepOptions) []dbos.StepOption {
 
 // retryDelay is the wait after the try number try of a step, the schedule
 // [stepOptions] gives DBOS.
-func retryDelay(o usecase.StepOptions, try int) time.Duration {
-	delay := stepBaseInterval
+func retryDelay(o usecase.StepOptions, try int, intervals retryIntervals) time.Duration {
+	delay := intervals.base
 	if o.RetryInterval > 0 {
 		delay = o.RetryInterval
 	}
-	maxInterval := stepMaxInterval
+	maxInterval := intervals.max
 	if o.MaxInterval > 0 {
 		maxInterval = o.MaxInterval
 	}
