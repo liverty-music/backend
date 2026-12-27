@@ -2,6 +2,7 @@ package migrationtest
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,6 +26,9 @@ const (
 	unknownTarget = "01a06bac-1096-781c-b238-f39d077e653c"
 	wrongSource   = "01a10f44-5a42-7f3e-bab5-9035cbc3005f"
 	wrongTarget   = "01a05c68-0b87-7e4d-81ad-369b1eed3d93"
+	// Here only the source knows the start time.
+	timedSource = "01a05c43-82b6-76a3-9ccb-8f4eaae927b2"
+	timedTarget = "01a06bac-1370-7f02-861d-7a9a7563d778"
 )
 
 // TestMigration_OneEventPerConcert loads two duplicate pairs with fans' ticket
@@ -75,6 +79,8 @@ func TestMigration_OneEventPerConcert(t *testing.T) {
 	event(unknownTarget, venue, "2026-10-16", &at19, "Zepp Sapporo", host)
 	event(wrongSource, hall, "2027-06-26", &at17, "Ecopa Arena", host)
 	event(wrongTarget, hall, "2027-06-26", &at18, "静岡エコパアリーナ", host)
+	event(timedSource, venue, "2026-11-12", &at19, "LOTS", guest)
+	event(timedTarget, venue, "2026-11-12", nil, "LOTS", host)
 
 	journey := func(userID, eventID string, status int) {
 		t.Helper()
@@ -92,7 +98,9 @@ func TestMigration_OneEventPerConcert(t *testing.T) {
 		require.NoError(t, conn.QueryRow(ctx, sql, args...).Scan(&n), sql)
 		return n
 	}
-	assert.Equal(t, 2, count(`SELECT count(*) FROM events`))
+	assert.Equal(t, 3, count(`SELECT count(*) FROM events`))
+	assert.Equal(t, 1, count(`SELECT count(*) FROM events WHERE id = $1 AND local_start_time = '19:00'`, timedTarget),
+		"the target takes the start time only the source knows")
 	assert.Equal(t, 2, count(`SELECT count(*) FROM concert_artists WHERE event_id = $1`, unknownTarget), "both performers")
 	assert.Equal(t, 2, count(`SELECT count(*) FROM ticket_journeys WHERE event_id = $1`, unknownTarget), "every fan's journey")
 	assert.Equal(t, 1, count(`SELECT count(*) FROM ticket_journeys WHERE user_id = $1 AND status = 2`, both), "the target's journey wins")
@@ -110,4 +118,38 @@ func TestMigration_OneEventPerConcert(t *testing.T) {
 	}
 	assert.Equal(t, "ex_events_identity", refused(&at19), "the same start time")
 	assert.Equal(t, "ex_events_identity", refused(nil), "an unknown start time")
+}
+
+// TestMigration_OneEventPerConcert_KeepsASalesLastEvent runs the migration on
+// a pair whose source is the only event of a discovered series with a ticket
+// sale, which Concert.Merge refuses, and checks that nothing changes.
+func TestMigration_OneEventPerConcert_KeepsASalesLastEvent(t *testing.T) {
+	ctx := context.Background()
+	conn, _ := setupScratchDatabase(t, ctx, oneEventPrevious)
+	migration, err := os.ReadFile("../../../../../k8s/atlas/base/migrations/" + oneEventVersion + "_one_event_per_concert.sql")
+	require.NoError(t, err)
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := conn.Exec(ctx, sql, args...)
+		require.NoError(t, err, sql)
+	}
+	// The venue's area is reference data a scratch database does not hold.
+	mustExec(`SET session_replication_role = replica`)
+	mustExec(`INSERT INTO venues (id, name, admin_area, admin_area_first_level, time_zone)
+		VALUES ($1, 'Zepp', 'JP-01', TRUE, 'Asia/Tokyo')`, id(1))
+	for n, eventID := range []string{unknownSource, unknownTarget} {
+		mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, id(1000+n))
+		mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date, local_start_time)
+			VALUES ($1, $2, $3, '2026-10-16', $4::time)`, eventID, id(1000+n), id(1), []*string{nil, new("19:00")}[n])
+	}
+	mustExec(`INSERT INTO ticket_sales (id, series_id, name, method, time_zone, local_start_time, local_end_time, find_time)
+		VALUES ($1, $2, 'FC', 2, 'Asia/Tokyo', '2026-09-01 12:00', '2026-09-05 23:59', now())`, id(2000), id(1000))
+	mustExec(`SET session_replication_role = origin`)
+
+	_, err = conn.Exec(ctx, string(migration))
+
+	require.ErrorContains(t, err, "merge it by hand")
+	var events int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events))
+	assert.Equal(t, 2, events)
 }

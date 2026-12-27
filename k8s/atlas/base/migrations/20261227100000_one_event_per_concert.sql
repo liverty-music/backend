@@ -14,6 +14,7 @@ SET LOCAL lock_timeout = '5s';
 DO $$
 DECLARE
   pair RECORD;
+  src events%ROWTYPE;
 BEGIN
   FOR pair IN
     SELECT p.source::uuid AS source, p.target::uuid AS target
@@ -33,6 +34,18 @@ BEGIN
       RAISE EXCEPTION 'events % and % are no longer discovered events: merge them by hand', pair.source, pair.target;
     END IF;
 
+    -- A discovered Series' last event with a ticket sale is not merged away:
+    -- the sale would be left where no fan can find it.
+    IF EXISTS (
+      SELECT 1 FROM events e
+      WHERE e.id = pair.source
+        AND EXISTS (SELECT 1 FROM series s WHERE s.id = e.series_id AND s.organizer_id IS NULL)
+        AND EXISTS (SELECT 1 FROM ticket_sales ts WHERE ts.series_id = e.series_id)
+        AND NOT EXISTS (SELECT 1 FROM events o WHERE o.series_id = e.series_id AND o.id <> e.id)
+    ) THEN
+      RAISE EXCEPTION 'event % is the last of a series with a ticket sale: merge it by hand', pair.source;
+    END IF;
+
     INSERT INTO concerts (event_id) VALUES (pair.target) ON CONFLICT DO NOTHING;
     INSERT INTO concert_artists (event_id, artist_id)
       SELECT pair.target, ca.artist_id FROM concert_artists ca WHERE ca.event_id = pair.source
@@ -47,19 +60,21 @@ BEGIN
       WHERE tse.event_id = pair.source
         AND (ts.find_time IS NULL OR ts.series_id = (SELECT series_id FROM events WHERE id = pair.target))
       ON CONFLICT DO NOTHING;
+    -- The source goes before the target takes its details, so the two never
+    -- hold one slot at once. Its performers, journeys and sale links cascade
+    -- with it. Its Series stays.
+    SELECT * INTO src FROM events WHERE id = pair.source;
+    DELETE FROM events WHERE id = pair.source;
     -- The target keeps what it knows and is also listed under the source's
     -- venue names.
     UPDATE events t SET
-      local_start_time = COALESCE(t.local_start_time, s.local_start_time),
-      local_open_time = COALESCE(t.local_open_time, s.local_open_time),
+      local_start_time = COALESCE(t.local_start_time, src.local_start_time),
+      local_open_time = COALESCE(t.local_open_time, src.local_open_time),
       other_listed_venue_names = t.other_listed_venue_names || ARRAY(
-        SELECT DISTINCT n FROM unnest(s.listed_venue_name || s.other_listed_venue_names) AS n
+        SELECT DISTINCT n FROM unnest(src.listed_venue_name || src.other_listed_venue_names) AS n
         WHERE n IS DISTINCT FROM t.listed_venue_name AND NOT n = ANY (t.other_listed_venue_names)
       )
-    FROM events s WHERE t.id = pair.target AND s.id = pair.source;
-    -- The source's performers, journeys and sale links cascade with it. Its
-    -- Series stays.
-    DELETE FROM events WHERE id = pair.source;
+    WHERE t.id = pair.target;
   END LOOP;
 END
 $$;
