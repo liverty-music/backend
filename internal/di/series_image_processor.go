@@ -2,7 +2,6 @@ package di
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	backendseriesimagev1connect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/backend/series_image/v1/series_imagev1connect"
@@ -55,14 +54,13 @@ func InitializeSeriesImageProcessorApp(ctx context.Context) (*SeriesImageProcess
 	if err != nil {
 		return nil, err
 	}
-	slog.SetDefault(logger.Slog())
 	shutdown.Init(logger)
 
 	renderer, err := event.NewSeriesImageRenderer(logger)
 	if err != nil {
 		return nil, err
 	}
-	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout)
+	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout, logger)
 	if err != nil {
 		return nil, err
 	}

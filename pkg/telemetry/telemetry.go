@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
 	"github.com/liverty-music/backend/pkg/config"
+	"github.com/pannpers/go-logging/logging"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -23,11 +25,18 @@ import (
 // SetupTelemetry initializes OpenTelemetry tracing and metrics, then returns
 // a closer that shuts down both providers. When the OTLP endpoint is empty,
 // providers are created without exporters (local development).
-func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environment string, shutdownTimeout time.Duration) (io.Closer, error) {
+func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environment string, shutdownTimeout time.Duration, logger *logging.Logger) (io.Closer, error) {
 	res, err := newResource(ctx, telCfg, environment)
 	if err != nil {
 		return nil, err
 	}
+
+	// OpenTelemetry's default error handler writes plain lines to stderr,
+	// which are recorded at ERROR. A failed export is tried again, at the next
+	// export at the latest.
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		logger.Warn(context.Background(), "OpenTelemetry error", slog.Any("error", err))
+	}))
 
 	// Propagator — explicit W3C TraceContext.
 	otel.SetTextMapPropagator(propagation.TraceContext{})

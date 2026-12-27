@@ -66,9 +66,13 @@ func (c CardAuthorizationPolicy) idempotencyKey(operation, ref string) string {
 }
 
 // newStripeClient returns a Stripe client whose API calls are bounded by
-// stripeHTTPTimeout. A non-empty apiURL replaces Stripe's API base URL (tests).
-func newStripeClient(secretKey, apiURL string) *stripe.Client {
-	cfg := &stripe.BackendConfig{HTTPClient: &http.Client{Timeout: stripeHTTPTimeout}}
+// stripeHTTPTimeout and whose SDK logs through logger. A non-empty apiURL
+// replaces Stripe's API base URL (tests).
+func newStripeClient(secretKey, apiURL string, logger *logging.Logger) *stripe.Client {
+	cfg := &stripe.BackendConfig{
+		HTTPClient:    &http.Client{Timeout: stripeHTTPTimeout},
+		LeveledLogger: stripeLog{logger},
+	}
 	if apiURL != "" {
 		cfg.URL = stripe.String(apiURL)
 	}
@@ -95,7 +99,7 @@ func NewStripeCardAuthorizationProvider(secretKey string, policy CardAuthorizati
 
 func newStripeCardAuthorizationProvider(secretKey, apiURL string, policy CardAuthorizationPolicy, logger *logging.Logger) *StripeCardAuthorizationProvider {
 	return &StripeCardAuthorizationProvider{
-		client: newStripeClient(secretKey, apiURL),
+		client: newStripeClient(secretKey, apiURL, logger),
 		logger: logger,
 		policy: policy,
 	}

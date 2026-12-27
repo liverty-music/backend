@@ -122,6 +122,7 @@ func New(apiHost, projectAPIKey, process, appVersion string, logger *logging.Log
 	sdkClient, err := posthogsdk.NewWithConfig(projectAPIKey, posthogsdk.Config{
 		Endpoint: apiHost,
 		Callback: answers,
+		Logger:   sdkLog{logger},
 	})
 	if err != nil {
 		return nil, apperr.Wrap(err, codes.Internal, "create posthog client")

@@ -2,7 +2,6 @@ package di
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -62,7 +61,6 @@ func InitializeJobApp(ctx context.Context) (*JobApp, error) {
 	if err != nil {
 		return nil, err
 	}
-	slog.SetDefault(logger.Slog())
 	shutdown.Init(logger)
 
 	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger)
@@ -70,7 +68,7 @@ func InitializeJobApp(ctx context.Context) (*JobApp, error) {
 		return nil, err
 	}
 
-	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout)
+	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout, logger)
 	if err != nil {
 		return nil, err
 	}
