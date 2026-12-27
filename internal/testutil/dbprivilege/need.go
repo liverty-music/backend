@@ -237,3 +237,42 @@ func (p *Planner) Tables(schema string) []string {
 	slices.Sort(tables)
 	return tables
 }
+
+// Unintended returns one finding for each privilege of [Schemas] that no
+// process may have, whatever its code uses: any privilege of PUBLIC, any
+// default privilege of PUBLIC, a process role or a service account's user, and
+// any privilege granted directly to a service account's user. processRoles are
+// the database roles of the processes.
+func (p *Planner) Unintended(ctx context.Context, processRoles []string) ([]string, error) {
+	rows, err := p.conn.Query(ctx, `
+		WITH acls AS (
+			SELECT n.nspname AS schema, format('relation %s.%s', n.nspname, c.relname) AS object, c.relacl AS acl
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			UNION ALL
+			SELECT n.nspname, format('column %s.%s.%s', n.nspname, c.relname, a.attname), a.attacl
+			FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+			UNION ALL
+			-- A function without an ACL has the built-in one, EXECUTE for PUBLIC.
+			SELECT n.nspname, format('function %s.%s(%s)', n.nspname, f.proname, pg_get_function_identity_arguments(f.oid)), coalesce(f.proacl, acldefault('f', f.proowner))
+			FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
+			UNION ALL
+			SELECT n.nspname, format('schema %s', n.nspname), n.nspacl FROM pg_namespace n
+		), grants AS (
+			SELECT object, a.grantee, a.privilege_type, false AS is_default
+			FROM acls, aclexplode(acl) a WHERE schema = ANY($1)
+			UNION ALL
+			SELECT format('%s in schema %s', d.defaclobjtype, coalesce(n.nspname, '(all)')), a.grantee, a.privilege_type, true
+			FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace, aclexplode(d.defaclacl) a
+			WHERE (n.nspname = ANY($1) OR d.defaclnamespace = 0) AND a.grantee <> d.defaclrole
+		)
+		SELECT DISTINCT format('%s holds %s%s on %s', coalesce(r.rolname, 'PUBLIC'), CASE WHEN g.is_default THEN 'the default privilege ' ELSE '' END, g.privilege_type, g.object)
+		FROM grants g LEFT JOIN pg_roles r ON r.oid = g.grantee
+		WHERE g.grantee = 0 OR r.rolname LIKE '%@%.iam' OR (g.is_default AND r.rolname = ANY($2))`, Schemas, processRoles)
+	if err != nil {
+		return nil, err
+	}
+	findings, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	// Sorted here, so that the order does not depend on the server's collation.
+	slices.Sort(findings)
+	return findings, err
+}

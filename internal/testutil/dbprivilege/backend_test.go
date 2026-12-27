@@ -54,7 +54,8 @@ func processes(program *dbprivilege.Program) map[string][]dbprivilege.Root {
 	return processes
 }
 
-// Each process's role holds exactly the privileges its code needs.
+// Each process's role holds exactly the privileges its code needs, and no
+// privilege reaches a process another way.
 // @spec components/infrastructure/backend/process/database-privileges "Process changes data outside its work"
 // @spec components/infrastructure/backend/process/database-privileges "Process changes a column outside its work"
 // @spec components/infrastructure/backend/process/database-privileges "Process reads data outside its work"
@@ -69,6 +70,13 @@ func TestRolesHoldWhatTheCodeUses(t *testing.T) {
 	t.Cleanup(func() { _ = planner.Close(context.Background()) })
 
 	processes := processes(program)
+	var roles []string
+	for process := range processes {
+		roles = append(roles, strings.ReplaceAll(process, "-", "_"))
+	}
+	unintended, err := planner.Unintended(ctx, roles)
+	require.NoError(t, err)
+	assert.Empty(t, unintended, "privileges that no process may have: revoke them in the migration that adds them")
 	assert.Len(t, processes, 14, "a new or removed process needs a change of this count and of its role")
 	for process, roots := range processes {
 		reach, err := program.Reach(roots...)
@@ -160,4 +168,34 @@ func TestRolesAreRefused(t *testing.T) {
 			assert.Equal(t, "42501", pgErr.Code)
 		})
 	}
+}
+
+// A privilege that reaches a process without its role is reported.
+func TestUnintendedPrivilegesAreReported(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	url := testutil.NewDatabase(t).URL("app")
+	conn, err := pgx.Connect(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	planner, err := dbprivilege.NewPlanner(ctx, url)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = planner.Close(context.Background()) })
+	for _, sql := range []string{
+		"CREATE FUNCTION app.added() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+		"GRANT SELECT ON app.venues TO PUBLIC",
+		"ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO fan_api",
+	} {
+		_, err := conn.Exec(ctx, sql)
+		require.NoError(t, err, sql)
+	}
+
+	findings, err := planner.Unintended(ctx, []string{"fan_api"})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"PUBLIC holds EXECUTE on function app.added()",
+		"PUBLIC holds SELECT on relation app.venues",
+		"fan_api holds the default privilege SELECT on r in schema app",
+	}, findings)
 }

@@ -2,6 +2,7 @@ package rdb_test
 
 import (
 	"context"
+	"errors"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/testutil"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,8 +43,8 @@ var (
 	// `.iam` suffix, unlike a service account's.
 	grantsHumanRole = "developer@" + strings.TrimSuffix(grantsRoleProject, ".iam") + ".example"
 
-	// grantsAdminRole, grantsBackendRole and grantsFanRole keep full CRUD on
-	// the app schema and reach the workflow tables.
+	// The IAM users of the APIs, the worker and the old shared account of the
+	// jobs.
 	grantsAdminRole   = "admin-console-api@" + grantsRoleProject
 	grantsBackendRole = "backend-app@" + grantsRoleProject
 	grantsFanRole     = "fan-api@" + grantsRoleProject
@@ -65,25 +67,59 @@ const (
 	// owner of the schema may write.
 	grantsRevisionTable = "atlas_schema_revisions"
 	// grantsBeforeWorkerVersion is the last migration production had applied
-	// when Pulumi created the workflow-worker role;
+	// when Pulumi created the workflow-worker user;
 	// 20261223110000_grant_workflow_worker.sql is the next one.
 	grantsBeforeWorkerVersion = "20261223014300"
 )
 
-// grantsReadWriteRoles keep full CRUD on the app schema.
-var grantsReadWriteRoles = []string{
+// grantsVenueJobRole and grantsReminderJobRole are the IAM users of two
+// scheduled jobs. Pulumi creates them after the revoke, so no migration ever
+// granted to them.
+var (
+	grantsVenueJobRole    = "venue-coordinates-refresh@" + grantsRoleProject
+	grantsReminderJobRole = "sales-reminders@" + grantsRoleProject
+)
+
+// grantsServiceUsers are the IAM users of service accounts that exist while
+// the migrations run.
+var grantsServiceUsers = []string{
 	grantsAdminRole,
 	grantsBackendRole,
 	grantsFanRole,
 	grantsWorkerRole,
+	grantsOrganizerRole,
+	grantsReceptionRole,
+	grantsZitadelRole,
+	grantsArtistHeroMirrorRole,
+	grantsRetiredMediaConsumerRole,
+	grantsRetiredSeriesImageConsumerRole,
+}
+
+// grantsProcessRoles are the database roles Pulumi assigns to the users.
+var grantsProcessRoles = map[string]string{
+	grantsAdminRole:       "admin_console_api",
+	grantsFanRole:         "fan_api",
+	grantsWorkerRole:      "workflow_worker",
+	grantsOrganizerRole:   "organizer_console_api",
+	grantsReceptionRole:   "reception_api",
+	grantsVenueJobRole:    "venue_coordinates_refresh",
+	grantsReminderJobRole: "sales_reminders",
 }
 
 // TestMigrationGrants_IAMRoles applies every Atlas migration to a scratch
-// database in which the IAM service-account roles already exist, then checks
-// what they and the humans' users end up with. It fails when a migration (for
-// example a generic `%@%.iam` grant loop) gives zitadel or a retired consumer
-// an app privilege. What each process's own role holds is compared with its
-// code by internal/testutil/dbprivilege.
+// database in which the IAM service-account users already exist, as they do in
+// production, then gives each the database role of its process and checks what
+// they and the humans' users can do. It fails when a migration grants to a
+// service account's user directly (for example a `%@%.iam` loop). What each
+// process's own role holds is compared with its code by
+// internal/testutil/dbprivilege.
+//
+// @spec components/infrastructure/backend/process/database-privileges "Two scheduled jobs run"
+// @spec components/infrastructure/backend/process/database-privileges "Process changes data outside its work"
+// @spec components/infrastructure/backend/process/database-privileges "Process changes a column outside its work"
+// @spec components/infrastructure/backend/process/database-privileges "Process reads data outside its work"
+// @spec components/infrastructure/backend/process/database-privileges "Table added"
+// @spec components/infrastructure/backend/process/database-privileges "Process writes the records of the workflow engine"
 func TestMigrationGrants_IAMRoles(t *testing.T) {
 	// Parallel with the other tests: its roles and its database are named
 	// for this run, and it holds the migration lock while its roles exist.
@@ -95,60 +131,100 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 	tables := listAppTables(t, ctx, conn)
 	require.Contains(t, tables, grantsProbeTable)
 
+	// as runs sql signed in as user, in a transaction that is rolled back.
+	as := func(t *testing.T, user, sql string, args ...any) error {
+		t.Helper()
+		tx, err := conn.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, tx.Rollback(ctx)) }()
+		_, err = tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{user}.Sanitize())
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, sql, args...)
+		return err
+	}
+	refused := func(t *testing.T, user, sql string) {
+		t.Helper()
+		pgErr, ok := errors.AsType[*pgconn.PgError](as(t, user, sql))
+		require.True(t, ok, "%s runs %s", user, sql)
+		assert.Equal(t, "42501", pgErr.Code, "%s: %s", sql, pgErr.Message)
+	}
+
+	t.Run("no service account user holds a privilege of its own", func(t *testing.T) {
+		for _, user := range grantsServiceUsers {
+			assert.Empty(t, listPrivileges(t, ctx, conn, user), user)
+		}
+	})
+
+	t.Run("a user without a process role reaches nothing", func(t *testing.T) {
+		for _, user := range []string{grantsBackendRole, grantsZitadelRole, grantsArtistHeroMirrorRole, grantsRetiredMediaConsumerRole} {
+			refused(t, user, "SELECT * FROM app.users")
+			refused(t, user, "SELECT * FROM musicbrainz.artists")
+			refused(t, user, "SELECT * FROM dbos.workflow_status")
+		}
+	})
+
+	t.Run("a user does the work of its role and no other", func(t *testing.T) {
+		assert.NoError(t, as(t, grantsFanRole, "SELECT * FROM app.users"))
+		refused(t, grantsFanRole, "UPDATE app.settlements SET status = 1")
+
+		assert.NoError(t, as(t, grantsReminderJobRole, "SELECT id FROM app.users"))
+		refused(t, grantsVenueJobRole, "SELECT * FROM app.users")
+		refused(t, grantsVenueJobRole, "UPDATE app.venues SET name = 'x'")
+
+		for user := range grantsProcessRoles {
+			refused(t, user, "SELECT * FROM app."+grantsProbeTable)
+		}
+	})
+
+	t.Run("only the workflow worker reaches the records of the workflow engine", func(t *testing.T) {
+		for user := range grantsProcessRoles {
+			if user == grantsWorkerRole {
+				continue
+			}
+			refused(t, user, "SELECT * FROM dbos.workflow_status")
+			refused(t, user, "DELETE FROM dbos.workflow_status")
+			refused(t, user, "SELECT dbos.enqueue_workflow(workflow_name => 'refund-order', queue_name => 'workflows')")
+		}
+		assert.NoError(t, as(t, grantsWorkerRole, "SELECT * FROM dbos.workflow_status"))
+		assert.NoError(t, as(t, grantsWorkerRole, "DELETE FROM dbos.workflow_status"))
+		refused(t, grantsWorkerRole, "TRUNCATE dbos.workflow_status")
+	})
+
+	// PUBLIC executes no function of an extension after the revoke: a
+	// trigram index and an exclusion constraint of btree_gist must still work.
+	t.Run("indexes of extensions work without EXECUTE on their functions", func(t *testing.T) {
+		assert.False(t, canExecute(t, ctx, conn, grantsFanRole, "app.similarity(text, text)"))
+
+		tx, err := conn.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, tx.Rollback(ctx)) }()
+		for _, sql := range []string{
+			"CREATE TABLE app.gist_probe (id uuid, during int4range, EXCLUDE USING gist (id WITH =, during WITH &&))",
+			"CREATE TABLE app.trgm_probe (term text)",
+			"CREATE INDEX ON app.trgm_probe USING gin (term app.gin_trgm_ops)",
+			"GRANT SELECT, INSERT ON app.gist_probe, app.trgm_probe TO " + pgx.Identifier{grantsFanRole}.Sanitize(),
+			"SET LOCAL ROLE " + pgx.Identifier{grantsFanRole}.Sanitize(),
+			"SET LOCAL enable_seqscan = off",
+			"INSERT INTO app.gist_probe VALUES ('0192f6a0-0000-7000-8000-0000000000dd', int4range(1, 2))",
+			"INSERT INTO app.trgm_probe VALUES ('sakanaction')",
+			"SELECT * FROM app.trgm_probe WHERE term LIKE '%kana%'",
+		} {
+			_, err := tx.Exec(ctx, sql)
+			require.NoError(t, err, sql)
+		}
+	})
+
+	t.Run("a role with only EXECUTE records announcements", func(t *testing.T) {
+		record := `SELECT app.record_announcements($1, now(), '{}', ARRAY['0192f6a0-0000-7000-8000-0000000000cc'], ARRAY[''], ARRAY[''])`
+		assert.NoError(t, as(t, grantsReceptionRole, record, "TICKET.admitted"))
+	})
+
 	t.Run("no IAM role or app_writer changes the Atlas migration history", func(t *testing.T) {
 		require.Contains(t, tables, grantsRevisionTable)
-		for _, role := range append([]string{"app_writer", grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...) {
+		for _, role := range append([]string{"app_writer", grantsHumanRole, grantsVenueJobRole, grantsReminderJobRole}, grantsServiceUsers...) {
 			for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
 				assert.False(t, hasTablePrivilege(t, ctx, conn, role, grantsRevisionTable, privilege), "%s on the revision table by %s", privilege, role)
 			}
-		}
-	})
-
-	// The organizer server discards EventDrafts, and so does the workflow
-	// worker when it deletes an Organizer
-	// (20261226150000_prepare_events_in_place.sql).
-	t.Run("only organizer-console-api and workflow-worker execute delete_ticket_stock", func(t *testing.T) {
-		assert.True(t, canExecute(t, ctx, conn, grantsOrganizerRole, "app.delete_ticket_stock(uuid)"))
-		assert.True(t, canExecute(t, ctx, conn, grantsWorkerRole, "app.delete_ticket_stock(uuid)"))
-		for _, role := range []string{grantsZitadelRole, grantsReceptionRole, grantsAdminRole, grantsBackendRole, grantsFanRole} {
-			assert.False(t, canExecute(t, ctx, conn, role, "app.delete_ticket_stock(uuid)"), "EXECUTE by %s", role)
-		}
-	})
-
-	// 20261223150000_create_record_announcements.sql
-	t.Run("only the roles that announce execute record_announcements", func(t *testing.T) {
-		const function = "app.record_announcements(text, timestamptz, jsonb, text[], text[], text[])"
-		announcing := []string{grantsAdminRole, grantsBackendRole, grantsFanRole, grantsOrganizerRole, grantsReceptionRole, grantsWorkerRole}
-		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole, "app_writer"}, grantsReadWriteRoles...) {
-			assert.Equal(t, slices.Contains(announcing, role), canExecute(t, ctx, conn, role, function), "EXECUTE by %s", role)
-		}
-	})
-
-	// reception-api announces and has no other access to schema dbos: the
-	// function lets it record announcements and nothing else.
-	t.Run("a role with only EXECUTE records announcements and starts no other workflow", func(t *testing.T) {
-		as := func(t *testing.T, sql string, args ...any) error {
-			t.Helper()
-			tx, err := conn.Begin(ctx)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, tx.Rollback(ctx)) }()
-			_, err = tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{grantsReceptionRole}.Sanitize())
-			require.NoError(t, err)
-			_, err = tx.Exec(ctx, sql, args...)
-			return err
-		}
-		record := `SELECT app.record_announcements($1, now(), '{}', ARRAY['0192f6a0-0000-7000-8000-0000000000cc'], ARRAY[''], ARRAY[''])`
-
-		assert.NoError(t, as(t, record, "TICKET.admitted"))
-		for _, sql := range []string{
-			`SELECT dbos.enqueue_workflow(workflow_name => 'refund', queue_name => 'workflows')`,
-			`SELECT * FROM dbos.workflow_status`,
-			`SELECT * FROM dbos.workflow_input`,
-			`INSERT INTO dbos.workflow_status (workflow_uuid, name) VALUES ('x', 'refund')`,
-			`UPDATE dbos.workflow_status SET name = 'refund'`,
-			`DELETE FROM dbos.workflow_status`,
-		} {
-			assert.ErrorContains(t, as(t, sql), "permission denied", sql)
 		}
 	})
 
@@ -246,93 +322,6 @@ func TestMigrationGrants_IAMRoles(t *testing.T) {
 		assert.Error(t, err)
 	})
 
-	t.Run("zitadel holds no app privileges", func(t *testing.T) {
-		assert.False(t, hasSchemaUsage(t, ctx, conn, grantsZitadelRole), "USAGE on schema app")
-		for _, table := range tables {
-			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
-				assert.False(t, hasTablePrivilege(t, ctx, conn, grantsZitadelRole, table, privilege), "%s on %s", privilege, table)
-			}
-			// Column privileges exist only for these kinds.
-			for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "REFERENCES"} {
-				assert.False(t, hasAnyColumnPrivilege(t, ctx, conn, grantsZitadelRole, table, privilege), "column %s on %s", privilege, table)
-			}
-		}
-		assert.False(t, hasAnySequencePrivilege(t, ctx, conn, grantsZitadelRole), "sequence privilege")
-	})
-
-	t.Run("every IAM role reads the musicbrainz copy and only backend-app writes it", func(t *testing.T) {
-		table := "musicbrainz.artists"
-		hasPrivilege := func(role, privilege string) bool {
-			var ok bool
-			require.NoError(t, conn.QueryRow(ctx, `SELECT has_table_privilege($1, $2, $3)`, role, table, privilege).Scan(&ok))
-			return ok
-		}
-		for _, role := range []string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsArtistHeroMirrorRole, grantsAdminRole, grantsBackendRole, grantsFanRole, grantsWorkerRole} {
-			assert.True(t, hasPrivilege(role, "SELECT"), "SELECT for %s", role)
-		}
-		for _, privilege := range []string{"INSERT", "UPDATE", "DELETE"} {
-			assert.True(t, hasPrivilege(grantsBackendRole, privilege), "%s for backend-app", privilege)
-			assert.False(t, hasPrivilege(grantsFanRole, privilege), "%s for fan-api", privilege)
-		}
-		for _, role := range []string{grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole} {
-			assert.False(t, hasPrivilege(role, "SELECT"), "SELECT for the retired %s", role)
-		}
-	})
-
-	for _, role := range []string{grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole} {
-		t.Run("retired "+role+" holds nothing that blocks dropping it", func(t *testing.T) {
-			assert.False(t, hasSchemaUsage(t, ctx, conn, role), "USAGE on schema app")
-			for _, table := range tables {
-				for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"} {
-					assert.False(t, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s on %s", privilege, table)
-				}
-			}
-			assert.False(t, hasAnySequencePrivilege(t, ctx, conn, role), "sequence privilege")
-			// DROP ROLE fails while pg_shdepend records any privilege, default
-			// privilege or ownership of the role in a database.
-			var dependents int
-			require.NoError(t, conn.QueryRow(ctx, `
-			SELECT count(*) FROM pg_shdepend
-			WHERE refclassid = 'pg_authid'::regclass
-			  AND refobjid = (SELECT oid FROM pg_roles WHERE rolname = $1)
-			  AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())`, role).Scan(&dependents))
-			assert.Zero(t, dependents, "objects in the database depend on %s", role)
-		})
-	}
-
-	t.Run("other service accounts keep full CRUD", func(t *testing.T) {
-		for _, role := range grantsReadWriteRoles {
-			for _, table := range tables {
-				for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
-					want := privilege == "SELECT" || table != grantsRevisionTable
-					assert.Equal(t, want, hasTablePrivilege(t, ctx, conn, role, table, privilege), "%s: %s on %s", role, privilege, table)
-				}
-			}
-		}
-	})
-
-	// 20261223110000_grant_workflow_worker.sql: the worker ran as fan-api until
-	// it got its own role, so the two roles hold the same privileges, except
-	// for what only a workflow does.
-	t.Run("workflow-worker holds the privileges of fan-api and the discard of an EventDraft", func(t *testing.T) {
-		fan := listPrivileges(t, ctx, conn, grantsFanRole)
-		require.NotEmpty(t, fan)
-		want := append(fan, "function delete_ticket_stock(uuid): EXECUTE")
-		assert.ElementsMatch(t, want, listPrivileges(t, ctx, conn, grantsWorkerRole))
-	})
-
-	// fan-api and workflow-worker run and start workflows; backend-app (the
-	// jobs) and admin-console-api start them
-	// (20261031090000_grant_dbos_to_backend_app_and_admin_console_api.sql), and
-	// so does organizer-console-api, for the sign-in links email
-	// (the migration grant_dbos_to_organizer_console_api).
-	t.Run("only fan-api, workflow-worker, backend-app, admin-console-api and organizer-console-api reach the workflow tables in schema dbos", func(t *testing.T) {
-		for _, role := range append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole}, grantsReadWriteRoles...) {
-			want := role == grantsFanRole || role == grantsWorkerRole || role == grantsBackendRole || role == grantsAdminRole || role == grantsOrganizerRole
-			assert.Equal(t, want, hasSchemaPrivilege(t, ctx, conn, role, "dbos", "USAGE"), "USAGE on schema dbos for %s", role)
-			assert.Equal(t, want, hasTablePrivilegeIn(t, ctx, conn, role, "dbos", "workflow_status", "SELECT"), "SELECT on dbos.workflow_status for %s", role)
-		}
-	})
 }
 
 // setupGrantsDatabase creates the fake IAM roles and an empty database of the
@@ -355,7 +344,7 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 
 	// Released after the roles are dropped: cleanups run last first.
 	testutil.LockMigrations(t)
-	roles := append([]string{grantsOrganizerRole, grantsZitadelRole, grantsReceptionRole, grantsRetiredMediaConsumerRole, grantsRetiredSeriesImageConsumerRole, grantsArtistHeroMirrorRole, grantsHumanRole}, grantsReadWriteRoles...)
+	roles := append([]string{grantsHumanRole, grantsVenueJobRole, grantsReminderJobRole}, grantsServiceUsers...)
 	// Registered before the database, so it runs after the database is
 	// dropped: dropping the database removes the privileges the roles hold.
 	t.Cleanup(func() {
@@ -379,14 +368,21 @@ func setupGrantsDatabase(t *testing.T, db *rdb.Database, ctx context.Context) *p
 		out, err := exec.CommandContext(ctx, atlasPath, args...).CombinedOutput()
 		require.NoError(t, err, "atlas migrate apply: %s", out)
 	}
+	later := []string{grantsWorkerRole, grantsVenueJobRole, grantsReminderJobRole}
 	for _, role := range roles {
-		if role != grantsWorkerRole {
+		if !slices.Contains(later, role) {
 			createRole(role)
 		}
 	}
 	applyMigrations("--to-version", grantsBeforeWorkerVersion)
-	createRole(grantsWorkerRole)
+	for _, role := range later {
+		createRole(role)
+	}
 	applyMigrations()
+	for user, role := range grantsProcessRoles {
+		_, err := conn.Exec(ctx, "GRANT "+role+" TO "+pgx.Identifier{user}.Sanitize())
+		require.NoError(t, err)
+	}
 
 	_, err = conn.Exec(ctx, "CREATE TABLE app."+grantsProbeTable+" (id UUID PRIMARY KEY, note TEXT)")
 	require.NoError(t, err)
@@ -438,13 +434,6 @@ func listTables(t *testing.T, ctx context.Context, conn *pgx.Conn, schema string
 	return tables
 }
 
-func hasSchemaUsage(t *testing.T, ctx context.Context, conn *pgx.Conn, role string) bool {
-	t.Helper()
-	var ok bool
-	require.NoError(t, conn.QueryRow(ctx, `SELECT has_schema_privilege($1, 'app', 'USAGE')`, role).Scan(&ok))
-	return ok
-}
-
 func hasSchemaPrivilege(t *testing.T, ctx context.Context, conn *pgx.Conn, role, schema, privilege string) bool {
 	t.Helper()
 	var ok bool
@@ -470,29 +459,5 @@ func hasTablePrivilege(t *testing.T, ctx context.Context, conn *pgx.Conn, role, 
 	t.Helper()
 	var ok bool
 	require.NoError(t, conn.QueryRow(ctx, `SELECT has_table_privilege($1, 'app.' || $2, $3)`, role, table, privilege).Scan(&ok))
-	return ok
-}
-
-func hasAnyColumnPrivilege(t *testing.T, ctx context.Context, conn *pgx.Conn, role, table, privilege string) bool {
-	t.Helper()
-	var ok bool
-	require.NoError(t, conn.QueryRow(ctx, `SELECT has_any_column_privilege($1, 'app.' || $2, $3)`, role, table, privilege).Scan(&ok))
-	return ok
-}
-
-// hasAnySequencePrivilege reports whether role holds any privilege on any
-// sequence in schema app, including sequences created after the migrations
-// ran (none exist today, so the probe sequence checks the default privileges).
-func hasAnySequencePrivilege(t *testing.T, ctx context.Context, conn *pgx.Conn, role string) bool {
-	t.Helper()
-	_, err := conn.Exec(ctx, `CREATE SEQUENCE IF NOT EXISTS app.grants_probe_seq`)
-	require.NoError(t, err)
-	var ok bool
-	require.NoError(t, conn.QueryRow(ctx, `
-		SELECT COALESCE(bool_or(
-			has_sequence_privilege($1, 'app.' || sequencename, 'USAGE')
-			OR has_sequence_privilege($1, 'app.' || sequencename, 'SELECT')
-			OR has_sequence_privilege($1, 'app.' || sequencename, 'UPDATE')), false)
-		FROM pg_sequences WHERE schemaname = 'app'`, role).Scan(&ok))
 	return ok
 }
