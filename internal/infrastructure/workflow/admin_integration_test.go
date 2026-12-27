@@ -205,6 +205,7 @@ func TestAdmin_DeleteOldWorkflows(t *testing.T) {
 //
 // @spec components/usecase/concert/create-from-discovered "Run again by an admin"
 func TestAdmin_ResumeAndForkKeepTheDiscoveryQueue(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 	waits := func(ctx context.Context, f usecase.Flow, how string) (string, error) {

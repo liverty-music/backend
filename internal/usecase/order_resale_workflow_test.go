@@ -1,7 +1,9 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,18 @@ import (
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
+// unresolvedLines counts the ERROR entries in logs that say the win is
+// unresolved after admission opened.
+func unresolvedLines(logs *bytes.Buffer) int {
+	n := 0
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, `"level":"ERROR"`) && strings.Contains(line, `"msg":"`+usecase.LogKeyResaleWinUnresolved+`"`) {
+			n++
+		}
+	}
+	return n
+}
+
 // resaleIssueFixture holds the mocks of the issue of a Won resale entry.
 type resaleIssueFixture struct {
 	now                time.Time
@@ -28,7 +42,11 @@ type resaleIssueFixture struct {
 	sales              *entitymocks.MockTicketSaleRepository
 	organizers         *entitymocks.MockOrganizerRepository
 	cardAuthorizations *entitymocks.MockCardAuthorizationRepository
+	verifications      *entitymocks.MockIdentityVerificationRepository
 	eventState         *ucmocks.MockEventPublishStatePort
+	logs               *bytes.Buffer
+	// requirement is the verification requirement of the event's sale.
+	requirement entity.VerificationRequirement
 	// published is what the event's publish state reads; true unless a test
 	// cancels the concert.
 	published bool
@@ -49,7 +67,10 @@ func newResaleIssueFixture(t *testing.T, now time.Time) *resaleIssueFixture {
 // count tickets of 5000 yen of a PUBLISHED event starting at reStart.
 func newResaleIssueFixtureOf(t *testing.T, now time.Time, count int) *resaleIssueFixture {
 	t.Helper()
+	logger, logs := newCaptureLogger(t)
 	f := &resaleIssueFixture{
+		logs:               logs,
+		verifications:      entitymocks.NewMockIdentityVerificationRepository(t),
 		eventState:         ucmocks.NewMockEventPublishStatePort(t),
 		published:          true,
 		amount:             int64(count) * 5000,
@@ -64,18 +85,19 @@ func newResaleIssueFixtureOf(t *testing.T, now time.Time, count int) *resaleIssu
 		cardAuthorizations: entitymocks.NewMockCardAuthorizationRepository(t),
 	}
 	f.uc = usecase.NewOrderUseCase(usecase.OrderDeps{
-		IssuanceRepo:       f.issuance,
-		OrderRepo:          f.orders,
-		ResaleEntryRepo:    f.entries,
-		StockRepo:          f.stocks,
-		EventRepo:          f.events,
-		TicketSaleRepo:     f.sales,
-		OrganizerRepo:      f.organizers,
-		EventOrganizerRepo: eventOrganizer(t, "organizer-1"),
-		CardAuthorizations: f.cardAuthorizations,
-		EventState:         f.eventState,
-		Clock:              func() time.Time { return f.now },
-		Logger:             newTestLogger(t),
+		IdentityVerificationRepo: f.verifications,
+		IssuanceRepo:             f.issuance,
+		OrderRepo:                f.orders,
+		ResaleEntryRepo:          f.entries,
+		StockRepo:                f.stocks,
+		EventRepo:                f.events,
+		TicketSaleRepo:           f.sales,
+		OrganizerRepo:            f.organizers,
+		EventOrganizerRepo:       eventOrganizer(t, "organizer-1"),
+		CardAuthorizations:       f.cardAuthorizations,
+		EventState:               f.eventState,
+		Clock:                    func() time.Time { return f.now },
+		Logger:                   logger,
 	})
 	f.eventState.EXPECT().IsEventPublished(mock.Anything, "event-1").RunAndReturn(func(context.Context, string) (bool, error) {
 		f.publishChecks++
@@ -86,7 +108,9 @@ func newResaleIssueFixtureOf(t *testing.T, now time.Time, count int) *resaleIssu
 	f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), mock.Anything).Return(soldOutStock("stock-s", reSeatS, true), nil).Maybe()
 	f.events.EXPECT().Get(mock.Anything, "event-1").Return(resaleEvent(), nil).Maybe()
 	f.organizers.EXPECT().Get(mock.Anything, "organizer-1").Return(&entity.Organizer{ID: "organizer-1", PlatformFeeRateBps: 500}, nil).Maybe()
-	f.sales.EXPECT().ListByEvent(mock.Anything, "event-1").Return([]*entity.TicketSale{{ID: "sale-1"}}, nil).Maybe()
+	f.sales.EXPECT().ListByEvent(mock.Anything, "event-1").RunAndReturn(func(context.Context, string) ([]*entity.TicketSale, error) {
+		return []*entity.TicketSale{{ID: "sale-1", VerificationRequirement: f.requirement}}, nil
+	}).Maybe()
 	return f
 }
 
@@ -150,8 +174,9 @@ func (f *optionFlow) Transaction(ctx context.Context, name string, fn func(conte
 	return f.Step(ctx, name, fn, opts...)
 }
 
-// Every step of the issue of a Won entry, before and after the charge, is
-// tried again at most 1 minute after the last try.
+// Every step of the issue of a Won entry, before and after the charge, asks
+// for a try at most 1 minute after the last one. That the engine keeps the
+// limit is TestRuntime_StepRetryLimit (internal/infrastructure/workflow).
 func TestOrderUseCase_IssueResaleEntry_RetryInterval(t *testing.T) {
 	t.Parallel()
 	beforeOpening := time.Date(2026, 11, 10, 12, 30, 0, 0, reJST)
@@ -271,12 +296,55 @@ func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 		// When admission opens the release cannot reach the provider either: still
 		// retried, the entry stays Won.
 		g := newResaleIssueFixture(t, atOpening)
+		// @spec components/infrastructure/backend/process/structured-logging "Admin needed while a step is tried again"
 		g.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(unavailable).Once()
 		_, err = issueResale(g)
-		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the release is tried again and an admin is told at the deadline")
+		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the release is tried again")
+		assert.Equal(t, 1, unresolvedLines(g.logs), "an admin is told")
+		assert.Zero(t, unresolvedLines(f.logs), "before admission opens a failed charge is only a retry")
 
 		f.entries.AssertNotCalled(t, "RevertWin", mock.Anything, mock.Anything, mock.Anything)
 		g.entries.AssertNotCalled(t, "RevertWin", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("release failing on two tries", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/infrastructure/backend/process/structured-logging "Condition lasting over several tries"
+		f := newResaleIssueFixture(t, atOpening)
+		f.cardAuthorizations.EXPECT().Release(mock.Anything, "ca-1").Return(unavailable).Twice()
+		flow := newReplayFlow()
+		for range 2 {
+			_, err := f.uc.Issue(context.Background(), flow, usecase.IssueRequest{ResaleEntryID: "entry-1"})
+			require.ErrorIs(t, err, apperr.ErrUnavailable)
+		}
+
+		assert.Equal(t, 2, unresolvedLines(f.logs), "one for each try")
+	})
+
+	t.Run("resale ticket of an event that requires verification", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/issue "Resale ticket of an event that requires verification"
+		f := newResaleIssueFixture(t, beforeShow)
+		f.requirement = entity.VerificationRequirementVerifiedAny
+		f.verifications.EXPECT().GetByUserID(mock.Anything, "fan-1").Return(&entity.IdentityVerification{ID: "verification-1"}, nil).Once()
+		f.cardAuthorizations.EXPECT().Capture(mock.Anything, "ca-1").Return(nil).Once()
+		f.expectCaptured()
+		f.orders.EXPECT().Get(mock.Anything, entity.OrderID("order-1")).Return(f.pendingOrder(2), nil)
+		var issued []*entity.Ticket
+		f.issuance.EXPECT().Issue(mock.Anything, mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+			func(_ context.Context, _ *entity.Order, ts []*entity.Ticket, _ *entity.Settlement) error {
+				issued = ts
+				return nil
+			}).Once()
+
+		got, err := issueResale(f)
+
+		require.NoError(t, err)
+		assert.True(t, got.Paid)
+		require.Len(t, issued, 2)
+		for _, ticket := range issued {
+			assert.Equal(t, "verification-1", ticket.IdentityVerificationID, "every new Ticket is bound")
+		}
 	})
 
 	t.Run("charged before the show after all", func(t *testing.T) {

@@ -28,6 +28,8 @@ type flow struct {
 	// database runs the transaction steps, on the product database, which
 	// also holds DBOS's tables.
 	database *dbos.DataSource
+	// retry are the waits between the tries of a failed step.
+	retry retryIntervals
 	// attempts is how many times the run has been executed, this one
 	// included (the status read when it started).
 	attempts int
@@ -54,7 +56,7 @@ func (f *flow) Step(ctx context.Context, name string, fn func(context.Context) (
 	defer gate.recorded()
 	out, err := dbos.RunAsStep(f.dbosContext(ctx), func(stepCtx context.Context) ([]byte, error) {
 		return gate.attempt(stepCtx, stepCtx, fn)
-	}, stepOptions(name, o)...)
+	}, stepOptions(name, o, f.retry)...)
 	return out, toAppErr(err, "workflow step "+name)
 }
 
@@ -74,7 +76,7 @@ func (f *flow) Transaction(ctx context.Context, name string, fn func(context.Con
 		if !isTransient(err) || try == o.MaxTries {
 			return out, toAppErr(err, "workflow transaction "+name)
 		}
-		if _, err := dbos.Sleep(f.dbosContext(ctx), retryDelay(o, try)); err != nil {
+		if _, err := dbos.Sleep(f.dbosContext(ctx), retryDelay(o, try, f.retry)); err != nil {
 			return nil, toAppErr(err, "wait to try the transaction "+name+" again")
 		}
 	}

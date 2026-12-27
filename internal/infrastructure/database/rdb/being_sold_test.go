@@ -127,6 +127,56 @@ func TestResale_AdmittedTicket(t *testing.T) {
 	})
 }
 
+// TestTicketRepository_Admit_WaitsForTicketLock admits a Ticket while a draw
+// holds its row lock: the draw allocates the Ticket's listing and commits, and
+// only then Admit decides, seeing what the draw stored.
+func TestTicketRepository_Admit_WaitsForTicketLock(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	entries := rdb.NewResaleEntryRepository(db, testAnnouncer)
+	tickets := rdb.NewTicketRepository(db, testAnnouncer)
+	// @spec components/entity/resale-entry/persist-draw-outcome "Draw and admission at the same moment"
+	f := seedResaleStock(t, db, 4, 4)
+	seller := seedResoldSeller(t, db, f)
+	entry := enterResale(t, db, entries, f, 1)
+	scanner := seedScanner(t, db, f.EventID)
+
+	draw, err := db.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = draw.Rollback(ctx) }()
+	var drawPID int
+	require.NoError(t, draw.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&drawPID))
+	_, err = draw.Exec(ctx, `SELECT id FROM tickets WHERE id = $1 FOR UPDATE`, seller.listedTicket)
+	require.NoError(t, err)
+	_, err = draw.Exec(ctx, `UPDATE resale_entries SET state = $2, draw_time = $3 WHERE id = $1`,
+		string(entry.ID), int16(entity.ResaleEntryStateWon), resaleDrawTime)
+	require.NoError(t, err)
+	_, err = draw.Exec(ctx, `UPDATE resale_listings SET resale_entry_id = $2 WHERE id = $1`, string(seller.listing), string(entry.ID))
+	require.NoError(t, err)
+
+	var (
+		admitted entity.AdmitResult
+		admitErr error
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		admitted, admitErr = tickets.Admit(ctx, entity.TicketID(seller.listedTicket), scanner.ID, resaleDrawTime.Add(time.Minute))
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := db.Pool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))`, drawPID).Scan(&waiting)
+		return err == nil && waiting
+	}, 10*time.Second, 10*time.Millisecond, "Admit waits for the draw")
+	require.NoError(t, draw.Commit(ctx))
+	<-done
+
+	require.NoError(t, admitErr)
+	assert.Equal(t, entity.AdmitResult{Outcome: entity.AdmitOutcomeBeingSold}, admitted)
+}
+
 // TestResale_DrawAndAdmitAtOnce runs a draw and an admission of the same
 // Ticket at the same time: exactly one of them wins.
 func TestResale_DrawAndAdmitAtOnce(t *testing.T) {

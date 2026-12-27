@@ -25,6 +25,7 @@ import (
 // @spec components/usecase/concert/create-from-discovered "Two Artists of one concert found together"
 // @spec components/usecase/series/remove-empty-discovered-series "Batch being processed"
 func TestConcertDiscoveryQueue_OneAtATime(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 
 	var (

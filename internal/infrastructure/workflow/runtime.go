@@ -28,6 +28,8 @@ type Runtime struct {
 	scheduled map[string]scheduledRun
 	schedules []dbos.ScheduleSpec
 	steps     *stepGate
+	// retry is read by every run; set it before Launch.
+	retry retryIntervals
 	// drainTimeout bounds how long Close waits for the running steps.
 	drainTimeout time.Duration
 }
@@ -67,6 +69,7 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 		logger:       logger,
 		scheduled:    map[string]scheduledRun{},
 		steps:        &stepGate{},
+		retry:        defaultRetryIntervals,
 		drainTimeout: stepDrainTimeout,
 	}
 	// The system database is the product database, so a transaction step and
@@ -234,7 +237,9 @@ type registered[In, Out any] struct {
 	root     dbos.Context
 	steps    *stepGate
 	database *dbos.DataSource
-	fn       func(context.Context, usecase.Flow, In) (Out, error)
+	// retry points at the Runtime's intervals, which may be set after Register.
+	retry *retryIntervals
+	fn    func(context.Context, usecase.Flow, In) (Out, error)
 }
 
 // ConfigName implements dbos.ConfiguredInstance.
@@ -253,7 +258,7 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	}
 	spanCtx, span := startRunSpan(ctx, status, announced)
 	defer span.End()
-	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database, attempts: status.Attempts}, in)
+	out, err := w.fn(spanCtx, &flow{run: ctx, steps: w.steps, database: w.database, retry: *w.retry, attempts: status.Attempts}, in)
 	if err != nil {
 		kept := storable(err)
 		span.RecordError(kept)
@@ -305,7 +310,7 @@ func ownStatus(ctx, root dbos.Context) (dbos.WorkflowStatus, error) {
 // Register registers fn as the workflow name. Call it before Launch, with the
 // same names on every start: a stored workflow is resumed by its name.
 func Register[In, Out any](r *Runtime, name string, fn func(context.Context, usecase.Flow, In) (Out, error)) {
-	w := &registered[In, Out]{name: name, root: r.ctx, steps: r.steps, database: r.database, fn: fn}
+	w := &registered[In, Out]{name: name, root: r.ctx, steps: r.steps, database: r.database, retry: &r.retry, fn: fn}
 	r.admin.track(name)
 	dbos.RegisterWorkflow(r.ctx, w.run, dbos.WithInstance(w), dbos.WithWorkflowName(name))
 }
@@ -325,7 +330,7 @@ func Register[In, Out any](r *Runtime, name string, fn func(context.Context, use
 // sched-<name>-<time of the run>.
 func RegisterSchedule[Out any](r *Runtime, name, cron string, timeout time.Duration, fn func(context.Context, usecase.Flow, time.Time) (Out, error)) {
 	r.scheduled[name] = scheduledRun{timeout: timeout, fn: func(ctx dbos.Context, at time.Time) (any, error) {
-		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps, database: r.database}, at)
+		return fn(unsampledContext(ctx), &flow{run: ctx, untraced: true, steps: r.steps, database: r.database, retry: r.retry}, at)
 	}}
 	r.schedules = append(r.schedules, dbos.ScheduleSpec{
 		ScheduleName: name,

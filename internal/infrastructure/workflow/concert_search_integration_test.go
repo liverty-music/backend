@@ -115,6 +115,7 @@ func (w *searchWorker) runs(t *testing.T, status string) int {
 //
 // @spec components/usecase/concert/search-new-concerts "Eight a minute"
 func TestConcertSearch_EightAPeriod(t *testing.T) {
+	t.Parallel()
 	const period = 6 * time.Second
 	release := make(chan struct{})
 	w := startSearchWorker(t, period, func(ctx context.Context, _ string) error {
@@ -142,6 +143,7 @@ func TestConcertSearch_EightAPeriod(t *testing.T) {
 //
 // @spec components/usecase/concert/search-new-concerts "Waiting retries delay no one"
 func TestConcertSearch_WaitingRetriesDelayNoOne(t *testing.T) {
+	t.Parallel()
 	const period = 6 * time.Second
 	w := startSearchWorker(t, period, func(_ context.Context, artistID string) error {
 		if artistID == "ninth" {
@@ -172,6 +174,7 @@ func TestConcertSearchQueue_StartsEightAMinute(t *testing.T) {
 
 // @spec components/usecase/concert/search-new-concerts "Same attempt started twice"
 func TestConcertSearch_SameAttemptStartedTwice(t *testing.T) {
+	t.Parallel()
 	w := startSearchWorker(t, time.Second, func(context.Context, string) error { return nil })
 
 	id := w.start(t, "artist-1")

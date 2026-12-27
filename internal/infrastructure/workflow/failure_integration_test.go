@@ -16,6 +16,7 @@ import (
 
 // A client reads a run's failure from the database, as an API server does.
 func TestClient_AwaitKeepsTheCodeOfAFailedRun(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 

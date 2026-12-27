@@ -105,7 +105,17 @@ func (b *inbox) receiver(name string, subjects ...string) usecase.Receiver {
 
 func startDeliveries(t *testing.T, dsn string, receivers ...usecase.Receiver) *workflow.Runtime {
 	t.Helper()
-	return startWorker(t, dsn, func(rt *workflow.Runtime) { require.NoError(t, di.RegisterReceivers(rt, receivers)) })
+	return startDeliveriesWith(t, dsn, func(*workflow.Runtime) {}, receivers...)
+}
+
+// startDeliveriesWith is startDeliveries for a worker that configure changes
+// before it is launched.
+func startDeliveriesWith(t *testing.T, dsn string, configure func(*workflow.Runtime), receivers ...usecase.Receiver) *workflow.Runtime {
+	t.Helper()
+	return startWorker(t, dsn, func(rt *workflow.Runtime) {
+		configure(rt)
+		require.NoError(t, di.RegisterReceivers(rt, receivers))
+	})
 }
 
 // deliveryDatabase returns a database with the migrated schema dbos, whose
@@ -139,6 +149,7 @@ func reportedForAdmin(t *testing.T, dsn string, logs *syncBuffer, id string) {
 
 // @spec components/infrastructure/backend/process/event-delivery "Process stops before delivery"
 func TestDelivery_ReachesEachReceiverUnderOneID(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
 	// Recorded while no worker runs.
@@ -162,6 +173,7 @@ func TestDelivery_ReachesEachReceiverUnderOneID(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/event-delivery "One receiver keeps failing"
 func TestDelivery_OneReceiverKeepsFailing(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
 	failing := usecase.Receiver{Name: "failing", Subjects: []string{"FOLLOW.created"}, Queue: usecase.DeliveryQueue,
@@ -183,6 +195,7 @@ func TestDelivery_OneReceiverKeepsFailing(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/event-delivery "Worker stops between two receivers"
 func TestDelivery_WorkerStopsBetweenTwoReceivers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dsn, pool := deliveryDatabase(t)
 	_, err := pool.Exec(ctx, `
@@ -219,6 +232,7 @@ func TestDelivery_WorkerStopsBetweenTwoReceivers(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/event-delivery "Event newer than the worker"
 func TestDelivery_EventNewerThanTheWorker(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
 	old := startDeliveries(t, dsn, box.receiver("known", "FOLLOW.created"))
@@ -243,6 +257,7 @@ func TestDelivery_EventNewerThanTheWorker(t *testing.T) {
 // A worker of the release before the receivers reads every stored queue, the
 // new ones too, and so takes announcements it has no workflow for.
 func TestDelivery_PreviousReleaseWorkerLosesNoAnnouncement(t *testing.T) {
+	t.Parallel()
 	const announcements = 5
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
@@ -278,6 +293,7 @@ func TestDelivery_PreviousReleaseWorkerLosesNoAnnouncement(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/event-delivery "Paid Order after a large draw"
 func TestDelivery_OneAnnouncementDoesNotWaitForAList(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
 	list := make([]messaging.Announcement, 1000)
@@ -296,8 +312,7 @@ func TestDelivery_OneAnnouncementDoesNotWaitForAList(t *testing.T) {
 // @spec components/infrastructure/backend/process/event-delivery "Handling times out"
 // @spec components/infrastructure/backend/process/event-delivery "Database unreachable for an hour"
 func TestDelivery_FailureForTheMomentIsTriedAgain(t *testing.T) {
-	restore := workflow.ShortenStepRetries(10*time.Millisecond, 20*time.Millisecond)
-	defer restore()
+	t.Parallel()
 	for name, code := range map[string]codes.Code{"unavailable": codes.Unavailable, "deadline exceeded": codes.DeadlineExceeded} {
 		t.Run(name, func(t *testing.T) {
 			dsn, pool := deliveryDatabase(t)
@@ -312,7 +327,7 @@ func TestDelivery_FailureForTheMomentIsTriedAgain(t *testing.T) {
 					box.add("flaky", a)
 					return nil
 				})}
-			startDeliveries(t, dsn, flaky)
+			startDeliveriesWith(t, dsn, shortRetries(10*time.Millisecond, 20*time.Millisecond), flaky)
 			announce(t, pool, "ORDER.paid", followOf("u1"))
 
 			box.waitFor(t, "flaky", 1)
@@ -325,6 +340,7 @@ func TestDelivery_FailureForTheMomentIsTriedAgain(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/event-delivery "Announcement that cannot be read"
 func TestDelivery_AnnouncementThatCannotBeReadIsReported(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
 	unreadable := usecase.Receiver{Name: "reader", Subjects: []string{"ORDER.paid"}, Queue: usecase.DeliveryQueue,
@@ -440,7 +456,6 @@ func TestDelivery_AnnouncementWithoutTrace(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/trace-propagation "Redelivered event"
 func TestDelivery_TriedAgainInTheSameTrace(t *testing.T) {
-	defer workflow.ShortenStepRetries(10*time.Millisecond, 20*time.Millisecond)()
 	recordParentBased(t)
 	dsn, pool := deliveryDatabase(t)
 	traces := make(chan string, 10)
@@ -452,7 +467,7 @@ func TestDelivery_TriedAgainInTheSameTrace(t *testing.T) {
 			}
 			return nil
 		})}
-	startDeliveries(t, dsn, receiver)
+	startDeliveriesWith(t, dsn, shortRetries(10*time.Millisecond, 20*time.Millisecond), receiver)
 	ctx, work := otel.Tracer("test").Start(context.Background(), "follow an artist")
 	defer work.End()
 	require.NoError(t, pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
@@ -498,11 +513,11 @@ func uploaded() messaging.Announcement {
 
 // @spec components/infrastructure/backend/process/series-image-isolation "Image process stopped"
 func TestDelivery_ImageProcessStopped(t *testing.T) {
-	defer workflow.ShortenStepRetries(20*time.Millisecond, 50*time.Millisecond)()
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	box := newInbox()
 	var up atomic.Bool
-	startDeliveries(t, dsn, imageReceiver(imagePorts(t, &up), time.Hour), box.receiver("other", "SERIES_IMAGE.uploaded", "ORDER.paid"))
+	startDeliveriesWith(t, dsn, shortRetries(20*time.Millisecond, 50*time.Millisecond), imageReceiver(imagePorts(t, &up), time.Hour), box.receiver("other", "SERIES_IMAGE.uploaded", "ORDER.paid"))
 
 	announce(t, pool, "SERIES_IMAGE.uploaded", uploaded())
 	announce(t, pool, "ORDER.paid", followOf("u1"))
@@ -521,11 +536,12 @@ func TestDelivery_ImageProcessStopped(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/series-image-isolation "Image process stopped for more than an hour"
 func TestDelivery_ImageProcessStoppedPastTheDeadline(t *testing.T) {
-	defer workflow.ShortenStepRetries(20*time.Millisecond, 50*time.Millisecond)()
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	var up atomic.Bool
 	uc := imagePorts(t, &up)
 	rt, logs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, 20*time.Millisecond, 50*time.Millisecond)
 		require.NoError(t, di.RegisterReceivers(rt, []usecase.Receiver{imageReceiver(uc, 3*time.Second)}))
 	})
 	defer func() { _ = rt.Close() }()
@@ -558,6 +574,7 @@ func TestDelivery_ImageProcessStoppedPastTheDeadline(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/durable-workflows "No announcement waits"
 func TestDelivery_QueuesAreReadOnceASecond(t *testing.T) {
+	t.Parallel()
 	dsn, pool := deliveryDatabase(t)
 	startDeliveries(t, dsn)
 
