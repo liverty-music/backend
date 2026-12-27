@@ -267,10 +267,12 @@ func (p *Planner) Unintended(ctx context.Context, processRoles []string) ([]stri
 		)
 		SELECT DISTINCT format('%s holds %s%s on %s', coalesce(r.rolname, 'PUBLIC'), CASE WHEN g.is_default THEN 'the default privilege ' ELSE '' END, g.privilege_type, g.object)
 		FROM grants g LEFT JOIN pg_roles r ON r.oid = g.grantee
-		WHERE g.grantee = 0 OR r.rolname LIKE '%@%.iam' OR (g.is_default AND r.rolname = ANY($2))
-		ORDER BY 1`, Schemas, processRoles)
+		WHERE g.grantee = 0 OR r.rolname LIKE '%@%.iam' OR (g.is_default AND r.rolname = ANY($2))`, Schemas, processRoles)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	findings, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	// Sorted here, so that the order does not depend on the server's collation.
+	slices.Sort(findings)
+	return findings, err
 }
