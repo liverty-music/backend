@@ -18,6 +18,10 @@ const (
 	oneEventPrevious = "20261227090000"
 	// oneEventVersion is 20261227100000_one_event_per_concert.sql.
 	oneEventVersion = "20261227100000"
+	// twoVenuePrevious is the last migration before
+	// 20261227110000_merge_two_venue_duplicates.sql, which is twoVenueVersion.
+	twoVenuePrevious = "20261227100000"
+	twoVenueVersion  = "20261227110000"
 )
 
 // Ids the migration lists: a pair with an unknown start time and one with two
@@ -213,4 +217,52 @@ func TestMigration_OneEventPerConcert_WaitsForAJourneyBeingWritten(t *testing.T)
 	var journeys int
 	require.NoError(t, watcher.QueryRow(ctx, `SELECT count(*) FROM ticket_journeys WHERE event_id = $1`, unknownTarget).Scan(&journeys))
 	assert.Equal(t, 1, journeys)
+}
+
+// TestMigration_MergeTwoVenueDuplicates runs the migration that merges one
+// concert stored at two Venues on one of its pairs, and checks that the Event
+// at the Venue the official page names takes the other's start time, ticket
+// journey and venue name.
+func TestMigration_MergeTwoVenueDuplicates(t *testing.T) {
+	const (
+		source = "01a1966b-30e3-71cd-bb99-7b64530e4b2a"
+		target = "01a05c4c-c3c2-72c7-bdef-fefb7bea16d3"
+	)
+	ctx := context.Background()
+	conn, apply := setupScratchDatabase(t, ctx, twoVenuePrevious)
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := conn.Exec(ctx, sql, args...)
+		require.NoError(t, err, sql)
+	}
+	// The Venues' areas are reference data a scratch database does not hold.
+	mustExec(`SET session_replication_role = replica`)
+	mustExec(`INSERT INTO users (id, provider_user_id, email, name, preferred_language)
+		VALUES ($1, $2, 'fan@example.com', 'Fan', 'ja')`, id(5), id(8))
+	mustExec(`INSERT INTO artists (id, name, mbid) VALUES ($1, 'Band', $2)`, id(6), id(7))
+	for n, e := range []struct {
+		event, listed, area string
+		start               *string
+	}{{source, "CLUB QUATTRO", "JP-13", new("18:00")}, {target, "Hiroshima CLUB QUATTRO", "JP-34", nil}} {
+		mustExec(`INSERT INTO venues (id, name, admin_area, admin_area_first_level, time_zone)
+			VALUES ($1, $2, $3, TRUE, 'Asia/Tokyo')`, id(1+n), e.listed, e.area)
+		mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, id(1000+n))
+		mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date, local_start_time, listed_venue_name)
+			VALUES ($1, $2, $3, '2027-03-06', $4::time, $5)`, e.event, id(1000+n), id(1+n), e.start, e.listed)
+		mustExec(`INSERT INTO concerts (event_id) VALUES ($1)`, e.event)
+		mustExec(`INSERT INTO concert_artists (event_id, artist_id) VALUES ($1, $2)`, e.event, id(6))
+	}
+	mustExec(`INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, id(5), source)
+	mustExec(`SET session_replication_role = origin`)
+
+	apply(twoVenueVersion)
+
+	var events, journeys, merged int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events`).Scan(&events))
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ticket_journeys WHERE event_id = $1`, target).Scan(&journeys))
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events
+		WHERE id = $1 AND local_start_time = '18:00' AND 'CLUB QUATTRO' = ANY (other_listed_venue_names)`, target).Scan(&merged))
+	assert.Equal(t, 1, events)
+	assert.Equal(t, 1, journeys)
+	assert.Equal(t, 1, merged, "the target takes the start time and the venue name")
 }
