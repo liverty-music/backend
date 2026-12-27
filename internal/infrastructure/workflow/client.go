@@ -17,10 +17,11 @@ import (
 
 var _ usecase.Workflows = (*Client)(nil)
 
-// Client starts and awaits workflows without running them. API
-// servers and jobs use it; it never calls Launch, so no
-// process but the worker recovers or runs a workflow, and cancelling a request
-// context can never cancel a workflow.
+// Client is DBOS's own client on the records of the workflow engine, which only
+// the workflow worker reaches: its registered workflows start and await others
+// through it, and its admin subcommands manage runs with it. API servers and
+// jobs use a [ProcessClient]. It never calls Launch, so it runs no workflow,
+// and cancelling a request context can never cancel one.
 type Client struct {
 	c dbos.Client
 }
@@ -63,6 +64,46 @@ func (c *Client) Start(ctx context.Context, workflow, id string, input any, opts
 // deadline that has passed does not end it: a run started for the first time
 // after its deadline is stopped at once and reported for an admin.
 func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id string, input any, opts ...usecase.StartOption) error {
+	req, err := newEnqueue(workflow, inRun, opts...)
+	if err != nil {
+		return err
+	}
+	enqueueOpts := []dbos.EnqueueOption{
+		dbos.WithEnqueueWorkflowID(id),
+		dbos.WithEnqueueApplicationVersion(ApplicationVersion),
+		// Usecase workflows are registered as instances named after the workflow.
+		dbos.WithEnqueueConfigName(workflow),
+		dbos.WithEnqueueTimeout(req.timeout),
+	}
+	if attrs := traceAttributes(traceCtx); attrs != nil {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueAttributes(attrs))
+	}
+	if req.partitionKey != "" {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueQueuePartitionKey(req.partitionKey))
+	}
+	if req.priority > 0 {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueuePriority(req.priority))
+	}
+	if req.delay > 0 {
+		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueDelay(req.delay))
+	}
+	_, err = dbos.Enqueue[any, any](c, req.queue, workflow, input, enqueueOpts...)
+	return toAppErr(err, "start workflow "+workflow)
+}
+
+// enqueue is how the start options of one workflow reach the engine, whether
+// DBOS enqueues it or a database function does.
+type enqueue struct {
+	queue        string
+	partitionKey string
+	priority     uint
+	delay        time.Duration
+	// timeout is counted from the dequeue, which follows the delay.
+	timeout time.Duration
+}
+
+// newEnqueue checks and applies opts. inRun is as for [start].
+func newEnqueue(workflow string, inRun bool, opts ...usecase.StartOption) (enqueue, error) {
 	o := usecase.NewStartOptions(opts...)
 	queue := o.Queue
 	if queue == "" {
@@ -71,47 +112,25 @@ func start(c dbos.Client, traceCtx context.Context, inRun bool, workflow, id str
 	// DBOS enqueues a workflow without the partition key its queue needs, and
 	// never runs it.
 	if usecase.RunsInOrder(queue) != (o.PartitionKey != "") {
-		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" on the queue "+queue+": a queue that runs in order needs a partition key, and no other takes one")
-	}
-	enqueueOpts := []dbos.EnqueueOption{
-		dbos.WithEnqueueWorkflowID(id),
-		dbos.WithEnqueueApplicationVersion(ApplicationVersion),
-		// Usecase workflows are registered as instances named after the workflow.
-		dbos.WithEnqueueConfigName(workflow),
-	}
-	if attrs := traceAttributes(traceCtx); attrs != nil {
-		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueAttributes(attrs))
-	}
-	if o.PartitionKey != "" {
-		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueQueuePartitionKey(o.PartitionKey))
-	}
-	if o.Priority > 0 {
-		enqueueOpts = append(enqueueOpts, dbos.WithEnqueuePriority(o.Priority))
-	}
-	if o.Delay > 0 {
-		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueDelay(o.Delay))
+		return enqueue{}, apperr.New(codes.InvalidArgument, "workflow "+workflow+" on the queue "+queue+": a queue that runs in order needs a partition key, and no other takes one")
 	}
 	if o.Deadline.IsZero() && o.Timeout <= 0 {
-		return apperr.New(codes.InvalidArgument, "workflow "+workflow+" has no deadline")
+		return enqueue{}, apperr.New(codes.InvalidArgument, "workflow "+workflow+" has no deadline")
 	}
-	if o.Timeout > 0 {
-		// DBOS counts the timeout from the dequeue, which follows the delay.
-		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueTimeout(o.Timeout))
-	} else {
+	req := enqueue{queue: queue, partitionKey: o.PartitionKey, priority: o.Priority, delay: max(o.Delay, 0), timeout: o.Timeout}
+	if req.timeout <= 0 {
 		// DBOS counts an enqueue timeout from the dequeue, which follows the
 		// delay; the queue picks a workflow up within a second, so the stored
 		// deadline lands at most that much after the one asked for.
-		timeout := time.Until(o.Deadline) - o.Delay
-		if timeout <= 0 {
+		req.timeout = time.Until(o.Deadline) - o.Delay
+		if req.timeout <= 0 {
 			if !inRun {
-				return apperr.New(codes.InvalidArgument, "workflow deadline already passed")
+				return enqueue{}, apperr.New(codes.InvalidArgument, "workflow deadline already passed")
 			}
-			timeout = time.Millisecond
+			req.timeout = time.Millisecond
 		}
-		enqueueOpts = append(enqueueOpts, dbos.WithEnqueueTimeout(timeout))
 	}
-	_, err := dbos.Enqueue[any, any](c, queue, workflow, input, enqueueOpts...)
-	return toAppErr(err, "start workflow "+workflow)
+	return req, nil
 }
 
 // Await waits up to timeout for the workflow id to end and decodes its result
@@ -122,6 +141,7 @@ func (c *Client) Await(ctx context.Context, id string, timeout time.Duration, ou
 		return toAppErr(err, "find workflow "+id)
 	}
 	raw, err := handle.GetResult(dbos.WithHandleTimeout(timeout), dbos.WithHandlePollingInterval(awaitPollingInterval))
+	err = restored(err)
 	if _, ok := errors.AsType[*runFailure](err); ok {
 		return fmt.Errorf("workflow %s: %w: %w", id, usecase.ErrWorkflowFailed, err)
 	}

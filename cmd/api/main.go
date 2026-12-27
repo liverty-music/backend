@@ -76,22 +76,11 @@ func run(bootLogger *logging.Logger) error {
 	}
 }
 
-// starter is a server that serves until it fails or is stopped.
-type starter interface {
-	Start() error
-}
-
-// startServers starts all four Connect-RPC servers (fan, admin, organizer,
-// reception) and the Zitadel webhook listener, each in its own goroutine, and
-// returns the channel their startup or serving errors arrive on. The webhook
-// listener runs on a distinct port (default 9090) that is only exposed by the
-// internal-only `server-webhook-svc` Service, not by the public Gateway; the
-// admin, organizer and reception servers each have their own port and route
-// (`api.admin.{env}`, `api.organizer.{env}`, `api.reception.{env}`).
+// startServers starts the listeners of the process, each in its own goroutine,
+// and returns the channel their startup or serving errors arrive on.
 func startServers(app *di.App) <-chan error {
-	servers := []starter{app.Server, app.AdminServer, app.OrganizerServer, app.ReceptionServer, app.WebhookServer}
-	errChan := make(chan error, len(servers))
-	for _, srv := range servers {
+	errChan := make(chan error, len(app.Servers))
+	for _, srv := range app.Servers {
 		go func() {
 			if err := srv.Start(); err != nil {
 				errChan <- err

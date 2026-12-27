@@ -1136,12 +1136,11 @@ func TestServerConfig_WorkloadDuties(t *testing.T) {
 		name             string
 		cfg              *ServerConfig
 		wantProvisioning bool
-		wantWorkflows    bool
 	}{
-		{name: "fan starts workflows", cfg: validNonLocalServerConfig(WorkloadFan), wantWorkflows: true},
-		{name: "admin provisions organizers and starts workflows", cfg: validNonLocalServerConfig(WorkloadAdmin), wantProvisioning: true, wantWorkflows: true},
-		{name: "organizer starts workflows only", cfg: validNonLocalServerConfig(WorkloadOrganizer), wantWorkflows: true},
-		{name: "reception does none of them", cfg: validNonLocalServerConfig(WorkloadReception)},
+		{name: "fan does not provision organizers", cfg: validNonLocalServerConfig(WorkloadFan)},
+		{name: "admin provisions organizers", cfg: validNonLocalServerConfig(WorkloadAdmin), wantProvisioning: true},
+		{name: "organizer does not provision organizers", cfg: validNonLocalServerConfig(WorkloadOrganizer)},
+		{name: "reception does not provision organizers", cfg: validNonLocalServerConfig(WorkloadReception)},
 		{
 			name: "local with the identity service provisions organizers and starts workflows",
 			cfg: &ServerConfig{
@@ -1150,22 +1149,19 @@ func TestServerConfig_WorkloadDuties(t *testing.T) {
 				IdentityServiceURL: "http://localhost:9101",
 			},
 			wantProvisioning: true,
-			wantWorkflows:    true,
 		},
 		{
 			name:             "local with the identity service provisions organizers",
 			cfg:              &ServerConfig{Environment: "local", IdentityServiceURL: "http://localhost:9101"},
 			wantProvisioning: true,
-			wantWorkflows:    true,
 		},
-		{name: "local without credentials only starts workflows", cfg: &ServerConfig{Environment: "local"}, wantWorkflows: true},
+		{name: "local without the identity service does not provision organizers", cfg: &ServerConfig{Environment: "local"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.wantProvisioning, tt.cfg.ProvisionsOrganizers())
-			assert.Equal(t, tt.wantWorkflows, tt.cfg.StartsWorkflows())
 		})
 	}
 }

@@ -11,10 +11,10 @@ import (
 
 const (
 	// oneEventPrevious is the last migration before
-	// 20261227013840_one_event_per_concert.sql.
-	oneEventPrevious = "20261226150000"
-	// oneEventVersion is 20261227013840_one_event_per_concert.sql.
-	oneEventVersion = "20261227013840"
+	// 20261227100000_one_event_per_concert.sql.
+	oneEventPrevious = "20261227090000"
+	// oneEventVersion is 20261227100000_one_event_per_concert.sql.
+	oneEventVersion = "20261227100000"
 )
 
 // Ids the migration lists: a pair with an unknown start time and one with two
@@ -28,7 +28,7 @@ const (
 )
 
 // TestMigration_OneEventPerConcert loads two duplicate pairs with fans' ticket
-// journeys, applies 20261227013840_one_event_per_concert.sql, and checks one
+// journeys, applies 20261227100000_one_event_per_concert.sql, and checks one
 // event per concert with both performers and every journey, and that the
 // database refuses a second event for one performance.
 func TestMigration_OneEventPerConcert(t *testing.T) {

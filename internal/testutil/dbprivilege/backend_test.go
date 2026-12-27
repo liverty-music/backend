@@ -83,7 +83,17 @@ func TestRolesHoldWhatTheCodeUses(t *testing.T) {
 		require.NoError(t, err)
 
 		if process == workflowWorker {
+			// The worker starts and awaits workflows with DBOS itself, on its
+			// records. The analysis also finds the functions, because a call
+			// of an interface method reaches every implementation.
+			delete(needs, dbprivilege.Privilege{Action: "EXECUTE", Object: "app.read_workflow_result"})
 			needs, grants = engineRecords(t, ctx, planner, needs, grants)
+		} else {
+			assert.Empty(t, reach.UnknownStarts, "%s: workflow names that cannot be worked out", process)
+			for _, start := range reach.Starts {
+				function := "app.start_" + strings.ReplaceAll(start.Workflow, "-", "_")
+				needs[dbprivilege.Privilege{Action: "EXECUTE", Object: function}] = start.Func
+			}
 		}
 		for _, finding := range dbprivilege.Compare(role, needs, grants, waiting) {
 			t.Error(finding)

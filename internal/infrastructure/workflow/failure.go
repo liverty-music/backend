@@ -42,6 +42,40 @@ func (f *runFailure) Unwrap() error {
 	return apperr.New(f.Code, strings.TrimSuffix(f.Message, " ("+f.Code.String()+")"))
 }
 
+// portableFailure is the name under which a runFailure is stored in DBOS's
+// portable format, which a run started through a database function has.
+const portableFailure = "apperr"
+
+// As offers DBOS the portable form of the failure. Without it DBOS keeps only
+// the message of an error in that format, and the code would be lost.
+func (f *runFailure) As(target any) bool {
+	pe, ok := target.(**dbos.PortableWorkflowError)
+	if !ok {
+		return false
+	}
+	*pe = &dbos.PortableWorkflowError{Name: portableFailure, Message: f.Message, Code: int(f.Code)}
+	return true
+}
+
+// restored turns a failure read back from DBOS's portable format into the
+// runFailure it was stored from. Any other error is returned as it is.
+func restored(err error) error {
+	// A failure of this process still holds its cause.
+	if _, ok := errors.AsType[*runFailure](err); ok {
+		return err
+	}
+	pe, ok := errors.AsType[*dbos.PortableWorkflowError](err)
+	if !ok || pe.Name != portableFailure {
+		return err
+	}
+	// JSON reads a number as a float64.
+	code, ok := pe.Code.(float64)
+	if !ok {
+		return err
+	}
+	return &runFailure{Code: codes.Code(code), Message: pe.Message}
+}
+
 // storable returns err in the form that keeps its apperr code once stored; an
 // error without a code is Internal. DBOS's own errors are returned unchanged,
 // because DBOS encodes and handles them itself.

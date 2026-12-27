@@ -76,18 +76,16 @@ func (r *Refusal) err(attrs ...slog.Attr) error {
 // share: starting the decision of a card authorization, waiting for it, and
 // releasing the card authorization after a refusal.
 type entryConfirmation struct {
-	// workflow is the name of the kind's workflow.
-	workflow           string
 	workflows          Workflows
 	cardAuthorizations entity.CardAuthorizationRepository
 	clock              Clock
 	logger             *logging.Logger
 }
 
-// start starts the decision of the card authorization. One that already
-// started, or ended, is left as it is.
-func (c entryConfirmation) start(ctx context.Context, cardAuthorizationID string) error {
-	return c.workflows.Start(ctx, c.workflow, ConfirmWorkflowID(cardAuthorizationID),
+// start starts the decision of the card authorization by workflow, the kind's
+// workflow. One that already started, or ended, is left as it is.
+func (c entryConfirmation) start(ctx context.Context, workflow, cardAuthorizationID string) error {
+	return c.workflows.Start(ctx, workflow, ConfirmWorkflowID(cardAuthorizationID),
 		ConfirmRequest{CardAuthorizationID: cardAuthorizationID},
 		WithQueue(CheckoutQueue), WithDeadline(c.clock().Add(paymentWorkflowDeadline)))
 }
@@ -95,8 +93,8 @@ func (c entryConfirmation) start(ctx context.Context, cardAuthorizationID string
 // decide starts the decision of the card authorization, or joins the one that
 // runs, and waits for it. It fails with the refusal when no entry was made, and
 // with Unavailable when the decision has not ended within [callerWait].
-func (c entryConfirmation) decide(ctx context.Context, cardAuthorizationID string) error {
-	if err := c.start(ctx, cardAuthorizationID); err != nil {
+func (c entryConfirmation) decide(ctx context.Context, workflow, cardAuthorizationID string) error {
+	if err := c.start(ctx, workflow, cardAuthorizationID); err != nil {
 		return err
 	}
 	result, err := awaitForCaller[ConfirmResult](ctx, c.workflows, ConfirmWorkflowID(cardAuthorizationID), "the entry is still being confirmed")
@@ -152,7 +150,7 @@ type makeEntry func(ctx context.Context, authorization *entity.CardAuthorization
 // and records the outcome in the same transaction, so an entry never stands
 // beside a recorded refusal; "release" gives the card authorization back, only
 // after a recorded refusal.
-func (c entryConfirmation) run(ctx context.Context, f Flow, in ConfirmRequest, entry makeEntry) (ConfirmResult, error) {
+func (c entryConfirmation) run(ctx context.Context, f Flow, workflow string, in ConfirmRequest, entry makeEntry) (ConfirmResult, error) {
 	card, err := Step(ctx, f, "read", func(ctx context.Context) (authorizedCard, error) {
 		authorization, err := c.cardAuthorizations.Get(ctx, in.CardAuthorizationID)
 		if err != nil {
@@ -176,7 +174,7 @@ func (c entryConfirmation) run(ctx context.Context, f Flow, in ConfirmRequest, e
 		return ConfirmResult{}, err
 	}
 	c.logger.Info(ctx, "confirm: rejected card authorization released",
-		slog.String("workflow", c.workflow),
+		slog.String("workflow", workflow),
 		slog.String("card_authorization_id", in.CardAuthorizationID),
 		slog.String("refusal", result.Refusal.Message),
 	)

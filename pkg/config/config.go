@@ -186,8 +186,8 @@ type ServerConfig struct {
 	BaseConfig
 
 	// Workload names the API deployment this process runs as: fan, admin,
-	// organizer or reception. Every deployment runs the same binary with all
-	// five listeners, so this, not the presence of a credential, decides the
+	// organizer or reception. Every deployment runs the same binary, so this,
+	// not the presence of a credential, decides the listeners it serves and the
 	// work only one deployment may do: Organization provisioning for
 	// Organizers (with its reconciler) runs on admin.
 	// Required outside local; local runs as every workload at once.
@@ -1325,10 +1325,10 @@ const (
 var apiWorkloads = []string{WorkloadFan, WorkloadAdmin, WorkloadOrganizer, WorkloadReception}
 
 // validateWorkloadSettings requires, outside local, every setting the API
-// servers use. Each deployment runs all five listeners, so the requirements
-// are the same for every workload except the identity service's URL, which the
-// admin and fan workloads need, the Organizer console project id on the admin
-// workload, and the fan app's client id on the fan workload.
+// servers use. Each deployment builds the usecases of all of them, so the
+// requirements are the same for every workload except the identity service's
+// URL, which the admin and fan workloads need, the Organizer console project id
+// on the admin workload, and the fan app's client id on the fan workload.
 func (c *ServerConfig) validateWorkloadSettings() error {
 	if c.Workload == "" {
 		return fmt.Errorf("API_WORKLOAD is required outside local (allowed: %s)", strings.Join(apiWorkloads, ", "))
@@ -1431,18 +1431,6 @@ func (c *ServerConfig) ProvisionsOrganizers() bool {
 		return c.IdentityServiceURL != ""
 	}
 	return c.Workload == WorkloadAdmin
-}
-
-// StartsWorkflows reports whether this process starts workflows, and so
-// connects to the workflow tables its database role is granted: outside local
-// the fan workload (verification resends, passkey recovery links), the admin
-// workload (concert searches and notifications it sends) and the organizer
-// workload (the sign-in links email); local always does.
-func (c *ServerConfig) StartsWorkflows() bool {
-	if c.IsLocal() {
-		return true
-	}
-	return c.Workload == WorkloadFan || c.Workload == WorkloadAdmin || c.Workload == WorkloadOrganizer
 }
 
 // VerifiesEmails reports whether this process confirms email addresses

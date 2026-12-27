@@ -1120,6 +1120,9 @@ COMMENT ON INDEX idx_checkouts_ticket_sale_id IS 'Optimizes the ON DELETE RESTRI
 -- would stop `atlas migrate diff` from working without `atlas login`.
 -- So is record_announcements(...), the only door the announcing roles have to
 -- schema dbos: 20261223150000_create_record_announcements.sql.
+-- And so are app.start_<workflow>, their helper and app.read_workflow_result,
+-- through which API servers and jobs start workflows and read their results:
+-- 20261227090000_create_start_workflow_functions.sql.
 
 -- Tickets: account-bound covered tickets (特定興行入場券) issued when their order
 -- becomes Paid. One order issues the N tickets of its companion group. The face
