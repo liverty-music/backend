@@ -43,3 +43,17 @@ func TestToAppErr_DatabaseConnectionFailureIsUnavailable(t *testing.T) {
 
 	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }
+
+// A statement the database ends on its side is one the caller tries again; any
+// other refusal is not.
+func TestToAppErr_DatabaseErrors(t *testing.T) {
+	t.Parallel()
+
+	for sqlState, want := range map[string]error{
+		"57P01": apperr.ErrUnavailable, // admin_shutdown: a maintenance or failover
+		"40P01": apperr.ErrUnavailable, // deadlock_detected
+		"42501": apperr.ErrInternal,    // insufficient_privilege
+	} {
+		assert.ErrorIs(t, workflow.ToAppErr(&pgconn.PgError{Code: sqlState}, "start"), want, sqlState)
+	}
+}

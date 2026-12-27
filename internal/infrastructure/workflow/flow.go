@@ -70,6 +70,7 @@ func (f *flow) Transaction(ctx context.Context, name string, fn func(context.Con
 	o := usecase.NewStepOptions(opts...)
 	for try := 1; ; try++ {
 		out, err := f.transact(ctx, name, fn)
+		err = restored(err)
 		if !isTransient(err) || try == o.MaxTries {
 			return out, toAppErr(err, "workflow transaction "+name)
 		}

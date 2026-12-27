@@ -74,6 +74,14 @@ func isConnectionFailure(err error) bool {
 	return ok
 }
 
+// IsUnavailable reports whether err is a PostgreSQL error that the caller
+// retries (a conflict, a lock timeout, a server that stops or lacks a
+// resource), for code outside this package that talks to the database.
+func IsUnavailable(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErrorCodes[pgErr.Code] == codes.Unavailable
+}
+
 // pgErrorCodes maps the PostgreSQL error codes toAppErr knows to apperr codes.
 var pgErrorCodes = map[string]codes.Code{
 	// Constraint violations (Class 23)

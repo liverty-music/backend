@@ -210,7 +210,6 @@ func newResaleEntryUseCase(d ResaleEntryDeps, newRand func() *mrand.Rand) *resal
 		clock:                    d.Clock,
 		logger:                   d.Logger,
 		confirmation: entryConfirmation{
-			workflow:           WorkflowConfirmResaleEntry,
 			workflows:          d.Workflows,
 			cardAuthorizations: d.CardAuthorizations,
 			clock:              d.Clock,
@@ -339,7 +338,7 @@ func (uc *resaleEntryUseCase) confirm(ctx context.Context, cardAuthorizationID s
 		return nil, apperr.New(codes.FailedPrecondition,
 			"the card authorization is not authorized; card authentication must complete first", attrs)
 	}
-	if err := uc.confirmation.decide(ctx, cardAuthorizationID); err != nil {
+	if err := uc.confirmation.decide(ctx, WorkflowConfirmResaleEntry, cardAuthorizationID); err != nil {
 		return nil, err
 	}
 	return uc.entryRepo.GetByCardAuthorizationID(ctx, cardAuthorizationID)
@@ -347,12 +346,12 @@ func (uc *resaleEntryUseCase) confirm(ctx context.Context, cardAuthorizationID s
 
 // StartConfirm implements [ResaleEntryUseCase].
 func (uc *resaleEntryUseCase) StartConfirm(ctx context.Context, cardAuthorizationID string) error {
-	return uc.confirmation.start(ctx, cardAuthorizationID)
+	return uc.confirmation.start(ctx, WorkflowConfirmResaleEntry, cardAuthorizationID)
 }
 
 // RunConfirm implements [ResaleEntryUseCase].
 func (uc *resaleEntryUseCase) RunConfirm(ctx context.Context, f Flow, in ConfirmRequest) (ConfirmResult, error) {
-	return uc.confirmation.run(ctx, f, in, uc.makeEntry)
+	return uc.confirmation.run(ctx, f, WorkflowConfirmResaleEntry, in, uc.makeEntry)
 }
 
 // makeEntry makes the resale entry and its Pending Order for the card

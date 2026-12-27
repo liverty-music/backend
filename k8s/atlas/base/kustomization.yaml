@@ -211,6 +211,7 @@ configMapGenerator:
   - migrations/20261226094609_create_process_roles.sql
   - migrations/20261226094951_refuse_being_sold_tickets.sql
   - migrations/20261226150000_prepare_events_in_place.sql
+  - migrations/20261227090000_create_start_workflow_functions.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

@@ -60,12 +60,13 @@ Atlas Community (the CLI without `atlas login`, which this repository uses) cann
 - Leave a comment in `schema.sql` where the function would be, naming the latest migration that defines it (cf. `delete_ticket_stock`).
 - A migration can hold both: generate the schema part with `migrate diff`, then append the function by hand and rehash.
 
-#### Grant migrations (Cloud SQL IAM users)
+#### Grant migrations (one database role for each process)
 
 Privileges are not part of `schema.sql`, so grant migrations are written by hand (`atlas migrate new <name>`, then `atlas migrate hash`). Rules:
 
-- Grant a new workload's IAM user by its own name pattern (e.g. `rolname LIKE 'fan-api@%.iam'`), never with a generic `rolname LIKE '%@%.iam'` loop.
-- If a generic loop is unavoidable, it MUST exclude the narrow-privilege roles: `AND rolname NOT LIKE 'organizer-console-api@%' AND rolname NOT LIKE 'zitadel@%'`. `ALTER DEFAULT PRIVILEGES` in such a loop reaches every table created later, because migrations run as `postgres`.
-- Every process has a role of its own (`fan_api`, `workflow_worker`, `venue_coordinates_refresh`, ...; `20261226094609_create_process_roles.sql`). When the code of a process starts or stops using a table, column or function, add the grant or revoke to its role in a new migration. `internal/testutil/dbprivilege` works out what each process needs from the code and fails with the statement to paste; no list is kept by hand. A table gets no default privilege, and a new job under `cmd/job` needs its role in a migration first.
+- Every process has a database role of its own (`fan_api`, `workflow_worker`, `venue_coordinates_refresh`, ...; `20261226094609_create_process_roles.sql`), and Pulumi assigns it to the process's database user. Grant to the role, in one plain statement, never to a user or by a name pattern. A new process (a job under `cmd/job` included) needs its role in a migration before Pulumi can create its user.
+- A table gets no default privilege and PUBLIC gets nothing, functions included (`REVOKE ALL ON FUNCTION ... FROM PUBLIC`). A new table is reachable by no process until its role is granted.
+- When the code of a process starts or stops using a table, column or function, add the grant or revoke to its role in a new migration. `internal/testutil/dbprivilege` works out what each process needs from the code and fails with the statement to paste; no list is kept by hand. Only `workflow_worker` reaches schema `dbos`.
+- A workflow that an API server or a job starts needs `app.start_<workflow>` (workflow `refund-order`: `app.start_refund_order`), and `EXECUTE` on it granted to each role that starts it, with `EXECUTE` on `app.read_workflow_result` for one that reads its result. Copy a function of `20261227090000_create_start_workflow_functions.sql`. The test reads the name at each `usecase.Workflows.Start` call, so the name is a constant.
 - A privilege a running release still uses stays until the next release: list it in `waiting` of `internal/testutil/dbprivilege/backend_test.go`.
-- Until OpenSpec change `grant-each-process-only-what-it-uses` has revoked the privileges granted to the service accounts' users directly (its task 5.1), grant a new use to the process's IAM user too (rule above), so the running release has it.
+- Until OpenSpec change `grant-each-process-only-what-it-uses` has revoked the privileges granted to the service accounts' users directly (its task 5.1), also grant a new use of a table or column to the process's IAM user (`rolname LIKE 'fan-api@%.iam'`), so the running release has it.

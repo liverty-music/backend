@@ -85,6 +85,10 @@ One `events` row holds one performance for its whole life: the catalog columns f
 - A fan read selects by `series_id` and `publish_state` only and never reads a `draft_*` column.
 - A change that discards several EventDrafts calls `discardDrafts` (`rdb/series_events_repo.go`), which discards the Events only their Organizer knows first; a discovered Event judged beside one of those takes its draft start time and shows it to fans.
 
+### Database roles
+
+Each backend process signs in as a database user of its own and holds only what its role grants: the tables and columns its code uses, and the functions it calls. A new use of a table, a new table and a newly started workflow each need a grant in a migration (`db-migration-workflow` skill); `internal/testutil/dbprivilege` fails with the statement to add. An API process serves only the listeners of its `API_WORKLOAD` (`listenersOf` in `internal/di/app.go`).
+
 ### A change that depends on what it read
 
 Two rules decide where a check and the write that depends on it run (OpenSpec change `close-check-write-gaps`):
@@ -104,7 +108,7 @@ Two rules decide where a check and the write that depends on it run (OpenSpec ch
 
 ### Durable workflows
 
-A process that must survive a stopped process is a workflow, not a sweeper: a usecase method `func(ctx context.Context, f usecase.Flow, in In) (Out, error)` whose ordered steps run through `f.Step` (or `usecase.Step`), registered by a stable name with `workflow.Register` in the workflow worker (`cmd/worker`). Other workloads only start and await workflows through `usecase.Workflows`. The engine is DBOS Transact (`internal/infrastructure/workflow`); usecases never import it. General DBOS guidance comes from DBOS's official `dbos-golang` skill (`.claude/skills/dbos-golang`, pinned in `skills-lock.json`; update it with `npx skills update dbos-golang`, never by hand), and the rules below are this repository's choices on top of it. A resumed run replays the recorded results of completed steps, so it must take the same path as the first run:
+A process that must survive a stopped process is a workflow, not a sweeper: a usecase method `func(ctx context.Context, f usecase.Flow, in In) (Out, error)` whose ordered steps run through `f.Step` (or `usecase.Step`), registered by a stable name with `workflow.Register` in the workflow worker (`cmd/worker`). Other workloads only start and await workflows through `usecase.Workflows`, whose implementation for them (`workflow.ProcessClient`) calls the database function of the workflow: their database roles reach no table of the engine. A workflow they start therefore needs `app.start_<workflow>` and its grants in a migration (`db-migration-workflow` skill), and a constant name where it is started. The engine is DBOS Transact (`internal/infrastructure/workflow`); usecases never import it. General DBOS guidance comes from DBOS's official `dbos-golang` skill (`.claude/skills/dbos-golang`, pinned in `skills-lock.json`; update it with `npx skills update dbos-golang`, never by hand), and the rules below are this repository's choices on top of it. A resumed run replays the recorded results of completed steps, so it must take the same path as the first run:
 
 - Read every value that can change between runs (the clock, new ids, random numbers, rows) inside a step, never in the workflow body.
 - Keep step names stable; a step is matched by its position and name.
