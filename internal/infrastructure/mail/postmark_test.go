@@ -12,6 +12,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
@@ -133,12 +134,10 @@ func TestPostmarkOrderMailer_SendConfirmationEmail(t *testing.T) {
 
 	t.Run("a send that cannot reach Postmark is logged", func(t *testing.T) {
 		t.Parallel()
-		srv := httptest.NewServer(http.NotFoundHandler())
-		srv.Close()
 		var logs bytes.Buffer
 		logger, err := logging.New(logging.WithFormat(logging.FormatJSON), logging.WithWriter(&logs))
 		require.NoError(t, err)
-		sender := mail.NewPostmarkOrderMailerForTest(srv.URL, "server-token", logger)
+		sender := mail.NewPostmarkOrderMailerForTest(unreachable.URL(t), "server-token", logger)
 
 		err = errOf(sender.SendConfirmationEmail(context.Background(), "email-1", "order-1", "fan@example.com", msg))
 

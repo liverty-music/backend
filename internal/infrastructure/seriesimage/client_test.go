@@ -19,6 +19,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/seriesimage"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 )
 
 // process answers as the series image process does.
@@ -86,9 +87,7 @@ func TestRenderer_RenderVariant(t *testing.T) {
 
 	t.Run("a stopped process can answer later", func(t *testing.T) {
 		t.Parallel()
-		stopped := httptest.NewServer(http.NotFoundHandler())
-		stopped.Close()
-		_, err := seriesimage.NewRenderer(stopped.URL).RenderVariant(ctx, []byte("x"), entity.SeriesImageVariantThumb)
+		_, err := seriesimage.NewRenderer(unreachable.URL(t)).RenderVariant(ctx, []byte("x"), entity.SeriesImageVariantThumb)
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 

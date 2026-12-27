@@ -24,6 +24,7 @@ import (
 
 	infrazitadel "github.com/liverty-music/backend/internal/infrastructure/zitadel"
 	"github.com/liverty-music/backend/internal/infrastructure/zitadel/route"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -135,10 +136,7 @@ func TestNewIdentityRemover_SignInServiceDown(t *testing.T) {
 	t.Parallel()
 
 	// Nothing listens on the issuer: building the client must not need it.
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	issuer := "http://" + lis.Addr().String()
-	require.NoError(t, lis.Close())
+	issuer := unreachable.URL(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 

@@ -1,5 +1,9 @@
-# Planning for this repository lives in the "openspec-store" OpenSpec store
-# (the liverty-music/specification repository). See docs/stores-beta/user-guide.md
-# in the OpenSpec project. Register the store locally with:
-#   openspec store register <path-to-specification-checkout> --id openspec-store
-store: openspec-store
+# Planning for this repository lives in the OpenSpec store "openspec-store", the liverty-music/specification
+# repository. Each checkout and worktree of this repository uses the specification checkout it is bound to:
+#   openspec store bind <path-to-specification-checkout>
+# (specification README, "Local setup" and "Cloud"; add-worktree.sh binds the worktree of a change.)
+store:
+  id: openspec-store
+  checkout: dedicated
+# The skills OpenSpec generates are committed, so cloud threads and fresh clones have them.
+skillsScope: project

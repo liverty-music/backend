@@ -14,6 +14,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,13 +139,12 @@ func newStubRepo(t *testing.T, stub *stripeStub, policy payment.CardAuthorizatio
 }
 
 // unreachable returns a repository whose Stripe API refuses connections, and
-// a context that bounds the client's network retries. Port 1 is never served,
-// so no other test's server can answer it.
-func unreachable(t *testing.T) (*payment.StripeCardAuthorizationProvider, context.Context) {
+// a context that bounds the client's network retries.
+func unreachableCardAuthorizations(t *testing.T) (*payment.StripeCardAuthorizationProvider, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	t.Cleanup(cancel)
-	return payment.NewStripeCardAuthorizationProviderForTest("sk_test_stub", "http://127.0.0.1:1",
+	return payment.NewStripeCardAuthorizationProviderForTest("sk_test_stub", unreachable.URL(t),
 		payment.CheckoutCardAuthorizationPolicy, mustLogger(t)), ctx
 }
 
@@ -254,7 +254,7 @@ func TestStripeCardAuthorizationProvider_Create(t *testing.T) {
 	t.Run("payment provider unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/card-authorization/create "Payment provider unavailable"
-		repo, ctx := unreachable(t)
+		repo, ctx := unreachableCardAuthorizations(t)
 
 		_, err := repo.Create(ctx, checkout, 6000)
 
@@ -379,7 +379,7 @@ func TestStripeCardAuthorizationProvider_Get(t *testing.T) {
 	t.Run("payment provider unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/entity/card-authorization/get "Payment provider unavailable"
-		repo, ctx := unreachable(t)
+		repo, ctx := unreachableCardAuthorizations(t)
 
 		_, err := repo.Get(ctx, "pi_stub")
 
@@ -453,7 +453,7 @@ func TestStripeCardAuthorizationProvider_Capture(t *testing.T) {
 
 	t.Run("payment provider unavailable", func(t *testing.T) {
 		t.Parallel()
-		repo, ctx := unreachable(t)
+		repo, ctx := unreachableCardAuthorizations(t)
 
 		assert.ErrorIs(t, repo.Capture(ctx, "pi_stub"), apperr.ErrUnavailable)
 	})
@@ -520,7 +520,7 @@ func TestStripeCardAuthorizationProvider_Release(t *testing.T) {
 
 	t.Run("payment provider unavailable", func(t *testing.T) {
 		t.Parallel()
-		repo, ctx := unreachable(t)
+		repo, ctx := unreachableCardAuthorizations(t)
 
 		assert.ErrorIs(t, repo.Release(ctx, "pi_stub"), apperr.ErrUnavailable)
 	})

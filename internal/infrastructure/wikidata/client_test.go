@@ -14,6 +14,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/wikidata"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -168,13 +169,10 @@ func TestClient_DescribeNamesakes_Failures(t *testing.T) {
 	// @spec components/entity/artist/describe-namesakes "Knowledge base unreachable"
 	t.Run("Knowledge base unreachable", func(t *testing.T) {
 		t.Parallel()
-		server := httptest.NewServer(http.NotFoundHandler())
-		url := server.URL
-		server.Close()
 		logger, err := logging.New()
 		require.NoError(t, err)
-		client := wikidata.NewClient(server.Client(), logger)
-		client.SetEndpoint(url)
+		client := wikidata.NewClient(http.DefaultClient, logger)
+		client.SetEndpoint(unreachable.URL(t))
 
 		_, err = client.DescribeNamesakes(context.Background(), []string{lisaJP})
 
