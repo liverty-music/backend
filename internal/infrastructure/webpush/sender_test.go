@@ -12,6 +12,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/webpush"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -232,9 +233,7 @@ func TestSender_Send_VAPIDSubject(t *testing.T) {
 
 // @spec components/entity/push-subscription/send "Push service unavailable"
 func TestSender_Send_Unreachable(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	sub := testSubscription(t, server.URL)
-	server.Close()
+	sub := testSubscription(t, unreachable.URL(t))
 
 	err := webpush.NewSender("testPublic", "testKey", "mailto:test@example.com").
 		Send(context.Background(), []byte("test payload"), "ticket-sale-1", sub)

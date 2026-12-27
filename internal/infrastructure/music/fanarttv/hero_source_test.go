@@ -11,6 +11,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/music/fanarttv"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,10 +169,10 @@ func TestHeroSource_FetchOriginal(t *testing.T) {
 
 	t.Run("fails with Unavailable when the host cannot be reached", func(t *testing.T) {
 		t.Parallel()
-		src, ts := newHeroSourceFor(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), time.Second*5)
-		ts.Close()
+		host := unreachable.Host(t)
+		src := fanarttv.NewHeroSourceForTest(http.DefaultTransport, host, time.Second*5)
 
-		_, _, err := src.FetchOriginal(context.Background(), ts.URL+"/a.jpg")
+		_, _, err := src.FetchOriginal(context.Background(), "https://"+host+"/a.jpg")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})

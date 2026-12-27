@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -128,10 +129,8 @@ func TestAnalyticsClient_CaptureAndWait(t *testing.T) {
 
 	t.Run("nothing answers", func(t *testing.T) {
 		t.Parallel()
-		endpoint := newCaptureEndpoint(t, func(int) (int, string) { return http.StatusOK, "ok" })
-		endpoint.Close()
 
-		assert.ErrorIs(t, newWaitingClient(t, endpoint.URL).CaptureAndWait(context.Background(), event), apperr.ErrUnavailable)
+		assert.ErrorIs(t, newWaitingClient(t, unreachable.URL(t)).CaptureAndWait(context.Background(), event), apperr.ErrUnavailable)
 	})
 
 	t.Run("an answer that leaves the event out ends with the caller's wait", func(t *testing.T) {

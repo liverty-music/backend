@@ -14,6 +14,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/maps/google"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
@@ -73,15 +74,13 @@ func catalogServerWithAreas(t *testing.T, areas entity.AreaRepository, status in
 	return c
 }
 
-// unreachableClient points at a server that is already closed, so every
-// request fails to connect.
+// unreachableClient points at an address that refuses every connection.
 func unreachableClient(t *testing.T) *google.Client {
 	t.Helper()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	srv.Close()
 	c := google.NewClient(staticTokenSource(), "test-project", http.DefaultClient, nil, testLogger(t))
-	c.SetAutocompleteURL(srv.URL + "/v1/places:autocomplete")
-	c.SetDetailsBaseURL(srv.URL + "/v1/places")
+	url := unreachable.URL(t)
+	c.SetAutocompleteURL(url + "/v1/places:autocomplete")
+	c.SetDetailsBaseURL(url + "/v1/places")
 	return c
 }
 
