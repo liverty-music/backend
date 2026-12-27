@@ -10,7 +10,6 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/analyticslog"
-	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -489,7 +488,7 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 		b.claimMatched(d.event, ev.StartTime)
 		return nil
 	case outcomeFill:
-		return uc.fill(ctx, b, candidate, d.event, ev)
+		return uc.fill(ctx, b, d.event, ev)
 	case outcomeName:
 		// An event takes one show: another start time of the batch for it
 		// would be dropped by Concert.Create, so an admin decides.
@@ -550,14 +549,10 @@ func collidingPlanned(toPublish []*entity.Concert, found foundEvent) *entity.Con
 }
 
 // fill fills the found start and open time onto the Artist's event, whose
-// start time fans do not know. Another event taking the slot meanwhile
-// (AlreadyExists) stages the event instead of failing the batch.
-func (uc *concertCreationUseCase) fill(ctx context.Context, b *seriesBatch, candidate *entity.ConcertCandidate, target *entity.Concert, ev *entity.DiscoveredEvent) error {
+// start time fans do not know.
+func (uc *concertCreationUseCase) fill(ctx context.Context, b *seriesBatch, target *entity.Concert, ev *entity.DiscoveredEvent) error {
 	b.claimed[target.ID] = ev.StartTime
 	err := uc.concertRepo.FillEventStartTimes(ctx, []string{target.ID}, []*entity.TimeOfDay{ev.StartTime}, []*entity.TimeOfDay{ev.OpenTime})
-	if errors.Is(err, apperr.ErrAlreadyExists) {
-		return uc.stage(ctx, b, candidate, &target.Event, "slot taken while filling")
-	}
 	if err != nil {
 		return fmt.Errorf("fill event start times: %w", err)
 	}

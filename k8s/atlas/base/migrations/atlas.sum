@@ -1,4 +1,4 @@
-h1:SOppeKdf2civ11VQLE82cCBMzxS0YahtZE7AIlJ/FAk=
+h1:5OEsgj/Brx5iSyW9TPuUjRhYgm6fiCSPIMzI3mW4kLc=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -197,3 +197,4 @@ h1:SOppeKdf2civ11VQLE82cCBMzxS0YahtZE7AIlJ/FAk=
 20261226094951_refuse_being_sold_tickets.sql h1:Y0KYRH3Ol0rLnW1tAfNuho0r8GxIoYkTBrwsDzte+xk=
 20261226150000_prepare_events_in_place.sql h1:9rAC5ZVf0RwTeUdgIeovRnCniGt5WllkKG3ykWCeoAE=
 20261227090000_create_start_workflow_functions.sql h1:11VkUo7J5jWrKkFmZ7S0trd0nhNdDA6u88Em0cWIFzQ=
+20261227100000_one_event_per_concert.sql h1:PXWizvq/fzrSR8y84PAJruLOqJQL9Q8D3C/r5OPj4HA=

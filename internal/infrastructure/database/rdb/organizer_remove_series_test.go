@@ -76,10 +76,7 @@ func TestOrganizerRepository_RemoveSeries(t *testing.T) {
 	// The discovered event is discarded before the prepared one unless the
 	// order is chosen: its id is the smaller.
 	t.Run("shows fans no start time of a draft that was never published", func(t *testing.T) {
-		// Two shows of one day beside a discovered event need the identity
-		// constraint: the former unique index cannot say which time is unknown.
 		db := newTestDB(t)
-		applyEventIdentityConstraint(t, db)
 		repo := rdb.NewOrganizerRepository(db, testAnnouncer)
 		exec := func(t *testing.T, query string, args ...any) {
 			t.Helper()

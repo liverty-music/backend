@@ -232,7 +232,7 @@ func (e *Event) CanTransitionTo(next PublishState) bool {
 // a discovery stores incoming, an event of the same natural key (the same
 // Venue, local date and start time): the existing row is preserved and only an
 // unknown start or open time is filled from incoming. A known time is never
-// replaced. The unique index on the natural key makes the conflict.
+// replaced. The repository names the existing event by the natural key.
 func (e *Event) MergeDiscovered(incoming *Event) (start, open *TimeOfDay) {
 	start, open = e.StartTime, e.OpenTime
 	if start == nil {

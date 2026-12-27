@@ -260,20 +260,6 @@ func TestConcertRepository_FillEventStartTimes(t *testing.T) {
 		assert.Equal(t, new("18:00"), f.read(id).start)
 	})
 
-	t.Run("Slot held by another event", func(t *testing.T) {
-		// @spec components/entity/concert/fill-event-start-times "Slot held by another event"
-		f := newVisibilityFixture(t, db)
-		a, b, s, v := f.artist(), f.artist(), f.discoveredSeries(), f.venue("JP-27", nil, nil)
-		unknown := f.store(slotEvent{series: s, venue: v, date: slotDate, artists: []string{a}})
-		other := f.store(slotEvent{series: s, venue: v, date: nextDate, artists: []string{a}})
-		f.store(slotEvent{series: s, venue: v, date: slotDate, start: "17:00", artists: []string{b}})
-
-		err := f.repo.FillEventStartTimes(f.ctx, []string{other, unknown}, append(at(17), &entity.TimeOfDay{Hour: 17}), []*entity.TimeOfDay{nil, nil})
-		require.ErrorIs(t, err, apperr.ErrAlreadyExists)
-		assert.Nil(t, f.read(unknown).start, "the event still has no start time")
-		assert.Nil(t, f.read(other).start, "no other given event is changed")
-	})
-
 	t.Run("Organizer's event", func(t *testing.T) {
 		// @spec components/entity/concert/fill-event-start-times "Organizer's event"
 		f := newVisibilityFixture(t, db)
@@ -374,12 +360,13 @@ func TestConcertRepository_Merge(t *testing.T) {
 	db := newTestDB(t)
 
 	// pair stores Artist A's unknown-start event and Artist B's 18:00 event
-	// at one venue and date, each in a Series of its own.
+	// on one date, each in a Series of its own. They are at two Venues: one
+	// Venue holds no second event beside one without a start time.
 	pair := func(f *visibilityFixture) (source, target, sourceSeries, a, b string) {
 		a, b = f.artist(), f.artist()
 		sourceSeries = f.discoveredSeries()
-		v := f.venue("JP-13", nil, nil)
-		source = f.store(slotEvent{series: sourceSeries, venue: v, date: slotDate, listed: "Zepp Haneda (TOKYO)", others: []string{"羽田"}, artists: []string{a}})
+		v, other := f.venue("JP-13", nil, nil), f.venue("JP-13", nil, nil)
+		source = f.store(slotEvent{series: sourceSeries, venue: other, date: slotDate, listed: "Zepp Haneda (TOKYO)", others: []string{"羽田"}, artists: []string{a}})
 		target = f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, start: "18:00", listed: "Zepp Haneda(TOKYO)", artists: []string{b}})
 		return source, target, sourceSeries, a, b
 	}
@@ -403,7 +390,7 @@ func TestConcertRepository_Merge(t *testing.T) {
 	t.Run("a source under the target's name and no other names", func(t *testing.T) {
 		f := newVisibilityFixture(t, db)
 		a, b, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
-		source := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, listed: "Zepp Haneda", artists: []string{a}})
+		source := f.store(slotEvent{series: f.discoveredSeries(), venue: f.venue("JP-13", nil, nil), date: slotDate, listed: "Zepp Haneda", artists: []string{a}})
 		target := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, start: "18:00", listed: "Zepp Haneda", artists: []string{b}})
 
 		require.NoError(t, f.repo.Merge(f.ctx, source, target))
@@ -451,7 +438,7 @@ func TestConcertRepository_Merge(t *testing.T) {
 		// @spec components/entity/concert/merge "Different date"
 		f := newVisibilityFixture(t, db)
 		a, b, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
-		source := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, artists: []string{a}})
+		source := f.store(slotEvent{series: f.discoveredSeries(), venue: f.venue("JP-13", nil, nil), date: slotDate, artists: []string{a}})
 		target := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: nextDate, start: "18:00", artists: []string{b}})
 
 		err := f.repo.Merge(f.ctx, source, target)
@@ -464,7 +451,7 @@ func TestConcertRepository_Merge(t *testing.T) {
 		// @spec components/entity/concert/merge "First-party source"
 		f := newVisibilityFixture(t, db)
 		a, b, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
-		source := f.store(slotEvent{series: f.firstPartySeries(entity.SeriesVisibilityPublic), venue: v, date: slotDate, state: "PUBLISHED", artists: []string{a}})
+		source := f.store(slotEvent{series: f.firstPartySeries(entity.SeriesVisibilityPublic), venue: f.venue("JP-13", nil, nil), date: slotDate, state: "PUBLISHED", artists: []string{a}})
 		target := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, start: "18:00", artists: []string{b}})
 
 		err := f.repo.Merge(f.ctx, source, target)
@@ -477,7 +464,7 @@ func TestConcertRepository_Merge(t *testing.T) {
 		// @spec components/entity/concert/merge "First-party target"
 		f := newVisibilityFixture(t, db)
 		a, b, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
-		source := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, artists: []string{a}})
+		source := f.store(slotEvent{series: f.discoveredSeries(), venue: f.venue("JP-13", nil, nil), date: slotDate, artists: []string{a}})
 		target := f.store(slotEvent{series: f.firstPartySeries(entity.SeriesVisibilityPublic), venue: v, date: slotDate, start: "18:00", state: "CANCELLED", artists: []string{b}})
 
 		require.NoError(t, f.repo.Merge(f.ctx, source, target))
@@ -583,7 +570,7 @@ func TestConcertRepository_MergeRefusesAJourneyWrittenDuringTheMerge(t *testing.
 	db := newTestDBWithPool(t, 6)
 	f := newVisibilityFixture(t, db)
 	a, b, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
-	source := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, artists: []string{a}})
+	source := f.store(slotEvent{series: f.discoveredSeries(), venue: f.venue("JP-13", nil, nil), date: slotDate, artists: []string{a}})
 	target := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, start: "18:00", artists: []string{b}})
 	require.Less(t, source, target, "the source is locked first")
 	fan := f.fan()
@@ -701,7 +688,7 @@ func TestConcertRepository_MergeDuringATicketSaleOfTheSeries(t *testing.T) {
 	f := newVisibilityFixture(t, db)
 	a, b, v := f.artist(), f.artist(), f.venue("JP-13", nil, nil)
 	series := f.discoveredSeries()
-	source := f.store(slotEvent{series: series, venue: v, date: slotDate, artists: []string{a}})
+	source := f.store(slotEvent{series: series, venue: f.venue("JP-13", nil, nil), date: slotDate, artists: []string{a}})
 	target := f.store(slotEvent{series: f.discoveredSeries(), venue: v, date: slotDate, start: "18:00", artists: []string{b}})
 	ctx := context.Background()
 
@@ -818,7 +805,7 @@ func TestConcertRepository_CreateSlots(t *testing.T) {
 		// @spec components/entity/concert/create "Different start time is a new event"
 		f := newVisibilityFixture(t, db)
 		a, s, v := f.artist(), f.discoveredSeries(), f.venue("JP-13", nil, nil)
-		f.store(slotEvent{series: s, venue: v, date: slotDate, artists: []string{a}})
+		f.store(slotEvent{series: s, venue: v, date: slotDate, start: "13:00", artists: []string{a}})
 
 		id, got := create(f, s, v, a, at18, nil)
 

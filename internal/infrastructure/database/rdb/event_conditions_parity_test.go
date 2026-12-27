@@ -38,13 +38,20 @@ func TestEventConditionsParity(t *testing.T) {
 	insertEvent := func(seriesID string, state *entity.PublishState) string {
 		day++
 		id := uuid.NewV7().String()
-		var publishState, limit any
-		if state != nil {
-			publishState, limit = string(*state), 4
+		date := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, day)
+		var err error
+		switch {
+		case state != nil && *state == entity.PublishStateDraft:
+			// A draft date is an event only its Organizer knows.
+			_, err = db.Pool.Exec(ctx, `INSERT INTO events (id, draft_series_id, draft_listed_venue_name, draft_per_account_limit, venue_id, local_event_date)
+				VALUES ($1, $2, 'Parity Hall', 4, $3, $4)`, id, seriesID, venueID, date)
+		case state != nil:
+			_, err = db.Pool.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date, publish_state, per_account_limit)
+				VALUES ($1, $2, $3, $4, $5, 4)`, id, seriesID, venueID, date, string(*state))
+		default:
+			_, err = db.Pool.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date)
+				VALUES ($1, $2, $3, $4)`, id, seriesID, venueID, date)
 		}
-		_, err := db.Pool.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date, publish_state, per_account_limit)
-			VALUES ($1, $2, $3, $4, $5, $6)`,
-			id, seriesID, venueID, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, day), publishState, limit)
 		require.NoError(t, err)
 		return id
 	}
@@ -86,7 +93,11 @@ func TestEventConditionsParity(t *testing.T) {
 		for _, state := range states[c.firstParty] {
 			seriesID, series := newSeries(c)
 			id := insertEvent(seriesID, state)
-			byID[id] = seeded{event: &entity.Event{ID: id, SeriesID: seriesID, PublishState: state}, series: series}
+			event := &entity.Event{ID: id, SeriesID: seriesID, PublishState: state}
+			if state != nil && *state == entity.PublishStateDraft {
+				event = &entity.Event{ID: id, OutsideCatalog: true}
+			}
+			byID[id] = seeded{event: event, series: series}
 		}
 	}
 

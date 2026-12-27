@@ -177,7 +177,7 @@ COMMENT ON TYPE series_visibility IS 'Who can reach a first-party (organizer-aut
 -- TYPE when introduced.
 CREATE TYPE event_publish_state AS ENUM ('DRAFT', 'PUBLISHED', 'CANCELLED');
 
-COMMENT ON TYPE event_publish_state IS 'Publish lifecycle of an event of a first-party series: DRAFT (console-only, holds no slot), PUBLISHED (live), CANCELLED (terminal, keeps its slot). NULL for an event of a discovered series.';
+COMMENT ON TYPE event_publish_state IS 'Publish lifecycle of an event of a first-party series: PUBLISHED (live), CANCELLED (terminal, keeps its slot). DRAFT is never stored.';
 
 -- Organizers: the vetted business an admin creates to represent artists. Existence
 -- is the vetting (no verified flag). status is the operational lifecycle
@@ -287,7 +287,8 @@ CREATE TABLE IF NOT EXISTS events (
     CONSTRAINT chk_events_local_times_whole_minutes CHECK (extract(second FROM local_start_time) = 0 AND extract(second FROM local_open_time) = 0),
     CONSTRAINT chk_events_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_events_per_account_limit CHECK (per_account_limit BETWEEN 1 AND 10),
-    CONSTRAINT chk_events_per_account_limit_first_party CHECK ((publish_state IS NULL) = (per_account_limit IS NULL))
+    CONSTRAINT chk_events_per_account_limit_first_party CHECK ((publish_state IS NULL) = (per_account_limit IS NULL)),
+    CONSTRAINT chk_events_publish_state CHECK (publish_state <> 'DRAFT')
 );
 
 COMMENT ON TABLE events IS 'A single performance on a specific date at a specific venue, one row per concert. It is in the catalog (series_id set), is being prepared by an Organizer (draft_series_id set, its EventDraft), or both.';
@@ -299,7 +300,7 @@ COMMENT ON COLUMN events.other_listed_venue_names IS 'Other venue names, normali
 COMMENT ON COLUMN events.local_event_date IS 'Date of the event';
 COMMENT ON COLUMN events.local_start_time IS 'Wall-clock time the event starts at its venue, a time of day in whole minutes on local_event_date, read in the venue''s time_zone; NULL when not announced. The instant is computed by the application from the date, this time and the zone';
 COMMENT ON COLUMN events.local_open_time IS 'Wall-clock time the doors open at the venue, read like local_start_time; NULL when not announced';
-COMMENT ON COLUMN events.publish_state IS 'Publish lifecycle of an event of a first-party series (DRAFT / PUBLISHED / CANCELLED). NULL exactly for an event of a discovered series; the series repository, the only writer of first-party events, always sets it. A DRAFT event is not a concert and holds no slot of uq_events_natural_key.';
+COMMENT ON COLUMN events.publish_state IS 'Publish lifecycle of an event of a first-party series (PUBLISHED / CANCELLED). NULL for an event of a discovered series and for one only its Organizer knows; DRAFT is not stored, it is what the Organizer API answers for an event with an EventDraft.';
 COMMENT ON COLUMN events.draft_series_id IS 'The first-party series the EventDraft will be published in; set exactly when the event has an EventDraft, which fans never see';
 COMMENT ON COLUMN events.draft_local_start_time IS 'Start time of the EventDraft, read like local_start_time; NULL when unknown';
 COMMENT ON COLUMN events.draft_local_open_time IS 'Doors-open time of the EventDraft, read like local_start_time; NULL when unknown';
@@ -310,11 +311,21 @@ COMMENT ON COLUMN events.per_account_limit IS 'Most tickets one account may hold
 CREATE INDEX IF NOT EXISTS idx_events_draft_series_id ON events (draft_series_id) WHERE draft_series_id IS NOT NULL;
 COMMENT ON INDEX idx_events_draft_series_id IS 'Finds the events a first-party series is preparing';
 
--- Physical identity of every event that is not DRAFT. A partial unique index,
--- not a constraint, so DRAFT rows stay out of the key space.
-CREATE UNIQUE INDEX IF NOT EXISTS uq_events_natural_key ON events (venue_id, local_event_date, local_start_time) NULLS NOT DISTINCT
-    WHERE publish_state IS DISTINCT FROM 'DRAFT';
-COMMENT ON INDEX uq_events_natural_key IS 'Physical identity of a performance: one row per (venue, local date, local start time) among events that are not DRAFT, independent of series or performing artist. local_start_time is part of the key so two shows at one venue on one date with different start times (matinee/evening) are distinct; NULLS NOT DISTINCT collapses two shows whose start time is not yet published. The same physical show discovered via different artists/series resolves to one row. DRAFT events are excluded, so any number of drafts and one live or cancelled event can share a slot. Upserts infer it with ON CONFLICT (venue_id, local_event_date, local_start_time) WHERE publish_state IS DISTINCT FROM ''DRAFT''.';
+-- Physical identity of a performance, one row per concert. An exclusion
+-- constraint, because an unknown start time overlaps every start time of its
+-- day; a unique index cannot say that. The btree_gist extension is created by a
+-- migration and by scripts/atlas-dev.sh.
+ALTER TABLE events ADD CONSTRAINT ex_events_identity EXCLUDE USING gist (
+    venue_id WITH =,
+    local_event_date WITH =,
+    (CASE WHEN COALESCE(draft_local_start_time, local_start_time) IS NULL
+        THEN int4range(NULL, NULL)
+        ELSE int4range(
+            EXTRACT(EPOCH FROM COALESCE(draft_local_start_time, local_start_time))::int,
+            EXTRACT(EPOCH FROM COALESCE(draft_local_start_time, local_start_time))::int + 1)
+    END) WITH &&
+) DEFERRABLE INITIALLY IMMEDIATE;
+COMMENT ON CONSTRAINT ex_events_identity ON events IS 'Physical identity of a performance: one event per (venue, local date, local start time), whether the start time is the one fans see or the EventDraft''s, and only one event per (venue, local date) while a start time is unknown. CANCELLED events count, so a cancelled concert is not stored again. Deferrable so that two dates of one day can trade their start times in one transaction.';
 
 -- Concerts table
 CREATE TABLE IF NOT EXISTS concerts (
@@ -1584,21 +1595,6 @@ COMMENT ON TABLE user_home_areas IS 'The home Area of each user: the first-level
 COMMENT ON COLUMN user_home_areas.user_id IS 'The user whose home this is';
 COMMENT ON COLUMN user_home_areas.area_code IS 'Code of the first-level Area of the home (e.g., JP-13, HK)';
 COMMENT ON COLUMN user_home_areas.area_first_level IS 'Always true; with area_code it lets the foreign key require a first-level Area';
-
--- Rollback snapshot of the one-time merge of duplicate discovered concerts and
--- split discovered TOUR Series (OpenSpec change recognize-same-discovered-concert,
--- design D10, migration 20261128151800_merge_same_discovered_concerts). No code reads
--- it; drop it in a later migration once the merge is verified in prod.
-CREATE TABLE IF NOT EXISTS _merge_same_concerts_backup (
-    id UUID PRIMARY KEY DEFAULT uuidv7(),
-    entity TEXT NOT NULL,
-    row_data JSONB NOT NULL
-);
-
-COMMENT ON TABLE _merge_same_concerts_backup IS 'One-time rollback snapshot of the merge of duplicate discovered concerts and split TOUR Series (recognize-same-discovered-concert D10): every row the merge deleted or changed, as it was before. No code reads it';
-COMMENT ON COLUMN _merge_same_concerts_backup.id IS 'Surrogate key (UUIDv7), in the order the rows were saved';
-COMMENT ON COLUMN _merge_same_concerts_backup.entity IS 'What the row was and what the merge did to it: the table name, followed by deleted, changed or moved';
-COMMENT ON COLUMN _merge_same_concerts_backup.row_data IS 'The row before the merge, as to_jsonb of the table row';
 
 -- Venues name a first-level Area and a time zone of its country (OpenSpec
 -- change globalize-venues, Decisions 1 and 5). They are added here, after

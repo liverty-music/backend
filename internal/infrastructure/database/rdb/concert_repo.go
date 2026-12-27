@@ -818,9 +818,7 @@ func (r *ConcertRepository) ListEventsBySeries(ctx context.Context, seriesID str
 
 // FillEventStartTimes implements entity.ConcertRepository. It fills local_start_time /
 // local_open_time on existing events by id, using COALESCE so a known time is never
-// overwritten, and only on discovered events. It is one statement, so a fill that takes another event's slot
-// violates uq_events_natural_key, fails with AlreadyExists and changes none of
-// the events.
+// overwritten, and only on discovered events.
 func (r *ConcertRepository) FillEventStartTimes(ctx context.Context, eventIDs []string, startTimes, openTimes []*entity.TimeOfDay) error {
 	if len(eventIDs) == 0 {
 		return nil

@@ -8,37 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// eventIdentityDDL is the constraint that replaces the events' unique index
-// (OpenSpec change keep-one-event-per-concert, design decision 2). The
-// migration that adds it runs after the release that needs it, so until then
-// the tests that depend on the identity rule add it themselves.
-const eventIdentityDDL = `
-	DO $$
-	BEGIN
-		IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ex_events_identity') THEN
-			ALTER TABLE events ADD CONSTRAINT ex_events_identity EXCLUDE USING gist (
-				venue_id WITH =,
-				local_event_date WITH =,
-				(CASE WHEN COALESCE(draft_local_start_time, local_start_time) IS NULL
-					THEN int4range(NULL, NULL)
-					ELSE int4range(
-						EXTRACT(EPOCH FROM COALESCE(draft_local_start_time, local_start_time))::int,
-						EXTRACT(EPOCH FROM COALESCE(draft_local_start_time, local_start_time))::int + 1)
-				END) WITH &&
-			) DEFERRABLE INITIALLY IMMEDIATE;
-			DROP INDEX uq_events_natural_key;
-		END IF;
-	END
-	$$
-`
-
-// applyEventIdentityConstraint gives the database the identity constraint.
-func applyEventIdentityConstraint(t *testing.T, db *rdb.Database) {
-	t.Helper()
-	_, err := db.Pool.Exec(context.Background(), eventIdentityDDL)
-	require.NoError(t, err)
-}
-
 // turnIntoDraft makes a stored event of a first-party series an event only its
 // Organizer knows: its details become its EventDraft.
 func turnIntoDraft(t *testing.T, db *rdb.Database, eventID string) {
