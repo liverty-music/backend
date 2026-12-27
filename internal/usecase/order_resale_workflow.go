@@ -18,6 +18,13 @@ import (
 // or database is noticed within a minute.
 const resaleIssueMaxRetryInterval = time.Minute
 
+// LogKeyResaleWinUnresolved is the log message of a Won resale entry whose
+// card authorization cannot be released after admission opened, because the
+// payment provider cannot be reached: the listed Tickets admit no one, so an
+// admin is told. One ERROR entry is written for every failed try, and an alert
+// filters on the message.
+const LogKeyResaleWinUnresolved = "resale win unresolved after admission opened"
+
 // resaleIssuePlan is what the issue of a Won resale entry reads before the
 // charge, as its step records it.
 type resaleIssuePlan struct {
@@ -97,6 +104,11 @@ func (uc *orderUseCase) issueResaleEntry(ctx context.Context, f Flow, entryID en
 		err := uc.cardAuthorizations.Release(ctx, plan.CardAuthorizationID)
 		if errors.Is(err, apperr.ErrFailedPrecondition) {
 			return false, nil
+		}
+		// The failed try stays at WARNING as any retried failure; this line
+		// reports the condition while the step is tried again.
+		if errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
+			uc.logger.Error(ctx, LogKeyResaleWinUnresolved, err, attrs, slog.String("order_id", string(plan.OrderID)))
 		}
 		return err == nil, err
 	}, soon)
