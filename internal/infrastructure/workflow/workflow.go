@@ -144,8 +144,9 @@ func toAppErr(err error, msg string) error {
 		code = codes.Canceled
 	case errors.Is(err, dbos.ErrConflictingWorkflowID):
 		code = codes.Aborted
-	case rdb.IsConnectionFailure(err):
-		// The system database cannot be reached: the caller tries again.
+	case rdb.IsConnectionFailure(err), rdb.IsUnavailable(err):
+		// The system database cannot be reached, stops or rolled the
+		// statement back: the caller tries again.
 		code = codes.Unavailable
 	}
 	return apperr.Wrap(err, code, msg)
