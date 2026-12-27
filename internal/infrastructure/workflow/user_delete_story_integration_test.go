@@ -125,6 +125,7 @@ func (s *deletionStory) count(t *testing.T, query, userID string) int {
 // @spec stories/delete-my-account "Failure halfway"
 // @spec stories/delete-my-account "Signing in before the identity is removed"
 func TestDeleteMyAccountStory_FailureHalfway(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newDeletionStory(t, time.Now)
 
@@ -158,6 +159,7 @@ func TestDeleteMyAccountStory_FailureHalfway(t *testing.T) {
 // @spec stories/delete-my-account "Deletion that cannot complete"
 // @spec components/usecase/user/delete "Still failing after 24 hours"
 func TestDeleteMyAccountStory_CannotComplete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newDeletionStory(t, func() time.Time { return time.Now().Add(-24*time.Hour + 8*time.Second) })
 

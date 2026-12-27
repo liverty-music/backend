@@ -38,7 +38,7 @@ type discoveryWorker struct {
 	signals []string
 }
 
-func startDiscoveryWorker(t *testing.T, search func(call int, artistID string) error) *discoveryWorker {
+func startDiscoveryWorker(t *testing.T, search func(call int, artistID string) error, configure ...func(*workflow.Runtime)) *discoveryWorker {
 	t.Helper()
 	dsn := setupSystemDB(t)
 	w := &discoveryWorker{dsn: dsn, recorded: map[string]time.Time{}}
@@ -109,6 +109,9 @@ func startDiscoveryWorker(t *testing.T, search func(call int, artistID string) e
 	logger, ucLogs := newLogger(t)
 	uc := usecase.NewTicketSaleDiscoveryUseCase(concerts, artists, sales, searches, journeys, searcher, analytics, time.Now, logger)
 	_, workerLogs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) {
+		for _, c := range configure {
+			c(rt)
+		}
 		require.NoError(t, rt.RegisterRateLimitedQueue(usecase.TicketSaleSearchQueue, usecase.TicketSaleSearchQueueStarts, usecase.TicketSaleSearchQueuePeriod))
 		workflow.Register(rt, usecase.WorkflowDiscoverTicketSales, uc.RunDiscover)
 	})
@@ -216,14 +219,14 @@ func TestTicketSaleDiscovery_FailureOfOnePerformerStopsNoOther(t *testing.T) {
 
 // @spec components/usecase/ticket-sale/discover-on-tracking "Search fails for the moment"
 func TestTicketSaleDiscovery_FailureForTheMomentIsSearchedAgain(t *testing.T) {
-	defer workflow.ShortenStepRetries(10*time.Millisecond, 20*time.Millisecond)()
+	t.Parallel()
 	for _, code := range []codes.Code{codes.Unavailable, codes.DeadlineExceeded} {
 		w := startDiscoveryWorker(t, func(call int, _ string) error {
 			if call == 1 {
 				return apperr.New(code, "busy")
 			}
 			return nil
-		})
+		}, shortRetries(10*time.Millisecond, 20*time.Millisecond))
 		w.start(t, "fan", "a")
 		assert.Empty(t, w.ended(t, "fan", "a"))
 		assert.Len(t, w.searched(), 2)
@@ -234,8 +237,8 @@ func TestTicketSaleDiscovery_FailureForTheMomentIsSearchedAgain(t *testing.T) {
 
 // @spec components/usecase/ticket-sale/discover-on-tracking "Search fails"
 func TestTicketSaleDiscovery_SearchIsTriedThreeTimes(t *testing.T) {
-	defer workflow.ShortenStepRetries(10*time.Millisecond, 20*time.Millisecond)()
-	w := startDiscoveryWorker(t, func(int, string) error { return apperr.New(codes.Unavailable, "busy") })
+	t.Parallel()
+	w := startDiscoveryWorker(t, func(int, string) error { return apperr.New(codes.Unavailable, "busy") }, shortRetries(10*time.Millisecond, 20*time.Millisecond))
 	w.start(t, "fan", "a")
 
 	assert.Contains(t, w.ended(t, "fan", "a"), "busy")

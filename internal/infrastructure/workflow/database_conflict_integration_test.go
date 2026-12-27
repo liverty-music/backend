@@ -23,6 +23,7 @@ import (
 //
 // @spec components/infrastructure/backend/process/database-conflicts "Workflow step loses a deadlock"
 func TestRuntime_StepLosesADeadlock(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 

@@ -75,6 +75,7 @@ func TestEngineLog(t *testing.T) {
 //
 // @spec components/infrastructure/backend/process/structured-logging "Normal shutdown"
 func TestRuntime_StoppedWhileItReadsItsQueues(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 	rt, logs := startWorkerWithLogs(t, dsn, func(*workflow.Runtime) {})
@@ -102,6 +103,7 @@ func TestRuntime_StoppedWhileItReadsItsQueues(t *testing.T) {
 
 // The database drops every connection of a running worker, as when it restarts.
 func TestRuntime_DatabaseDropsItsConnections(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 	_, logs := startWorkerWithLogs(t, dsn, func(rt *workflow.Runtime) {

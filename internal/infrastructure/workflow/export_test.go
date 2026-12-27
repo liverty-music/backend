@@ -8,6 +8,7 @@ import (
 
 	"github.com/dbos-inc/dbos-transact-golang/dbos"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 )
 
@@ -17,13 +18,11 @@ var RetriedByCaller = retriedByCaller
 // NewEngineLog returns the handler of DBOS's log that writes to h.
 func NewEngineLog(h slog.Handler) slog.Handler { return engineLog{h} }
 
-// ShortenStepRetries makes failed steps retry after base, at most max apart,
-// for tests that cannot wait the production intervals. It returns a function
-// that restores them; tests that call it do not run in parallel.
-func ShortenStepRetries(base, maxInterval time.Duration) (restore func()) {
-	oldBase, oldMax := stepBaseInterval, stepMaxInterval
-	stepBaseInterval, stepMaxInterval = base, maxInterval
-	return func() { stepBaseInterval, stepMaxInterval = oldBase, oldMax }
+// ShortenStepRetries makes the failed steps of r retry after base, at most
+// maxInterval apart, for tests that cannot wait the production intervals. Call
+// it before r.Launch.
+func ShortenStepRetries(r *Runtime, base, maxInterval time.Duration) {
+	r.retry = retryIntervals{base: base, max: maxInterval}
 }
 
 // ShortenDrain makes r wait at most timeout for its running steps when it is
@@ -99,5 +98,7 @@ func ScheduledTimeout(scheduled time.Time, timeout time.Duration, now time.Time)
 	return scheduledTimeout(scheduled, timeout, now)
 }
 
-// RetryDelay is retryDelay.
-var RetryDelay = retryDelay
+// RetryDelay is retryDelay with the production intervals.
+func RetryDelay(o usecase.StepOptions, try int) time.Duration {
+	return retryDelay(o, try, defaultRetryIntervals)
+}

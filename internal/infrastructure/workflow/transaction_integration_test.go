@@ -50,6 +50,7 @@ func insertTwice(ctx context.Context, pool *rdb.TracedPool) error {
 
 // @spec components/infrastructure/backend/process/durable-workflows "Worker killed after a database write"
 func TestRuntime_WorkerStopsInATransactionStep(t *testing.T) {
+	t.Parallel()
 	dsn, pool, count := writtenRows(t)
 	ctx := context.Background()
 
@@ -89,6 +90,7 @@ func TestRuntime_WorkerStopsInATransactionStep(t *testing.T) {
 }
 
 func TestRuntime_FailedTransactionStepLeavesNothingWritten(t *testing.T) {
+	t.Parallel()
 	dsn, pool, count := writtenRows(t)
 	ctx := context.Background()
 
@@ -113,10 +115,8 @@ func TestRuntime_FailedTransactionStepLeavesNothingWritten(t *testing.T) {
 
 // A transaction step waiting to be tried again holds no transaction, which
 // would keep a connection and its locks for up to an hour.
-//
-// Not parallel: it changes the retry intervals of the process.
 func TestRuntime_TransactionStepWaitsOutsideATransaction(t *testing.T) {
-	defer workflow.ShortenStepRetries(3*time.Second, 3*time.Second)()
+	t.Parallel()
 	dsn, pool, count := writtenRows(t)
 	ctx := context.Background()
 
@@ -134,7 +134,10 @@ func TestRuntime_TransactionStepWaitsOutsideATransaction(t *testing.T) {
 			return in, nil
 		})
 	}
-	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "wait", write) })
+	startWorker(t, dsn, func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, 3*time.Second, 3*time.Second)
+		workflow.Register(rt, "wait", write)
+	})
 	client := newClient(t, dsn)
 	require.NoError(t, client.Start(ctx, "wait", "waits", "in", usecase.WithTimeout(time.Hour)))
 	waitFor(t, failed, "the first try to fail")
@@ -154,6 +157,7 @@ func TestRuntime_TransactionStepWaitsOutsideATransaction(t *testing.T) {
 }
 
 func TestClient_StartWithoutADeadlineIsRefused(t *testing.T) {
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	client := newClient(t, dsn)
 
@@ -165,10 +169,8 @@ func TestClient_StartWithoutADeadlineIsRefused(t *testing.T) {
 
 // A scheduled run that cannot finish ends by its timeout, in error, so an
 // admin hears of it: DBOS cannot store a deadline on a scheduled run.
-//
-// Not parallel: it changes the retry intervals of the process.
 func TestRuntime_ScheduledRunEndsByItsTimeout(t *testing.T) {
-	defer workflow.ShortenStepRetries(500*time.Millisecond, 500*time.Millisecond)()
+	t.Parallel()
 	dsn := setupSystemDB(t)
 	ctx := context.Background()
 
@@ -178,6 +180,7 @@ func TestRuntime_ScheduledRunEndsByItsTimeout(t *testing.T) {
 		})
 	}
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, 500*time.Millisecond, 500*time.Millisecond)
 		workflow.RegisterSchedule(rt, "stuck", "0 0 0 1 1 *", 2*time.Second, scheduled)
 	})
 	client := newClient(t, dsn)
@@ -195,6 +198,7 @@ func TestRuntime_ScheduledRunEndsByItsTimeout(t *testing.T) {
 // transaction step, so a workflow that moves a database-only step to
 // Transaction needs no Patched: a run recorded before keeps its result.
 func TestRuntime_RunRecordedAsAStepReplaysAsATransactionStep(t *testing.T) {
+	t.Parallel()
 	dsn, pool, count := writtenRows(t)
 	ctx := context.Background()
 
