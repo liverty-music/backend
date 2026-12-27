@@ -3,11 +3,11 @@ package mail_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -68,10 +68,8 @@ func TestPostmarkSignInLinkSender_SendSignInLinks(t *testing.T) {
 
 	t.Run("fails with Unavailable when Postmark cannot be reached", func(t *testing.T) {
 		t.Parallel()
-		srv := httptest.NewServer(http.NotFoundHandler())
-		srv.Close()
 
-		err := errOf(newSignInLinkSender(t, srv.URL).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
+		err := errOf(newSignInLinkSender(t, unreachable.URL(t)).SendSignInLinks(context.Background(), "email-1", "band@example.com", organizers))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})

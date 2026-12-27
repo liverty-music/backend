@@ -53,11 +53,14 @@ func holdingAtDatabaseNow(t *testing.T, db *rdb.Database, id entity.CheckoutID) 
 	return holding
 }
 
-// A fan holds the last 2 tickets until 500 ms from now. Their commit is called
-// before that, but waits for the stock's lock, which is held past the expiry
-// while another fan's start for the same 2 tickets is queued before the
-// commit. The start counts the hold as lapsed and holds the tickets, so the
-// commit must report NotHeld.
+// A fan's commit of the last 2 tickets is called while their hold runs, but
+// waits for the stock's lock behind another fan's start for the same 2
+// tickets, and the hold lapses during the wait. The start counts the hold as
+// lapsed and holds the tickets, so the commit must report NotHeld.
+//
+// The test moves the expiry to the present once the commit waits, instead of
+// letting a short hold run out: on a loaded machine a short hold lapses before
+// the commit is called.
 //
 // @spec components/entity/checkout/commit "Hold lapses while another fan starts a checkout"
 func TestCheckoutRepository_HoldLapsesWhileAnotherFanStarts(t *testing.T) {
@@ -79,13 +82,10 @@ func TestCheckoutRepository_HoldLapsesWhileAnotherFanStarts(t *testing.T) {
 	wg.Go(func() { started, startErr = repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, second, 2, nil) })
 	waitForLockWaiters(t, db, 1)
 
-	// Long enough for the commit to queue for the lock on a loaded machine.
-	setHoldExpiry(t, db, first.ID, 500*time.Millisecond)
 	wg.Go(func() { outcome, commitErr = repo.Commit(ctx, first.ID) })
 	waitForLockWaiters(t, db, 2)
 	require.True(t, holdingAtDatabaseNow(t, db, first.ID), "the commit is called before the expiry")
-
-	require.Eventually(t, func() bool { return !holdingAtDatabaseNow(t, db, first.ID) }, 5*time.Second, 10*time.Millisecond)
+	setHoldExpiry(t, db, first.ID, 0)
 	release()
 	wg.Wait()
 
@@ -116,7 +116,6 @@ func TestCheckoutRepository_StartJudgedAfterACommitItWaitedFor(t *testing.T) {
 	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 2, 4)
 	first, err := repo.GetOrCreateHeld(ctx, f.ID, f.SaleID, nextFan(t, db), 2, nil)
 	require.NoError(t, err)
-	setHoldExpiry(t, db, first.ID, 500*time.Millisecond)
 	second := nextFan(t, db)
 
 	release := holdStockLock(t, db, f.ID)
@@ -135,7 +134,7 @@ func TestCheckoutRepository_StartJudgedAfterACommitItWaitedFor(t *testing.T) {
 	assert.ErrorIs(t, startErr, apperr.ErrResourceExhausted, "the start counts the committed tickets as sold")
 
 	// Once the hold's expiry has passed, the 2 tickets still count as sold.
-	require.Eventually(t, func() bool { return !holdingAtDatabaseNow(t, db, first.ID) }, 5*time.Second, 10*time.Millisecond)
+	setHoldExpiry(t, db, first.ID, 0)
 	sold, held := stockCountsNow(t, db, f.ID)
 	assert.Equal(t, 2, sold)
 	assert.Equal(t, 0, held)

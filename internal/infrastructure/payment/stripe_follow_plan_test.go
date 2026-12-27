@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,13 +147,23 @@ func newFollowPlansWithLogger(t *testing.T, stub *followPlanStub, logger *loggin
 }
 
 // unreachableFollowPlans returns an adapter whose Stripe API stopped answering
-// after the startup check, and a context that bounds the client's retries.
+// after the startup check, and a context that bounds the client's retries. The
+// server keeps its port and drops every connection: a closed server's port can
+// go to another test's server, which would then answer.
 func unreachableFollowPlans(t *testing.T) (*payment.StripeFollowPlanSubscriptions, context.Context) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(newFollowPlanStub(nil).handler))
+	stub := newFollowPlanStub(nil)
+	var stopped atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stopped.Load() {
+			panic(http.ErrAbortHandler) // closes the connection without an answer
+		}
+		stub.handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
 	plans, err := payment.NewStripeFollowPlanSubscriptionsForTest(context.Background(), "sk_test_stub", srv.URL, followPlanPrices, portalID, mustLogger(t))
 	require.NoError(t, err)
-	srv.Close()
+	stopped.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	t.Cleanup(cancel)
 	return plans, ctx

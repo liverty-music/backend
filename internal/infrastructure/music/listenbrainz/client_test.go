@@ -11,6 +11,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/music/listenbrainz"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -170,13 +171,10 @@ func TestClient_ListSimilar_Failures(t *testing.T) {
 	t.Run("Catalog unreachable", func(t *testing.T) {
 		// @spec components/entity/artist/list-similar "Catalog unreachable"
 		t.Parallel()
-		server := httptest.NewServer(http.NotFoundHandler())
-		url := server.URL
-		server.Close()
 		logger, err := logging.New()
 		require.NoError(t, err)
-		c := listenbrainz.NewClient(server.Client(), logger)
-		c.SetBaseURL(url)
+		c := listenbrainz.NewClient(http.DefaultClient, logger)
+		c.SetBaseURL(unreachable.URL(t))
 		t.Cleanup(func() { _ = c.Close() })
 
 		got, err := c.ListSimilar(context.Background(), entity.NewArtist("米津玄師", yonezu), 10)

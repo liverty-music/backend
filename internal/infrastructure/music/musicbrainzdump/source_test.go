@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainzdump"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 )
 
 // row joins the columns of a dump row with tabs.
@@ -167,10 +168,7 @@ func TestSource_GetPublishedDump(t *testing.T) {
 	// @spec components/entity/catalog-artist/get-published-dump "Download site unreachable"
 	t.Run("Download site unreachable", func(t *testing.T) {
 		t.Parallel()
-		srv := httptest.NewServer(http.NotFoundHandler())
-		url := srv.URL
-		srv.Close()
-		src := musicbrainzdump.NewSource(url+"/fullexport/", nil, newLogger(t))
+		src := musicbrainzdump.NewSource(unreachable.URL(t)+"/fullexport/", nil, newLogger(t))
 
 		_, err := src.GetPublishedDump(ctx)
 
