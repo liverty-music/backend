@@ -12,9 +12,10 @@ import (
 
 // sdkLog writes the PostHog SDK's log through the application logger. The
 // SDK's default logger writes plain lines to stderr, which are recorded at
-// ERROR. An event the SDK gives up is reported to the caller that waits for it
-// ([answers]), which may send it again, so the SDK's errors and warnings are
-// WARNING here. Its debug entries are dropped, as its default logger drops
+// ERROR. The callers handle what fails: an event the SDK gives up is reported to
+// the caller that waits for it ([answers]), which may send it again, and a
+// feature flag that cannot be resolved takes its default. So the SDK's errors
+// and warnings are WARNING here. Its debug entries are dropped, as its default logger drops
 // them.
 type sdkLog struct{ logger *logging.Logger }
 

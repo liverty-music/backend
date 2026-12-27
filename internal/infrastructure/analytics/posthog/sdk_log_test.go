@@ -21,7 +21,7 @@ import (
 // included: the caller that waits for it gets the error. The test replaces
 // os.Stderr, so it does not run in parallel.
 //
-// @spec components/infrastructure/backend/process/structured-logging "Workflow step tried again"
+// @spec components/infrastructure/backend/process/structured-logging "Analytics event refused"
 func TestAnalyticsClient_RefusedEventIsNotLoggedAtError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

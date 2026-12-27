@@ -134,7 +134,7 @@ func testLogger(t *testing.T) *logging.Logger {
 // The test replaces os.Stderr and the global error handler, so it does not run
 // in parallel.
 //
-// @spec components/infrastructure/backend/process/structured-logging "Workflow step tried again"
+// @spec components/infrastructure/backend/process/structured-logging "Telemetry export fails"
 func TestSetupTelemetry_ErrorHandler(t *testing.T) {
 	buf := &bytes.Buffer{}
 	logger, err := logging.New(logging.WithWriter(buf), logging.WithFormat(logging.FormatJSON))

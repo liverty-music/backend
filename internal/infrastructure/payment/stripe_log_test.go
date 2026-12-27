@@ -20,7 +20,7 @@ import (
 // included: a workflow step makes it again. The test replaces os.Stderr, so it
 // does not run in parallel.
 //
-// @spec components/infrastructure/backend/process/structured-logging "Admin needed while a step is tried again"
+// @spec components/infrastructure/backend/process/structured-logging "Payment provider request fails"
 func TestStripeClient_FailedCallIsNotLoggedAtError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
