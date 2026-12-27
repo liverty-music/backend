@@ -81,6 +81,7 @@ func NewFeatureFlagEvaluator(apiHost, projectAPIKey, personalAPIKey string, logg
 		Endpoint:                           apiHost,
 		SecretKey:                          personalAPIKey,
 		DefaultFeatureFlagsPollingInterval: defaultFlagPollingInterval,
+		Logger:                             sdkLog{logger},
 	})
 	if err != nil {
 		return nil, apperr.Wrap(err, codes.Internal, "create posthog feature-flag client")

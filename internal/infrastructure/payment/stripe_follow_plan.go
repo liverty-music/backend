@@ -76,7 +76,7 @@ func newStripeFollowPlanSubscriptions(ctx context.Context, secretKey, apiURL str
 		return nil, errors.New("follow plan: the billing portal configuration id is missing")
 	}
 	s := &StripeFollowPlanSubscriptions{
-		client:                       newStripeClient(secretKey, apiURL),
+		client:                       newStripeClient(secretKey, apiURL, logger),
 		logger:                       logger,
 		priceByTier:                  prices.byTier(),
 		tierByPrice:                  map[string]entity.FollowPlanTier{},

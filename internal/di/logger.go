@@ -57,7 +57,14 @@ func provideLogger(logCfg config.LoggingConfig, extra ...logging.Option) (*loggi
 			logging.WithReplaceAttr(severityAttr),
 		)
 	}
-	return logging.New(append(opts, extra...)...)
+	logger, err := logging.New(append(opts, extra...)...)
+	if err != nil {
+		return nil, err
+	}
+	// Every process gets its logger here, so what a library writes with the
+	// standard log or slog package is structured too.
+	slog.SetDefault(logger.Slog())
+	return logger, nil
 }
 
 // severityAttr writes the top-level level attribute as `severity`, the field

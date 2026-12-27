@@ -1,6 +1,10 @@
 package posthog
 
-import "github.com/pannpers/go-logging/logging"
+import (
+	posthogsdk "github.com/posthog/posthog-go/v2"
+
+	"github.com/pannpers/go-logging/logging"
+)
 
 // NewWithEnqueuer exposes the unexported newWithEnqueuer constructor to
 // tests in the posthog_test package so they can inject a fake enqueuer.
@@ -25,3 +29,6 @@ var NewFeatureFlagEvaluatorWith = newFeatureFlagEvaluatorWith
 // FlagEvaluator re-exports the unexported flagEvaluator interface so tests
 // can declare a fake that satisfies it.
 type FlagEvaluator = flagEvaluator
+
+// NewSDKLog is the logger the client gives the PostHog SDK.
+func NewSDKLog(logger *logging.Logger) posthogsdk.Logger { return sdkLog{logger} }

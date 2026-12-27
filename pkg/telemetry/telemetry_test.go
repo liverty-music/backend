@@ -1,13 +1,16 @@
 package telemetry_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/telemetry"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -50,7 +53,7 @@ func TestSetupTelemetry(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			closer, err := telemetry.SetupTelemetry(context.Background(), tt.telCfg, tt.environment, tt.shutdownTimeout)
+			closer, err := telemetry.SetupTelemetry(context.Background(), tt.telCfg, tt.environment, tt.shutdownTimeout, testLogger(t))
 			require.NoError(t, err)
 			require.NotNil(t, closer)
 
@@ -83,7 +86,7 @@ func TestSetupTelemetry_SamplerRatio(t *testing.T) {
 				SamplerRatio:   tt.samplerRatio,
 			}
 
-			closer, err := telemetry.SetupTelemetry(context.Background(), telCfg, "test", 5*time.Second)
+			closer, err := telemetry.SetupTelemetry(context.Background(), telCfg, "test", 5*time.Second, testLogger(t))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = closer.Close() })
 
@@ -118,4 +121,30 @@ func TestNewResource_IdentifiesTheInstance(t *testing.T) {
 	got, ok := res.Set().Value(semconv.ServiceInstanceIDKey)
 	require.True(t, ok, "without an instance id the processes of one service share their time series")
 	assert.Equal(t, host, got.AsString())
+}
+
+func testLogger(t *testing.T) *logging.Logger {
+	t.Helper()
+	logger, err := logging.New()
+	require.NoError(t, err)
+	return logger
+}
+
+// An error OpenTelemetry reports, such as a failed export, is not an ERROR.
+// The test replaces os.Stderr and the global error handler, so it does not run
+// in parallel.
+//
+// @spec components/infrastructure/backend/process/structured-logging "Telemetry export fails"
+func TestSetupTelemetry_ErrorHandler(t *testing.T) {
+	buf := &bytes.Buffer{}
+	logger, err := logging.New(logging.WithWriter(buf), logging.WithFormat(logging.FormatJSON))
+	require.NoError(t, err)
+	closer, err := telemetry.SetupTelemetry(context.Background(), config.TelemetryConfig{ServiceName: "test"}, "test", time.Second, logger)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, closer.Close()) }()
+
+	otel.Handle(errors.New("failed to upload metrics"))
+
+	assert.Contains(t, buf.String(), `"level":"WARN"`)
+	assert.Contains(t, buf.String(), "failed to upload metrics")
 }

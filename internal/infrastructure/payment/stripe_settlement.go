@@ -52,7 +52,7 @@ func newStripeConnect(secretKey string, logger *logging.Logger) stripeConnect {
 // newStripeConnectAt is newStripeConnect against the API at apiURL (empty for
 // Stripe's own).
 func newStripeConnectAt(secretKey, apiURL string, logger *logging.Logger) stripeConnect {
-	return stripeConnect{client: newStripeClient(secretKey, apiURL), logger: logger}
+	return stripeConnect{client: newStripeClient(secretKey, apiURL, logger), logger: logger}
 }
 
 // StripeOrderPayments is the Stripe side of the Order's operations:

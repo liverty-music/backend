@@ -123,10 +123,9 @@ func InitializeIdentityApp(ctx context.Context) (*IdentityApp, error) {
 	if err != nil {
 		return nil, err
 	}
-	slog.SetDefault(logger.Slog())
 	shutdown.Init(logger)
 
-	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout)
+	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout, logger)
 	if err != nil {
 		return nil, err
 	}

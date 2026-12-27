@@ -159,8 +159,6 @@ func InitializeApp(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	slog.SetDefault(logger.Slog())
-
 	if len(cfg.Server.AllowedOrigins) == 0 {
 		logger.Warn(ctx, "⚠️  CORS not configured, browser requests will fail")
 	}
@@ -170,7 +168,7 @@ func InitializeApp(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 
-	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout)
+	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout, logger)
 	if err != nil {
 		return nil, err
 	}

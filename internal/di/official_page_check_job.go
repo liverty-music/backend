@@ -2,7 +2,6 @@ package di
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -48,7 +47,6 @@ func InitializeOfficialPageCheckApp(ctx context.Context) (*OfficialPageCheckApp,
 	if err != nil {
 		return nil, err
 	}
-	slog.SetDefault(logger.Slog())
 	shutdown.Init(logger)
 
 	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger)
@@ -56,7 +54,7 @@ func InitializeOfficialPageCheckApp(ctx context.Context) (*OfficialPageCheckApp,
 		return nil, err
 	}
 
-	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout)
+	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout, logger)
 	if err != nil {
 		return nil, err
 	}
