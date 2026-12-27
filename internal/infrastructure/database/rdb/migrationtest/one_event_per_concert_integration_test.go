@@ -1,0 +1,113 @@
+package migrationtest
+
+import (
+	"context"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	// oneEventPrevious is the last migration before
+	// 20261227013840_one_event_per_concert.sql.
+	oneEventPrevious = "20261226150000"
+	// oneEventVersion is 20261227013840_one_event_per_concert.sql.
+	oneEventVersion = "20261227013840"
+)
+
+// Ids the migration lists: a pair with an unknown start time and one with two
+// known start times. The migration's other ids are absent here, which also
+// checks that it skips rows that no longer exist.
+const (
+	unknownSource = "01a05c5e-1856-77fb-8953-1b32fc8501e5"
+	unknownTarget = "01a06bac-1096-781c-b238-f39d077e653c"
+	wrongSource   = "01a10f44-5a42-7f3e-bab5-9035cbc3005f"
+	wrongTarget   = "01a05c68-0b87-7e4d-81ad-369b1eed3d93"
+)
+
+// TestMigration_OneEventPerConcert loads two duplicate pairs with fans' ticket
+// journeys, applies 20261227013840_one_event_per_concert.sql, and checks one
+// event per concert with both performers and every journey, and that the
+// database refuses a second event for one performance.
+func TestMigration_OneEventPerConcert(t *testing.T) {
+	ctx := context.Background()
+	conn, apply := setupScratchDatabase(t, ctx, oneEventPrevious)
+
+	var (
+		venue = id(1)
+		hall  = id(2)
+		host  = id(3)
+		guest = id(4)
+		both  = id(5) // tracks both events of the first pair
+		one   = id(6) // tracks only its source
+	)
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := conn.Exec(ctx, sql, args...)
+		require.NoError(t, err, sql)
+	}
+	// The venues' areas are reference data a scratch database does not hold.
+	mustExec(`SET session_replication_role = replica`)
+	mustExec(`INSERT INTO venues (id, name, admin_area, admin_area_first_level, time_zone)
+		VALUES ($1, 'Zepp', 'JP-01', TRUE, 'Asia/Tokyo'), ($2, 'Ecopa', 'JP-22', TRUE, 'Asia/Tokyo')`, venue, hall)
+	for n, a := range []string{host, guest} {
+		mustExec(`INSERT INTO artists (id, name, mbid) VALUES ($1, 'Band', $2)`, a, id(100+n))
+	}
+	for n, u := range []string{both, one} {
+		mustExec(`INSERT INTO users (id, provider_user_id, email, name, preferred_language)
+			VALUES ($1, $2, $3, 'Fan', 'ja')`, u, id(200+n), u+"@example.com")
+	}
+	seriesCount := 0
+	event := func(eventID, venueID, date string, start *string, listed, artistID string) {
+		t.Helper()
+		seriesCount++
+		series := id(1000 + seriesCount)
+		mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, series)
+		mustExec(`INSERT INTO events (id, series_id, venue_id, listed_venue_name, local_event_date, local_start_time)
+			VALUES ($1, $2, $3, $4, $5, $6::time)`, eventID, series, venueID, listed, date, start)
+		mustExec(`INSERT INTO concerts (event_id) VALUES ($1)`, eventID)
+		mustExec(`INSERT INTO concert_artists (event_id, artist_id) VALUES ($1, $2)`, eventID, artistID)
+	}
+	at17, at18, at19 := "17:00", "18:00", "19:00"
+	event(unknownSource, venue, "2026-10-16", nil, "Zepp Sapporo", guest)
+	event(unknownTarget, venue, "2026-10-16", &at19, "Zepp Sapporo", host)
+	event(wrongSource, hall, "2027-06-26", &at17, "Ecopa Arena", host)
+	event(wrongTarget, hall, "2027-06-26", &at18, "静岡エコパアリーナ", host)
+
+	journey := func(userID, eventID string, status int) {
+		t.Helper()
+		mustExec(`INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, $3)`, userID, eventID, status)
+	}
+	journey(both, unknownSource, 1)
+	journey(both, unknownTarget, 2)
+	journey(one, unknownSource, 3)
+
+	mustExec(`SET session_replication_role = origin`)
+	apply(oneEventVersion)
+
+	count := func(sql string, args ...any) (n int) {
+		t.Helper()
+		require.NoError(t, conn.QueryRow(ctx, sql, args...).Scan(&n), sql)
+		return n
+	}
+	assert.Equal(t, 2, count(`SELECT count(*) FROM events`))
+	assert.Equal(t, 2, count(`SELECT count(*) FROM concert_artists WHERE event_id = $1`, unknownTarget), "both performers")
+	assert.Equal(t, 2, count(`SELECT count(*) FROM ticket_journeys WHERE event_id = $1`, unknownTarget), "every fan's journey")
+	assert.Equal(t, 1, count(`SELECT count(*) FROM ticket_journeys WHERE user_id = $1 AND status = 2`, both), "the target's journey wins")
+	assert.Equal(t, 1, count(`SELECT count(*) FROM ticket_journeys WHERE user_id = $1 AND status = 3`, one))
+	assert.Equal(t, 1, count(`SELECT count(*) FROM events WHERE id = $1 AND local_start_time = '18:00'
+		AND other_listed_venue_names = ARRAY['Ecopa Arena']`, wrongTarget), "the target keeps its time and takes the name")
+
+	refused := func(start *string) string {
+		t.Helper()
+		_, err := conn.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date, local_start_time)
+			SELECT $1, series_id, venue_id, local_event_date, $2::time FROM events WHERE id = $3`, id(900), start, unknownTarget)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		return pgErr.ConstraintName
+	}
+	assert.Equal(t, "ex_events_identity", refused(&at19), "the same start time")
+	assert.Equal(t, "ex_events_identity", refused(nil), "an unknown start time")
+}

@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
-	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -554,22 +552,6 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		assert.Nil(t, h.createdConcerts[0].StartTime)
 		require.Len(t, h.staged, 1)
 		assert.Equal(t, at18, h.staged[0].StartTime)
-	})
-
-	t.Run("Slot taken meanwhile", func(t *testing.T) {
-		t.Parallel()
-		// @spec components/usecase/concert/create-from-discovered "Slot taken meanwhile"
-		h := newCreationHarness(t)
-		own := ownUnknown()
-		h.findsArtistEvents(a, own)
-		h.venueHolds("venue-v", dec31, own)
-		h.concert.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-a"}, mock.Anything, mock.Anything).
-			Return(apperr.New(codes.AlreadyExists, "slot taken")).Once()
-		h.stages(1)
-
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))),
-			"the batch does not fail")
-		require.Len(t, h.staged, 1)
 	})
 }
 

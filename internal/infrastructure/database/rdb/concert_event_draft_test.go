@@ -61,20 +61,11 @@ func concertAt(seriesID, venueID string, start *entity.TimeOfDay, artistID strin
 }
 
 // TestConcertRepository_EventDrafts holds the Concert behaviors to events an
-// Organizer prepares, on the schema before and after the identity constraint:
-// the release runs on the former, and the latter follows it.
+// Organizer prepares.
 func TestConcertRepository_EventDrafts(t *testing.T) {
 	t.Parallel()
-	for name, constrained := range map[string]bool{"unique index": false, "identity constraint": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			db := newTestDB(t)
-			if constrained {
-				applyEventIdentityConstraint(t, db)
-			}
-			testConcertEventDrafts(t, func(t *testing.T) *visibilityFixture { return newVisibilityFixture(t, db) })
-		})
-	}
+	db := newTestDB(t)
+	testConcertEventDrafts(t, func(t *testing.T) *visibilityFixture { return newVisibilityFixture(t, db) })
 }
 
 func testConcertEventDrafts(t *testing.T, fixture func(t *testing.T) *visibilityFixture) {

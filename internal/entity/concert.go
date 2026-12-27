@@ -803,12 +803,8 @@ type ConcertRepository interface {
 	// is never overwritten and a nil time leaves the event unchanged. An
 	// unknown event id is ignored, and so is the id of an Organizer's event,
 	// which keeps its times. An EventDraft is never changed. An empty request changes nothing.
-	//
-	// # Possible errors
-	//
-	//  - AlreadyExists: filling a start time would give an event the Venue,
-	//    local date and start time of another event. None of the given events
-	//    is changed.
+	// A filled start time cannot meet another event's, because an event whose
+	// start time is unknown is the only one at its Venue on its date.
 	FillEventStartTimes(ctx context.Context, eventIDs []string, startTimes, openTimes []*TimeOfDay) error
 	// UpdateEventListedVenueName sets the event's listed venue name to the
 	// given name and keeps the name it replaces among the event's other listed

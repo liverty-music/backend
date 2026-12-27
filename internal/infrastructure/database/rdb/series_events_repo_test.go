@@ -33,7 +33,6 @@ var authoredFirstDate = time.Date(2027, 7, 1, 0, 0, 0, 0, time.UTC)
 func newAuthoredFixture(t *testing.T, db *rdb.Database) *authoredFixture {
 	t.Helper()
 	cleanTables(t, db)
-	applyEventIdentityConstraint(t, db)
 	return &authoredFixture{
 		db:       db,
 		t:        t,
