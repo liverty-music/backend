@@ -26,6 +26,7 @@ import (
 // @spec components/usecase/order/issue "Provider reachable again before admission opens"
 // @spec components/usecase/order/issue "Provider unreachable right after the charge"
 func TestRuntime_StepRetryLimit(t *testing.T) {
+	t.Parallel()
 	const (
 		failures = 11
 		limit    = 100 * time.Millisecond
