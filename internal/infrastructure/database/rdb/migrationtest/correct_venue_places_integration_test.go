@@ -254,14 +254,7 @@ func TestMigration_CorrectVenuePlacesLockOrder(t *testing.T) {
 		defer close(applied)
 		apply(correctPlacesVersion)
 	}()
-	waiting := func() bool {
-		var n int
-		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n))
-		return n > 0
-	}
-	for deadline := time.Now().Add(30 * time.Second); !waiting(); time.Sleep(10 * time.Millisecond) {
-		require.True(t, time.Now().Before(deadline), "the migration never waited for the Series")
-	}
+	waitForBlockedSession(t, ctx, conn)
 
 	_, err = tx.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-02')`, id(11), series, nagoyaHall)
 	assert.NoError(t, err)
@@ -271,4 +264,84 @@ func TestMigration_CorrectVenuePlacesLockOrder(t *testing.T) {
 	var moved int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events WHERE venue_id = $1`, nagoyaKept).Scan(&moved))
 	assert.Equal(t, 2, moved, "the Event inserted meanwhile moves too")
+}
+
+// TestMigration_CorrectVenuePlacesLocksLateEvents applies the migration and,
+// after it locked the Series and Events, stores an Event of a concert the
+// surviving Venue already has at a Venue about to be merged, while a fan starts
+// tracking that Event. The migration locks the Event before it reads it, so the
+// fan's ticket journey moves to the kept Event instead of going with the
+// dropped one.
+func TestMigration_CorrectVenuePlacesLocksLateEvents(t *testing.T) {
+	ctx := context.Background()
+	conn, apply := setupScratchDatabase(t, ctx, correctPlacesPrevious)
+
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := conn.Exec(ctx, sql, args...)
+		require.NoError(t, err, sql)
+	}
+	series, fan, kept, late := id(1), id(2), id(10), id(11)
+	// A Series the migration's first locks do not cover: it has no Event at a
+	// Venue about to be merged.
+	lateSeries := id(3)
+	mustExec(`SET session_replication_role = replica`)
+	mustExec(`INSERT INTO venues (id, name, listed_venue_name, admin_area, time_zone, google_place_id)
+		VALUES ($1, 'Road', 'Road', 'JP-07', 'Asia/Tokyo', $2), ($3, 'Hall', 'Hall', 'JP-23', 'Asia/Tokyo', $4),
+			($5, 'Kept', 'Kept', 'JP-23', 'Asia/Tokyo', 'place-kept')`,
+		koriyama, koriyamaWrong, nagoyaHall, nagoyaHallWrong, nagoyaKept)
+	mustExec(`INSERT INTO users (id, provider_user_id, email, name, preferred_language) VALUES ($1, 'fan', 'fan@example.com', 'Fan', 'ja')`, fan)
+	mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR'), ($2, 'Festival', 'TOUR')`, series, lateSeries)
+	mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-01')`, kept, series, nagoyaKept)
+	mustExec(`SET session_replication_role = origin`)
+
+	begin := func() pgx.Tx {
+		t.Helper()
+		c, err := pgx.ConnectConfig(ctx, conn.Config().Copy())
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, c.Close(context.Background())) })
+		tx, err := c.Begin(ctx)
+		require.NoError(t, err)
+		return tx
+	}
+	// The migration stops at the replaced Venue, after its first locks.
+	gate := begin()
+	_, err := gate.Exec(ctx, `SELECT 1 FROM venues WHERE id = $1 FOR UPDATE`, koriyama)
+	require.NoError(t, err)
+
+	applied := make(chan struct{})
+	go func() {
+		defer close(applied)
+		apply(correctPlacesVersion)
+	}()
+	waitForBlockedSession(t, ctx, conn)
+
+	mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-01')`, late, lateSeries, nagoyaHall)
+	tracking := begin()
+	_, err = tracking.Exec(ctx, `SELECT 1 FROM events WHERE id = $1 FOR UPDATE`, late)
+	require.NoError(t, err)
+	require.NoError(t, gate.Commit(ctx))
+	waitForBlockedSession(t, ctx, conn)
+	_, err = tracking.Exec(ctx, `INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, late)
+	require.NoError(t, err)
+	require.NoError(t, tracking.Commit(ctx))
+	<-applied
+
+	var journeys int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM ticket_journeys WHERE user_id = $1 AND event_id = $2`, fan, kept).Scan(&journeys))
+	assert.Equal(t, 1, journeys)
+}
+
+// waitForBlockedSession returns once a session of conn's database waits for a
+// lock.
+func waitForBlockedSession(t *testing.T, ctx context.Context, conn *pgx.Conn) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var n int
+		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n))
+		if n > 0 {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "no session waited for a lock")
+	}
 }

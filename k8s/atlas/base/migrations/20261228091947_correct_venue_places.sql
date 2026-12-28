@@ -226,6 +226,8 @@ BEGIN
       RAISE NOTICE 'skipped merge of venue %: venue % no longer holds a place', pair.source, pair.target;
       CONTINUE;
     END IF;
+    -- Events stored since the first locks are locked too, before they are read.
+    PERFORM 1 FROM events WHERE venue_id IN (pair.source, pair.target) ORDER BY id FOR UPDATE;
 
     -- Leave the pair to a person when it is not clear which Events are one
     -- performance, or when one of them is more than a discovered Event.
