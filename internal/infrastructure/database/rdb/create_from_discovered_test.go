@@ -88,3 +88,83 @@ func TestCreateFromDiscovered_ProcessedAgain(t *testing.T) {
 	events, series, candidates = discoveredRowCounts(t, db, artistID)
 	assert.Equal(t, []int{2, 1, 1}, []int{events, series, candidates}, "nothing is added a second time")
 }
+
+// unsearchable fails the test when a venue is looked up in the map catalog.
+type unsearchable struct{ t *testing.T }
+
+func (u unsearchable) SearchPlace(_ context.Context, name, _ string) ([]*entity.VenuePlace, error) {
+	u.t.Errorf("the map catalog was asked for %q", name)
+	return nil, nil
+}
+
+// TestCreateFromDiscovered_StagedAtVenueFoundByName discovers a concert that
+// collides at a Venue found by its listed name, twice, against the real
+// repositories.
+//
+// @spec components/usecase/concert/create-from-discovered "Staged at a Venue found by its name"
+func TestCreateFromDiscovered_StagedAtVenueFoundByName(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	logger, err := logging.New()
+	require.NoError(t, err)
+
+	first := seedArtist(t, db, "First Band", uuid.NewV4().String())
+	second := seedArtist(t, db, "Second Band", uuid.NewV4().String())
+	placeID := "ChIJ-hall-" + uuid.NewV7().String()
+	listed := "Named Hall"
+	venues := rdb.NewVenueRepository(db)
+	_, err = venues.Create(ctx, &entity.Venue{
+		ID: entity.NewID(), Name: listed, ListedVenueName: &listed,
+		AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), GooglePlaceID: &placeID,
+	})
+	require.NoError(t, err)
+
+	candidates := rdb.NewConcertCandidateRepository(db)
+	uc := usecase.NewConcertCreationUseCase(
+		candidates, venues,
+		rdb.NewConcertRepository(db, testAnnouncer),
+		rdb.NewSeriesRepository(db, testAnnouncer),
+		unsearchable{t}, nil, time.Now, logger,
+	)
+	day := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	start := timeOfDayAt(9, 0)
+	discover := func(artistID, title string, startTime *entity.TimeOfDay) {
+		t.Helper()
+		require.NoError(t, uc.CreateFromDiscovered(ctx, entity.ConcertDiscoveredData{
+			ArtistID: artistID, ArtistName: title, Series: []*entity.DiscoveredSeries{{
+				Title: title, Type: entity.SeriesTypeSingle, SourceURL: "https://example.com/staged",
+				Events: []*entity.DiscoveredEvent{
+					{ListedVenueName: listed, AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), LocalDate: day, StartTime: startTime},
+				},
+			}},
+		}))
+	}
+	pending := func() []*entity.ConcertCandidate {
+		t.Helper()
+		all, err := candidates.ListPending(ctx)
+		require.NoError(t, err)
+		var of []*entity.ConcertCandidate
+		for _, c := range all {
+			if c.ArtistID == second {
+				of = append(of, c)
+			}
+		}
+		return of
+	}
+
+	// The first Artist's concert holds the date; the second one's, with no
+	// start time, collides with it.
+	discover(first, "First Live", &start)
+	discover(second, "Second Live", nil)
+	staged := pending()
+	require.Len(t, staged, 1)
+	require.NotNil(t, staged[0].ResolvedPlaceID)
+	assert.Equal(t, placeID, *staged[0].ResolvedPlaceID)
+
+	discover(second, "Second Live, renamed", nil)
+	again := pending()
+	require.Len(t, again, 1, "no second ConcertCandidate is stored")
+	assert.Equal(t, staged[0].ID, again[0].ID)
+	assert.Equal(t, "Second Live, renamed", again[0].Title, "the ConcertCandidate is refreshed")
+}
