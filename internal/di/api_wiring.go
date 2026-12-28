@@ -886,7 +886,7 @@ func (w *apiWiring) organizerHandlers() []server.RPCHandlerFunc {
 		// Organizer-facing VenueService: Search (map catalog venue lookup) and
 		// ResolvePlace (the Venue or place draft of a picked place).
 		func(s *connect.Server) {
-			organizervenueconnect.RegisterVenueServiceHandler(s, rpc.NewOrganizerVenueHandler(usecase.NewVenueUseCase(w.mapCatalog, w.venueRepo, w.areaRepo), w.organizerUC))
+			organizervenueconnect.RegisterVenueServiceHandler(s, rpc.NewOrganizerVenueHandler(usecase.NewVenueUseCase(w.mapCatalog, googlemaps.NewPlaceSearcher(w.mapCatalog), w.venueRepo, w.areaRepo, logger), w.organizerUC))
 		},
 		// Organizer-facing ConcertService: ListByPlace, the discovered
 		// concerts a date being prepared may be.

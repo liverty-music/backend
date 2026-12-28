@@ -275,7 +275,7 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 	if err != nil {
 		return nil, err
 	}
-	venueID, err := findOrCreateVenue(ctx, spec, uc.venueRepo, uc.logger)
+	venueID, _, err := findOrCreateVenue(ctx, spec, uc.venueRepo, uc.logger)
 	if err != nil {
 		return nil, fmt.Errorf("resolve or create venue for concert candidate %q: %w", concertCandidateID, err)
 	}
@@ -767,14 +767,17 @@ type venueSpec struct {
 // when neither matches. A created Venue is named by its listed venue name,
 // never by a name read from the map catalog. A Venue that is found keeps its
 // own name, area and time zone.
-func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.VenueRepository, logger *logging.Logger) (string, error) {
+//
+// gavePlace reports whether this call gave a Venue the spec's place id, by
+// creating it with the id or by setting it on a Venue that had none.
+func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.VenueRepository, logger *logging.Logger) (venueID string, gavePlace bool, err error) {
 	if spec.placeID != nil {
 		existing, err := venueRepo.GetByPlaceID(ctx, *spec.placeID)
 		if err == nil {
-			return existing.ID, nil
+			return existing.ID, false, nil
 		}
 		if !errors.Is(err, apperr.ErrNotFound) {
-			return "", fmt.Errorf("get venue by place ID: %w", err)
+			return "", false, fmt.Errorf("get venue by place ID: %w", err)
 		}
 		// A place id miss falls through to the listed-name lookup: the catalog
 		// can return a different place id for a venue that already exists
@@ -783,15 +786,14 @@ func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.Ven
 
 	existing, err := venueRepo.GetByListedName(ctx, spec.listedName, spec.adminArea)
 	if err == nil {
-		if spec.placeID != nil && existing.GooglePlaceID == nil {
-			if err := venueRepo.BackfillPlaceID(ctx, existing.ID, *spec.placeID); err != nil {
-				return "", fmt.Errorf("backfill venue place ID: %w", err)
-			}
+		gavePlace, err = backfillPlace(ctx, existing, spec.placeID, venueRepo)
+		if err != nil {
+			return "", false, err
 		}
-		return existing.ID, nil
+		return existing.ID, gavePlace, nil
 	}
 	if !errors.Is(err, apperr.ErrNotFound) {
-		return "", fmt.Errorf("get venue by listed name: %w", err)
+		return "", false, fmt.Errorf("get venue by listed name: %w", err)
 	}
 
 	listed, area, zone := spec.listedName, spec.adminArea, spec.timeZone
@@ -806,7 +808,7 @@ func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.Ven
 	if spec.coordinates != nil {
 		c, err := spec.coordinates(ctx)
 		if err != nil {
-			return "", fmt.Errorf("read the place's coordinates: %w", err)
+			return "", false, fmt.Errorf("read the place's coordinates: %w", err)
 		}
 		if c != nil && c.Coordinates != nil {
 			fetch := c.FetchTime
@@ -815,9 +817,9 @@ func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.Ven
 	}
 	// Create returns the surviving row id: the one generated here on a real
 	// insert, or an existing row's id when a concurrent create won the race.
-	venueID, err := venueRepo.Create(ctx, venue)
+	venueID, err = venueRepo.Create(ctx, venue)
 	if err != nil {
-		return "", fmt.Errorf("create venue: %w", err)
+		return "", false, fmt.Errorf("create venue: %w", err)
 	}
 	logger.Info(ctx, "created venue",
 		slog.String("venue_id", venueID),
@@ -825,7 +827,21 @@ func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.Ven
 		slog.String("admin_area", area),
 		slog.String("time_zone", zone),
 	)
-	return venueID, nil
+	// Create returns another id when a Venue held the place or the name
+	// already.
+	return venueID, spec.placeID != nil && venueID == venue.ID, nil
+}
+
+// backfillPlace gives the found Venue the place id when it has none, and
+// reports whether it did.
+func backfillPlace(ctx context.Context, venue *entity.Venue, placeID *string, venueRepo entity.VenueRepository) (bool, error) {
+	if placeID == nil || venue.GooglePlaceID != nil {
+		return false, nil
+	}
+	if err := venueRepo.BackfillPlaceID(ctx, venue.ID, *placeID); err != nil {
+		return false, fmt.Errorf("backfill venue place ID: %w", err)
+	}
+	return true, nil
 }
 
 // candidateToEvent converts a ConcertCandidate into a DiscoveredEvent so an

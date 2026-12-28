@@ -52,6 +52,9 @@ const (
 	setVenueCoordinatesQuery = `
 		UPDATE venues SET latitude = $2, longitude = $3, coordinates_fetch_time = $4 WHERE id = $1
 	`
+	replaceVenuePlaceQuery = `
+		UPDATE venues SET google_place_id = $2, latitude = $3, longitude = $4, coordinates_fetch_time = $5 WHERE id = $1
+	`
 	listVenueCoordinatesDueQuery = `
 		SELECT ` + venueColumns + `
 		FROM venues
@@ -173,17 +176,36 @@ func (r *VenueRepository) BackfillPlaceID(ctx context.Context, venueID, placeID 
 
 // SetCoordinates implements entity.VenueRepository.
 func (r *VenueRepository) SetCoordinates(ctx context.Context, venueID string, coords *entity.PlaceCoordinates) error {
-	var lat, lng *float64
-	var fetch *time.Time
-	if coords != nil {
-		if coords.Coordinates == nil {
-			return apperr.New(codes.InvalidArgument, "coordinates to set must be given; pass nil to remove them")
-		}
-		lat, lng, fetch = &coords.Coordinates.Latitude, &coords.Coordinates.Longitude, &coords.FetchTime
+	if coords == nil || coords.Coordinates == nil {
+		return apperr.New(codes.InvalidArgument, "coordinates to set must be given")
 	}
-	tag, err := r.db.Pool.Exec(ctx, setVenueCoordinatesQuery, venueID, lat, lng, fetch)
+	tag, err := r.db.Pool.Exec(ctx, setVenueCoordinatesQuery, venueID, coords.Coordinates.Latitude, coords.Coordinates.Longitude, coords.FetchTime)
 	if err != nil {
 		return toAppErr(err, "failed to set venue coordinates", slog.String("venue_id", venueID))
+	}
+	if tag.RowsAffected() == 0 {
+		return apperr.New(codes.NotFound, "venue not found")
+	}
+	return nil
+}
+
+// ReplacePlace implements entity.VenueRepository.
+func (r *VenueRepository) ReplacePlace(ctx context.Context, venueID string, place *entity.VenuePlaceRef) error {
+	var placeID *string
+	var lat, lng *float64
+	var fetch *time.Time
+	if place != nil {
+		if place.PlaceID == "" {
+			return apperr.New(codes.InvalidArgument, "a place to give must have a place id")
+		}
+		placeID = &place.PlaceID
+		if c := place.Coordinates; c != nil && c.Coordinates != nil {
+			lat, lng, fetch = &c.Coordinates.Latitude, &c.Coordinates.Longitude, &c.FetchTime
+		}
+	}
+	tag, err := r.db.Pool.Exec(ctx, replaceVenuePlaceQuery, venueID, placeID, lat, lng, fetch)
+	if err != nil {
+		return toAppErr(err, "failed to replace venue place", slog.String("venue_id", venueID))
 	}
 	if tag.RowsAffected() == 0 {
 		return apperr.New(codes.NotFound, "venue not found")

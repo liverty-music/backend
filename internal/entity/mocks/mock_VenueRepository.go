@@ -584,6 +584,69 @@ func (_c *MockVenueRepository_ListCoordinatesDue_Call) RunAndReturn(run func(ctx
 	return _c
 }
 
+// ReplacePlace provides a mock function for the type MockVenueRepository
+func (_mock *MockVenueRepository) ReplacePlace(ctx context.Context, venueID string, place *entity.VenuePlaceRef) error {
+	ret := _mock.Called(ctx, venueID, place)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReplacePlace")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *entity.VenuePlaceRef) error); ok {
+		r0 = returnFunc(ctx, venueID, place)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockVenueRepository_ReplacePlace_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReplacePlace'
+type MockVenueRepository_ReplacePlace_Call struct {
+	*mock.Call
+}
+
+// ReplacePlace is a helper method to define mock.On call
+//   - ctx context.Context
+//   - venueID string
+//   - place *entity.VenuePlaceRef
+func (_e *MockVenueRepository_Expecter) ReplacePlace(ctx any, venueID any, place any) *MockVenueRepository_ReplacePlace_Call {
+	return &MockVenueRepository_ReplacePlace_Call{Call: _e.mock.On("ReplacePlace", ctx, venueID, place)}
+}
+
+func (_c *MockVenueRepository_ReplacePlace_Call) Run(run func(ctx context.Context, venueID string, place *entity.VenuePlaceRef)) *MockVenueRepository_ReplacePlace_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 *entity.VenuePlaceRef
+		if args[2] != nil {
+			arg2 = args[2].(*entity.VenuePlaceRef)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockVenueRepository_ReplacePlace_Call) Return(err error) *MockVenueRepository_ReplacePlace_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockVenueRepository_ReplacePlace_Call) RunAndReturn(run func(ctx context.Context, venueID string, place *entity.VenuePlaceRef) error) *MockVenueRepository_ReplacePlace_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetCoordinates provides a mock function for the type MockVenueRepository
 func (_mock *MockVenueRepository) SetCoordinates(ctx context.Context, venueID string, coords *entity.PlaceCoordinates) error {
 	ret := _mock.Called(ctx, venueID, coords)

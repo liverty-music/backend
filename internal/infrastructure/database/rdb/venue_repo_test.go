@@ -483,3 +483,90 @@ func TestVenueRepository_BackfillPlaceID(t *testing.T) {
 		assert.Nil(t, got.GooglePlaceID)
 	})
 }
+
+// venueWithPlace stores a JP-13 Venue holding placeID with coordinates.
+func venueWithPlace(t *testing.T, repo *rdb.VenueRepository, name, placeID string) *entity.Venue {
+	t.Helper()
+	fetched := time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC)
+	v := &entity.Venue{
+		ID: uuid.NewV7().String(), Name: name, ListedVenueName: new(name + " listed"),
+		AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), GooglePlaceID: &placeID,
+		Coordinates: &entity.Coordinates{Latitude: 35.55, Longitude: 139.78}, CoordinatesFetchTime: &fetched,
+	}
+	_, err := repo.Create(context.Background(), v)
+	require.NoError(t, err)
+	return v
+}
+
+// assertVenuePlace checks the stored Venue's place id and coordinates, and
+// that its other attributes are those of v.
+func assertVenuePlace(t *testing.T, repo *rdb.VenueRepository, v *entity.Venue, placeID *string, coords *entity.Coordinates, fetched *time.Time) {
+	t.Helper()
+	got, err := repo.Get(context.Background(), v.ID)
+	require.NoError(t, err)
+	assert.Equal(t, placeID, got.GooglePlaceID)
+	assert.Equal(t, coords, got.Coordinates)
+	if fetched == nil {
+		assert.Nil(t, got.CoordinatesFetchTime)
+	} else {
+		require.NotNil(t, got.CoordinatesFetchTime)
+		assert.True(t, fetched.Equal(*got.CoordinatesFetchTime))
+	}
+	assert.Equal(t, v.Name, got.Name)
+	assert.Equal(t, v.ListedVenueName, got.ListedVenueName)
+	assert.Equal(t, v.AdminArea, got.AdminArea)
+	assert.Equal(t, v.TimeZone, got.TimeZone)
+}
+
+func TestVenueRepository_ReplacePlace(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	repo := rdb.NewVenueRepository(db)
+	ctx := context.Background()
+	fetched := time.Date(2026, 12, 28, 19, 0, 0, 0, time.UTC)
+	coords := &entity.PlaceCoordinates{Coordinates: &entity.Coordinates{Latitude: 34.83, Longitude: 134.69}, FetchTime: fetched}
+
+	// @spec components/entity/venue/replace-place "Place replaced"
+	t.Run("replace the place id, coordinates and fetch time together", func(t *testing.T) {
+		v := venueWithPlace(t, repo, "Replaced Hall", "P1-replaced")
+
+		require.NoError(t, repo.ReplacePlace(ctx, v.ID, &entity.VenuePlaceRef{PlaceID: "P2-replaced", Coordinates: coords}))
+
+		assertVenuePlace(t, repo, v, new("P2-replaced"), coords.Coordinates, &fetched)
+	})
+
+	// @spec components/entity/venue/replace-place "New place without coordinates"
+	t.Run("leave no coordinates when the new place has none", func(t *testing.T) {
+		v := venueWithPlace(t, repo, "Bare Hall", "P1-bare")
+
+		require.NoError(t, repo.ReplacePlace(ctx, v.ID, &entity.VenuePlaceRef{PlaceID: "P2-bare"}))
+
+		assertVenuePlace(t, repo, v, new("P2-bare"), nil, nil)
+	})
+
+	// @spec components/entity/venue/replace-place "Place removed"
+	t.Run("remove the place id, coordinates and fetch time", func(t *testing.T) {
+		v := venueWithPlace(t, repo, "Removed Hall", "P1-removed")
+
+		require.NoError(t, repo.ReplacePlace(ctx, v.ID, nil))
+
+		assertVenuePlace(t, repo, v, nil, nil, nil)
+	})
+
+	// @spec components/entity/venue/replace-place "Unknown venue"
+	t.Run("unknown venue", func(t *testing.T) {
+		assert.ErrorIs(t, repo.ReplacePlace(ctx, uuid.NewV7().String(), nil), apperr.ErrNotFound)
+	})
+
+	// @spec components/entity/venue/replace-place "Place held by another venue"
+	t.Run("refuse a place another venue holds", func(t *testing.T) {
+		a := venueWithPlace(t, repo, "Hall A", "P1-held")
+		b := venueWithPlace(t, repo, "Hall B", "P2-held")
+
+		err := repo.ReplacePlace(ctx, a.ID, &entity.VenuePlaceRef{PlaceID: "P2-held", Coordinates: coords})
+
+		assert.ErrorIs(t, err, apperr.ErrAlreadyExists)
+		assertVenuePlace(t, repo, a, new("P1-held"), a.Coordinates, a.CoordinatesFetchTime)
+		assertVenuePlace(t, repo, b, new("P2-held"), b.Coordinates, b.CoordinatesFetchTime)
+	})
+}

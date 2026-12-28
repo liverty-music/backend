@@ -1,6 +1,7 @@
 // Package main provides the venue coordinates refresh CronJob entry point.
 // It reads again the Venues' coordinates that are missing or older than 20
-// days from the map catalog and removes those older than 30 days.
+// days from the map catalog, looks a place up again when the catalog no longer
+// has it, and removes coordinates older than 30 days.
 package main
 
 import (
@@ -66,6 +67,7 @@ func run(bootLogger *logging.Logger) error {
 		app.Logger.Info(ctx, "venue coordinates refresh job complete", analyticslog.Attrs(analyticslog.TopicJobResult,
 			slog.Int("venues_due", summary.Due),
 			slog.Int("venues_refreshed", summary.Refreshed),
+			slog.Int("venues_replaced", summary.Replaced),
 			slog.Int("venues_removed", summary.Removed),
 			slog.Int("failures", summary.Failed),
 			slog.Int64("venues_expired", summary.Expired),
