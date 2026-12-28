@@ -2,10 +2,12 @@ package rdb_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 	"uuid"
 
+	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -119,7 +121,6 @@ func (stepFlow) Step(ctx context.Context, _ string, fn func(context.Context) ([]
 // ticket for.
 func TestOrganizerDeletion_PurchaseWhileItRuns(t *testing.T) {
 	// @spec components/usecase/organizer/delete "Purchase while deletion runs"
-	// @spec components/entity/organizer/remove-series "Purchase during the removal"
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -161,4 +162,76 @@ func TestOrganizerDeletion_PurchaseWhileItRuns(t *testing.T) {
 	assert.Error(t, purchaseErr, "the purchase is refused")
 	require.NoError(t, err, "the deletion completes")
 	assert.False(t, rowExists(t, db, `SELECT 1 FROM organizers WHERE id = $1`, o.organizerID), "organizer")
+}
+
+// A fan's checkout start and RemoveSeries run at the same time, each order
+// forced by a row lock the other side does not take.
+//
+// @spec components/entity/organizer/remove-series "Purchase during the removal"
+func TestOrganizerRepository_PurchaseDuringRemoveSeries(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	type result struct {
+		db                     *rdb.Database
+		organizer              deletableOrganizer
+		stock                  *stockFixture
+		purchaseErr, removeErr error
+	}
+	// race holds the row lock query selects, starts first, then second once
+	// first waits for a lock, and releases the lock once both wait.
+	race := func(t *testing.T, removeFirst bool, query func(o deletableOrganizer, stock *stockFixture) (string, any)) result {
+		t.Helper()
+		db := newTestDBWithPool(t, 8)
+		organizers := rdb.NewOrganizerRepository(db, testAnnouncer)
+		checkouts := rdb.NewCheckoutRepository(db, testAnnouncer)
+		r := result{db: db, organizer: seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)}
+		r.stock = seedStockForEvent(t, db, r.organizer.eventID, entity.TicketSaleMethodFirstCome, 10, 4)
+		buyer := nextFan(t, db)
+
+		tx, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(ctx) })
+		sql, arg := query(r.organizer, r.stock)
+		_, err = tx.Exec(ctx, sql, arg)
+		require.NoError(t, err)
+
+		remove := func() { r.removeErr = organizers.RemoveSeries(ctx, r.organizer.organizerID) }
+		purchase := func() {
+			_, r.purchaseErr = checkouts.GetOrCreateHeld(ctx, r.stock.ID, r.stock.SaleID, buyer, 1, nil)
+		}
+		first, second := purchase, remove
+		if removeFirst {
+			first, second = remove, purchase
+		}
+		var wg sync.WaitGroup
+		wg.Go(first)
+		waitForLockWaiters(t, db, 1)
+		wg.Go(second)
+		waitForLockWaiters(t, db, 2)
+		require.NoError(t, tx.Commit(ctx))
+		wg.Wait()
+		return r
+	}
+
+	t.Run("a purchase started while the Series are being removed is refused", func(t *testing.T) {
+		// The cover link goes with the Series, after every check.
+		r := race(t, true, func(o deletableOrganizer, _ *stockFixture) (string, any) {
+			return `SELECT 1 FROM series_cover_images WHERE series_id = $1 FOR UPDATE`, o.seriesID
+		})
+
+		require.NoError(t, r.removeErr)
+		assert.Error(t, r.purchaseErr)
+		assert.False(t, rowExists(t, r.db, `SELECT 1 FROM orders WHERE ticket_stock_id = $1`, string(r.stock.ID)))
+	})
+
+	t.Run("a removal that meets a purchase under way removes nothing", func(t *testing.T) {
+		r := race(t, false, func(_ deletableOrganizer, stock *stockFixture) (string, any) {
+			return `SELECT 1 FROM ticket_stocks WHERE id = $1 FOR UPDATE`, string(stock.ID)
+		})
+
+		require.NoError(t, r.purchaseErr)
+		assert.ErrorIs(t, r.removeErr, apperr.ErrFailedPrecondition)
+		assert.True(t, rowExists(t, r.db, `SELECT 1 FROM series WHERE id = $1`, r.organizer.seriesID), "series")
+	})
 }

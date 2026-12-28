@@ -249,6 +249,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 
 	t.Run("deletes a refunded order with its ticket, reversed settlement and admission", func(t *testing.T) {
 		// @spec components/entity/organizer/delete "Refunded purchase"
+		// @spec components/usecase/organizer/delete "Refunded order"
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 		p := seedPurchase(t, db, o, entity.OrderStatusRefunded, entity.SettlementStatusReversed, true)
 
@@ -340,6 +341,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		},
 		{
 			// @spec components/entity/organizer/delete "Payout account"
+			// @spec components/entity/organizer/remove-series "Payout account"
 			name: "a payout account",
 			setup: func(t *testing.T) (deletableOrganizer, *seededPurchase) {
 				o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)

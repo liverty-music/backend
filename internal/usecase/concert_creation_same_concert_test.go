@@ -13,6 +13,8 @@ import (
 
 // concertAt returns a stored event as a find-events lookup returns it.
 func concertAt(e entity.Event, artistIDs ...string) *entity.Concert {
+	// As the finds return it: the start time fans see beside the identifying one.
+	e.OwnStartTime = e.StartTime
 	c := &entity.Concert{Event: e}
 	for _, a := range artistIDs {
 		c.Artists = append(c.Artists, &entity.Artist{ID: a})
@@ -381,7 +383,6 @@ func TestCreateFromDiscovered_SameArtistAtAnotherVenue(t *testing.T) {
 
 	t.Run("Renamed hall", func(t *testing.T) {
 		t.Parallel()
-		// @spec components/usecase/concert/create-from-discovered "Renamed hall"
 		h := newCreationHarness(t)
 		gaishi := concertAt(entity.Event{ID: "event-g", SeriesID: "series-g", VenueID: "venue-gaishi", LocalDate: aug28, StartTime: todAt(18, 0), ListedVenueName: new("日本ガイシホール")}, a)
 		h.findsArtistEvents(a, gaishi)

@@ -22,6 +22,7 @@ import (
 	"github.com/liverty-music/backend/pkg/authctx"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -123,4 +124,55 @@ func TestRetireAnOrganizerStory_DiscoveredConcertOutlivesIt(t *testing.T) {
 	require.Len(t, got.GetConcerts(), 1, "fans still see the Concert")
 	assert.Equal(t, concertID, got.GetConcerts()[0].GetEvent().GetId().GetValue())
 	assert.Equal(t, "Found Live", got.GetSeries()[0].GetTitle().GetValue())
+}
+
+// The identity provider fails once: the run tries its step again, so the admin
+// calls Delete once.
+//
+// @spec stories/retire-an-organizer "Deleted Organizer is gone"
+// @spec components/usecase/organizer/delete "Identity provider down for a while"
+func TestRetireAnOrganizerStory_DeletedOrganizerIsGone(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dsn := setupSystemDB(t)
+	parsed, err := pgx.ParseConfig(dsn)
+	require.NoError(t, err)
+	logger, _ := newLogger(t)
+	db, err := rdb.New(ctx, config.DatabaseConfig{
+		Host: parsed.Host, Port: int(parsed.Port), Name: parsed.Database, User: parsed.User,
+		SSLMode: "disable", Schema: "app", MaxOpenConns: 4, MaxIdleConns: 1,
+		ConnMaxLifetime: 1800, MaxConnIdleTime: 600, HealthCheckPeriod: 60,
+	}, true, logger)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	announcer := messaging.NewAnnouncer(pb.NewAnnouncementEncoder())
+
+	orgID := entity.NewID()
+	_, err = db.Pool.Exec(ctx, `INSERT INTO organizers (id, name, short_name, owner_email, status, provider_organizer_id)
+		VALUES ($1, 'Test Organizer', 'test', 'owner@example.com', $2, 'zitadel-org')`, orgID, int16(entity.OrganizerStatusDeactivated))
+	require.NoError(t, err)
+
+	organizations := entitymocks.NewMockOrganizationRepository(t)
+	organizations.EXPECT().Delete(mock.Anything, "zitadel-org").
+		Return(apperr.New(codes.Unavailable, "identity provider is down")).Once()
+	organizations.EXPECT().Delete(mock.Anything, "zitadel-org").Return(nil).Once()
+
+	organizerUseCase := func(workflows usecase.Workflows) usecase.OrganizerUseCase {
+		return usecase.NewOrganizerUseCase(rdb.NewOrganizerRepository(db, announcer), nil, workflows, nil, nil, organizations,
+			rdb.NewSeriesImageRepository(db, announcer), nil, usecase.StorageBuckets{}, nil, rdb.NewTransactor(db), time.Now, logger)
+	}
+	startWorker(t, dsn, func(rt *workflow.Runtime) {
+		workflow.ShortenStepRetries(rt, 20*time.Millisecond, 50*time.Millisecond)
+		workflow.Register(rt, usecase.WorkflowDeleteOrganizer, organizerUseCase(nil).RunDelete)
+	})
+	admin := handler.NewAdminOrganizerHandler(organizerUseCase(newClient(t, dsn)), logger)
+
+	_, err = admin.Delete(ctx, &organizerv1.DeleteRequest{OrganizerId: &entityv1.OrganizerId{Value: orgID}})
+	require.NoError(t, err)
+
+	listed, err := admin.List(ctx, &organizerv1.ListRequest{})
+	require.NoError(t, err)
+	assert.Empty(t, listed.GetOrganizers())
+	_, err = admin.Get(ctx, &organizerv1.GetRequest{OrganizerId: &entityv1.OrganizerId{Value: orgID}})
+	assert.ErrorIs(t, err, apperr.ErrNotFound)
 }

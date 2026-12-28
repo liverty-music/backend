@@ -22,9 +22,11 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/authctx"
+	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 // Story tests for the scenarios of stories/discover-new-concerts,
@@ -201,6 +203,7 @@ func TestStory_DiscoverNewConcerts(t *testing.T) {
 	at18 := &entity.TimeOfDay{Hour: 18}
 
 	// @spec stories/discover-new-concerts "New tour announced"
+	// @spec components/entity/series "Tour with three stops"
 	t.Run("New tour announced", func(t *testing.T) {
 		s := newOneEventStory(t, db)
 		artist := s.artist("Tour Band")
@@ -217,6 +220,8 @@ func TestStory_DiscoverNewConcerts(t *testing.T) {
 		assert.Len(t, got.GetConcerts(), 3)
 		require.Len(t, got.GetSeries(), 1, "of one Series")
 		assert.Equal(t, entityv1.SeriesType_SERIES_TYPE_TOUR, got.GetSeries()[0].GetType())
+		assert.Equal(t, "Three Stops", got.GetSeries()[0].GetTitle().GetValue())
+		assert.Equal(t, "https://example.com/tour", got.GetSeries()[0].GetSourceUrl().GetValue())
 	})
 
 	// @spec stories/discover-new-concerts "Unknown venue"
@@ -290,6 +295,11 @@ func TestStory_SettleASecondListingOfADay(t *testing.T) {
 		require.Len(t, got, 1)
 		assert.Equal(t, int32(19), got[0].GetEvent().GetStartTime().GetValue().GetHours())
 		assert.Equal(t, []string{got[0].GetEvent().GetId().GetValue()}, s.tracked(fan), "the fan still tracks it")
+
+		// @spec components/usecase/concert-candidate/approve "Start time corrected"
+		s.findAgain(artist, "Hall Live", "Hall A", storyDate(), at17)
+		assert.Empty(t, s.queued(artist), "the next search that still lists 17:00 stages nothing")
+		assert.Len(t, s.byArtist(artist).GetConcerts(), 1)
 	})
 
 	// @spec stories/review-concert-candidates "Matinee announced later"
@@ -410,6 +420,66 @@ func TestStory_PrepareADiscoveredConcert(t *testing.T) {
 			assert.Equal(t, "Organizer's Title", got.GetSeries()[0].GetTitle().GetValue(), "with the Organizer's details")
 		}
 	})
+
+	// A member confirms the discovered concert, when saving a new draft and
+	// when saving an existing one.
+	for _, save := range []string{"create", "update"} {
+		t.Run("confirm the discovered concert by "+save, func(t *testing.T) {
+			// @spec components/usecase/series/create "Member confirms the discovered concert"
+			// @spec components/usecase/series/create "Unanswered discovered concert"
+			// @spec components/usecase/series/update "Member confirms the discovered concert"
+			// @spec components/usecase/series/update "Unanswered discovered concert"
+			s := newOneEventStory(t, db)
+			artist := s.artist("Confirmed Band")
+			place := s.venue("Hall A")
+			s.discover(artist, "Found Live", "Hall A", storyDate(), nil)
+			before := s.byArtist(artist)
+			require.Len(t, before.GetConcerts(), 1)
+			concert := before.GetConcerts()[0].GetEvent().GetId().GetValue()
+
+			// dated is the draft of the discovered concert's date, naming it or not.
+			dated := func(discovered string) *organizerseriesv1.SeriesDraft {
+				d := s.draft(artist, "Hall A", place, storyDate(), discovered)
+				d.Events[0].StartTime = &entityv1.StartTime{Value: pb.TimeOfDayToProto(at18)}
+				return d
+			}
+			write := func(discovered string) ([]*entityv1.Concert, error) {
+				got, err := s.ownSeries.Create(s.member, &organizerseriesv1.CreateRequest{Draft: dated(discovered)})
+				return got.GetConcerts(), err
+			}
+			if save == "update" {
+				other, err := s.ownSeries.Create(s.member, &organizerseriesv1.CreateRequest{
+					Draft: s.draft(artist, "Hall A", place, storyDate().AddDate(0, 0, 7), ""),
+				})
+				require.NoError(t, err)
+				write = func(discovered string) ([]*entityv1.Concert, error) {
+					got, err := s.ownSeries.Update(s.member, &organizerseriesv1.UpdateRequest{SeriesId: other.GetSeries().GetId(), Draft: dated(discovered)})
+					return got.GetConcerts(), err
+				}
+			}
+			stored := func() (series, events int) {
+				require.NoError(t, s.db.Pool.QueryRow(s.ctx, `SELECT (SELECT count(*) FROM series), (SELECT count(*) FROM events)`).Scan(&series, &events))
+				return series, events
+			}
+			series, events := stored()
+			mark := announcementMark(t, db)
+
+			_, err := write("")
+
+			require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+			seriesAfter, eventsAfter := stored()
+			assert.Equal(t, []int{series, events}, []int{seriesAfter, eventsAfter}, "nothing is stored")
+
+			saved, err := write(concert)
+
+			require.NoError(t, err)
+			require.Len(t, saved, 1)
+			assert.Equal(t, concert, saved[0].GetEvent().GetId().GetValue(), "its DRAFT Event is that Event")
+			assert.Equal(t, entityv1.PublishState_PUBLISH_STATE_DRAFT, saved[0].GetEvent().GetPublishState())
+			assert.True(t, proto.Equal(before, s.byArtist(artist)), "fans see the same Concert")
+			assert.Empty(t, announcementsSince(t, db, mark, entity.SubjectConcertCreated), "nobody is notified")
+		})
+	}
 
 	// @spec stories/publish-an-organizer-concert "Organizer gives up a discovered concert"
 	t.Run("Organizer gives up a discovered concert", func(t *testing.T) {

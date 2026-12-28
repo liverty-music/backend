@@ -545,7 +545,6 @@ func TestSeriesRepository_PublishEvents(t *testing.T) {
 	db := newTestDB(t)
 
 	t.Run("publish a draft at a free slot and return its id", func(t *testing.T) {
-		// @spec components/entity/series/publish-events "New slot"
 		f := newAuthoredFixture(t, db)
 		seriesID, ids := f.series(entity.PublishStateDraft)
 
