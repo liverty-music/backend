@@ -72,6 +72,19 @@ func TestSimilarArtistImporter_ImportSimilar(t *testing.T) {
 		// fail on any call.
 	})
 
+	// @spec components/usecase/artist/import-similar "Older dump published"
+	t.Run("Older dump published", func(t *testing.T) {
+		t.Parallel()
+		d, uc := newSimilarImporter(t)
+		d.source.EXPECT().GetPublishedListeningDump(mock.Anything).Return("20261115-000003", nil).Once()
+		d.repo.EXPECT().GetAppliedListeningDump(mock.Anything).
+			Return(&entity.AppliedListeningDump{ID: "20261215-000003", ListenerCount: 100}, nil).Once()
+
+		require.NoError(t, uc.ImportSimilar(ctx))
+		// No ReadListeningDump and no ReplaceSimilar expectation: the mocks
+		// fail on any call.
+	})
+
 	// @spec components/usecase/artist/import-similar "New dump"
 	t.Run("New dump", func(t *testing.T) {
 		t.Parallel()

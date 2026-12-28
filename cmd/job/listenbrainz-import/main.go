@@ -1,7 +1,7 @@
 // Package main provides the listenbrainz-import CronJob entry point: once a day
 // it replaces the similar artists with those worked out from the newest
-// listening dump ListenBrainz has published, and does nothing when they are
-// already made from that dump (OpenSpec change
+// listening dump ListenBrainz has published, and does nothing when that dump
+// is not newer than the applied one (OpenSpec change
 // keep-similar-artists-in-own-db).
 package main
 

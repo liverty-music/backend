@@ -19,8 +19,8 @@ import (
 type SimilarArtistImporter interface {
 	// ImportSimilar replaces the similar artists with those worked out from
 	// the newest listening dump the listening service has published, unless
-	// that dump is already the applied one. A dump with fewer than 95% as
-	// many listeners as the applied one is refused. On any failure the
+	// that dump is not newer than the applied one. A dump with fewer than 95%
+	// as many listeners as the applied one is refused. On any failure the
 	// similar artists are the ones from before.
 	//
 	// # Possible errors
@@ -61,8 +61,12 @@ func (uc *similarArtistImporter) ImportSimilar(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if applied != nil && applied.ID == published {
-		uc.logger.Info(ctx, "the similar artists are already made from the newest listening dump", slog.String("dump_id", published))
+	// Dump ids sort in time order. The newest complete dump can be older than
+	// the applied one, when the service withdraws one: reading it would only
+	// end in ReplaceSimilar refusing it.
+	if applied != nil && applied.ID >= published {
+		uc.logger.Info(ctx, "no listening dump newer than the applied one is published",
+			slog.String("dump_id", published), slog.String("applied_dump_id", applied.ID))
 		return nil
 	}
 
