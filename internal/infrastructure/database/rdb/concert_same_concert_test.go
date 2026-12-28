@@ -7,6 +7,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -589,14 +590,14 @@ func TestConcertRepository_MergeRefusesAJourneyWrittenDuringTheMerge(t *testing.
 
 	merged := make(chan error, 1)
 	go func() { merged <- f.repo.Merge(ctx, source, target) }()
-	require.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 20*time.Millisecond, "Merge waits for the target")
+	testutil.Eventually(t, func() bool { return waiting() == 1 }, 10*time.Second, 20*time.Millisecond, "Merge waits for the target")
 
 	journey := make(chan error, 1)
 	go func() {
 		_, err := db.Pool.Exec(ctx, `INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, source)
 		journey <- err
 	}()
-	require.Eventually(t, func() bool { return waiting() == 2 }, 10*time.Second, 20*time.Millisecond, "the journey waits for the source")
+	testutil.Eventually(t, func() bool { return waiting() == 2 }, 10*time.Second, 20*time.Millisecond, "the journey waits for the source")
 
 	require.NoError(t, holder.Rollback(ctx))
 	require.NoError(t, <-merged)

@@ -269,7 +269,7 @@ func TestDelivery_PreviousReleaseWorkerLosesNoAnnouncement(t *testing.T) {
 		announce(t, pool, "FOLLOW.created", followOf(fmt.Sprint("u", i)))
 	}
 	var taken int
-	assert.Eventually(t, func() bool {
+	testutil.Eventually(t, func() bool {
 		require.NoError(t, pool.QueryRow(context.Background(),
 			`SELECT count(*) FROM dbos.workflow_status WHERE name = 'deliver-announcement' AND status <> 'ENQUEUED'`).Scan(&taken))
 		return taken == announcements
@@ -281,7 +281,7 @@ func TestDelivery_PreviousReleaseWorkerLosesNoAnnouncement(t *testing.T) {
 
 	box.waitFor(t, "first", announcements)
 	box.waitFor(t, "second", announcements)
-	require.Eventually(t, func() bool {
+	testutil.Eventually(t, func() bool {
 		var left int
 		require.NoError(t, pool.QueryRow(context.Background(),
 			`SELECT count(*) FROM dbos.workflow_status WHERE name NOT LIKE '%workflows%' AND status <> 'SUCCESS'`).Scan(&left))

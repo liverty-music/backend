@@ -7,6 +7,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -213,7 +214,7 @@ func TestSeatTypeRepository_Delete(t *testing.T) {
 
 		deleted := make(chan error, 1)
 		go func() { deleted <- repo.Delete(ctx, st.ID) }()
-		require.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the delete waits for the stock insert")
+		testutil.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the delete waits for the stock insert")
 		require.NoError(t, create.Commit(ctx))
 
 		assert.ErrorIs(t, <-deleted, apperr.ErrFailedPrecondition)

@@ -17,6 +17,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
@@ -116,14 +117,14 @@ func TestInOrderQueue_ResumeAndForkKeepTheOrder(t *testing.T) {
 	client := newClient(t, dsn)
 
 	require.NoError(t, client.Start(ctx, "held", "stopped", "a", usecase.InOrderOf("a"), usecase.WithTimeout(time.Second)))
-	require.Eventually(t, func() bool { return workflowStatus(t, dsn, "stopped") == "CANCELLED" }, waitLimit, 50*time.Millisecond)
+	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, "stopped") == "CANCELLED" }, waitLimit, 50*time.Millisecond)
 	require.NoError(t, client.Start(ctx, "held", "next", "a", usecase.InOrderOf("a"), usecase.WithTimeout(time.Hour)))
-	require.Eventually(t, func() bool { return workflowStatus(t, dsn, "next") == "PENDING" }, waitLimit, 50*time.Millisecond)
+	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, "next") == "PENDING" }, waitLimit, 50*time.Millisecond)
 
 	forked, err := client.Fork(ctx, "stopped", 0)
 	require.NoError(t, err)
 	require.NoError(t, client.Resume(ctx, "stopped"))
-	assert.Never(t, func() bool {
+	testutil.Never(t, func() bool {
 		return workflowStatus(t, dsn, "stopped") != "ENQUEUED" || workflowStatus(t, dsn, forked) != "ENQUEUED"
 	}, 3*time.Second, 100*time.Millisecond, "both wait for the run under way")
 

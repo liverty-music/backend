@@ -14,6 +14,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
@@ -77,7 +78,7 @@ func TestDeliverNotification_OneSendRefused(t *testing.T) {
 		Subject: entity.NotificationSubject{ArtistID: "artist-1", EventIDs: []string{"event-1"}},
 	}, usecase.WithTimeout(time.Hour)))
 
-	require.Eventually(t, func() bool { return workflowStatus(t, dsn, id) == "SUCCESS" }, waitLimit, 100*time.Millisecond)
+	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, id) == "SUCCESS" }, waitLimit, 100*time.Millisecond)
 	assert.Equal(t, "SUCCESS", workflowStatus(t, dsn, "send-push:notif-1:sub-1"))
 	assert.Equal(t, "ERROR", workflowStatus(t, dsn, "send-push:notif-1:sub-2"), "the refused send is reported for an admin")
 }

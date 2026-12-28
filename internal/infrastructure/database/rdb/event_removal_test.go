@@ -9,6 +9,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -120,12 +121,13 @@ func TestRemoveEvents_ConcurrentPurchase(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = purchase.Rollback(ctx) }()
 		pid := backendPID(t, purchase)
+		fan := saleFan(t, db)
 		inserted := make(chan error, 1)
 		go func() {
-			_, err := purchase.Exec(ctx, insertPending, orderID, saleFan(t, db), string(f.ID))
+			_, err := purchase.Exec(ctx, insertPending, orderID, fan, string(f.ID))
 			inserted <- err
 		}()
-		require.Eventually(t, blocked(pid), 5*time.Second, 20*time.Millisecond, "the application waits for the removal")
+		testutil.Eventually(t, blocked(pid), 5*time.Second, 20*time.Millisecond, "the application waits for the removal")
 		require.NoError(t, rdb.RemoveEvents(ctx, removal, []string{o.eventID}))
 		require.NoError(t, removal.Commit(ctx))
 
@@ -150,7 +152,7 @@ func TestRemoveEvents_ConcurrentPurchase(t *testing.T) {
 
 		deleted := make(chan error, 1)
 		go func() { deleted <- rdb.NewConcertRepository(db, testAnnouncer).Delete(ctx, o.eventID) }()
-		require.Eventually(t, backendBlocking(t, db, backendPID(t, purchase)), 5*time.Second, 20*time.Millisecond, "the removal waits for the checkout")
+		testutil.Eventually(t, backendBlocking(t, db, backendPID(t, purchase)), 5*time.Second, 20*time.Millisecond, "the removal waits for the checkout")
 		require.NoError(t, purchase.Commit(ctx))
 
 		assert.ErrorIs(t, <-deleted, apperr.ErrFailedPrecondition, "the held checkout blocks the removal")
@@ -179,7 +181,7 @@ func TestRemoveEvents_ConcurrentPurchase(t *testing.T) {
 
 		deleted := make(chan error, 1)
 		go func() { deleted <- rdb.NewConcertRepository(db, testAnnouncer).Delete(ctx, o.eventID) }()
-		require.Eventually(t, backendBlocking(t, db, backendPID(t, issuance)), 5*time.Second, 20*time.Millisecond, "the removal waits for the issuance")
+		testutil.Eventually(t, backendBlocking(t, db, backendPID(t, issuance)), 5*time.Second, 20*time.Millisecond, "the removal waits for the issuance")
 		_, err = issuance.Exec(ctx, `UPDATE orders SET status = 1, provider_payment_id = 'pi_issue', pay_time = now() WHERE id = $1`, orderID)
 		require.NoError(t, err)
 		_, err = issuance.Exec(ctx, `INSERT INTO tickets (id, order_id, user_id, event_id, status, issue_time) VALUES ($1, $2, $3, $4, 1, now())`,

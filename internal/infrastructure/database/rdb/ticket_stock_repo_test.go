@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -511,7 +512,7 @@ func TestTicketStockRepository_Delete(t *testing.T) {
 
 		deleted := make(chan error, 1)
 		go func() { deleted <- repo.Delete(ctx, f.ID) }()
-		require.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the delete waits for the application")
+		testutil.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the delete waits for the application")
 		require.NoError(t, purchase.Commit(ctx))
 
 		assert.ErrorIs(t, <-deleted, apperr.ErrFailedPrecondition)
@@ -570,12 +571,12 @@ func TestTicketStockRepository_DeleteConcurrentLotteryEntry(t *testing.T) {
 	ctx := context.Background()
 
 	// enter inserts a Pending Order with an Entered lottery entry for the
-	// stock in tx.
-	enter := func(tx pgx.Tx, f *stockFixture, orderID string) error {
+	// stock in tx, for the fan.
+	enter := func(tx pgx.Tx, f *stockFixture, fan, orderID string) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO orders (id, user_id, ticket_stock_id, ticket_count, provider, status, amount, currency)
 			VALUES ($1, $2, $3, 1, 1, $4, $5, 'JPY')`,
-			orderID, saleFan(t, db), string(f.ID), int16(entity.OrderStatusPending), f.Price()); err != nil {
+			orderID, fan, string(f.ID), int16(entity.OrderStatusPending), f.Price()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO lottery_entries (id, state, order_id, ticket_sale_id) VALUES ($1, $2, $3, $4)`,
@@ -589,7 +590,7 @@ func TestTicketStockRepository_DeleteConcurrentLotteryEntry(t *testing.T) {
 		orderID := entity.NewID()
 		tx, err := db.Pool.Begin(ctx)
 		require.NoError(t, err)
-		require.NoError(t, enter(tx, f, orderID))
+		require.NoError(t, enter(tx, f, saleFan(t, db), orderID))
 		require.NoError(t, tx.Commit(ctx))
 
 		err = repo.Delete(ctx, f.ID)
@@ -614,7 +615,7 @@ func TestTicketStockRepository_DeleteConcurrentLotteryEntry(t *testing.T) {
 		var pid uint32
 		require.NoError(t, del.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
 
-		orderID := entity.NewID()
+		orderID, fan := entity.NewID(), saleFan(t, db)
 		inserted := make(chan error, 1)
 		go func() {
 			tx, err := db.Pool.Begin(ctx)
@@ -623,13 +624,13 @@ func TestTicketStockRepository_DeleteConcurrentLotteryEntry(t *testing.T) {
 				return
 			}
 			defer func() { _ = tx.Rollback(ctx) }()
-			if err := enter(tx, f, orderID); err != nil {
+			if err := enter(tx, f, fan, orderID); err != nil {
 				inserted <- err
 				return
 			}
 			inserted <- tx.Commit(ctx)
 		}()
-		require.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the insert waits for the delete")
+		testutil.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the insert waits for the delete")
 		require.NoError(t, del.Commit(ctx))
 
 		err = <-inserted
