@@ -177,6 +177,33 @@ func TestStripeWebhookHandler_ValidSignature_DisputeExtracts_ChargeAndPI(t *test
 	assert.Equal(t, providerPaymentID, gotEvent.ProviderPaymentID, "ProviderPaymentID must be extracted from dispute.payment_intent")
 }
 
+func TestStripeWebhookHandler_FraudWarning(t *testing.T) {
+	t.Parallel()
+	const secret = "whsec_test_warning"
+	var got usecase.StripeWebhookEvent
+	svc := &stubWebhookSvc{handleFn: func(_ context.Context, event usecase.StripeWebhookEvent) error {
+		got = event
+		return nil
+	}}
+	body, sigHeader := signedBody(t, map[string]any{
+		"id": "evt_1", "object": "event", "type": "radar.early_fraud_warning.created",
+		"data": map[string]any{"object": map[string]any{
+			"id": "issfr_1", "object": "radar.early_fraud_warning", "charge": "ch_1", "payment_intent": "pi_1",
+		}},
+	}, secret)
+	req := httptest.NewRequest(http.MethodPost, "/stripe-webhook", bytes.NewReader(body))
+	req.Header.Set("Stripe-Signature", sigHeader)
+	w := httptest.NewRecorder()
+
+	webhook.NewStripeWebhookHandler(secret, svc, newTestLoggerWH(t)).ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, usecase.StripeWebhookEvent{
+		ProviderEventID: "evt_1", Type: usecase.StripeEventRadarEarlyFraudWarningCreated,
+		ProviderChargeID: "ch_1", ProviderPaymentID: "pi_1", ProviderFraudWarningID: "issfr_1",
+	}, got)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Valid signature, charge.refunded → ProviderChargeID extracted (charge.id = object.id)
 // ─────────────────────────────────────────────────────────────────────────────

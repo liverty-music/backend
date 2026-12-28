@@ -175,13 +175,36 @@ func TestFollowPlanHandler(t *testing.T) {
 		next := entity.FollowPlanTierLiveHouse
 		scheduled := *hall
 		scheduled.NextTier = &next
-		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierLiveHouse, (*time.Time)(nil)).Return(&scheduled, nil).Once()
+		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierLiveHouse, (*time.Time)(nil)).Return(&scheduled, "", nil).Once()
 
 		resp, err := newClient(t, planUC, userUC).SetTier(withFanToken(&follow_planv1.SetTierRequest{Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE}))
 
 		require.NoError(t, err)
 		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_HALL, resp.GetFollowPlan().GetTier())
 		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE, resp.GetFollowPlan().GetNextTier())
+		assert.Nil(t, resp.GetPaymentConfirmationSecret())
+	})
+
+	t.Run("set tier returns the payment secret of an upgrade still to pay", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/rpc/follow-plan "Upgrade the fan still has to pay"
+		planUC, userUC := ucmocks.NewMockFollowPlanUseCase(t), ucmocks.NewMockUserUseCase(t)
+		signedIn(userUC)
+		hall := &entity.FollowPlan{
+			UserID: testCallerUserID, Tier: entity.FollowPlanTierHall, Status: entity.FollowPlanStatusActive,
+			ProviderCustomerID: new("cus_1"), ProviderSubscriptionID: new("sub_1"),
+		}
+		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierArena, (*time.Time)(nil)).Return(hall, "pi_secret_x", nil).Once()
+
+		resp, err := newClient(t, planUC, userUC).SetTier(withFanToken(&follow_planv1.SetTierRequest{Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_ARENA}))
+
+		require.NoError(t, err)
+		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_HALL, resp.GetFollowPlan().GetTier())
+		assert.Equal(t, "pi_secret_x", resp.GetPaymentConfirmationSecret().GetValue())
+		body, err := protojson.Marshal(resp)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), "cus_1")
+		assert.NotContains(t, string(body), "sub_1")
 	})
 
 	t.Run("preview tier returns the quote", func(t *testing.T) {
@@ -207,7 +230,7 @@ func TestFollowPlanHandler(t *testing.T) {
 		planUC, userUC := ucmocks.NewMockFollowPlanUseCase(t), ucmocks.NewMockUserUseCase(t)
 		signedIn(userUC)
 		quoteTime := time.Date(2026, 12, 22, 3, 4, 5, 0, time.UTC)
-		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierArena, &quoteTime).Return(hall, nil).Once()
+		planUC.EXPECT().SetTier(mock.Anything, testCallerUserID, entity.FollowPlanTierArena, &quoteTime).Return(hall, "", nil).Once()
 
 		_, err := newClient(t, planUC, userUC).SetTier(withFanToken(&follow_planv1.SetTierRequest{
 			Tier: entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_ARENA, QuoteTime: timestamppb.New(quoteTime),

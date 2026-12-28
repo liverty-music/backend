@@ -65,17 +65,21 @@ type FollowPlanUseCase interface {
 	// confirmed, makes an upgrade charge what was quoted; it is ignored for any
 	// other change.
 	//
+	// When the saved card does not pay an upgrade, the plan stays at its tier
+	// and SetTier also returns the payment confirmation secret the fan's app
+	// completes the payment with; the tier changes when Sync sees the payment.
+	// The secret is empty otherwise.
+	//
 	// # Possible errors
 	//
 	//   - Aborted: quoteTime of an upgrade is in the future, more than an hour
 	//     old, or before the current period began; nothing changes.
 	//   - FailedPrecondition: the fan has no FollowPlan or is on LiveHouse, the
-	//     subscription's first payment has not completed, or the charge for a
-	//     bigger tier was declined or needs confirming.
+	//     subscription's first payment has not completed.
 	//   - NotFound: the subscription has ended.
 	//   - Unavailable: the change or its Sync has not ended after 8 seconds; it
 	//     goes on.
-	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error)
+	SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, string, error)
 
 	// RunChange is the workflow of one SetTier ([WorkflowChangeFollowPlan]).
 	// Its step reads the tier the payment provider holds and changes it; made
@@ -116,6 +120,19 @@ type FollowPlanUseCase interface {
 	//   - Unavailable: the workflow could not be started.
 	StartSync(ctx context.Context, providerEventID, providerSubscriptionID string) error
 
+	// StopRenewal makes the plan a payment was made for end with its period,
+	// after its cardholder disputed the payment or the card issuer warned of
+	// fraud: it starts [FollowPlanUseCase.RunChange] to LiveHouse, once per
+	// dispute or warning, and logs the line an alert tells an admin by. It does
+	// not end the plan at once, which would remove follows for good on a warning
+	// that can be wrong. A payment of no plan changes nothing.
+	//
+	// # Possible errors
+	//
+	//   - Unavailable: the payment provider cannot be reached, or the workflow
+	//     could not be started.
+	StopRenewal(ctx context.Context, in StopRenewalRequest) error
+
 	// RunSync is the Sync workflow ([WorkflowSyncFollowPlan]). It brings the
 	// FollowPlan of the fan the subscription names in line with the
 	// subscription's current state at the payment provider: its step reads the
@@ -152,7 +169,8 @@ const (
 type ChangeFollowPlanRequest struct {
 	// ChangeID names the change, for its charge and its Sync.
 	ChangeID string `json:"change_id"`
-	// UserID is the paying fan.
+	// UserID is the paying fan; empty when a dispute asked for the change, which
+	// names only the payment.
 	UserID string `json:"user_id"`
 	// ProviderSubscriptionID is the subscription to change.
 	ProviderSubscriptionID string `json:"provider_subscription_id"`
@@ -160,6 +178,17 @@ type ChangeFollowPlanRequest struct {
 	Tier entity.FollowPlanTier `json:"tier"`
 	// QuoteTime is the time of the quote the fan confirmed; nil for none.
 	QuoteTime *time.Time `json:"quote_time,omitempty"`
+}
+
+// StopRenewalRequest is the input of [FollowPlanUseCase.StopRenewal].
+type StopRenewalRequest struct {
+	// ProviderPaymentID is the payment disputed or warned about.
+	ProviderPaymentID string
+	// CauseID is the payment provider's id of the dispute or the warning.
+	CauseID string
+	// FraudWarning is true for a warning of the card issuer, false for a
+	// dispute.
+	FraudWarning bool
 }
 
 // ChangeFollowPlanResult is the outcome of [FollowPlanUseCase.RunChange].
@@ -358,10 +387,10 @@ func (uc *followPlanUseCase) PreviewTier(ctx context.Context, userID string, tie
 }
 
 // SetTier implements FollowPlanUseCase.
-func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error) {
+func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, string, error) {
 	plan, err := uc.paidPlan(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	subscriptionID, changeID := *plan.ProviderSubscriptionID, entity.NewID()
 	attrs := []slog.Attr{slog.String("user_id", userID), slog.String("provider_subscription_id", subscriptionID)}
@@ -371,16 +400,16 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 	if err := uc.workflows.Start(ctx, WorkflowChangeFollowPlan, id, ChangeFollowPlanRequest{
 		ChangeID: changeID, UserID: userID, ProviderSubscriptionID: subscriptionID, Tier: tier, QuoteTime: quoteTime,
 	}, InOrderOf(subscriptionID), WithTimeout(followPlanWorkflowTimeout)); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	const stillRunning = "the change of tier is still being completed"
 	waitStart := uc.now()
 	changed, err := awaitForCaller[ChangeFollowPlanResult](ctx, uc.workflows, id, stillRunning)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := changed.Refusal.err(attrs...); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	left := max(callerWait-uc.now().Sub(waitStart), time.Millisecond)
@@ -388,14 +417,25 @@ func (uc *followPlanUseCase) SetTier(ctx context.Context, userID string, tier en
 	if errors.Is(err, ErrWorkflowFailed) {
 		uc.logger.Warn(ctx, "follow plan sync after a tier change failed", append(attrs, slog.Any("error", err))...)
 	} else if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	current, err := uc.Get(ctx, userID)
 	if err != nil {
-		// Still a success: return the plan read before the change.
-		return plan, nil //nolint:nilerr // the change succeeded; the read only shows it
+		// Still a success: go on with the plan read before the change.
+		current = plan
 	}
-	return current, nil
+	if !current.Tier.IsSmallerThan(tier) {
+		return current, "", nil
+	}
+	// An upgrade the plan does not show: the saved card did not pay it, or it
+	// did and Sync has not stored it. Only the payment provider knows, and the
+	// secret is read here and not returned by the workflow, whose result is
+	// stored.
+	sub, err := uc.subscriptions.GetSubscription(ctx, subscriptionID)
+	if err != nil {
+		return nil, "", err
+	}
+	return current, sub.PaymentConfirmationSecret, nil
 }
 
 // RunChange implements FollowPlanUseCase.
@@ -482,6 +522,34 @@ func (uc *followPlanUseCase) StartSync(ctx context.Context, providerEventID, pro
 	return uc.workflows.Start(ctx, WorkflowSyncFollowPlan, syncFollowPlanWorkflowID(providerEventID),
 		SyncFollowPlanRequest{ProviderSubscriptionID: providerSubscriptionID},
 		InOrderOf(providerSubscriptionID), WithTimeout(followPlanWorkflowTimeout))
+}
+
+// StopRenewal implements FollowPlanUseCase.
+func (uc *followPlanUseCase) StopRenewal(ctx context.Context, in StopRenewalRequest) error {
+	attrs := []slog.Attr{
+		slog.String("provider_payment_id", in.ProviderPaymentID),
+		slog.String("cause_id", in.CauseID),
+		slog.Bool("fraud_warning", in.FraudWarning),
+	}
+	subscriptionID, err := uc.subscriptions.GetSubscriptionIDByPayment(ctx, in.ProviderPaymentID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		uc.logger.Warn(ctx, "a payment of no follow plan was disputed or warned about; manual review required", attrs...)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The dispute or warning names the change, so that a notice delivered again
+	// starts nothing new, not even after the fan chose to continue the plan.
+	if err := uc.workflows.Start(ctx, WorkflowChangeFollowPlan, WorkflowChangeFollowPlan+":"+in.CauseID, ChangeFollowPlanRequest{
+		ChangeID: in.CauseID, ProviderSubscriptionID: subscriptionID, Tier: entity.FollowPlanTierLiveHouse,
+	}, InOrderOf(subscriptionID), WithTimeout(followPlanWorkflowTimeout)); err != nil {
+		return err
+	}
+	// The log line the "Plan Payment Disputed" alert matches; keep its message
+	// and keys.
+	uc.logger.Warn(ctx, "plan payment disputed", append(attrs, slog.String("provider_subscription_id", subscriptionID))...)
+	return nil
 }
 
 // storedFollowPlan is what the step "sync" of RunSync did, as it is recorded.

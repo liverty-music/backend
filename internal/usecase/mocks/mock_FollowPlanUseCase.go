@@ -465,7 +465,7 @@ func (_c *MockFollowPlanUseCase_SetKeptArtists_Call) RunAndReturn(run func(ctx c
 }
 
 // SetTier provides a mock function for the type MockFollowPlanUseCase
-func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error) {
+func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, string, error) {
 	ret := _mock.Called(ctx, userID, tier, quoteTime)
 
 	if len(ret) == 0 {
@@ -473,8 +473,9 @@ func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, 
 	}
 
 	var r0 *entity.FollowPlan
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, *time.Time) (*entity.FollowPlan, error)); ok {
+	var r1 string
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, *time.Time) (*entity.FollowPlan, string, error)); ok {
 		return returnFunc(ctx, userID, tier, quoteTime)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, string, entity.FollowPlanTier, *time.Time) *entity.FollowPlan); ok {
@@ -484,12 +485,17 @@ func (_mock *MockFollowPlanUseCase) SetTier(ctx context.Context, userID string, 
 			r0 = ret.Get(0).(*entity.FollowPlan)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.FollowPlanTier, *time.Time) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, entity.FollowPlanTier, *time.Time) string); ok {
 		r1 = returnFunc(ctx, userID, tier, quoteTime)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(string)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(context.Context, string, entity.FollowPlanTier, *time.Time) error); ok {
+		r2 = returnFunc(ctx, userID, tier, quoteTime)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // MockFollowPlanUseCase_SetTier_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetTier'
@@ -534,12 +540,12 @@ func (_c *MockFollowPlanUseCase_SetTier_Call) Run(run func(ctx context.Context, 
 	return _c
 }
 
-func (_c *MockFollowPlanUseCase_SetTier_Call) Return(followPlan *entity.FollowPlan, err error) *MockFollowPlanUseCase_SetTier_Call {
-	_c.Call.Return(followPlan, err)
+func (_c *MockFollowPlanUseCase_SetTier_Call) Return(followPlan *entity.FollowPlan, s string, err error) *MockFollowPlanUseCase_SetTier_Call {
+	_c.Call.Return(followPlan, s, err)
 	return _c
 }
 
-func (_c *MockFollowPlanUseCase_SetTier_Call) RunAndReturn(run func(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, error)) *MockFollowPlanUseCase_SetTier_Call {
+func (_c *MockFollowPlanUseCase_SetTier_Call) RunAndReturn(run func(ctx context.Context, userID string, tier entity.FollowPlanTier, quoteTime *time.Time) (*entity.FollowPlan, string, error)) *MockFollowPlanUseCase_SetTier_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -603,6 +609,63 @@ func (_c *MockFollowPlanUseCase_StartSync_Call) Return(err error) *MockFollowPla
 }
 
 func (_c *MockFollowPlanUseCase_StartSync_Call) RunAndReturn(run func(ctx context.Context, providerEventID string, providerSubscriptionID string) error) *MockFollowPlanUseCase_StartSync_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StopRenewal provides a mock function for the type MockFollowPlanUseCase
+func (_mock *MockFollowPlanUseCase) StopRenewal(ctx context.Context, in usecase.StopRenewalRequest) error {
+	ret := _mock.Called(ctx, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StopRenewal")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.StopRenewalRequest) error); ok {
+		r0 = returnFunc(ctx, in)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockFollowPlanUseCase_StopRenewal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StopRenewal'
+type MockFollowPlanUseCase_StopRenewal_Call struct {
+	*mock.Call
+}
+
+// StopRenewal is a helper method to define mock.On call
+//   - ctx context.Context
+//   - in usecase.StopRenewalRequest
+func (_e *MockFollowPlanUseCase_Expecter) StopRenewal(ctx any, in any) *MockFollowPlanUseCase_StopRenewal_Call {
+	return &MockFollowPlanUseCase_StopRenewal_Call{Call: _e.mock.On("StopRenewal", ctx, in)}
+}
+
+func (_c *MockFollowPlanUseCase_StopRenewal_Call) Run(run func(ctx context.Context, in usecase.StopRenewalRequest)) *MockFollowPlanUseCase_StopRenewal_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.StopRenewalRequest
+		if args[1] != nil {
+			arg1 = args[1].(usecase.StopRenewalRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_StopRenewal_Call) Return(err error) *MockFollowPlanUseCase_StopRenewal_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_StopRenewal_Call) RunAndReturn(run func(ctx context.Context, in usecase.StopRenewalRequest) error) *MockFollowPlanUseCase_StopRenewal_Call {
 	_c.Call.Return(run)
 	return _c
 }

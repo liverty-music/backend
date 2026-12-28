@@ -30,8 +30,8 @@ tool (
 )
 
 require (
-	buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261228090701-c141156ef2a9.1
-	buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261228090701-c141156ef2a9.2
+	buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261228130255-9f46a48df2eb.1
+	buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261228130255-9f46a48df2eb.2
 	buf.build/gen/go/pocketsign/apis/connectrpc/go/v2 v2.0.1-20261013105838-b6e033b1b614.1
 	buf.build/gen/go/pocketsign/apis/protocolbuffers/go v1.36.12-20261013105838-b6e033b1b614.2
 	buf.build/go/protovalidate v1.4.1
@@ -54,6 +54,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.1-0.20261212160350-e2af963a22ae
 	github.com/jwx-go/jwkfetch/v4 v4.0.4
 	github.com/kelseyhightower/envconfig v1.4.0
+	github.com/klauspost/compress v1.21.0
 	github.com/lestrrat-go/httprc/v3 v3.0.6
 	github.com/lestrrat-go/jwx/v4 v4.8.0
 	github.com/pannpers/go-apperr v1.3.1
@@ -171,7 +172,6 @@ require (
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jdx/go-netrc v1.0.0 // indirect
 	github.com/jedib0t/go-pretty/v6 v6.7.8 // indirect
-	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/klauspost/pgzip v1.3.0 // indirect
 	github.com/knadh/koanf/maps v0.1.2 // indirect
 	github.com/knadh/koanf/parsers/yaml v1.1.0 // indirect

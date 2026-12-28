@@ -241,6 +241,10 @@ type FollowPlanSubscription struct {
 	// PeriodEndTime is when the current period ends; set while Active or
 	// PaymentFailed.
 	PeriodEndTime *time.Time
+	// PaymentConfirmationSecret is what the fan's app completes the charge of an
+	// upgrade with while that charge waits for the fan; empty otherwise. It is
+	// never stored.
+	PaymentConfirmationSecret string
 }
 
 // StartedFollowPlanSubscription is a subscription StartSubscription opened.
@@ -314,21 +318,25 @@ type FollowPlanSubscriptions interface {
 	PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to FollowPlanTier, quoteTime time.Time) (*FollowPlanQuote, error)
 
 	// ChangeSubscription moves the subscription from tier from to tier to,
-	// replacing any scheduled change: a bigger tier at once, charging the
-	// prorated difference and withdrawing a scheduled change only after the
-	// charge; a smaller paid tier at the end of the period; LiveHouse by ending
+	// replacing any scheduled change: a bigger tier once the prorated
+	// difference is paid, which also withdraws a scheduled change; a smaller
+	// paid tier at the end of the period; LiveHouse by ending
 	// with the period; the current tier by withdrawing any scheduled change.
 	// A quoteTime, used only for a bigger tier, computes the difference as of
 	// that time, so the charge is what [PreviewSubscriptionChange] quoted for
 	// it; nil computes it as of now. changeID names the change: the charge of
 	// one changeID is made once, however often the call is repeated.
 	//
+	// When the saved card does not pay a bigger tier (declined, or its issuer
+	// asks the fan to authenticate), the call succeeds, the subscription
+	// stays as it is, and the charge waits for the fan: GetSubscription returns
+	// the secret to complete it with. It lapses after 23 hours, and a later
+	// change of the subscription voids it.
+	//
 	// # Possible errors
 	//
 	//   - Aborted: quoteTime is before the current period began; nothing
 	//     changes.
-	//   - FailedPrecondition: the charge for a bigger tier was declined or
-	//     needs the fan to confirm it; nothing changes.
 	//   - NotFound: the subscription does not exist or has ended.
 	//   - Unavailable: the payment provider cannot be reached.
 	ChangeSubscription(ctx context.Context, changeID, providerSubscriptionID string, from, to FollowPlanTier, quoteTime *time.Time) error
@@ -352,6 +360,17 @@ type FollowPlanSubscriptions interface {
 	//     is not a paid tier's).
 	//   - Unavailable: the payment provider cannot be reached.
 	GetSubscription(ctx context.Context, providerSubscriptionID string) (*FollowPlanSubscription, error)
+
+	// GetSubscriptionIDByPayment returns the provider subscription id of the
+	// follow plan subscription the payment was made for: its first month, a
+	// renewal or the difference of an upgrade.
+	//
+	// # Possible errors
+	//
+	//   - NotFound: unknown payment, or one made for no follow plan
+	//     subscription.
+	//   - Unavailable: the payment provider cannot be reached.
+	GetSubscriptionIDByPayment(ctx context.Context, providerPaymentID string) (string, error)
 
 	// CreateBillingPageLink returns a short-lived link to the payment
 	// provider's billing page for the customer, where the fan updates the card

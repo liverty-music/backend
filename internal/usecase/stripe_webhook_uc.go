@@ -29,6 +29,10 @@ const (
 	// StripeEventChargeDisputeClosed fires when a dispute closes. It is settled
 	// by DisputeUseCase.Settle.
 	StripeEventChargeDisputeClosed StripeEventType = "charge.dispute.closed"
+	// StripeEventRadarEarlyFraudWarningCreated fires when the card issuer warns
+	// that a payment is fraudulent, usually before a dispute. It stops the
+	// renewal of the follow plan the payment was made for.
+	StripeEventRadarEarlyFraudWarningCreated StripeEventType = "radar.early_fraud_warning.created"
 	// StripeEventTransferReversed fires when a Transfer is reversed via a
 	// transfer_reversal. Used for audit confirmation.
 	StripeEventTransferReversed StripeEventType = "transfer.reversed"
@@ -57,11 +61,13 @@ const (
 	StripeEventCustomerSubscriptionDeleted StripeEventType = "customer.subscription.deleted"
 )
 
-// FollowPlanSyncStarter starts the workflow that brings a fan's FollowPlan in
-// line with a plan subscription. FollowPlanUseCase satisfies it.
-type FollowPlanSyncStarter interface {
+// FollowPlanStarter starts what a notice of the payment provider asks of a
+// fan's FollowPlan. FollowPlanUseCase satisfies it.
+type FollowPlanStarter interface {
 	// StartSync is [FollowPlanUseCase.StartSync].
 	StartSync(ctx context.Context, providerEventID, providerSubscriptionID string) error
+	// StopRenewal is [FollowPlanUseCase.StopRenewal].
+	StopRenewal(ctx context.Context, in StopRenewalRequest) error
 }
 
 // DisputeStarter starts the workflows that answer and settle a dispute.
@@ -90,12 +96,16 @@ type StripeWebhookEvent struct {
 	// ProviderPaymentID is the payment provider's ID for the payment ("pi_...") of the
 	// charge, if the handler could extract it from the event payload. The use
 	// case layer resolves this to an Order via OrderRepository. For
-	// charge.dispute.* events it is the dispute's payment_intent field.
+	// charge.dispute.* events and an early fraud warning it is the object's
+	// payment_intent field.
 	// May be empty when unavailable or for non-charge events.
 	ProviderPaymentID string
 	// ProviderDisputeID is the dispute of a charge.dispute.* event ("du_...");
 	// empty otherwise.
 	ProviderDisputeID string
+	// ProviderFraudWarningID is the warning of a radar.early_fraud_warning.*
+	// event ("issfr_..."); empty otherwise.
+	ProviderFraudWarningID string
 	// ProviderDisputeStatus is the provider's status of that dispute, as the
 	// notice carries it.
 	ProviderDisputeStatus string
@@ -136,6 +146,11 @@ type StripeWebhookService interface {
 	// effect for one that is not a follow plan subscription; the notice is
 	// acknowledged once the workflow is started.
 	//
+	// A dispute opened or escalated against a payment of no Order, and an early
+	// fraud warning (radar.early_fraud_warning.created), run
+	// FollowPlanUseCase.StopRenewal, which has no effect for a payment of no
+	// follow plan.
+	//
 	// # Possible errors
 	//
 	//  - Internal: database or payment-provider failure during dispatch.
@@ -151,7 +166,7 @@ type stripeWebhookService struct {
 	cardAuthorizations entity.CardAuthorizationRepository
 	lotteryEntries     LotteryEntryUseCase
 	resaleEntries      ResaleEntryUseCase
-	followPlans        FollowPlanSyncStarter
+	followPlans        FollowPlanStarter
 	logger             *logging.Logger
 }
 
@@ -167,7 +182,7 @@ func NewStripeWebhookService(
 	cardAuthorizations entity.CardAuthorizationRepository,
 	lotteryEntries LotteryEntryUseCase,
 	resaleEntries ResaleEntryUseCase,
-	followPlans FollowPlanSyncStarter,
+	followPlans FollowPlanStarter,
 	logger *logging.Logger,
 ) StripeWebhookService {
 	return &stripeWebhookService{
@@ -243,6 +258,8 @@ func (s *stripeWebhookService) dispatch(ctx context.Context, event StripeWebhook
 		return s.startRespond(ctx, event, true)
 	case StripeEventChargeDisputeClosed:
 		return s.startSettle(ctx, event)
+	case StripeEventRadarEarlyFraudWarningCreated:
+		return s.stopRenewalAfterWarning(ctx, event)
 	case StripeEventPaymentIntentAmountCapturableUpdated:
 		return s.confirmEntry(ctx, event)
 	case StripeEventCustomerSubscriptionCreated, StripeEventCustomerSubscriptionUpdated, StripeEventCustomerSubscriptionDeleted:
@@ -299,12 +316,42 @@ func (s *stripeWebhookService) syncFollowPlan(ctx context.Context, event StripeW
 	return nil
 }
 
+// stopRenewalAfterWarning stops the renewal of the follow plan whose payment
+// the card issuer warns about. A warning on any other payment has no effect.
+func (s *stripeWebhookService) stopRenewalAfterWarning(ctx context.Context, event StripeWebhookEvent) error {
+	if event.ProviderPaymentID == "" || event.ProviderFraudWarningID == "" {
+		s.logger.Warn(ctx, "stripe webhook: early fraud warning without a payment or warning ID; manual review required",
+			slog.String("event_id", event.ProviderEventID))
+		return nil
+	}
+	return s.stopRenewal(ctx, event, StopRenewalRequest{
+		ProviderPaymentID: event.ProviderPaymentID, CauseID: event.ProviderFraudWarningID, FraudWarning: true,
+	})
+}
+
+func (s *stripeWebhookService) stopRenewal(ctx context.Context, event StripeWebhookEvent, req StopRenewalRequest) error {
+	if err := s.followPlans.StopRenewal(ctx, req); err != nil {
+		return apperr.Wrap(err, codes.Internal, "stripe webhook: failed to stop the renewal of a follow plan",
+			slog.String("event_id", event.ProviderEventID), slog.String("provider_payment_id", req.ProviderPaymentID))
+	}
+	return nil
+}
+
 // startRespond starts the answer to a dispute opened against an Order's
 // payment, or, for the notice that the money was taken back, to its escalation.
+// A payment of no Order may be a follow plan's, whose renewal is stopped.
 func (s *stripeWebhookService) startRespond(ctx context.Context, event StripeWebhookEvent, escalation bool) error {
 	orderID, ok, err := s.disputedOrder(ctx, event)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		if event.ProviderPaymentID == "" || event.ProviderDisputeID == "" {
+			return nil
+		}
+		return s.stopRenewal(ctx, event, StopRenewalRequest{
+			ProviderPaymentID: event.ProviderPaymentID, CauseID: event.ProviderDisputeID,
+		})
 	}
 	if err := s.disputes.StartRespond(ctx, RespondDisputeRequest{
 		OrderID:           orderID,
@@ -333,8 +380,16 @@ func (s *stripeWebhookService) startSettle(ctx context.Context, event StripeWebh
 			slog.String("event_id", event.ProviderEventID), slog.String("status", event.ProviderDisputeStatus))
 	}
 	orderID, ok, err := s.disputedOrder(ctx, event)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		// A follow plan's payment has no Settlement to correct: the opened
+		// dispute already stopped the renewal and alerted an admin.
+		s.logger.Info(ctx, "stripe webhook: a dispute of no order was closed",
+			slog.String("provider_dispute_id", event.ProviderDisputeID), slog.String("provider_payment_id", event.ProviderPaymentID),
+			slog.String("status", event.ProviderDisputeStatus))
+		return nil
 	}
 	if err := s.disputes.StartSettle(ctx, SettleDisputeRequest{
 		OrderID:           orderID,
@@ -348,7 +403,7 @@ func (s *stripeWebhookService) startSettle(ctx context.Context, event StripeWebh
 
 // disputedOrder finds the Order of a dispute notice by its provider payment ID.
 // It reports false, with no error, when the notice names no payment or one of
-// no Order: it is acknowledged and left for manual review.
+// no Order, which the caller handles.
 func (s *stripeWebhookService) disputedOrder(ctx context.Context, event StripeWebhookEvent) (entity.OrderID, bool, error) {
 	attrs := []slog.Attr{
 		slog.String("event_id", event.ProviderEventID),
@@ -361,8 +416,6 @@ func (s *stripeWebhookService) disputedOrder(ctx context.Context, event StripeWe
 	}
 	order, err := s.orderRepo.GetByProviderPaymentID(ctx, event.ProviderPaymentID)
 	if errors.Is(err, apperr.ErrNotFound) {
-		// Possibly a test event or a charge not issued by our platform.
-		s.logger.Warn(ctx, "stripe webhook: dispute notice for unknown provider payment ID; manual review required", attrs...)
 		return "", false, nil
 	}
 	if err != nil {
