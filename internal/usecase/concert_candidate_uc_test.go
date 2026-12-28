@@ -292,6 +292,7 @@ func TestConcertCandidateUseCase_Approve(t *testing.T) {
 		t.Parallel()
 		d := newApprovalTestDeps(t, artist)
 		sc := d.candidate(new("JP-13"), nil, new("P"))
+		d.venueRepo.EXPECT().GetByListedName(mock.Anything, "Zepp Haneda(TOKYO)", "JP-13").Return(nil, notFound("venue")).Once()
 		d.venueRepo.EXPECT().GetByPlaceID(mock.Anything, "P").Return(&entity.Venue{ID: "venue-existing", GooglePlaceID: new("P")}, nil).Once()
 		d.slotFree()
 		d.inserts()
@@ -373,6 +374,23 @@ func TestConcertCandidateUseCase_Approve(t *testing.T) {
 			assert.ErrorIs(t, d.approve(sc, tc.give, tc.tz), apperr.ErrInvalidArgument)
 		})
 	}
+
+	t.Run("Listed name stored at another place", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Listed name stored at another place"
+		d := newApprovalTestDeps(t, artist)
+		sc := d.candidate(new("JP-13"), nil, new("P"))
+		d.venueRepo.EXPECT().GetByListedName(mock.Anything, "Zepp Haneda(TOKYO)", "JP-13").
+			Return(&entity.Venue{ID: "venue-named", GooglePlaceID: new("Q")}, nil).Once()
+		d.slotFree()
+		d.inserts()
+		d.deletes(sc.ID)
+
+		// Neither GetByPlaceID nor BackfillPlaceID is expected: the Venue keeps Q.
+		require.NoError(t, d.approve(sc, nil, nil))
+
+		assert.Equal(t, "venue-named", d.createdConcerts[0].VenueID)
+	})
 
 	t.Run("Catalog down while creating the venue", func(t *testing.T) {
 		t.Parallel()

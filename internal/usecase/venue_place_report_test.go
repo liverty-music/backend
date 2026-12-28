@@ -99,23 +99,20 @@ func TestCreateFromDiscovered_PlacesToCheck(t *testing.T) {
 		})
 
 		// @spec components/usecase/concert/create-from-discovered "Stored Venue given a place picked by relevance"
-		t.Run(kind+": tell the admins of a stored Venue given such a place", func(t *testing.T) {
+		t.Run(kind+": tell nothing of a stored Venue that takes no such place", func(t *testing.T) {
 			t.Parallel()
 			h := newCreationHarness(t)
 			h.findsNoArtistEvents(runsOfFind(kind))
 			h.createsSeries(1)
+			h.venueNamed("Hall", "JP-13", &entity.Venue{ID: "venue-1"})
 			h.resolvesPlace("Hall", elsewhere("Hall"))
-			h.venue.EXPECT().GetByPlaceID(mock.Anything, "place-Hall").Return(nil, notFound("venue")).Once()
-			h.venue.EXPECT().GetByListedName(mock.Anything, "Hall", "JP-13").Return(&entity.Venue{ID: "venue-1"}, nil).Once()
-			h.venue.EXPECT().BackfillPlaceID(mock.Anything, "venue-1", "place-Hall").Return(nil).Once()
-			h.slotsFree(1)
-			h.publishes(1)
+			h.stages(1)
 
+			// Neither BackfillPlaceID nor Create is expected.
 			require.NoError(t, run(h, showsAt("Hall")))
 
-			told := h.toldOfPlaces(t)
-			require.Len(t, told, 1)
-			assert.Equal(t, "Hall", told[0]["venues"])
+			assert.Len(t, h.staged, 1)
+			assert.Empty(t, h.toldOfPlaces(t))
 		})
 
 		// @spec components/usecase/concert/create-from-discovered "Every place has the listed name"
