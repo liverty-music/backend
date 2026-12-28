@@ -38,6 +38,7 @@ packages:
       IdentityRemover: {}
       IdentityVerificationRepository: {}
       IssuanceRepository: {}
+      ListeningDumpSource: {}
       LotteryEntryRepository: {}
       LotteryLossEmailSender: {}
       NamesakeCatalog: {}
@@ -69,6 +70,7 @@ packages:
       SettlementRepository: {}
       SignInLinkSender: {}
       SimilarArtistLister: {}
+      SimilarArtistRepository: {}
       TicketJourneyRepository: {}
       TicketRepository: {}
       TicketSaleReminderRepository: {}

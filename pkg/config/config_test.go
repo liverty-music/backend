@@ -1097,7 +1097,7 @@ func TestOtherProcessesReadNoManagementCredential(t *testing.T) {
 		return slices.DeleteFunc(envconfigNames(reflect.TypeOf(cfg)), func(name string) bool { return !strings.Contains(name, "MACHINE_KEY") })
 	}
 
-	for _, cfg := range []any{ServerConfig{}, WorkerConfig{}, JobConfig{}, SeriesImageProcessorConfig{}, ArtistHeroMirrorConfig{}, MusicCatalogImportConfig{}} {
+	for _, cfg := range []any{ServerConfig{}, WorkerConfig{}, JobConfig{}, SeriesImageProcessorConfig{}, ArtistHeroMirrorConfig{}, MusicCatalogImportConfig{}, ListeningImportConfig{}} {
 		assert.Empty(t, managementKeys(cfg), "%T", cfg)
 	}
 	assert.Len(t, managementKeys(IdentityConfig{}), 3, "the name the credentials are found by")
@@ -1107,7 +1107,7 @@ func TestOtherProcessesReadNoManagementCredential(t *testing.T) {
 func TestOtherProcessesReadNoIntrospectionKey(t *testing.T) {
 	t.Parallel()
 
-	for _, cfg := range []any{WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageProcessorConfig{}, ArtistHeroMirrorConfig{}} {
+	for _, cfg := range []any{WorkerConfig{}, JobConfig{}, IdentityConfig{}, SeriesImageProcessorConfig{}, ArtistHeroMirrorConfig{}, ListeningImportConfig{}} {
 		for _, name := range envconfigNames(reflect.TypeOf(cfg)) {
 			assert.NotContains(t, name, "INTROSPECTION_KEY", "%T reads %s", cfg, name)
 		}
@@ -1365,6 +1365,19 @@ func TestLoad_MusicCatalogImportConfig(t *testing.T) {
 		assert.Equal(t, "https://data.metabrainz.org/pub/musicbrainz/data/fullexport/", cfg.DumpBaseURL)
 		assert.NoError(t, cfg.Validate())
 	})
+}
+
+func TestLoad_ListeningImportConfig(t *testing.T) {
+	// t.Setenv forbids t.Parallel.
+	t.Setenv("ENVIRONMENT", "local")
+	t.Setenv("DATABASE_NAME", "testdb")
+	t.Setenv("DATABASE_USER", "testuser")
+
+	cfg, err := Load[ListeningImportConfig]()
+
+	require.NoError(t, err)
+	assert.Equal(t, "https://data.metabrainz.org/pub/musicbrainz/listenbrainz/fullexport/", cfg.DumpBaseURL)
+	assert.NoError(t, cfg.Validate())
 }
 
 // validFollowPlanConfig is a complete follow plan configuration.
