@@ -24,6 +24,32 @@ COMMENT ON COLUMN "_correct_venue_places_backup"."row_data" IS 'The row before t
 -- catalog's terms do not allow to keep.
 SET LOCAL lock_timeout = '5s';
 
+-- The lock order of the application is Series, then Event (backend AGENTS.md,
+-- "A change that depends on what it read"): every Series and Event this file
+-- changes is locked first, before any Venue. A writer that holds a Series and
+-- inserts an Event, whose foreign key locks the Venue, is then waited for
+-- instead of deadlocking. The ids are the 14 Venues of the merges and the
+-- Event that moves.
+DO $$
+DECLARE
+  merged CONSTANT uuid[] := ARRAY[
+    '01a10f24-d4d4-70f2-9f97-5e98f76e7d56', '01a05c3a-8f08-7302-87e1-ba8c64955e54',
+    '01a27e18-3825-7d00-bb13-f2112c093c6c', '01a19677-20b7-7526-b1de-ea0ee682e983',
+    '01a2697b-df95-7f7f-be16-4cbbad91af0f', '01a11b3e-4bc9-72e9-90de-52dd64d5aaa4',
+    '01a25934-c9be-7525-8e99-afb131c9da27', '019e3432-881a-73e9-a1b2-e8e8ee3c0598',
+    '019e3432-9187-7f1c-9568-68bd22c3ce7c', '01a10f26-5653-7bd7-ae06-74413c3419f1',
+    '01a05c45-d5bf-7393-be00-43354e96d31d', '01a05c68-0b7e-7273-aebd-3f11df68d763',
+    '01a05c45-d4a4-7df0-a14d-21db926dcdb6', '019e3432-a719-7003-b98c-769452aeed4c'
+  ];
+  moved CONSTANT uuid := '01a21dce-8134-75d7-8cc2-9375cf51b612';
+BEGIN
+  PERFORM 1 FROM series WHERE id IN (
+    SELECT e.series_id FROM events e WHERE e.venue_id = ANY (merged) OR e.id = moved
+  ) ORDER BY id FOR UPDATE;
+  PERFORM 1 FROM events WHERE venue_id = ANY (merged) OR id = moved ORDER BY id FOR UPDATE;
+END
+$$;
+
 -- 15 Venues get the right place and 24 lose their place. Their coordinates are
 -- removed; the daily venue-coordinates-refresh run reads new ones.
 DO $$
@@ -200,11 +226,6 @@ BEGIN
       RAISE NOTICE 'skipped merge of venue %: venue % no longer holds a place', pair.source, pair.target;
       CONTINUE;
     END IF;
-
-    PERFORM 1 FROM series WHERE id IN (
-      SELECT e.series_id FROM events e WHERE e.venue_id IN (pair.source, pair.target)
-    ) ORDER BY id FOR UPDATE;
-    PERFORM 1 FROM events WHERE venue_id IN (pair.source, pair.target) ORDER BY id FOR UPDATE;
 
     -- Leave the pair to a person when it is not clear which Events are one
     -- performance, or when one of them is more than a discovered Event.

@@ -3,7 +3,9 @@ package migrationtest
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -215,4 +217,58 @@ func TestMigration_CorrectVenuePlaces(t *testing.T) {
 		GROUP BY v.admin_area, n HAVING count(DISTINCT v.id) > 1
 	) AS shared`).Scan(&sharedNames))
 	assert.Zero(t, sharedNames, "no listed name belongs to two Venues of one admin area")
+}
+
+// TestMigration_CorrectVenuePlacesLockOrder applies the migration while a
+// transaction holds a Series and then inserts an Event of it at a Venue the
+// migration merges, as discovery does. The migration takes the Series first
+// too, so it waits instead of deadlocking.
+func TestMigration_CorrectVenuePlacesLockOrder(t *testing.T) {
+	ctx := context.Background()
+	conn, apply := setupScratchDatabase(t, ctx, correctPlacesPrevious)
+
+	mustExec := func(sql string, args ...any) {
+		t.Helper()
+		_, err := conn.Exec(ctx, sql, args...)
+		require.NoError(t, err, sql)
+	}
+	series := id(1)
+	mustExec(`SET session_replication_role = replica`)
+	mustExec(`INSERT INTO venues (id, name, listed_venue_name, admin_area, time_zone, google_place_id)
+		VALUES ($1, 'Hall', 'Hall', 'JP-23', 'Asia/Tokyo', $2), ($3, 'Kept', 'Kept', 'JP-23', 'Asia/Tokyo', 'place-kept')`,
+		nagoyaHall, nagoyaHallWrong, nagoyaKept)
+	mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, series)
+	mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-01')`, id(10), series, nagoyaHall)
+	mustExec(`SET session_replication_role = origin`)
+
+	writer, err := pgx.ConnectConfig(ctx, conn.Config().Copy())
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, writer.Close(ctx)) }()
+	tx, err := writer.Begin(ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, `SELECT 1 FROM series WHERE id = $1 FOR UPDATE`, series)
+	require.NoError(t, err)
+
+	applied := make(chan struct{})
+	go func() {
+		defer close(applied)
+		apply(correctPlacesVersion)
+	}()
+	waiting := func() bool {
+		var n int
+		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n))
+		return n > 0
+	}
+	for deadline := time.Now().Add(30 * time.Second); !waiting(); time.Sleep(10 * time.Millisecond) {
+		require.True(t, time.Now().Before(deadline), "the migration never waited for the Series")
+	}
+
+	_, err = tx.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-02')`, id(11), series, nagoyaHall)
+	assert.NoError(t, err)
+	assert.NoError(t, tx.Commit(ctx))
+	<-applied
+
+	var moved int
+	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events WHERE venue_id = $1`, nagoyaKept).Scan(&moved))
+	assert.Equal(t, 2, moved, "the Event inserted meanwhile moves too")
 }
