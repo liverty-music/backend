@@ -341,18 +341,25 @@ type ServerSettings struct {
 	// Host to bind to
 	Host string `envconfig:"SERVER_HOST" default:"localhost"`
 
-	// Read header timeout in milliseconds
-	ReadHeaderTimeout time.Duration `envconfig:"SERVER_READ_HEADER_TIMEOUT" default:"500ms"`
+	// ReadHeaderTimeout bounds reading a request's headers.
+	ReadHeaderTimeout time.Duration `envconfig:"SERVER_READ_HEADER_TIMEOUT" default:"5s"`
 
-	// Read timeout in milliseconds
-	ReadTimeout time.Duration `envconfig:"SERVER_READ_TIMEOUT" default:"1000ms"`
+	// ReadTimeout bounds reading a whole request. The load balancer passes the
+	// body on as the caller's network delivers it, so this is as long as
+	// HandlerTimeout: the server never gives up on a body before it would give
+	// up on the call, and still gives up on one that never finishes.
+	ReadTimeout time.Duration `envconfig:"SERVER_READ_TIMEOUT" default:"30s"`
 
 	// Handler timeout is the default safety net for all RPCs.
 	// Individual RPC deadlines are controlled by client-side timeoutMs.
 	HandlerTimeout time.Duration `envconfig:"SERVER_HANDLER_TIMEOUT" default:"30s"`
 
-	// Idle timeout in seconds
-	IdleTimeout time.Duration `envconfig:"SERVER_IDLE_TIMEOUT" default:"3s"`
+	// IdleTimeout bounds how long an idle connection is kept. The load balancer
+	// keeps its connections for 600s, which cannot be configured, so this is
+	// longer: a server that closes first can close a connection the load
+	// balancer is about to use, and the caller receives 502.
+	// https://docs.cloud.google.com/load-balancing/docs/https/request-distribution
+	IdleTimeout time.Duration `envconfig:"SERVER_IDLE_TIMEOUT" default:"620s"`
 
 	// Allowed CORS origins
 	AllowedOrigins []string `envconfig:"CORS_ALLOWED_ORIGINS"`
@@ -796,13 +803,14 @@ type WebhookSettings struct {
 	Host string `envconfig:"WEBHOOK_HOST" default:"0.0.0.0"`
 
 	// Read header timeout.
-	ReadHeaderTimeout time.Duration `envconfig:"WEBHOOK_READ_HEADER_TIMEOUT" default:"500ms"`
+	ReadHeaderTimeout time.Duration `envconfig:"WEBHOOK_READ_HEADER_TIMEOUT" default:"5s"`
 
 	// Read timeout.
 	ReadTimeout time.Duration `envconfig:"WEBHOOK_READ_TIMEOUT" default:"5s"`
 
-	// Idle timeout.
-	IdleTimeout time.Duration `envconfig:"WEBHOOK_IDLE_TIMEOUT" default:"30s"`
+	// Idle timeout. Longer than the 600s the load balancer in front of the
+	// Stripe webhook keeps its connections (see ServerSettings.IdleTimeout).
+	IdleTimeout time.Duration `envconfig:"WEBHOOK_IDLE_TIMEOUT" default:"620s"`
 
 	// PreAccessTokenAudience is the expected `aud` claim for webhook JWTs
 	// delivered to `POST /pre-access-token`. Must match the audience
