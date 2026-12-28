@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS venues (
     time_zone TEXT NOT NULL,
     country_code TEXT NOT NULL GENERATED ALWAYS AS (left(admin_area, 2)) STORED,
     coordinates_fetch_time TIMESTAMPTZ,
+    other_listed_venue_names TEXT[] NOT NULL DEFAULT '{}',
     CONSTRAINT chk_venues_name_not_empty CHECK (name <> ''),
     CONSTRAINT chk_venues_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_venues_admin_area_first_level CHECK (admin_area_first_level),
@@ -160,6 +161,7 @@ COMMENT ON COLUMN venues.time_zone IS 'IANA time zone of the venue, in which its
 COMMENT ON COLUMN venues.country_code IS 'Country of the venue, the first two letters of admin_area; with time_zone it lets the foreign key require a zone of that country';
 COMMENT ON COLUMN venues.coordinates_fetch_time IS 'When the coordinates were read from the map catalog; set exactly when they are';
 COMMENT ON COLUMN venues.listed_venue_name IS 'Raw scraped venue name as returned by Gemini; used for DB-first lookup to avoid redundant Places API calls';
+COMMENT ON COLUMN venues.other_listed_venue_names IS 'Other listed venue names the venue is also found by: names of Venues merged into it. Only migrations write it.';
 
 -- Series type enum
 CREATE TYPE series_type AS ENUM ('TOUR', 'SINGLE', 'FESTIVAL');

@@ -144,12 +144,26 @@ func (h *creationHarness) resolvesPlace(name string, place *entity.VenuePlace) {
 	if place.CountryCode == "" {
 		place.CountryCode = "JP"
 	}
+	h.noVenueNamed(name, "JP-13")
 	h.place.EXPECT().SearchPlace(mock.Anything, name, "JP-13").Return([]*entity.VenuePlace{place}, nil).Once()
+}
+
+// noVenueNamed answers the lookup by listed name in area with NotFound. A test
+// whose Venue has the name expects it with venueNamed first, which then
+// answers instead.
+func (h *creationHarness) noVenueNamed(name, area string) {
+	h.venue.EXPECT().GetByListedName(mock.Anything, name, area).Return(nil, notFound("venue")).Maybe()
+}
+
+// venueNamed expects the lookup by listed name in area to find venue.
+func (h *creationHarness) venueNamed(name, area string, venue *entity.Venue) {
+	h.venue.EXPECT().GetByListedName(mock.Anything, name, area).Return(venue, nil)
 }
 
 // cannotResolvePlace expects Google Places to be asked once for the listed
 // venue name and to find no place.
 func (h *creationHarness) cannotResolvePlace(name string) {
+	h.noVenueNamed(name, "JP-13")
 	h.place.EXPECT().SearchPlace(mock.Anything, name, "JP-13").Return(nil, nil).Once()
 }
 
@@ -157,7 +171,7 @@ func (h *creationHarness) cannotResolvePlace(name string) {
 // id nor listedName, to be created, and records it.
 func (h *creationHarness) createsVenue(placeID, listedName string) {
 	h.venue.EXPECT().GetByPlaceID(mock.Anything, placeID).Return(nil, notFound("venue")).Once()
-	h.venue.EXPECT().GetByListedName(mock.Anything, listedName, "JP-13").Return(nil, notFound("venue")).Once()
+	h.noVenueNamed(listedName, "JP-13")
 	h.venue.EXPECT().Create(mock.Anything, mock.MatchedBy(func(v *entity.Venue) bool {
 		return v.GooglePlaceID != nil && *v.GooglePlaceID == placeID
 	})).RunAndReturn(func(_ context.Context, v *entity.Venue) (string, error) {
@@ -1037,6 +1051,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		stored := &entity.Concert{LocalDate: day, ListedVenueName: new("Venue A"), VenueID: "venue-1"}
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return([]*entity.Concert{stored}, nil).Once()
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Once()
+		h.noVenueNamed("Venue A", "JP-13")
 		h.createsSeries(1)
 		h.stages(1)
 
@@ -1070,6 +1085,7 @@ func TestConcertCandidateUseCase_Approve_FillOnly(t *testing.T) {
 			AdminArea: new("JP-13"), ResolvedPlaceID: &placeID,
 		}
 		d.pending(sc)
+		d.venueRepo.EXPECT().GetByListedName(mock.Anything, listed, "JP-13").Return(nil, notFound("venue")).Once()
 		d.venueRepo.EXPECT().GetByPlaceID(mock.Anything, placeID).
 			Return(&entity.Venue{ID: "venue-fill", Name: listed, GooglePlaceID: &placeID, ListedVenueName: &listed}, nil).Once()
 		d.concertRepo.EXPECT().FindEventsByVenueAndDate(mock.Anything, []string{"venue-fill"}, []time.Time{day}).
@@ -1179,10 +1195,9 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h := newCreationHarness(t)
 		h.findsNoArtistEvents(1)
 		h.createsSeries(1)
-		h.resolvesPlace("Zepp Haneda", &entity.VenuePlace{ProviderUserID: "place-new", Name: "Zepp Haneda (TOKYO)"})
+		h.venueNamed("Zepp Haneda", "JP-13", &entity.Venue{ID: "venue-listed"})
+		h.resolvesPlace("Zepp Haneda", &entity.VenuePlace{ProviderUserID: "place-new", Name: "ZEPP HANEDA"})
 		h.venue.EXPECT().GetByPlaceID(mock.Anything, "place-new").Return(nil, notFound("venue")).Once()
-		h.venue.EXPECT().GetByListedName(mock.Anything, "Zepp Haneda", "JP-13").
-			Return(&entity.Venue{ID: "venue-listed"}, nil).Once()
 		h.venue.EXPECT().BackfillPlaceID(mock.Anything, "venue-listed", "place-new").Return(nil).Once()
 		h.slotsFree(1)
 		h.publishes(1)
@@ -1196,11 +1211,105 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		assert.Equal(t, "venue-listed", h.createdConcerts[0].VenueID)
 	})
 
+	for kind, run := range map[string]func(*creationHarness, entity.ConcertDiscoveredData) error{
+		"usecase": func(h *creationHarness, data entity.ConcertDiscoveredData) error {
+			return h.uc.CreateFromDiscovered(context.Background(), data)
+		},
+		"workflow": func(h *creationHarness, data entity.ConcertDiscoveredData) error {
+			_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, data)
+			return err
+		},
+	} {
+		// SearchPlace is not expected in these: a search would fail the test.
+		// @spec components/usecase/concert/create-from-discovered "Name already stored"
+		t.Run(kind+": Name already stored", func(t *testing.T) {
+			t.Parallel()
+			h := newCreationHarness(t)
+			h.findsNoArtistEvents(runsOfFind(kind))
+			h.createsSeries(1)
+			h.venueNamed("The Eastern", "US-GA", &entity.Venue{ID: "venue-eastern", GooglePlaceID: new("place-eastern")})
+			h.slotsFree(1)
+			h.publishes(1)
+
+			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
+				AdminArea: new("US-GA"), TimeZone: new("America/New_York"), ListedVenueName: "The Eastern", LocalDate: localDate,
+			})))
+
+			require.Len(t, h.createdConcerts, 1)
+			assert.Equal(t, "venue-eastern", h.createdConcerts[0].VenueID)
+		})
+
+		// @spec components/usecase/concert/create-from-discovered "Name of a merged Venue"
+		t.Run(kind+": Name of a merged Venue", func(t *testing.T) {
+			t.Parallel()
+			h := newCreationHarness(t)
+			h.findsNoArtistEvents(runsOfFind(kind))
+			h.createsSeries(1)
+			h.venueNamed("Terminal 5", "US-NY", &entity.Venue{
+				ID: "venue-survivor", GooglePlaceID: new("place-survivor"),
+				ListedVenueName: new("Terminal 5 New York"), OtherListedVenueNames: []string{"Terminal 5"},
+			})
+			h.slotsFree(1)
+			h.publishes(1)
+
+			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
+				AdminArea: new("US-NY"), TimeZone: new("America/New_York"), ListedVenueName: "Terminal 5", LocalDate: localDate,
+			})))
+
+			require.Len(t, h.createdConcerts, 1)
+			assert.Equal(t, "venue-survivor", h.createdConcerts[0].VenueID)
+		})
+
+		// @spec components/usecase/concert/create-from-discovered "Removed place does not come back"
+		t.Run(kind+": Removed place does not come back", func(t *testing.T) {
+			t.Parallel()
+			h := newCreationHarness(t)
+			h.findsNoArtistEvents(runsOfFind(kind))
+			h.createsSeries(1)
+			h.venueNamed("REDSUN", "JP-38", &entity.Venue{ID: "venue-redsun"})
+			h.place.EXPECT().SearchPlace(mock.Anything, "REDSUN", "JP-38").
+				Return([]*entity.VenuePlace{{ProviderUserID: "place-other", Name: "Another Hall", CountryCode: "JP", AdminArea: new("JP-38")}}, nil).Once()
+			h.stages(1)
+
+			// Neither BackfillPlaceID nor Create is expected.
+			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
+				AdminArea: new("JP-38"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "REDSUN", LocalDate: localDate,
+			})))
+
+			require.Len(t, h.staged, 1)
+			assert.Nil(t, h.staged[0].ResolvedPlaceID)
+			assert.Empty(t, h.createdConcerts)
+		})
+
+		// @spec components/usecase/concert/create-from-discovered "Place with the listed name is taken"
+		t.Run(kind+": Place with the listed name is taken", func(t *testing.T) {
+			t.Parallel()
+			h := newCreationHarness(t)
+			h.findsNoArtistEvents(runsOfFind(kind))
+			h.createsSeries(1)
+			h.venueNamed("Portbase", "JP-23", &entity.Venue{ID: "venue-portbase"})
+			h.place.EXPECT().SearchPlace(mock.Anything, "Portbase", "JP-23").
+				Return([]*entity.VenuePlace{{ProviderUserID: "place-portbase", Name: "PORTBASE", CountryCode: "JP", AdminArea: new("JP-23")}}, nil).Once()
+			h.venue.EXPECT().GetByPlaceID(mock.Anything, "place-portbase").Return(nil, notFound("venue")).Once()
+			h.venue.EXPECT().BackfillPlaceID(mock.Anything, "venue-portbase", "place-portbase").Return(nil).Once()
+			h.slotsFree(1)
+			h.publishes(1)
+
+			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
+				AdminArea: new("JP-23"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Portbase", LocalDate: localDate,
+			})))
+
+			require.Len(t, h.createdConcerts, 1)
+			assert.Equal(t, "venue-portbase", h.createdConcerts[0].VenueID)
+		})
+	}
+
 	t.Run("Catalog unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/create-from-discovered "Catalog unavailable"
 		h := newCreationHarness(t)
 		h.findsNoArtistEvents(1)
+		h.noVenueNamed("Zepp Haneda", "JP-13")
 		// The venue is looked up before the Series is chosen, so the failure
 		// comes before any Series is created.
 		h.place.EXPECT().SearchPlace(mock.Anything, "Zepp Haneda", "JP-13").
@@ -1223,7 +1332,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.place.EXPECT().SearchPlace(mock.Anything, "Arkéa Arena", "FR-NAQ").
 			Return([]*entity.VenuePlace{{ProviderUserID: "place-b", Name: "Arkéa Arena", CountryCode: "FR", AdminArea: new("FR-NAQ")}}, nil).Once()
 		h.venue.EXPECT().GetByPlaceID(mock.Anything, "place-b").Return(nil, notFound("venue")).Once()
-		h.venue.EXPECT().GetByListedName(mock.Anything, "Arkéa Arena", "FR-NAQ").Return(nil, notFound("venue")).Once()
+		h.noVenueNamed("Arkéa Arena", "FR-NAQ")
 		h.venue.EXPECT().Create(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, v *entity.Venue) (string, error) {
 			h.createdVenues = append(h.createdVenues, v)
 			return v.ID, nil
@@ -1245,6 +1354,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h := newCreationHarness(t)
 		h.findsNoArtistEvents(1)
 		h.createsSeries(1)
+		h.noVenueNamed("The Independent", "US-CA")
 		osaka := "JP-27"
 		h.place.EXPECT().SearchPlace(mock.Anything, "The Independent", "US-CA").
 			Return([]*entity.VenuePlace{{ProviderUserID: "place-osaka", Name: "The Independent", CountryCode: "JP", AdminArea: &osaka}}, nil).Once()
@@ -1337,6 +1447,7 @@ func TestRunCreateFromDiscovered_PlaceSearchLimit(t *testing.T) {
 	t.Parallel()
 	h := newCreationHarness(t)
 	h.findsNoArtistEvents(1)
+	h.noVenueNamed("Venue A", "JP-13")
 	h.place.EXPECT().SearchPlace(mock.Anything, "Venue A", "JP-13").
 		Return(nil, apperr.New(codes.ResourceExhausted, "google maps places search failed")).Once()
 	data := entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{{

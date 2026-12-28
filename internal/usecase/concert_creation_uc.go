@@ -227,9 +227,10 @@ type placedEvent struct {
 	ev *entity.DiscoveredEvent
 	// venueID is the event's Venue; "" when it could not be decided.
 	venueID string
-	// place is the place its venue was looked up as; nil when it reused the
-	// Venue of the Artist's event or none was found.
-	place *entity.VenuePlace
+	// placeID is the place id its venue was resolved to: the chosen place's, or
+	// that of the Venue found by its name. It is nil when it reused the Venue of
+	// the Artist's event or the venue was not resolved.
+	placeID *string
 	// unresolved says why the Venue could not be decided; "" when it was.
 	unresolved string
 }
@@ -345,15 +346,24 @@ func (uc *concertCreationUseCase) placeEvents(
 	return placed, nil
 }
 
-// placeEvent looks up the venue of an event with an area and a time zone and
-// finds or creates its Venue. A Venue it gives a place that does not have the
-// listed name is added to the tally at once, so a batch that fails later still
-// reports it.
+// placeEvent finds or creates the Venue of an event with an area and a time
+// zone ("Venue resolution"). A Venue with the listed name that has a place id
+// is used without a search. Otherwise the place is looked up, and a Venue with
+// the listed name and no place takes it only when it has the listed name. A
+// Venue it gives a place that does not have the listed name is added to the
+// tally at once, so a batch that fails later still reports it.
 func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity.DiscoveredSeries, ev *entity.DiscoveredEvent, newPlaces map[string]pickedPlace, tally *ingestTally) (placedEvent, error) {
+	named, err := venueByListedName(ctx, uc.venueRepo, ev.ListedVenueName, *ev.AdminArea)
+	if err != nil {
+		return placedEvent{}, fmt.Errorf("find venue %q: %w", ev.ListedVenueName, err)
+	}
+	if named != nil && named.GooglePlaceID != nil {
+		return placedEvent{ev: ev, venueID: named.ID, placeID: named.GooglePlaceID}, nil
+	}
 	picked, err := uc.resolvePlace(ctx, ev.ListedVenueName, ev.AdminArea, newPlaces)
 	if errors.Is(err, errPlaceNotRecorded) {
-		// The Artist's stored events changed after the places were looked up, so
-		// this event needs a place nobody looked up. An admin decides.
+		// The stored events or venues changed after the places were looked up,
+		// so this event needs a place nobody looked up. An admin decides.
 		return placedEvent{ev: ev, unresolved: "venue not looked up"}, nil
 	}
 	if err != nil {
@@ -368,6 +378,11 @@ func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity
 	if place == nil {
 		return placedEvent{ev: ev, unresolved: "unresolved venue"}, nil
 	}
+	// A Venue without a place may have lost a wrong one, so a place picked only
+	// by relevance does not come back to it.
+	if named != nil && picked.otherName {
+		return placedEvent{ev: ev, unresolved: "unresolved venue: the place picked for the stored venue has another name"}, nil
+	}
 	fetched := uc.clock()
 	venueID, gavePlace, err := findOrCreateVenue(ctx, venueSpec{
 		listedName: ev.ListedVenueName,
@@ -377,14 +392,14 @@ func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity
 		coordinates: func(context.Context) (*entity.PlaceCoordinates, error) {
 			return &entity.PlaceCoordinates{Coordinates: place.Coordinates, FetchTime: fetched}, nil
 		},
-	}, uc.venueRepo, uc.logger)
+	}, named, uc.venueRepo, uc.logger)
 	if err != nil {
 		return placedEvent{}, fmt.Errorf("resolve or create venue for %q: %w", series.Title, err)
 	}
 	if gavePlace && picked.otherName {
 		tally.toCheck = append(tally.toCheck, newVenuePlaceToCheck(venueID, ev.ListedVenueName, ev.AdminArea, place.ProviderUserID))
 	}
-	return placedEvent{ev: ev, venueID: venueID, place: place}, nil
+	return placedEvent{ev: ev, venueID: venueID, placeID: &place.ProviderUserID}, nil
 }
 
 // chooseSeries chooses the series' Series ("One Series per discovered
@@ -487,7 +502,7 @@ type seriesBatch struct {
 // publish.
 func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatch, p placedEvent) error {
 	ev := p.ev
-	candidate := buildConcertCandidate(entity.NewID(), b.artistID, b.seriesID, b.series, ev, p.place)
+	candidate := buildConcertCandidate(entity.NewID(), b.artistID, b.seriesID, b.series, ev, p.placeID)
 	if p.unresolved != "" {
 		return uc.stage(ctx, b, candidate, nil, p.unresolved)
 	}
@@ -625,13 +640,13 @@ func (uc *concertCreationUseCase) stage(ctx context.Context, b *seriesBatch, can
 }
 
 // buildConcertCandidate constructs a ConcertCandidate for one member event of a
-// discovered series and the resolved VenuePlace. The series row already exists
+// discovered series and the resolved place id. The series row already exists
 // (created when the group's series_id was resolved), so seriesID is carried as a
 // real foreign key. Title and source URL are copied from the series for the
 // review queue display and rejection log; the canonical values live on the
 // series row. The candidate carries the event's admin area and time zone as
-// discovered, and the resolved place id when a place was chosen.
-func buildConcertCandidate(id, artistID, seriesID string, series *entity.DiscoveredSeries, ev *entity.DiscoveredEvent, place *entity.VenuePlace) *entity.ConcertCandidate {
+// discovered, and the resolved place id when there is one.
+func buildConcertCandidate(id, artistID, seriesID string, series *entity.DiscoveredSeries, ev *entity.DiscoveredEvent, placeID *string) *entity.ConcertCandidate {
 	candidate := &entity.ConcertCandidate{
 		ID:              id,
 		ArtistID:        artistID,
@@ -656,8 +671,8 @@ func buildConcertCandidate(id, artistID, seriesID string, series *entity.Discove
 	}
 	// Of the map catalog's answer only the place id is kept; its name and
 	// coordinates choose the place and are not stored.
-	if place != nil {
-		id := place.ProviderUserID
+	if placeID != nil {
+		id := *placeID
 		candidate.ResolvedPlaceID = &id
 	}
 	return candidate

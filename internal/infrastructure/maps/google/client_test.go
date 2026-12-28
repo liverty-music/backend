@@ -64,7 +64,7 @@ func TestClient_SearchText(t *testing.T) {
 		{
 			name:       "success - returns every place in order",
 			venueName:  "Zepp Nagoya",
-			adminArea:  "Aichi",
+			adminArea:  "JP-23",
 			statusCode: http.StatusOK,
 			responseBody: textSearchResponse{
 				Places: []placeResult{
@@ -138,7 +138,7 @@ func TestClient_SearchText(t *testing.T) {
 			}))
 			defer server.Close()
 
-			client := google.NewClient(staticTokenSource(), "test-project", server.Client(), nil, testLogger(t))
+			client := google.NewClient(staticTokenSource(), "test-project", server.Client(), areasByCode(t), testLogger(t))
 			client.SetBaseURL(server.URL)
 
 			places, err := client.SearchText(context.Background(), tt.venueName, tt.adminArea)

@@ -214,10 +214,12 @@ func resolvingAreas(t *testing.T, known map[string]map[string]string) *mocks.Moc
 	areas := mocks.NewMockAreaRepository(t)
 	areas.EXPECT().Resolve(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, text string, country *string) (*entity.Area, error) {
-			if country != nil {
-				if code, ok := known[*country][text]; ok {
-					return &entity.Area{Code: code, CountryCode: *country}, nil
-				}
+			// A search reads the Area it is in by its code, with no country.
+			if country == nil {
+				return &entity.Area{Code: text, NameEN: text}, nil
+			}
+			if code, ok := known[*country][text]; ok {
+				return &entity.Area{Code: code, CountryCode: *country}, nil
 			}
 			return nil, apperr.New(codes.NotFound, "no area")
 		}).Maybe()

@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,8 @@ type Place struct {
 	PlaceID string
 	// Name is the name of the place as returned by Google Maps.
 	Name string
+	// Types are the place types Google Maps gives the place.
+	Types []string
 	// CountryCode is the ISO 3166-1 alpha-2 code of the place's country.
 	CountryCode string
 	// Region holds the full and short names of the first-level area of the
@@ -62,6 +65,7 @@ type textSearchResponse struct {
 		DisplayName struct {
 			Text string `json:"text"`
 		} `json:"displayName"`
+		Types    []string `json:"types"`
 		Location struct {
 			Latitude  float64 `json:"latitude"`
 			Longitude float64 `json:"longitude"`
@@ -96,7 +100,8 @@ type Client struct {
 // NewClient creates a new Google Maps Places client using the provided OAuth2
 // TokenSource for authentication. The projectID is sent in the X-Goog-User-Project
 // header for billing attribution. areas resolves the region of a place's
-// address in GetPlace and the searcher; it may be nil when neither is used.
+// address in GetPlace and the searcher and names the Area a search is in; it may
+// be nil when neither is used.
 func NewClient(ts oauth2.TokenSource, projectID string, httpClient *http.Client, areas entity.AreaRepository, logger *logging.Logger) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{
@@ -117,14 +122,19 @@ func NewClient(ts oauth2.TokenSource, projectID string, httpClient *http.Client,
 }
 
 // SearchText searches for a venue by name using the Google Maps Places Text
-// Search (New) API. It returns the places Google Maps found, in its order of
-// relevance, and an empty slice when it found none.
+// Search (New) API. The query is the name followed by the name of the Area of
+// code adminArea, when one is given. It returns the places Google Maps found, in
+// its order of relevance, and an empty slice when it found none.
 func (c *Client) SearchText(ctx context.Context, name, adminArea string) ([]Place, error) {
 	c.logger.Info(ctx, "searching place", slog.String("venueName", name), slog.String("adminArea", adminArea))
 
 	query := name
 	if adminArea != "" {
-		query = fmt.Sprintf("%s %s", name, adminArea)
+		areaName, err := c.areaName(ctx, adminArea)
+		if err != nil {
+			return nil, err
+		}
+		query = fmt.Sprintf("%s %s", name, areaName)
 	}
 
 	body, err := json.Marshal(textSearchRequest{
@@ -146,7 +156,7 @@ func (c *Client) SearchText(ctx context.Context, name, adminArea string) ([]Plac
 	}
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Goog-FieldMask", "places.id,places.displayName,places.location,places.addressComponents")
+	req.Header.Set("X-Goog-FieldMask", "places.id,places.displayName,places.types,places.location,places.addressComponents")
 	req.Header.Set("X-Goog-User-Project", c.projectID)
 
 	resp, err := c.httpClient.Do(req)
@@ -174,7 +184,7 @@ func (c *Client) SearchText(ctx context.Context, name, adminArea string) ([]Plac
 func (r *textSearchResponse) places() []Place {
 	places := make([]Place, 0, len(r.Places))
 	for _, p := range r.Places {
-		place := Place{PlaceID: p.ID, Name: p.DisplayName.Text}
+		place := Place{PlaceID: p.ID, Name: p.DisplayName.Text, Types: p.Types}
 		if p.Location.Latitude != 0 || p.Location.Longitude != 0 {
 			lat := p.Location.Latitude
 			lng := p.Location.Longitude
@@ -185,6 +195,23 @@ func (r *textSearchResponse) places() []Place {
 		places = append(places, place)
 	}
 	return places
+}
+
+// areaName returns the name of the Area of code as a search query writes it:
+// the Japanese one for an Area in Japan, the English one elsewhere. A code in
+// the query is read as a place of its own ("US-GA" as the state).
+func (c *Client) areaName(ctx context.Context, code string) (string, error) {
+	area, err := c.areas.Resolve(ctx, code, nil)
+	if errors.Is(err, apperr.ErrNotFound) || errors.Is(err, apperr.ErrInvalidArgument) {
+		return "", apperr.Wrap(err, codes.Internal, "the admin area to search in is no Area", slog.String("adminArea", code))
+	}
+	if err != nil {
+		return "", err
+	}
+	if area.CountryCode == "JP" && area.NameJA != nil {
+		return *area.NameJA, nil
+	}
+	return area.NameEN, nil
 }
 
 // SetBaseURL overrides the API base URL. Intended for tests.

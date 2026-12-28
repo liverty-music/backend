@@ -239,9 +239,9 @@ func placesSealed(ctx context.Context) bool {
 }
 
 // lookUpPlaces asks the place catalog for the venue of every event of the
-// batch that the Artist's stored events do not already place, once for each
-// venue name and area, and returns the answers. It reads the database and
-// writes nothing.
+// batch that neither the Artist's stored events nor a Venue with its name and a
+// place id already place, once for each venue name and area, and returns the
+// answers. It reads the database and writes nothing.
 func (uc *concertCreationUseCase) lookUpPlaces(ctx context.Context, data entity.ConcertDiscoveredData) ([]placeAnswer, error) {
 	places := make(map[string]pickedPlace)
 	var answers []placeAnswer
@@ -262,6 +262,11 @@ func (uc *concertCreationUseCase) lookUpPlaces(ctx context.Context, data entity.
 			if _, done := places[key]; done {
 				continue
 			}
+			if placed, err := uc.venueHasPlace(ctx, name, *ev.AdminArea); err != nil {
+				return nil, err
+			} else if placed {
+				continue
+			}
 			place, err := uc.resolvePlace(ctx, name, ev.AdminArea, places)
 			if err != nil {
 				return nil, fmt.Errorf("resolve venue %q: %w", name, err)
@@ -271,6 +276,16 @@ func (uc *concertCreationUseCase) lookUpPlaces(ctx context.Context, data entity.
 		}
 	}
 	return answers, nil
+}
+
+// venueHasPlace reports whether a Venue has the listed name in the admin area
+// and a place id, so no place is looked up for it.
+func (uc *concertCreationUseCase) venueHasPlace(ctx context.Context, name, adminArea string) (bool, error) {
+	named, err := venueByListedName(ctx, uc.venueRepo, name, adminArea)
+	if err != nil {
+		return false, fmt.Errorf("find venue %q: %w", name, err)
+	}
+	return named != nil && named.GooglePlaceID != nil, nil
 }
 
 // venueToLookUp returns the normalized venue name of the event when the place

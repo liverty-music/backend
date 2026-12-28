@@ -192,6 +192,34 @@ func TestVenueRepository_GetByListedName(t *testing.T) {
 		_, err := repo.GetByListedName(ctx, "Club X", "JP-27")
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
+	t.Run("Name of a merged Venue", func(t *testing.T) {
+		// @spec components/entity/venue/get-by-listed-name "Name of a merged Venue"
+		survivor := &entity.Venue{ID: uuid.NewV7().String(), Name: "日本ガイシホール", AdminArea: new("JP-23"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("日本ガイシホール")}
+		_, err := repo.Create(ctx, survivor)
+		require.NoError(t, err)
+		setOtherListedVenueNames(t, db, survivor.ID, "クロコくんホール(旧日本ガイシホール)")
+
+		got, err := repo.GetByListedName(ctx, "クロコくんホール(旧日本ガイシホール)", "JP-23")
+		require.NoError(t, err)
+		assert.Equal(t, survivor.ID, got.ID)
+		assert.Equal(t, []string{"クロコくんホール(旧日本ガイシホール)"}, got.OtherListedVenueNames)
+
+		_, err = repo.GetByListedName(ctx, "クロコくんホール(旧日本ガイシホール)", "JP-13")
+		assert.ErrorIs(t, err, apperr.ErrNotFound, "another name counts only in its Venue's admin area")
+	})
+	t.Run("the Venue whose own listed name it is comes first", func(t *testing.T) {
+		other := &entity.Venue{ID: uuid.NewV7().String(), Name: "Old Hall", AdminArea: new("JP-14"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("Old Hall")}
+		_, err := repo.Create(ctx, other)
+		require.NoError(t, err)
+		own := &entity.Venue{ID: uuid.NewV7().String(), Name: "Own Hall", AdminArea: new("JP-14"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("Own Hall")}
+		_, err = repo.Create(ctx, own)
+		require.NoError(t, err)
+		setOtherListedVenueNames(t, db, other.ID, "Own Hall")
+
+		got, err := repo.GetByListedName(ctx, "Own Hall", "JP-14")
+		require.NoError(t, err)
+		assert.Equal(t, own.ID, got.ID)
+	})
 	t.Run("No admin area given", func(t *testing.T) {
 		// @spec components/entity/venue/get-by-listed-name "No admin area given"
 		_, err := repo.GetByListedName(ctx, "Club X", "")
@@ -569,4 +597,32 @@ func TestVenueRepository_ReplacePlace(t *testing.T) {
 		assertVenuePlace(t, repo, a, new("P1-held"), a.Coordinates, a.CoordinatesFetchTime)
 		assertVenuePlace(t, repo, b, new("P2-held"), b.Coordinates, b.CoordinatesFetchTime)
 	})
+}
+
+// setOtherListedVenueNames gives a stored venue other listed venue names, as
+// only a migration does.
+func setOtherListedVenueNames(t *testing.T, db *rdb.Database, venueID string, names ...string) {
+	t.Helper()
+	_, err := db.Pool.Exec(context.Background(), `UPDATE venues SET other_listed_venue_names = $2 WHERE id = $1`, venueID, names)
+	require.NoError(t, err)
+}
+
+// @spec components/entity/venue/create "Listed name is another listed name of a stored Venue"
+func TestVenueRepository_Create_OtherListedName(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	repo := rdb.NewVenueRepository(db)
+	ctx := context.Background()
+	survivor := &entity.Venue{ID: uuid.NewV7().String(), Name: "Terminal 5 New York", AdminArea: new("US-NY"), TimeZone: new("America/New_York"), ListedVenueName: new("Terminal 5 New York")}
+	_, err := repo.Create(ctx, survivor)
+	require.NoError(t, err)
+	setOtherListedVenueNames(t, db, survivor.ID, "Terminal 5")
+
+	id, err := repo.Create(ctx, &entity.Venue{ID: uuid.NewV7().String(), Name: "Terminal 5", AdminArea: new("US-NY"), TimeZone: new("America/New_York"), ListedVenueName: new("Terminal 5")})
+
+	require.NoError(t, err)
+	assert.Equal(t, survivor.ID, id)
+	var count int
+	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM venues`).Scan(&count))
+	assert.Equal(t, 1, count, "nothing is stored")
 }

@@ -36,6 +36,10 @@ type Venue struct {
 	// Used for DB-first lookup to avoid redundant Places API calls.
 	// Nil for venues created before this field was introduced.
 	ListedVenueName *string
+	// OtherListedVenueNames are the other listed venue names the venue is
+	// found by, such as those of Venues merged into it. Only migrations
+	// write them.
+	OtherListedVenueNames []string
 }
 
 // VenuePlace represents a resolved canonical venue from an external place search service.
@@ -59,7 +63,9 @@ type VenuePlace struct {
 type VenuePlaceSearcher interface {
 	// SearchPlace looks up a venue by name and optional administrative area
 	// and returns the places the service found, most relevant first, or an
-	// empty slice when it found none. The adminArea words the search and its
+	// empty slice when it found none. Places that can be no hall (areas,
+	// roads, crossings, stations, stops and airports) are left out, also when
+	// they have the searched name. The adminArea words the search and its
 	// language, and does not restrict the results: [SelectVenuePlace] keeps
 	// only the places inside it and picks the venue's place among them.
 	//
@@ -166,10 +172,12 @@ type VenueRepository interface {
 	CheckNew(ctx context.Context, venue *Venue) error
 
 	// Create inserts a new venue and returns the id of the surviving row. It is an
-	// idempotent get-or-create: the insert absorbs a conflict on either
-	// place_id or (listed_venue_name, admin_area) and re-SELECTs the existing row,
-	// so a lost race never surfaces a unique violation to the caller. Before
-	// that it checks the admin area and time zone ([Venue.CheckArea]) and that
+	// idempotent get-or-create: when a venue holds the place id, or one in the
+	// admin area has the listed name as its own or among its other listed venue
+	// names, it stores nothing and returns that venue's id. The insert also
+	// absorbs a conflict on either place_id or (listed_venue_name, admin_area)
+	// and re-SELECTs the existing row, so a lost race never surfaces a unique
+	// violation to the caller. Before that it checks the admin area and time zone ([Venue.CheckArea]) and that
 	// coordinates come with their fetch time.
 	//
 	// # Possible errors
@@ -202,10 +210,12 @@ type VenueRepository interface {
 	//  - NotFound: If no venue with that place ID exists.
 	GetByPlaceID(ctx context.Context, placeID string) (*Venue, error)
 
-	// GetByListedName retrieves a venue by its exact listed venue name and
-	// admin area, both required. This is used for a DB-first lookup to avoid
-	// redundant Google Places API calls when the same venue has been resolved
-	// in a previous discovery batch.
+	// GetByListedName retrieves the venue in the admin area whose listed venue
+	// name, or one of whose other listed venue names, is exactly the given one,
+	// preferring the venue whose own listed name it is. Both are required.
+	// This is used for a DB-first lookup to avoid redundant Google Places API
+	// calls when the same venue has been resolved in a previous discovery
+	// batch.
 	//
 	// # Possible errors
 	//

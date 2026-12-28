@@ -275,7 +275,11 @@ func (uc *concertCandidateUseCase) Approve(ctx context.Context, concertCandidate
 	if err != nil {
 		return nil, err
 	}
-	venueID, _, err := findOrCreateVenue(ctx, spec, uc.venueRepo, uc.logger)
+	named, err := venueByListedName(ctx, uc.venueRepo, spec.listedName, spec.adminArea)
+	if err != nil {
+		return nil, fmt.Errorf("find the venue of concert candidate %q: %w", concertCandidateID, err)
+	}
+	venueID, _, err := findOrCreateVenue(ctx, spec, named, uc.venueRepo, uc.logger)
 	if err != nil {
 		return nil, fmt.Errorf("resolve or create venue for concert candidate %q: %w", concertCandidateID, err)
 	}
@@ -761,39 +765,48 @@ type venueSpec struct {
 	coordinates func(ctx context.Context) (*entity.PlaceCoordinates, error)
 }
 
-// findOrCreateVenue is an idempotent get-or-create over the venues row,
-// place_id-authoritative: by place id, then by (listed venue name, admin
-// area), giving that Venue the place id when it has none, and only creating
-// when neither matches. A created Venue is named by its listed venue name,
-// never by a name read from the map catalog. A Venue that is found keeps its
-// own name, area and time zone.
+// venueByListedName returns the Venue the listed venue name and admin area
+// find, or nil when there is none.
+func venueByListedName(ctx context.Context, venueRepo entity.VenueRepository, listedName, adminArea string) (*entity.Venue, error) {
+	venue, err := venueRepo.GetByListedName(ctx, listedName, adminArea)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get venue by listed name: %w", err)
+	}
+	return venue, nil
+}
+
+// findOrCreateVenue is an idempotent get-or-create over the venues row. named
+// is the Venue the spec's listed venue name and admin area find
+// ([venueByListedName]), nil when there is none. It uses, in this order: named
+// when it has a place id; the Venue holding the spec's place id; named, giving
+// it the place id when the spec has one; a new Venue. A created Venue is named
+// by its listed venue name, never by a name read from the map catalog. A Venue
+// that is found keeps its own name, area, time zone and place.
 //
 // gavePlace reports whether this call gave a Venue the spec's place id, by
 // creating it with the id or by setting it on a Venue that had none.
-func findOrCreateVenue(ctx context.Context, spec venueSpec, venueRepo entity.VenueRepository, logger *logging.Logger) (venueID string, gavePlace bool, err error) {
+func findOrCreateVenue(ctx context.Context, spec venueSpec, named *entity.Venue, venueRepo entity.VenueRepository, logger *logging.Logger) (venueID string, gavePlace bool, err error) {
+	if named != nil && named.GooglePlaceID != nil {
+		return named.ID, false, nil
+	}
 	if spec.placeID != nil {
-		existing, err := venueRepo.GetByPlaceID(ctx, *spec.placeID)
+		holder, err := venueRepo.GetByPlaceID(ctx, *spec.placeID)
 		if err == nil {
-			return existing.ID, false, nil
+			return holder.ID, false, nil
 		}
 		if !errors.Is(err, apperr.ErrNotFound) {
 			return "", false, fmt.Errorf("get venue by place ID: %w", err)
 		}
-		// A place id miss falls through to the listed-name lookup: the catalog
-		// can return a different place id for a venue that already exists
-		// under (listed_venue_name, admin_area).
 	}
-
-	existing, err := venueRepo.GetByListedName(ctx, spec.listedName, spec.adminArea)
-	if err == nil {
-		gavePlace, err = backfillPlace(ctx, existing, spec.placeID, venueRepo)
+	if named != nil {
+		gavePlace, err = backfillPlace(ctx, named, spec.placeID, venueRepo)
 		if err != nil {
 			return "", false, err
 		}
-		return existing.ID, gavePlace, nil
-	}
-	if !errors.Is(err, apperr.ErrNotFound) {
-		return "", false, fmt.Errorf("get venue by listed name: %w", err)
+		return named.ID, gavePlace, nil
 	}
 
 	listed, area, zone := spec.listedName, spec.adminArea, spec.timeZone
