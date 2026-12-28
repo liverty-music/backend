@@ -227,7 +227,7 @@ func TestMigration_CorrectVenuePlaces(t *testing.T) {
 // the journey moves to the kept Event.
 func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	ctx := context.Background()
-	conn, apply := setupScratchDatabase(t, ctx, correctPlacesPrevious)
+	conn, _ := setupScratchDatabase(t, ctx, correctPlacesPrevious)
 
 	mustExec := func(sql string, args ...any) {
 		t.Helper()
@@ -256,12 +256,8 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	_, err = tx.Exec(ctx, `SELECT 1 FROM concert_candidates WHERE id = $1 FOR UPDATE`, candidate)
 	require.NoError(t, err)
 
-	applied := make(chan struct{})
-	go func() {
-		defer close(applied)
-		apply(correctPlacesVersion)
-	}()
-	waitForWaitingSession(t, ctx, conn)
+	applied := startMigration(t, ctx, conn, correctPlacesVersion)
+	waitForWaitingSession(t, ctx, conn, applied)
 
 	_, err = tx.Exec(ctx, `SELECT 1 FROM series WHERE id = $1 FOR UPDATE`, series)
 	require.NoError(t, err)
@@ -270,7 +266,7 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	_, err = tx.Exec(ctx, `INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, late)
 	require.NoError(t, err)
 	require.NoError(t, tx.Commit(ctx))
-	<-applied
+	require.NoError(t, <-applied)
 
 	var events, journeys int
 	require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM events WHERE venue_id = $1`, nagoyaKept).Scan(&events))
@@ -294,7 +290,7 @@ func TestMigration_CorrectVenuePlacesWaitsForWriters(t *testing.T) {
 		"concert_candidates": {`SELECT 1 FROM concert_candidates WHERE id = $1 FOR UPDATE`, candidate},
 	} {
 		t.Run(table, func(t *testing.T) {
-			conn, apply := setupScratchDatabase(t, ctx, correctPlacesPrevious)
+			conn, _ := setupScratchDatabase(t, ctx, correctPlacesPrevious)
 			mustExec := func(sql string, args ...any) {
 				t.Helper()
 				_, err := conn.Exec(ctx, sql, args...)
@@ -319,33 +315,35 @@ func TestMigration_CorrectVenuePlacesWaitsForWriters(t *testing.T) {
 			_, err = tx.Exec(ctx, lock.query, lock.id)
 			require.NoError(t, err)
 
-			applied := make(chan struct{})
-			go func() {
-				defer close(applied)
-				apply(correctPlacesVersion)
-			}()
-			waitForWaitingSession(t, ctx, conn)
+			applied := startMigration(t, ctx, conn, correctPlacesVersion)
+			waitForWaitingSession(t, ctx, conn, applied)
 			select {
-			case <-applied:
-				assert.Fail(t, "the migration did not wait for the writer")
+			case err := <-applied:
+				require.Fail(t, "the migration did not wait for the writer", "it ended with: %v", err)
 			case <-time.After(time.Second):
 			}
 			require.NoError(t, tx.Commit(ctx))
-			<-applied
+			require.NoError(t, <-applied)
 		})
 	}
 }
 
 // waitForWaitingSession returns once a session of conn's database waits for a
-// lock, or sleeps before it tries its locks again.
-func waitForWaitingSession(t *testing.T, ctx context.Context, conn *pgx.Conn) {
+// lock, or sleeps before it tries its locks again. It fails the test when the
+// migration whose result applied receives ends before that. It has no time
+// limit of its own: atlas and the migration give up on a lock by themselves.
+func waitForWaitingSession(t *testing.T, ctx context.Context, conn *pgx.Conn, applied <-chan error) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for {
 		var n int
 		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND (wait_event_type = 'Lock' OR wait_event = 'PgSleep')`).Scan(&n))
 		if n > 0 {
 			return
 		}
-		require.True(t, time.Now().Before(deadline), "no session waited")
+		select {
+		case err := <-applied:
+			require.Fail(t, "the migration ended without waiting", "it ended with: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

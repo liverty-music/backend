@@ -332,23 +332,47 @@ func TestMigration_UnifyTicketSales(t *testing.T) {
 func setupScratchDatabase(t *testing.T, ctx context.Context, fromVersion string) (*pgx.Conn, func(toVersion string)) {
 	t.Helper()
 
-	migrationsDir, err := filepath.Abs("../../../../../k8s/atlas/base/migrations")
-	require.NoError(t, err)
-
-	dsn := testutil.NewDatabaseAt(t, fromVersion).URL("app")
-	conn, err := pgx.Connect(ctx, dsn)
+	conn, err := pgx.Connect(ctx, testutil.NewDatabaseAt(t, fromVersion).URL("app"))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close(context.Background())) })
 
-	apply := func(toVersion string) {
+	return conn, func(toVersion string) {
 		t.Helper()
-		// The grant migrations grant to every fake IAM role another test
-		// holds at this moment; the lock keeps them apart.
-		unlock := testutil.LockMigrations(t)
-		out, err := exec.CommandContext(ctx, "atlas", "migrate", "apply",
-			"--url", dsn, "--dir", "file://"+migrationsDir, "--to-version", toVersion).CombinedOutput()
-		unlock()
-		require.NoError(t, err, "atlas migrate apply: %s", out)
+		require.NoError(t, <-startMigration(t, ctx, conn, toVersion))
 	}
-	return conn, apply
+}
+
+// startMigration starts to apply the migrations up to toVersion to conn's
+// database and returns a channel that receives the result once. A test that
+// acts while they are applied waits with [waitForWaitingSession].
+//
+// It returns only when it holds the lock of [testutil.LockMigrations], which
+// can take minutes while other tests of this server hold it: what a test waits
+// for after startMigration returns is the migration alone. When the test ends
+// first, atlas is stopped before the database is dropped.
+func startMigration(t *testing.T, ctx context.Context, conn *pgx.Conn, toVersion string) <-chan error {
+	t.Helper()
+	migrationsDir, err := filepath.Abs("../../../../../k8s/atlas/base/migrations")
+	require.NoError(t, err)
+
+	// The grant migrations grant to every fake IAM role another test
+	// holds at this moment; the lock keeps them apart.
+	unlock := testutil.LockMigrations(t)
+	ctx, cancel := context.WithCancel(ctx)
+	applied, ended := make(chan error, 1), make(chan struct{})
+	go func() {
+		defer close(ended)
+		defer unlock()
+		out, err := exec.CommandContext(ctx, "atlas", "migrate", "apply",
+			"--url", conn.Config().ConnString(), "--dir", "file://"+migrationsDir, "--to-version", toVersion).CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("atlas migrate apply: %w: %s", err, out)
+		}
+		applied <- err
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-ended
+	})
+	return applied
 }

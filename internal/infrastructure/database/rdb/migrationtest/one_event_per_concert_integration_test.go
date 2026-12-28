@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -206,11 +205,7 @@ func TestMigration_OneEventPerConcert_WaitsForAJourneyBeingWritten(t *testing.T)
 		_, err := conn.Exec(ctx, string(migration))
 		migrated <- err
 	}()
-	require.Eventually(t, func() bool {
-		var waiting int
-		err := watcher.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
-		return err == nil && waiting == 1
-	}, 4*time.Second, 20*time.Millisecond, "the migration waits for the journey")
+	waitForWaitingSession(t, ctx, watcher, migrated)
 	require.NoError(t, writing.Commit(ctx))
 	require.NoError(t, <-migrated)
 
