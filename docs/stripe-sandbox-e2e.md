@@ -35,7 +35,8 @@ override to check that an ordinary card is asked to authenticate.
 
 ## Environment sandboxes
 
-Each context has its own Stripe sandbox. Keys live in env/secret vaults,
+Each context except production has its own Stripe sandbox; production uses the
+live account. Keys live in env/secret vaults,
 **never** in source.
 
 | Context | Stripe account | Key location |
