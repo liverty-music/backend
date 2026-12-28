@@ -310,6 +310,29 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 			assert.Equal(t, stripe.PaymentIntentStatusCanceled, paymentOf(t, sc, secret).Status, "the charge can no longer be paid")
 		})
 	}
+
+	// @spec components/entity/follow-plan/change-subscription "Current tier chosen while a charge waits"
+	for _, from := range []planStart{atHall, hallEnding} {
+		t.Run(from.name+" to arena with a card that must be authenticated, then to hall", func(t *testing.T) {
+			t.Parallel()
+			running <- struct{}{}
+			defer func() { <-running }()
+
+			f := newStoryFan(t, subscriptions, logger)
+			paid := from.reach(f, sc)
+			f.useCard(sc, paid, "pm_card_authenticationRequired")
+			_, secret, err := f.plans.SetTier(ctx, f.userID, arena, nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, secret)
+
+			got, left, err := f.plans.SetTier(ctx, f.userID, hall, nil)
+
+			require.NoError(t, err)
+			requirePlan(t, got, hall, none)
+			assert.Empty(t, left)
+			assert.Equal(t, stripe.PaymentIntentStatusCanceled, paymentOf(t, sc, secret).Status, "the charge can no longer be paid")
+		})
+	}
 }
 
 // paymentOf reads the PaymentIntent a payment confirmation secret completes.

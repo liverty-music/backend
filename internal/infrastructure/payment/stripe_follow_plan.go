@@ -300,8 +300,8 @@ func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID
 //   - a smaller paid tier clears a pending cancel, then replaces the attached
 //     Schedule's next phase or creates a Schedule whose next phase has it;
 //   - LiveHouse releases an attached Schedule, then sets cancel_at_period_end;
-//   - the current tier releases an attached Schedule and clears a pending
-//     cancel.
+//   - the current tier voids an upgrade that waits for the fan's payment,
+//     releases an attached Schedule and clears a pending cancel.
 func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, changeID, providerSubscriptionID string, from, to entity.FollowPlanTier, quoteTime *time.Time) error {
 	if !to.IsValid() {
 		return apperr.New(codes.InvalidArgument, "unknown tier", slog.String("tier", string(to)))
@@ -331,6 +331,9 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 	case to.IsSmallerThan(from):
 		return s.scheduleSmallerTier(ctx, sub, schedule, s.priceByTier[to])
 	default: // the current tier
+		if sub.PendingUpdate != nil {
+			return s.withdrawWaitingUpgrade(ctx, sub)
+		}
 		if err := s.releaseSchedule(ctx, schedule); err != nil {
 			return err
 		}
@@ -638,6 +641,26 @@ func (s *StripeFollowPlanSubscriptions) releaseSchedule(ctx context.Context, sch
 func (s *StripeFollowPlanSubscriptions) setCancelAtPeriodEnd(ctx context.Context, id string, cancel bool) error {
 	if _, err := s.client.V1Subscriptions.Update(ctx, id, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: new(cancel)}); err != nil {
 		return s.appErr(ctx, err, "failed to set cancel_at_period_end")
+	}
+	return nil
+}
+
+// withdrawWaitingUpgrade voids the charge of an upgrade the fan has not paid
+// and clears a scheduled end. Stripe voids it only for an update of the Price:
+// sending cancel_at_period_end=false alone leaves the charge payable (checked
+// in the sandbox on 2026-12-28). No Schedule is attached, since the upgrade
+// released it.
+func (s *StripeFollowPlanSubscriptions) withdrawWaitingUpgrade(ctx context.Context, sub *stripe.Subscription) error {
+	item := firstItem(sub)
+	if item == nil {
+		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
+	}
+	if _, err := s.client.V1Subscriptions.Update(ctx, sub.ID, &stripe.SubscriptionUpdateParams{
+		Items:             []*stripe.SubscriptionUpdateItemParams{{ID: stripe.String(item.ID), Price: stripe.String(item.Price.ID)}},
+		ProrationBehavior: stripe.String("none"),
+		CancelAtPeriodEnd: new(false),
+	}); err != nil {
+		return s.appErr(ctx, err, "failed to withdraw an upgrade that waits for payment")
 	}
 	return nil
 }

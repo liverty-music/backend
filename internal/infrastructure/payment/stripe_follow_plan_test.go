@@ -772,6 +772,25 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		assert.Equal(t, "false", stub.form(t, updateSub, 0).Get("cancel_at_period_end"), "it no longer ends")
 	})
 
+	// @spec components/entity/follow-plan/change-subscription "Current tier chosen while a charge waits"
+	t.Run("Current tier chosen while a charge waits", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			getSub:    ok(waitingUpgradeBody(nil)),
+			updateSub: ok(subscriptionBody("active", hallPrice, nil)),
+		})
+		plans := newFollowPlans(t, stub)
+
+		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierHall, nil)
+
+		require.NoError(t, err)
+		require.Equal(t, []string{updateSub}, stub.writes())
+		form := stub.form(t, updateSub, 0)
+		assert.Equal(t, hallPrice, form.Get("items[0][price]"), "an update of the Price voids the waiting charge")
+		assert.Equal(t, "none", form.Get("proration_behavior"))
+		assert.Equal(t, "false", form.Get("cancel_at_period_end"))
+	})
+
 	// @spec components/entity/follow-plan/change-subscription "Upgrade while an end is scheduled"
 	t.Run("Upgrade while an end is scheduled", func(t *testing.T) {
 		t.Parallel()
