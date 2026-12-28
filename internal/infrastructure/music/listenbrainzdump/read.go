@@ -78,8 +78,8 @@ func (s *Source) ReadListeningDump(ctx context.Context, dumpID string) (*entity.
 		return nil, apperr.New(codes.NotFound, "the listening service lists no such listening dump", slog.String("dump_id", dumpID))
 	}
 
-	// The download is cancelled, which closes its stream, as soon as the
-	// statistics end: the rest of the archive is never asked for.
+	// As soon as the statistics end, the request is cancelled and its body
+	// closed, which ends the download: the rest of the archive is never read.
 	downloadCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	timer := time.AfterFunc(s.stallTimeout, func() { cancel(errStalled) })
@@ -96,7 +96,6 @@ func (s *Source) ReadListeningDump(ctx context.Context, dumpID string) (*entity.
 	defer func() {
 		cancel(nil)
 		_ = resp.Body.Close()
-		s.client.CloseIdleConnections()
 	}()
 
 	body := &readError{r: &stallReader{r: resp.Body, timer: timer, timeout: s.stallTimeout}}

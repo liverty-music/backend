@@ -200,6 +200,20 @@ func TestSource_GetPublishedListeningDump(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
+	t.Run("a site that does not answer", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		}))
+		t.Cleanup(server.Close)
+		source := listenbrainzdump.NewSource(server.URL+"/fullexport/", nil, newLogger(t))
+		listenbrainzdump.SetMetadataTimeout(source, 200*time.Millisecond)
+
+		_, err := source.GetPublishedListeningDump(ctx)
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
 	// @spec components/entity/artist/get-published-listening-dump "No complete dump"
 	t.Run("No complete dump", func(t *testing.T) {
 		t.Parallel()

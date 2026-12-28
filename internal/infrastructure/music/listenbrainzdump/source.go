@@ -75,10 +75,11 @@ type dumpDir struct {
 // Source implements [entity.ListeningDumpSource] over MetaBrainz's download
 // site.
 type Source struct {
-	baseURL      string
-	client       *http.Client
-	stallTimeout time.Duration
-	logger       *logging.Logger
+	baseURL         string
+	client          *http.Client
+	metadataTimeout time.Duration
+	stallTimeout    time.Duration
+	logger          *logging.Logger
 }
 
 var _ entity.ListeningDumpSource = (*Source)(nil)
@@ -91,10 +92,11 @@ func NewSource(baseURL string, client *http.Client, logger *logging.Logger) *Sou
 		client = &http.Client{}
 	}
 	return &Source{
-		baseURL:      strings.TrimRight(baseURL, "/") + "/",
-		client:       client,
-		stallTimeout: downloadStallTimeout,
-		logger:       logger,
+		baseURL:         strings.TrimRight(baseURL, "/") + "/",
+		client:          client,
+		metadataTimeout: metadataTimeout,
+		stallTimeout:    downloadStallTimeout,
+		logger:          logger,
 	}
 }
 
@@ -135,10 +137,21 @@ func (s *Source) listDumps(ctx context.Context) ([]dumpDir, error) {
 	return dirs, nil
 }
 
-// get reads a directory listing of the site.
+// get reads a directory listing of the site. A site that does not answer in
+// time cannot be reached: only the caller's own deadline is reported as one.
 func (s *Source) get(ctx context.Context, path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	bounded, cancel := context.WithTimeout(ctx, s.metadataTimeout)
 	defer cancel()
+	body, err := s.read(bounded, path)
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, apperr.New(codes.Unavailable, "the listening service's download site does not answer",
+			slog.String("path", path))
+	}
+	return body, err
+}
+
+// read requests a small file of the site and returns its content.
+func (s *Source) read(ctx context.Context, path string) ([]byte, error) {
 	resp, err := s.open(ctx, path)
 	if err != nil {
 		return nil, err
