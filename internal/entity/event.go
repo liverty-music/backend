@@ -72,11 +72,10 @@ type Event struct {
 	// that only its Organizer knows. An Event of a discovered series and a
 	// PUBLISHED or CANCELLED one is in the catalog.
 	OutsideCatalog bool
-	// StartTimeHidden is true when StartTime is the identifying start time
-	// ([Event.IdentifyingStartTime]) and fans do not see it, because only the
-	// EventDraft has it. Set by the reads that decide whether two records are
-	// one concert.
-	StartTimeHidden bool
+	// OwnStartTime is the start time fans see. Set only by the reads that
+	// decide whether two records are one concert, where StartTime is the
+	// identifying one ([Event.IdentifyingStartTime]); nil when fans see none.
+	OwnStartTime *TimeOfDay
 	// NamedEventID is the id of the stored Event this one says it is: the
 	// discovered Event a date being saved names, or the Event a Concert being
 	// created is to be stored in. Empty when none is named.
@@ -389,10 +388,11 @@ func (e *Event) UpcomingAt(now time.Time) bool {
 	return !e.LocalDate.Before(CurrentDateAtVenue(now, e.Venue))
 }
 
-// HasStartTime reports whether the event's start time is t, where an unknown
-// start time equals only another unknown one.
+// HasStartTime reports whether the event's start time, or the own start time
+// a find returned beside it ([Event.OwnStartTime]), is t. An unknown t equals
+// only an unknown start time.
 func (e *Event) HasStartTime(t *TimeOfDay) bool {
-	return SameTimeOfDay(e.StartTime, t)
+	return SameTimeOfDay(e.StartTime, t) || (t != nil && SameTimeOfDay(e.OwnStartTime, t))
 }
 
 // CheckChange returns FailedPrecondition when next would change what the

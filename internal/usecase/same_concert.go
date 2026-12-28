@@ -72,9 +72,15 @@ type sameConcertDecision struct {
 // artistEvents are the Artist's events on the series' dates (at any Venue),
 // venueEvents the events at the found Venue and date (of any Artist), and
 // claimed the unknown-start events this batch already filled or matched, with
-// the start time each took. Every start time compared is the identifying one.
+// the start time each took. A found start time is compared with an Event's own
+// start time and its EventDraft's.
 func decideFoundEvent(found foundEvent, artistEvents, venueEvents []*entity.Concert, claimed map[string]*entity.TimeOfDay) sameConcertDecision {
-	if e := firstOf(venueEvents, found.isPrepared); e != nil {
+	// A listing without a start time beside a show fans already see the Artist
+	// at is about that show: it must not publish what an Organizer prepares.
+	vague := found.startTime == nil && slices.ContainsFunc(venueEvents, func(e *entity.Concert) bool {
+		return e.IsInCatalog() && e.HasPerformer(found.artistID)
+	})
+	if e := firstOf(venueEvents, found.isPrepared); e != nil && !vague {
 		return sameConcertDecision{outcome: outcomeName, event: e}
 	}
 	var own, others []*entity.Concert
@@ -89,7 +95,7 @@ func decideFoundEvent(found foundEvent, artistEvents, venueEvents []*entity.Conc
 	if d, ok := decideAgainstOwn(found, own); ok {
 		return d
 	}
-	if d, ok := decideFill(found, artistEvents, own, claimed); ok {
+	if d, ok := decideFill(found, artistEvents, own, others, claimed); ok {
 		return d
 	}
 	return decideAgainstOthers(found, artistEvents, venueEvents, others)
@@ -122,7 +128,7 @@ func decideAgainstOwn(found foundEvent, own []*entity.Concert) (sameConcertDecis
 	}
 	if e := firstOf(own, func(e *entity.Concert) bool { return sameOrTimed(e) && e.ListedUnder(found.listedVenueName) }); e != nil {
 		// Fans do not see a start time only the EventDraft knows yet.
-		if found.startTime != nil && e.StartTimeHidden {
+		if found.startTime != nil && e.OwnStartTime == nil {
 			return sameConcertDecision{outcome: outcomeFill, event: e}, true
 		}
 		return sameConcertDecision{outcome: outcomeNothing, event: e}, true
@@ -133,20 +139,26 @@ func decideAgainstOwn(found foundEvent, own []*entity.Concert) (sameConcertDecis
 	return sameConcertDecision{}, false
 }
 
-// decideFill decides about a found start time for the Artist's unknown-start
-// event at the Venue; ok is false when there is none to take it.
-func decideFill(found foundEvent, artistEvents, own []*entity.Concert, claimed map[string]*entity.TimeOfDay) (sameConcertDecision, bool) {
+// decideFill decides about a found start time for the Artist's event at the
+// Venue that fans see no start time of; ok is false when there is none to take
+// it.
+func decideFill(found foundEvent, artistEvents, own, others []*entity.Concert, claimed map[string]*entity.TimeOfDay) (sameConcertDecision, bool) {
 	if found.startTime == nil {
 		return sameConcertDecision{}, false
 	}
 	if d, ok := decideTakenAgain(found, own, claimed); ok {
 		return d, true
 	}
-	unknown := firstOf(own, func(e *entity.Concert) bool { return e.StartTime == nil && claimed[e.ID] == nil })
+	unknown := firstOf(own, func(e *entity.Concert) bool { return e.OwnStartTime == nil && claimed[e.ID] == nil })
 	if unknown == nil {
 		return sameConcertDecision{}, false
 	}
 	if e := found.unlisted(elsewhere(found, artistEvents)); e != nil {
+		return sameConcertDecision{outcome: outcomeStage, event: e}, true
+	}
+	// A start time another Event here has cannot be filled: the listing is
+	// kept for an admin.
+	if e := firstOf(others, func(e *entity.Concert) bool { return e.HasStartTime(found.startTime) }); e != nil && unknown.PublishState == nil {
 		return sameConcertDecision{outcome: outcomeStage, event: e}, true
 	}
 	switch {
@@ -168,7 +180,7 @@ func decideFill(found foundEvent, artistEvents, own []*entity.Concert, claimed m
 // took it.
 func decideTakenAgain(found foundEvent, own []*entity.Concert, claimed map[string]*entity.TimeOfDay) (sameConcertDecision, bool) {
 	e := firstOf(own, func(e *entity.Concert) bool {
-		return e.StartTime == nil && claimed[e.ID] != nil && entity.SameTimeOfDay(claimed[e.ID], found.startTime)
+		return e.OwnStartTime == nil && claimed[e.ID] != nil && entity.SameTimeOfDay(claimed[e.ID], found.startTime)
 	})
 	switch {
 	case e == nil:

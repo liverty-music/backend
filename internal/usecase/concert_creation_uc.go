@@ -477,7 +477,7 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 	}
 	found := foundEvent{artistID: b.artistID, listedVenueName: ev.ListedVenueName, venueID: p.venueID, localDate: ev.LocalDate, startTime: ev.StartTime, listed: ev, listing: b.listing}
 	d := decideFoundEvent(found, b.artistEvents, venueEvents, b.claimed)
-	if d.outcome == outcomePublish || d.outcome == outcomeAddPerformer {
+	if d.outcome == outcomePublish || d.outcome == outcomeAddPerformer || d.outcome == outcomeFill {
 		if planned := collidingPlanned(b.toPublish, found); planned != nil {
 			return uc.stage(ctx, b, candidate, &planned.Event, "collides with an event of the batch")
 		}
@@ -558,7 +558,10 @@ func (uc *concertCreationUseCase) fill(ctx context.Context, b *seriesBatch, targ
 	}
 	for _, e := range b.artistEvents {
 		if e.ID == target.ID {
-			e.StartTime = ev.StartTime
+			e.OwnStartTime = ev.StartTime
+			if e.Draft == nil || e.Draft.StartTime == nil {
+				e.StartTime = ev.StartTime
+			}
 		}
 	}
 	b.tally.filled++

@@ -105,7 +105,8 @@ const (
 		FROM events e
 		JOIN venues v ON v.id = e.venue_id
 		WHERE e.draft_series_id = $1 OR e.series_id = $1
-		ORDER BY e.local_event_date, COALESCE(e.draft_local_start_time, e.local_start_time) NULLS LAST
+		ORDER BY e.local_event_date,
+			CASE WHEN e.draft_series_id IS NOT NULL THEN e.draft_local_start_time ELSE e.local_start_time END NULLS LAST
 	`
 
 	// getAuthoredSeriesPerformersQuery reads the performers of every event of

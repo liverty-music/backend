@@ -211,7 +211,7 @@ func testConcertEventDrafts(t *testing.T, fixture func(t *testing.T) *visibility
 			assert.Equal(t, id, got[0].ID)
 			assert.False(t, got[0].IsInCatalog())
 			assert.Equal(t, at18, *got[0].StartTime)
-			assert.True(t, got[0].StartTimeHidden)
+			assert.Nil(t, got[0].OwnStartTime)
 			assert.Equal(t, []string{a}, got[0].ArtistIDs())
 		})
 	}

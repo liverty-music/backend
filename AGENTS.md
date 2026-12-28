@@ -83,7 +83,7 @@ Migration workflow (local generation, operator deployment, kustomization update)
 
 One `events` row holds one performance for its whole life: the catalog columns fans read (`series_id` is NULL while only its Organizer knows the Event) and, while an Organizer prepares it, the EventDraft columns (`draft_series_id` and the other `draft_*` columns, `event_draft_artists`). Publishing and merging keep the row, so what hangs on it (TicketStocks, Scanners, TicketJourneys) stays.
 
-- The database keeps one row per performance: the exclusion constraint `ex_events_identity` (venue, date, start time; an unknown start time overlaps every start time of its day; CANCELLED events count). Test data therefore never puts a second event beside one without a start time at one Venue and date.
+- The database keeps one row per performance: the exclusion constraint `ex_events_identity` (venue, date, and every start time of the event: the one fans see and the EventDraft's; an event with neither overlaps every start time of its day; CANCELLED events count). Test data therefore never puts a second event at one Venue and date beside one without a start time, or at a time another event there has.
 - A read or write of an Organizer's Events selects by `draft_series_id` as well as `series_id` (`COALESCE(e.draft_series_id, e.series_id)`); `series_id` alone misses the Events being prepared.
 - A fan read selects by `series_id` and `publish_state` only and never reads a `draft_*` column.
 - A change that discards several EventDrafts calls `discardDrafts` (`rdb/series_events_repo.go`), which discards the Events only their Organizer knows first; a discovered Event judged beside one of those takes its draft start time and shows it to fans.

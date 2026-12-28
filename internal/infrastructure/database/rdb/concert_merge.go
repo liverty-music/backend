@@ -69,6 +69,13 @@ const (
 	// concert row, ticket journeys and sale links cascade with it. Its Series
 	// stays.
 	deleteMergedEventQuery = `DELETE FROM events WHERE id = $1`
+	// startTimeTakenQuery reports whether an event other than $3 at the Venue
+	// $1 on the date $2 has the start time $4, as its own or its EventDraft's.
+	startTimeTakenQuery = `
+		SELECT EXISTS (SELECT 1 FROM events
+		WHERE venue_id = $1 AND local_event_date = $2 AND id <> $3
+		  AND $4::text::time IN (local_start_time, draft_local_start_time))
+	`
 )
 
 // Merge implements entity.ConcertRepository in one transaction.
@@ -183,6 +190,17 @@ func moveIntoTarget(ctx context.Context, tx pgx.Tx, source, target *entity.Event
 	if err := exec("failed to delete merged event", deleteMergedEventQuery, sourceID); err != nil {
 		return err
 	}
+	// A start time the target would take from the source is left unknown when a
+	// third event at its Venue on that date has it.
+	if next.StartTime != nil && target.StartTime == nil {
+		var taken bool
+		if err := tx.QueryRow(ctx, startTimeTakenQuery, target.VenueID, target.LocalDate, targetID, next.StartTime.String()).Scan(&taken); err != nil {
+			return toAppErr(err, "failed to check the merged event's start time", attrs...)
+		}
+		if taken {
+			next.StartTime = nil
+		}
+	}
 	if err := writeEventRow(ctx, tx, &next); err != nil {
 		if isIdentityViolation(err) {
 			return apperr.Wrap(err, codes.FailedPrecondition, "another event holds the merged event's slot", attrs...)
@@ -198,8 +216,6 @@ func mergedTarget(source, target *entity.Event) entity.Event {
 	if source.Draft != nil {
 		next.Draft = source.Draft
 	}
-	// A copy: VenueNamesAddedByMerge reads the target's names.
-	next.OtherListedVenueNames = append(append([]string{}, target.OtherListedVenueNames...), target.VenueNamesAddedByMerge(source)...)
 	switch {
 	case source.OutsideCatalog:
 	case target.OutsideCatalog:
@@ -209,5 +225,8 @@ func mergedTarget(source, target *entity.Event) entity.Event {
 	case target.PublishState == nil:
 		next.StartTime, next.OpenTime = target.MergeDiscovered(source)
 	}
+	// Added to the names the merged event now has, so that a listed name it
+	// takes from the source is not kept as another name too.
+	next.OtherListedVenueNames = append(append([]string{}, target.OtherListedVenueNames...), next.VenueNamesAddedByMerge(source)...)
 	return next
 }
