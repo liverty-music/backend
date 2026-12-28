@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,10 +25,9 @@ func TestSetupTelemetry(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name            string
-		telCfg          config.TelemetryConfig
-		environment     string
-		shutdownTimeout time.Duration
+		name        string
+		telCfg      config.TelemetryConfig
+		environment string
 	}{
 		{
 			name: "setup without OTLP endpoint",
@@ -34,8 +36,7 @@ func TestSetupTelemetry(t *testing.T) {
 				ServiceVersion: "1.0.0",
 				SamplerRatio:   1.0,
 			},
-			environment:     "local",
-			shutdownTimeout: 5 * time.Second,
+			environment: "local",
 		},
 		{
 			name: "setup with default config values",
@@ -44,8 +45,7 @@ func TestSetupTelemetry(t *testing.T) {
 				ServiceVersion: "1.0.0",
 				SamplerRatio:   1.0,
 			},
-			environment:     "development",
-			shutdownTimeout: 5 * time.Second,
+			environment: "development",
 		},
 	}
 
@@ -53,7 +53,7 @@ func TestSetupTelemetry(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			closer, err := telemetry.SetupTelemetry(context.Background(), tt.telCfg, tt.environment, tt.shutdownTimeout, testLogger(t))
+			closer, err := telemetry.SetupTelemetry(context.Background(), tt.telCfg, tt.environment, testLogger(t))
 			require.NoError(t, err)
 			require.NotNil(t, closer)
 
@@ -86,7 +86,7 @@ func TestSetupTelemetry_SamplerRatio(t *testing.T) {
 				SamplerRatio:   tt.samplerRatio,
 			}
 
-			closer, err := telemetry.SetupTelemetry(context.Background(), telCfg, "test", 5*time.Second, testLogger(t))
+			closer, err := telemetry.SetupTelemetry(context.Background(), telCfg, "test", testLogger(t))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = closer.Close() })
 
@@ -139,7 +139,7 @@ func TestSetupTelemetry_ErrorHandler(t *testing.T) {
 	buf := &bytes.Buffer{}
 	logger, err := logging.New(logging.WithWriter(buf), logging.WithFormat(logging.FormatJSON))
 	require.NoError(t, err)
-	closer, err := telemetry.SetupTelemetry(context.Background(), config.TelemetryConfig{ServiceName: "test"}, "test", time.Second, logger)
+	closer, err := telemetry.SetupTelemetry(context.Background(), config.TelemetryConfig{ServiceName: "test"}, "test", logger)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, closer.Close()) }()
 
@@ -147,4 +147,49 @@ func TestSetupTelemetry_ErrorHandler(t *testing.T) {
 
 	assert.Contains(t, buf.String(), `"level":"WARN"`)
 	assert.Contains(t, buf.String(), "failed to upload metrics")
+}
+
+// The test replaces the global providers, so it does not run
+// in parallel.
+//
+// @spec components/infrastructure/backend/process/structured-logging "Collector away during a stop"
+func TestSetupTelemetry_CloseWithoutCollector(t *testing.T) {
+	// away refuses connections, as the collector's Service without a Pod does.
+	away := httptest.NewServer(http.NotFoundHandler())
+	away.Close()
+	// silent accepts a request and never answers it.
+	release := make(chan struct{})
+	silent := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer silent.Close()
+	defer close(release)
+
+	for _, tt := range []struct{ name, url string }{
+		{name: "the collector refuses the connection", url: away.URL},
+		{name: "the collector does not answer", url: silent.URL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			logger, err := logging.New(logging.WithWriter(buf), logging.WithFormat(logging.FormatJSON))
+			require.NoError(t, err)
+			closer, err := telemetry.SetupTelemetry(t.Context(), config.TelemetryConfig{
+				ServiceName:  "test",
+				SamplerRatio: 1,
+				OTLPEndpoint: strings.TrimPrefix(tt.url, "http://"),
+			}, "test", logger)
+			require.NoError(t, err)
+			_, span := otel.Tracer("test").Start(t.Context(), "pending")
+			span.End()
+			counter, err := otel.Meter("test").Int64Counter("pending")
+			require.NoError(t, err)
+			counter.Add(t.Context(), 1)
+
+			start := time.Now()
+			require.NoError(t, closer.Close(), "a process logs an error of its shutdown at ERROR")
+
+			assert.Less(t, time.Since(start), 8*time.Second, "the database is still to be closed")
+			assert.Contains(t, buf.String(), `"signal":"metrics"`)
+			assert.Contains(t, buf.String(), `"level":"WARN"`)
+			assert.NotContains(t, buf.String(), `"level":"ERROR"`)
+		})
+	}
 }

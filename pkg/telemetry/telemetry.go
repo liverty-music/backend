@@ -3,11 +3,11 @@ package telemetry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/liverty-music/backend/pkg/config"
@@ -25,7 +25,7 @@ import (
 // SetupTelemetry initializes OpenTelemetry tracing and metrics, then returns
 // a closer that shuts down both providers. When the OTLP endpoint is empty,
 // providers are created without exporters (local development).
-func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environment string, shutdownTimeout time.Duration, logger *logging.Logger) (io.Closer, error) {
+func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environment string, logger *logging.Logger) (io.Closer, error) {
 	res, err := newResource(ctx, telCfg, environment)
 	if err != nil {
 		return nil, err
@@ -58,9 +58,9 @@ func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environm
 	otel.SetMeterProvider(mp)
 
 	return &telemetryCloser{
-		tracerProvider:  tp,
-		meterProvider:   mp,
-		shutdownTimeout: shutdownTimeout,
+		tracerProvider: tp,
+		meterProvider:  mp,
+		logger:         logger,
 	}, nil
 }
 
@@ -134,18 +134,39 @@ func setupMeterProvider(ctx context.Context, telCfg config.TelemetryConfig, res 
 
 // telemetryCloser shuts down both the TracerProvider and MeterProvider.
 type telemetryCloser struct {
-	tracerProvider  *sdktrace.TracerProvider
-	meterProvider   *sdkmetric.MeterProvider
-	shutdownTimeout time.Duration
+	tracerProvider *sdktrace.TracerProvider
+	meterProvider  *sdkmetric.MeterProvider
+	logger         *logging.Logger
 }
 
-// Close flushes pending telemetry data and shuts down both providers.
+// flushTimeout bounds the last export of a stopping process. The collector is
+// in the same cluster and answers within milliseconds. When it is away, the
+// trace exporter would try again for 30 seconds, the whole shutdown time of some
+// processes, and the database would not be closed.
+const flushTimeout = 5 * time.Second
+
+// Close exports the pending traces and metrics and shuts down both providers,
+// within flushTimeout. It always returns nil: a collector that is away, as while
+// its own Pod is replaced in the same rollout, costs the last telemetry of the
+// process but none of its work, so the failure is logged at WARNING.
 func (tc *telemetryCloser) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), tc.shutdownTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
 	defer cancel()
 
-	return errors.Join(
-		tc.tracerProvider.Shutdown(ctx),
-		tc.meterProvider.Shutdown(ctx),
-	)
+	// At the same time, so that traces that cannot be exported do not use up
+	// the time of the metrics.
+	var wg sync.WaitGroup
+	for signal, shutdown := range map[string]func(context.Context) error{
+		"traces":  tc.tracerProvider.Shutdown,
+		"metrics": tc.meterProvider.Shutdown,
+	} {
+		wg.Go(func() {
+			if err := shutdown(ctx); err != nil {
+				tc.logger.Warn(ctx, "the last telemetry of the process was not exported",
+					slog.String("signal", signal), slog.String("error", err.Error()))
+			}
+		})
+	}
+	wg.Wait()
+	return nil
 }
