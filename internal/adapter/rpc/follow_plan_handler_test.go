@@ -63,10 +63,30 @@ func TestFollowPlanHandler(t *testing.T) {
 		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_HALL, plan.GetTier())
 		assert.Equal(t, entityv1.FollowPlanStatus_FOLLOW_PLAN_STATUS_ACTIVE, plan.GetStatus())
 		assert.True(t, periodEnd.Equal(plan.GetPeriodEndTime().AsTime()))
+		assert.True(t, plan.GetBillingPageAvailable())
 		wire, err := protojson.Marshal(resp)
 		require.NoError(t, err)
 		assert.NotContains(t, string(wire), customer)
 		assert.NotContains(t, string(wire), subscription)
+	})
+
+	t.Run("fan back on LiveHouse reads the plan", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/rpc/follow-plan "Fan back on LiveHouse reads the plan"
+		planUC, userUC := ucmocks.NewMockFollowPlanUseCase(t), ucmocks.NewMockUserUseCase(t)
+		signedIn(userUC)
+		ended := entity.NewFollowPlan(testCallerUserID)
+		ended.ProviderCustomerID = &customer
+		planUC.EXPECT().Get(mock.Anything, testCallerUserID).Return(ended, nil).Once()
+
+		resp, err := newClient(t, planUC, userUC).Get(withFanToken(&follow_planv1.GetRequest{}))
+
+		require.NoError(t, err)
+		assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE, resp.GetFollowPlan().GetTier())
+		assert.True(t, resp.GetFollowPlan().GetBillingPageAvailable())
+		wire, err := protojson.Marshal(resp)
+		require.NoError(t, err)
+		assert.NotContains(t, string(wire), customer)
 	})
 
 	t.Run("guest", func(t *testing.T) {

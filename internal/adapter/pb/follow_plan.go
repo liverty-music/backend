@@ -36,9 +36,10 @@ func FromFollowPlan(p *entity.FollowPlan) *entityv1.FollowPlan {
 		return nil
 	}
 	out := &entityv1.FollowPlan{
-		Tier:          followPlanTierToProto[p.Tier],
-		Status:        followPlanStatusToProto[p.Status],
-		KeptArtistIds: make([]*entityv1.ArtistId, len(p.KeptArtistIDs)),
+		Tier:                 followPlanTierToProto[p.Tier],
+		Status:               followPlanStatusToProto[p.Status],
+		KeptArtistIds:        make([]*entityv1.ArtistId, len(p.KeptArtistIDs)),
+		BillingPageAvailable: p.BillingPageAvailable(),
 	}
 	if p.NextTier != nil {
 		out.NextTier = followPlanTierToProto[*p.NextTier]

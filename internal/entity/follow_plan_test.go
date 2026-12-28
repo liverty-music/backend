@@ -60,6 +60,31 @@ func TestNewFollowPlan(t *testing.T) {
 	assert.Nil(t, plan.ProviderSubscriptionID)
 }
 
+func TestFollowPlan_BillingPageAvailable(t *testing.T) {
+	t.Parallel()
+
+	customer, subscription := "cus_1", "sub_1"
+	tests := []struct {
+		name string
+		plan *entity.FollowPlan
+		want bool
+	}{
+		// @spec components/entity/follow-plan "Fan at Hall"
+		{"at Hall", &entity.FollowPlan{Tier: entity.FollowPlanTierHall, ProviderCustomerID: &customer, ProviderSubscriptionID: &subscription}, true},
+		// @spec components/entity/follow-plan "Back on LiveHouse"
+		// @spec components/entity/follow-plan "Fan who left before the first payment completed"
+		{"at LiveHouse with a provider customer", &entity.FollowPlan{Tier: entity.FollowPlanTierLiveHouse, ProviderCustomerID: &customer}, true},
+		// @spec components/entity/follow-plan "Fan who has no FollowPlan"
+		{"no FollowPlan", entity.NewFollowPlan("user-1"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.plan.BillingPageAvailable())
+		})
+	}
+}
+
 func TestFollowPlanTier_MayFollowOneMore(t *testing.T) {
 	t.Parallel()
 
