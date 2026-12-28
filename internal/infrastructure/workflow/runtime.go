@@ -32,6 +32,8 @@ type Runtime struct {
 	retry retryIntervals
 	// drainTimeout bounds how long Close waits for the running steps.
 	drainTimeout time.Duration
+	// shutdownTimeout bounds how long Close then waits for DBOS to stop.
+	shutdownTimeout time.Duration
 }
 
 // The two parts of Close, together within the Deployment's termination grace
@@ -65,12 +67,13 @@ func NewRuntime(ctx context.Context, pool *pgxpool.Pool, logger *logging.Logger)
 		return nil, err
 	}
 	r := &Runtime{
-		ctx:          dctx,
-		logger:       logger,
-		scheduled:    map[string]scheduledRun{},
-		steps:        &stepGate{},
-		retry:        defaultRetryIntervals,
-		drainTimeout: stepDrainTimeout,
+		ctx:             dctx,
+		logger:          logger,
+		scheduled:       map[string]scheduledRun{},
+		steps:           &stepGate{},
+		retry:           defaultRetryIntervals,
+		drainTimeout:    stepDrainTimeout,
+		shutdownTimeout: shutdownTimeout,
 	}
 	// The system database is the product database, so a transaction step and
 	// its record are one transaction.
@@ -163,12 +166,23 @@ func (r *Runtime) Launch() error {
 // ones to be recorded, then stops DBOS within 10 seconds. A workflow
 // interrupted here is recovered by the next Launch; a step that outlasted the
 // wait runs again.
+//
+// A step that goes on after its context ended keeps DBOS from stopping in time.
+// That is no failure of the stop, since the next worker runs the step again, so
+// Close logs it at WARNING and returns nil. It returns the error of a stop that
+// times out while no step runs: something else hangs.
 func (r *Runtime) Close() error {
 	if !r.steps.drain(r.drainTimeout) {
 		r.logger.Warn(context.Background(), "workflow steps were still running at the stop; they run again in the next worker",
 			slog.Duration("waited", r.drainTimeout))
 	}
-	return toAppErr(dbos.Shutdown(r.ctx, shutdownTimeout), "shut down the workflow runtime")
+	err := dbos.Shutdown(r.ctx, r.shutdownTimeout)
+	if err != nil && !r.steps.idle() {
+		r.logger.Warn(context.Background(), "a workflow step went on after the stop cancelled it; it runs again in the next worker",
+			slog.String("error", err.Error()))
+		return nil
+	}
+	return toAppErr(err, "shut down the workflow runtime")
 }
 
 // RegisterQueue registers the named queue, running at most concurrency of its

@@ -13,6 +13,8 @@ type stepGate struct {
 	mu      sync.Mutex
 	closed  bool
 	running sync.WaitGroup
+	// count is the number of attempts running has.
+	count int
 }
 
 // enter counts one step attempt and reports whether it may run: false once
@@ -24,10 +26,23 @@ func (g *stepGate) enter() bool {
 		return false
 	}
 	g.running.Add(1)
+	g.count++
 	return true
 }
 
-func (g *stepGate) leave() { g.running.Done() }
+func (g *stepGate) leave() {
+	g.mu.Lock()
+	g.count--
+	g.mu.Unlock()
+	g.running.Done()
+}
+
+// idle reports whether no attempt is running.
+func (g *stepGate) idle() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.count == 0
+}
 
 // drain closes the gate and waits up to timeout for the attempts that entered
 // it. It reports whether all of them left.

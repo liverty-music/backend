@@ -31,6 +31,12 @@ func ShortenDrain(r *Runtime, timeout time.Duration) {
 	r.drainTimeout = timeout
 }
 
+// ShortenShutdown makes r wait at most timeout for DBOS to stop when it is
+// closed, for tests of a stop that DBOS does not finish in time.
+func ShortenShutdown(r *Runtime, timeout time.Duration) {
+	r.shutdownTimeout = timeout
+}
+
 // SetClock replaces the clock delete-old-workflows reads, so a test can move
 // it forward instead of waiting 30 days.
 func SetClock(r *Runtime, now func() time.Time) {

@@ -253,6 +253,74 @@ func TestRuntime_WorkerStopsWhileAStepRuns(t *testing.T) {
 	assert.Equal(t, int32(1), records.Load())
 }
 
+// A step that does not end when the stop cancels it, such as a call that ignores
+// its context, is run again by the next worker: nothing is lost.
+//
+// @spec components/infrastructure/backend/process/structured-logging "Workflow step interrupted by a stop"
+func TestRuntime_WorkerStopsWhileAStepIgnoresItsEnd(t *testing.T) {
+	t.Parallel()
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	var runs atomic.Int32
+	calling := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	register := func(rt *workflow.Runtime) {
+		workflow.Register(rt, "deaf", func(ctx context.Context, f usecase.Flow, in string) (string, error) {
+			return usecase.Step(ctx, f, "call", func(context.Context) (string, error) {
+				if runs.Add(1) == 1 {
+					calling <- struct{}{}
+					<-release
+				}
+				return in + "-called", nil
+			})
+		})
+	}
+
+	old, logs := startWorkerWithLogs(t, dsn, register)
+	workflow.ShortenDrain(old, 100*time.Millisecond)
+	workflow.ShortenShutdown(old, time.Second)
+	client := newClient(t, dsn)
+	require.NoError(t, client.Start(ctx, "deaf", "stop-while-deaf", "in", usecase.WithTimeout(time.Hour)))
+	waitFor(t, calling, "the step to start")
+
+	require.NoError(t, old.Close(), "the worker logs an error of its shutdown at ERROR")
+
+	assert.Contains(t, logs.String(), "a workflow step went on after the stop cancelled it")
+	assert.NotContains(t, logs.String(), `"level":"ERROR"`)
+	assert.Equal(t, "PENDING", workflowStatus(t, dsn, "stop-while-deaf"))
+
+	startWorker(t, dsn, register)
+	var got string
+	require.NoError(t, client.Await(ctx, "stop-while-deaf", waitLimit, &got))
+	assert.Equal(t, "in-called", got)
+	assert.Equal(t, int32(2), runs.Load())
+}
+
+// @spec components/infrastructure/backend/process/structured-logging "Stop that hangs"
+func TestRuntime_StopThatHangsOutsideAStepFails(t *testing.T) {
+	t.Parallel()
+	dsn := setupSystemDB(t)
+	ctx := context.Background()
+
+	hanging := make(chan struct{}, 1)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	rt := startWorker(t, dsn, func(rt *workflow.Runtime) {
+		workflow.Register(rt, "hangs", func(context.Context, usecase.Flow, string) (string, error) {
+			hanging <- struct{}{}
+			<-release
+			return "", nil
+		})
+	})
+	workflow.ShortenShutdown(rt, time.Second)
+	require.NoError(t, newClient(t, dsn).Start(ctx, "hangs", "hangs-outside-a-step", "in", usecase.WithTimeout(time.Hour)))
+	waitFor(t, hanging, "the workflow to start")
+
+	assert.ErrorIs(t, rt.Close(), apperr.ErrInternal)
+}
+
 // A step waiting to be retried is not running, so the stop does not wait out
 // its interval.
 func TestRuntime_WorkerStopsWhileAStepWaitsToBeRetried(t *testing.T) {
