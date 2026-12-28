@@ -59,21 +59,7 @@ func TestVenueRepository_SetCoordinates(t *testing.T) {
 		assert.True(t, coordinatesInstant.Equal(*got.CoordinatesFetchTime))
 		assert.Equal(t, "JP-13", *got.AdminArea)
 		assert.Equal(t, "Asia/Tokyo", *got.TimeZone)
-	})
-
-	// @spec components/entity/venue/set-coordinates "Coordinates removed"
-	t.Run("remove the coordinates and their fetch time and keep the place id", func(t *testing.T) {
-		t.Parallel()
-		repo := rdb.NewVenueRepository(newTestDB(t))
-		id := createVenueWithCoordinates(t, repo, "ChIJgone", fetchedDaysBefore(3))
-
-		require.NoError(t, repo.SetCoordinates(ctx, id, nil))
-
-		got, err := repo.Get(ctx, id)
-		require.NoError(t, err)
-		assert.Nil(t, got.Coordinates)
-		assert.Nil(t, got.CoordinatesFetchTime)
-		assert.Equal(t, "ChIJgone", *got.GooglePlaceID)
+		assert.Equal(t, "ChIJrefresh", *got.GooglePlaceID)
 	})
 
 	// @spec components/entity/venue/set-coordinates "Unknown venue"
@@ -81,19 +67,20 @@ func TestVenueRepository_SetCoordinates(t *testing.T) {
 		t.Parallel()
 		repo := rdb.NewVenueRepository(newTestDB(t))
 
-		err := repo.SetCoordinates(ctx, uuid.NewV7().String(), nil)
+		err := repo.SetCoordinates(ctx, uuid.NewV7().String(), &entity.PlaceCoordinates{
+			Coordinates: &entity.Coordinates{Latitude: 35.56, Longitude: 139.79}, FetchTime: coordinatesInstant,
+		})
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
 
-	t.Run("fail with INVALID_ARGUMENT when given a fetch time without coordinates", func(t *testing.T) {
+	t.Run("fail with INVALID_ARGUMENT when given no coordinates", func(t *testing.T) {
 		t.Parallel()
 		repo := rdb.NewVenueRepository(newTestDB(t))
 		id := createVenueWithCoordinates(t, repo, "ChIJkeep", fetchedDaysBefore(3))
 
-		err := repo.SetCoordinates(ctx, id, &entity.PlaceCoordinates{FetchTime: coordinatesInstant})
-
-		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+		assert.ErrorIs(t, repo.SetCoordinates(ctx, id, &entity.PlaceCoordinates{FetchTime: coordinatesInstant}), apperr.ErrInvalidArgument)
+		assert.ErrorIs(t, repo.SetCoordinates(ctx, id, nil), apperr.ErrInvalidArgument)
 	})
 }
 

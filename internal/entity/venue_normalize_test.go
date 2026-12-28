@@ -201,6 +201,7 @@ func TestSelectVenuePlace(t *testing.T) {
 	budokan := &entity.VenuePlace{ProviderUserID: "p-budokan", Name: "Nippon Budokan"}
 	park := &entity.VenuePlace{ProviderUserID: "p-park", Name: "北の丸公園"}
 
+	boulevard := &entity.VenuePlace{ProviderUserID: "p-boulevard", Name: "Wind Creek Boulevard"}
 	tokyoArea := "JP-13"
 	californiaArea := "US-CA"
 	osaka := "JP-27"
@@ -215,13 +216,16 @@ func TestSelectVenuePlace(t *testing.T) {
 		area   *string
 		places []*entity.VenuePlace
 		want   *entity.VenuePlace
+		// wantListedName says whether the picked place has the listed name.
+		wantListedName bool
 	}{
 		{
 			// @spec components/entity/venue/select-place "A less relevant place has the listed name"
-			name:   "a less relevant place has the listed name",
-			listed: "Zepp Haneda",
-			places: []*entity.VenuePlace{station, zepp},
-			want:   zepp,
+			name:           "a less relevant place has the listed name",
+			listed:         "Zepp Haneda",
+			places:         []*entity.VenuePlace{station, zepp},
+			want:           zepp,
+			wantListedName: true,
 		},
 		{
 			// @spec components/entity/venue/select-place "No place has the listed name"
@@ -239,11 +243,12 @@ func TestSelectVenuePlace(t *testing.T) {
 		},
 		{
 			// @spec components/entity/venue/select-place "A place of the same name elsewhere"
-			name:   "a place of the same name elsewhere is passed over",
-			listed: "The Independent",
-			area:   &californiaArea,
-			places: []*entity.VenuePlace{independentOsaka, independentSF},
-			want:   independentSF,
+			name:           "a place of the same name elsewhere is passed over",
+			listed:         "The Independent",
+			area:           &californiaArea,
+			places:         []*entity.VenuePlace{independentOsaka, independentSF},
+			want:           independentSF,
+			wantListedName: true,
 		},
 		{
 			// @spec components/entity/venue/select-place "Every place is elsewhere"
@@ -255,19 +260,21 @@ func TestSelectVenuePlace(t *testing.T) {
 		},
 		{
 			// @spec components/entity/venue/select-place "A place whose area is unknown counts by its country"
-			name:   "a place whose area is unknown counts by its country",
-			listed: "Some Hall",
-			area:   &californiaArea,
-			places: []*entity.VenuePlace{noRegionUS},
-			want:   noRegionUS,
+			name:           "a place whose area is unknown counts by its country",
+			listed:         "Some Hall",
+			area:           &californiaArea,
+			places:         []*entity.VenuePlace{noRegionUS},
+			want:           noRegionUS,
+			wantListedName: true,
 		},
 		{
 			// @spec components/entity/venue/select-place "A place in the area beats one known only by country"
-			name:   "a place in the area beats an earlier one known only by country",
-			listed: "The Independent",
-			area:   &californiaArea,
-			places: []*entity.VenuePlace{{ProviderUserID: "p-country", Name: "The Independent", CountryCode: "US"}, independentSF},
-			want:   independentSF,
+			name:           "a place in the area beats an earlier one known only by country",
+			listed:         "The Independent",
+			area:           &californiaArea,
+			places:         []*entity.VenuePlace{{ProviderUserID: "p-country", Name: "The Independent", CountryCode: "US"}, independentSF},
+			want:           independentSF,
+			wantListedName: true,
 		},
 		{
 			// @spec components/entity/venue/select-place "A place whose country is unknown"
@@ -278,10 +285,26 @@ func TestSelectVenuePlace(t *testing.T) {
 			want:   nil,
 		},
 		{
-			name:   "the first of several places with the listed name",
-			listed: "Zepp Haneda",
-			places: []*entity.VenuePlace{station, zepp, {ProviderUserID: "p-zepp-2", Name: "Zepp Haneda"}},
-			want:   zepp,
+			name:           "the first of several places with the listed name",
+			listed:         "Zepp Haneda",
+			places:         []*entity.VenuePlace{station, zepp, {ProviderUserID: "p-zepp-2", Name: "Zepp Haneda"}},
+			want:           zepp,
+			wantListedName: true,
+		},
+		{
+			// @spec components/entity/venue/select-place "Picked by name"
+			name:           "picked by name",
+			listed:         "Zepp Haneda",
+			places:         []*entity.VenuePlace{zepp},
+			want:           zepp,
+			wantListedName: true,
+		},
+		{
+			// @spec components/entity/venue/select-place "Picked by relevance"
+			name:   "picked by relevance",
+			listed: "Wind Creek Bethlehem",
+			places: []*entity.VenuePlace{boulevard},
+			want:   boulevard,
 		},
 		{
 			name:   "an unannounced listed name matches no place by name",
@@ -295,9 +318,10 @@ func TestSelectVenuePlace(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := entity.SelectVenuePlace(tt.listed, tt.area, tt.places)
+			got, hasListedName := entity.SelectVenuePlace(tt.listed, tt.area, tt.places)
 
 			assert.Same(t, tt.want, got)
+			assert.Equal(t, tt.wantListedName, hasListedName)
 		})
 	}
 }

@@ -95,7 +95,7 @@ func TestVenueUseCase_Search(t *testing.T) {
 				tt.setup(d)
 			}
 
-			got, err := usecase.NewVenueUseCase(d.mapCatalog, d.venueRepo, nil).Search(context.Background(), authoringOrgID, tt.args.text)
+			got, err := usecase.NewVenueUseCase(d.mapCatalog, nil, d.venueRepo, nil, newTestLogger(t)).Search(context.Background(), authoringOrgID, tt.args.text)
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
@@ -244,7 +244,7 @@ func TestVenueUseCase_ResolvePlace(t *testing.T) {
 				tt.setup(d, areas)
 			}
 
-			got, err := usecase.NewVenueUseCase(d.mapCatalog, d.venueRepo, areas).ResolvePlace(context.Background(), authoringOrgID, tt.placeID)
+			got, err := usecase.NewVenueUseCase(d.mapCatalog, nil, d.venueRepo, areas, newTestLogger(t)).ResolvePlace(context.Background(), authoringOrgID, tt.placeID)
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)

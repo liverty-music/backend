@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 
 	"github.com/liverty-music/backend/internal/entity"
 )
@@ -99,8 +101,11 @@ type CoordinatesRefreshSummary struct {
 	Due int
 	// Refreshed is how many got coordinates just read.
 	Refreshed int
-	// Removed is how many lost their coordinates because the place no longer
+	// Replaced is how many were given another place because theirs no longer
 	// exists.
+	Replaced int
+	// Removed is how many lost their place, and with it their coordinates,
+	// because it no longer exists and no other could be given.
 	Removed int
 	// Failed is how many could not be refreshed and were left unchanged.
 	Failed int
@@ -110,17 +115,19 @@ type CoordinatesRefreshSummary struct {
 
 // venueUseCase implements [VenueUseCase].
 type venueUseCase struct {
-	mapCatalog entity.VenueMapCatalog
-	venues     entity.VenueRepository
-	areas      entity.AreaRepository
+	mapCatalog    entity.VenueMapCatalog
+	placeSearcher entity.VenuePlaceSearcher
+	venues        entity.VenueRepository
+	areas         entity.AreaRepository
+	logger        *logging.Logger
 }
 
 var _ VenueUseCase = (*venueUseCase)(nil)
 
-// NewVenueUseCase creates a VenueUseCase over the map catalog, the Venues and
-// the Area reference data.
-func NewVenueUseCase(mapCatalog entity.VenueMapCatalog, venues entity.VenueRepository, areas entity.AreaRepository) VenueUseCase {
-	return &venueUseCase{mapCatalog: mapCatalog, venues: venues, areas: areas}
+// NewVenueUseCase creates a VenueUseCase over the map catalog, the place
+// search concert discovery uses, the Venues and the Area reference data.
+func NewVenueUseCase(mapCatalog entity.VenueMapCatalog, placeSearcher entity.VenuePlaceSearcher, venues entity.VenueRepository, areas entity.AreaRepository, logger *logging.Logger) VenueUseCase {
+	return &venueUseCase{mapCatalog: mapCatalog, placeSearcher: placeSearcher, venues: venues, areas: areas, logger: logger}
 }
 
 // ResolvePlace implements [VenueUseCase].
@@ -193,8 +200,9 @@ func (uc *venueUseCase) RefreshCoordinates(ctx context.Context, start time.Time)
 		errs = append(errs, fmt.Errorf("list venues due for coordinates: %w", err))
 	}
 	summary.Due = len(due)
+	var toCheck []venuePlaceToCheck
 	for _, v := range due {
-		if err := uc.refreshVenueCoordinates(ctx, v, summary); err != nil {
+		if err := uc.refreshVenueCoordinates(ctx, v, summary, &toCheck); err != nil {
 			summary.Failed++
 			errs = append(errs, fmt.Errorf("refresh coordinates of venue %s: %w", v.ID, err))
 		}
@@ -204,6 +212,7 @@ func (uc *venueUseCase) RefreshCoordinates(ctx context.Context, start time.Time)
 		errs = append(errs, fmt.Errorf("clear expired coordinates: %w", err))
 	}
 	summary.Expired = expired
+	reportVenuePlaces(ctx, uc.logger, toCheck)
 	if len(errs) > 0 {
 		return summary, errs[0]
 	}
@@ -211,20 +220,16 @@ func (uc *venueUseCase) RefreshCoordinates(ctx context.Context, start time.Time)
 }
 
 // refreshVenueCoordinates reads one Venue's coordinates again and stores
-// them, removes them when the place no longer exists, and leaves the Venue
-// unchanged when the place has no coordinates.
-func (uc *venueUseCase) refreshVenueCoordinates(ctx context.Context, v *entity.Venue, summary *CoordinatesRefreshSummary) error {
+// them, looks the place up again when it no longer exists, and leaves the
+// Venue unchanged when the place has no coordinates.
+func (uc *venueUseCase) refreshVenueCoordinates(ctx context.Context, v *entity.Venue, summary *CoordinatesRefreshSummary, toCheck *[]venuePlaceToCheck) error {
 	if v.GooglePlaceID == nil {
 		return nil
 	}
 	coords, err := uc.mapCatalog.GetPlaceCoordinates(ctx, *v.GooglePlaceID)
 	switch {
 	case errors.Is(err, apperr.ErrNotFound):
-		if err := uc.venues.SetCoordinates(ctx, v.ID, nil); err != nil {
-			return fmt.Errorf("remove coordinates: %w", err)
-		}
-		summary.Removed++
-		return nil
+		return uc.replaceLostPlace(ctx, v, summary, toCheck)
 	case err != nil:
 		return fmt.Errorf("read place coordinates: %w", err)
 	case coords.Coordinates == nil:
@@ -234,5 +239,74 @@ func (uc *venueUseCase) refreshVenueCoordinates(ctx context.Context, v *entity.V
 		return fmt.Errorf("store coordinates: %w", err)
 	}
 	summary.Refreshed++
+	return nil
+}
+
+// replaceLostPlace gives a Venue whose place the map catalog no longer has
+// the place a search for it picks, by the rule concert discovery uses. It
+// removes the lost place when no place is picked, when the catalog does not
+// have the picked one either, or when another Venue holds it. On any other
+// failure the Venue stays unchanged and the next run looks it up again.
+func (uc *venueUseCase) replaceLostPlace(ctx context.Context, v *entity.Venue, summary *CoordinatesRefreshSummary, toCheck *[]venuePlaceToCheck) error {
+	name, area := v.Name, ""
+	if v.ListedVenueName != nil {
+		name = *v.ListedVenueName
+	}
+	if v.AdminArea != nil {
+		area = *v.AdminArea
+	}
+	places, err := uc.placeSearcher.SearchPlace(ctx, name, area)
+	if err != nil {
+		return fmt.Errorf("search the lost place: %w", err)
+	}
+	picked, hasListedName := entity.SelectVenuePlace(name, v.AdminArea, places)
+	if picked == nil {
+		return uc.removeLostPlace(ctx, v, name, summary, toCheck)
+	}
+	coords, err := uc.mapCatalog.GetPlaceCoordinates(ctx, picked.ProviderUserID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return uc.removeLostPlace(ctx, v, name, summary, toCheck)
+	}
+	if err != nil {
+		return fmt.Errorf("read the picked place's coordinates: %w", err)
+	}
+	place := &entity.VenuePlaceRef{PlaceID: picked.ProviderUserID}
+	if coords.Coordinates != nil {
+		place.Coordinates = coords
+	}
+	err = uc.venues.ReplacePlace(ctx, v.ID, place)
+	if errors.Is(err, apperr.ErrAlreadyExists) {
+		return uc.removeLostPlace(ctx, v, name, summary, toCheck)
+	}
+	if err != nil {
+		return fmt.Errorf("replace the lost place: %w", err)
+	}
+	summary.Replaced++
+	// The Venue no longer holds the lost place id: this entry is what a
+	// wrong replacement is set back from.
+	uc.logger.Info(ctx, "replaced a lost venue place",
+		slog.String("venue_id", v.ID),
+		slog.String("venue_name", name),
+		slog.String("lost_place_id", *v.GooglePlaceID),
+		slog.String("new_place_id", picked.ProviderUserID),
+	)
+	if !hasListedName {
+		*toCheck = append(*toCheck, newVenuePlaceToCheck(v.ID, name, v.AdminArea, picked.ProviderUserID))
+	}
+	return nil
+}
+
+// removeLostPlace removes the Venue's lost place without a replacement.
+func (uc *venueUseCase) removeLostPlace(ctx context.Context, v *entity.Venue, name string, summary *CoordinatesRefreshSummary, toCheck *[]venuePlaceToCheck) error {
+	if err := uc.venues.ReplacePlace(ctx, v.ID, nil); err != nil {
+		return fmt.Errorf("remove the lost place: %w", err)
+	}
+	summary.Removed++
+	uc.logger.Info(ctx, "removed a lost venue place",
+		slog.String("venue_id", v.ID),
+		slog.String("venue_name", name),
+		slog.String("lost_place_id", *v.GooglePlaceID),
+	)
+	*toCheck = append(*toCheck, newVenuePlaceToCheck(v.ID, name, v.AdminArea, ""))
 	return nil
 }

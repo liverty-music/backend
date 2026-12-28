@@ -143,6 +143,16 @@ type VenueMapCatalog interface {
 	GetPlace(ctx context.Context, placeID string) (*MapPlace, error)
 }
 
+// VenuePlaceRef is the map place a Venue holds: its place id and, when the
+// catalog gives the place a location, its coordinates.
+type VenuePlaceRef struct {
+	// PlaceID is the map catalog's place id (a Google Maps Place ID).
+	PlaceID string
+	// Coordinates are the place's coordinates with their fetch time; nil
+	// when the Venue is to have none.
+	Coordinates *PlaceCoordinates
+}
+
 // VenueRepository defines the data access interface for Venues.
 type VenueRepository interface {
 	// CheckNew reports whether Create would accept venue, storing nothing, so a
@@ -204,14 +214,25 @@ type VenueRepository interface {
 	GetByListedName(ctx context.Context, listedVenueName, adminArea string) (*Venue, error)
 
 	// SetCoordinates replaces a venue's coordinates and their fetch time with
-	// coords, or removes both when coords is nil. Nothing else on the venue
-	// changes.
+	// coords. Nothing else on the venue changes.
 	//
 	// # Possible errors
 	//
-	//  - InvalidArgument: coords has no coordinates.
+	//  - InvalidArgument: coords is nil or has no coordinates.
 	//  - NotFound: No venue has the id.
 	SetCoordinates(ctx context.Context, venueID string, coords *PlaceCoordinates) error
+
+	// ReplacePlace gives a venue the place, replacing its place id,
+	// coordinates and fetch time together; a nil place removes all of them,
+	// and a place without coordinates leaves the venue with none. Nothing else
+	// on the venue changes.
+	//
+	// # Possible errors
+	//
+	//  - InvalidArgument: the place has no place id.
+	//  - NotFound: No venue has the id.
+	//  - AlreadyExists: Another venue holds the place id; nothing changes.
+	ReplacePlace(ctx context.Context, venueID string, place *VenuePlaceRef) error
 
 	// ListCoordinatesDue returns at most limit venues with a place id whose
 	// coordinates are missing or were fetched more than

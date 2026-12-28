@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	googlemaps "github.com/liverty-music/backend/internal/infrastructure/maps/google"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -22,7 +23,7 @@ type VenueCoordinatesRefreshJobApp struct {
 
 // InitializeVenueCoordinatesRefreshJobApp creates a
 // VenueCoordinatesRefreshJobApp with the Venues and the map catalog the
-// coordinates are read from again.
+// coordinates are read from again and lost places are searched in.
 func InitializeVenueCoordinatesRefreshJobApp(ctx context.Context) (*VenueCoordinatesRefreshJobApp, error) {
 	cfg, err := config.Load[config.JobConfig]()
 	if err != nil {
@@ -54,7 +55,7 @@ func InitializeVenueCoordinatesRefreshJobApp(ctx context.Context) (*VenueCoordin
 		return nil, err
 	}
 
-	venueUC := usecase.NewVenueUseCase(mapCatalog, venueRepo, areaRepo)
+	venueUC := usecase.NewVenueUseCase(mapCatalog, googlemaps.NewPlaceSearcher(mapCatalog), venueRepo, areaRepo, logger)
 
 	shutdown.Init(logger)
 	shutdown.AddObservePhase(telemetryCloser)

@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -72,6 +73,8 @@ type creationHarness struct {
 	createCalls [][]*entity.Concert
 	staged      []*entity.ConcertCandidate
 	signals     []ingestSignal
+	// logs holds what the usecase logged.
+	logs *bytes.Buffer
 	// upcomingTours are the Artist's upcoming discovered tours
 	// Series.ListUpcomingToursByArtist returns.
 	upcomingTours []*entity.Series
@@ -96,9 +99,11 @@ func newCreationHarness(t *testing.T) *creationHarness {
 		RunAndReturn(func(context.Context, string, time.Time) ([]*entity.Series, error) {
 			return h.upcomingTours, nil
 		}).Maybe()
+	logger, logs := newCaptureLogger(t)
+	h.logs = logs
 	h.uc = usecase.NewConcertCreationUseCase(
 		h.candidate, h.venue, h.concert, h.series,
-		h.place, analytics, time.Now, newTestLogger(t),
+		h.place, analytics, time.Now, logger,
 	)
 	return h
 }

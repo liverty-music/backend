@@ -118,6 +118,9 @@ func (uc *concertCreationUseCase) RunCreateFromDiscovered(ctx context.Context, f
 	}
 	if _, err := Step(ctx, f, "report the batch", func(ctx context.Context) (struct{}, error) {
 		uc.reportIngest(ctx, in.ArtistID, stored, tally.tally(), &mark)
+		// Only a committed transaction step records Venues here: a failed one
+		// stored none.
+		reportVenuePlaces(ctx, uc.logger, tally.ToCheck)
 		return struct{}{}, nil
 	}); err != nil {
 		return struct{}{}, err
@@ -136,13 +139,17 @@ type placeAnswer struct {
 	Longitude   *float64 `json:"longitude,omitempty"`
 	CountryCode string   `json:"country_code,omitempty"`
 	AdminArea   *string  `json:"admin_area,omitempty"`
+	// OtherName says the place does not have the listed name. An answer
+	// recorded without it reads as having the name.
+	OtherName bool `json:"other_name,omitempty"`
 }
 
-func answerOf(key string, p *entity.VenuePlace) placeAnswer {
+func answerOf(key string, picked pickedPlace) placeAnswer {
+	p := picked.place
 	if p == nil {
 		return placeAnswer{Key: key}
 	}
-	a := placeAnswer{Key: key, Found: true, ProviderID: p.ProviderUserID, Name: p.Name, CountryCode: p.CountryCode, AdminArea: p.AdminArea}
+	a := placeAnswer{Key: key, Found: true, ProviderID: p.ProviderUserID, Name: p.Name, CountryCode: p.CountryCode, AdminArea: p.AdminArea, OtherName: picked.otherName}
 	if p.Coordinates != nil {
 		a.Latitude, a.Longitude = &p.Coordinates.Latitude, &p.Coordinates.Longitude
 	}
@@ -150,18 +157,18 @@ func answerOf(key string, p *entity.VenuePlace) placeAnswer {
 }
 
 // placesOf returns the places the answers record, by key.
-func placesOf(answers []placeAnswer) map[string]*entity.VenuePlace {
-	places := make(map[string]*entity.VenuePlace, len(answers))
+func placesOf(answers []placeAnswer) map[string]pickedPlace {
+	places := make(map[string]pickedPlace, len(answers))
 	for _, a := range answers {
 		if !a.Found {
-			places[a.Key] = nil
+			places[a.Key] = pickedPlace{}
 			continue
 		}
 		p := &entity.VenuePlace{ProviderUserID: a.ProviderID, Name: a.Name, CountryCode: a.CountryCode, AdminArea: a.AdminArea}
 		if a.Latitude != nil && a.Longitude != nil {
 			p.Coordinates = &entity.Coordinates{Latitude: *a.Latitude, Longitude: *a.Longitude}
 		}
-		places[a.Key] = p
+		places[a.Key] = pickedPlace{place: p, otherName: a.OtherName}
 	}
 	return places
 }
@@ -172,14 +179,16 @@ type ingestSummary struct {
 	Staged    int `json:"staged,omitempty"`
 	Filled    int `json:"filled,omitempty"`
 	Conflicts int `json:"conflicts,omitempty"`
+	// ToCheck are the Venues the batch gave a place that may be wrong.
+	ToCheck []venuePlaceToCheck `json:"to_check,omitempty"`
 }
 
 func summaryOf(t ingestTally) ingestSummary {
-	return ingestSummary{Published: t.published, Staged: t.staged, Filled: t.filled, Conflicts: t.conflicts}
+	return ingestSummary{Published: t.published, Staged: t.staged, Filled: t.filled, Conflicts: t.conflicts, ToCheck: t.toCheck}
 }
 
 func (s ingestSummary) tally() ingestTally {
-	return ingestTally{published: s.Published, staged: s.Staged, filled: s.Filled, conflicts: s.Conflicts}
+	return ingestTally{published: s.Published, staged: s.Staged, filled: s.Filled, conflicts: s.Conflicts, toCheck: s.ToCheck}
 }
 
 // RemoveEmptyDiscoveredSeries implements [ConcertCreationUseCase].
@@ -234,7 +243,7 @@ func placesSealed(ctx context.Context) bool {
 // venue name and area, and returns the answers. It reads the database and
 // writes nothing.
 func (uc *concertCreationUseCase) lookUpPlaces(ctx context.Context, data entity.ConcertDiscoveredData) ([]placeAnswer, error) {
-	places := make(map[string]*entity.VenuePlace)
+	places := make(map[string]pickedPlace)
 	var answers []placeAnswer
 	for _, series := range data.Series {
 		if !storable(series) {

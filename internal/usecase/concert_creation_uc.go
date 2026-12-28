@@ -112,6 +112,16 @@ func NewConcertCreationUseCase(
 // for the concert.ingest.completed signal.
 type ingestTally struct {
 	published, staged, filled, conflicts int
+	// toCheck are the Venues the batch gave a place that may be wrong.
+	toCheck []venuePlaceToCheck
+}
+
+// pickedPlace is the place picked for a listed venue name, as
+// [entity.SelectVenuePlace] picks it; place is nil when none counts.
+type pickedPlace struct {
+	place *entity.VenuePlace
+	// otherName says the place does not have the listed name.
+	otherName bool
 }
 
 // Outcomes of the concert.ingest.completed signal.
@@ -133,10 +143,13 @@ func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data
 	// Every batch reports what it did, a failed one included with what it had
 	// done before failing. The message context carries the trace of the
 	// search that found the batch, so the signal joins that search's signals.
+	// The admins are told of doubtful places also of a failed batch, whose
+	// Venues stay stored.
 	defer func() {
 		uc.reportIngest(ctx, data.ArtistID, err, tally, nil)
+		reportVenuePlaces(ctx, uc.logger, tally.toCheck)
 	}()
-	tally, err = uc.ingest(ctx, data, make(map[string]*entity.VenuePlace))
+	tally, err = uc.ingest(ctx, data, make(map[string]pickedPlace))
 	return err
 }
 
@@ -164,7 +177,7 @@ func (uc *concertCreationUseCase) reportIngest(ctx context.Context, artistID str
 
 // ingest stores the batch and returns what it did, which is what it had done
 // before failing when it fails. places holds the places looked up so far.
-func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.ConcertDiscoveredData, places map[string]*entity.VenuePlace) (ingestTally, error) {
+func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.ConcertDiscoveredData, places map[string]pickedPlace) (ingestTally, error) {
 	// Unknown-start events the batch has filled or matched, across all its
 	// series, so each takes at most one found start time.
 	claimed := make(map[string]*entity.TimeOfDay)
@@ -231,7 +244,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 	artistID string,
 	series *entity.DiscoveredSeries,
 	listing []*entity.DiscoveredEvent,
-	newPlaces map[string]*entity.VenuePlace,
+	newPlaces map[string]pickedPlace,
 	claimed, named map[string]*entity.TimeOfDay,
 	tally *ingestTally,
 ) error {
@@ -239,7 +252,7 @@ func (uc *concertCreationUseCase) createSeriesFromDiscovered(
 	if err != nil {
 		return fmt.Errorf("find events of %q: %w", series.Title, err)
 	}
-	placed, err := uc.placeEvents(ctx, artistID, series, artistEvents, newPlaces)
+	placed, err := uc.placeEvents(ctx, artistID, series, artistEvents, newPlaces, tally)
 	if err != nil {
 		return err
 	}
@@ -298,7 +311,8 @@ func (uc *concertCreationUseCase) placeEvents(
 	artistID string,
 	series *entity.DiscoveredSeries,
 	artistEvents []*entity.Concert,
-	newPlaces map[string]*entity.VenuePlace,
+	newPlaces map[string]pickedPlace,
+	tally *ingestTally,
 ) ([]placedEvent, error) {
 	placed := make([]placedEvent, 0, len(series.Events))
 	for _, ev := range series.Events {
@@ -322,7 +336,7 @@ func (uc *concertCreationUseCase) placeEvents(
 			placed = append(placed, placedEvent{ev: ev, unresolved: "area or time zone unknown"})
 			continue
 		}
-		p, err := uc.placeEvent(ctx, series, ev, newPlaces)
+		p, err := uc.placeEvent(ctx, series, ev, newPlaces, tally)
 		if err != nil {
 			return nil, err
 		}
@@ -332,9 +346,11 @@ func (uc *concertCreationUseCase) placeEvents(
 }
 
 // placeEvent looks up the venue of an event with an area and a time zone and
-// finds or creates its Venue.
-func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity.DiscoveredSeries, ev *entity.DiscoveredEvent, newPlaces map[string]*entity.VenuePlace) (placedEvent, error) {
-	place, err := uc.resolvePlace(ctx, ev.ListedVenueName, ev.AdminArea, newPlaces)
+// finds or creates its Venue. A Venue it gives a place that does not have the
+// listed name is added to the tally at once, so a batch that fails later still
+// reports it.
+func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity.DiscoveredSeries, ev *entity.DiscoveredEvent, newPlaces map[string]pickedPlace, tally *ingestTally) (placedEvent, error) {
+	picked, err := uc.resolvePlace(ctx, ev.ListedVenueName, ev.AdminArea, newPlaces)
 	if errors.Is(err, errPlaceNotRecorded) {
 		// The Artist's stored events changed after the places were looked up, so
 		// this event needs a place nobody looked up. An admin decides.
@@ -345,14 +361,15 @@ func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity
 	}
 	// Cache the result (nil or not) so subsequent events in the same batch with
 	// the same normalized venue name skip the Places API entirely.
-	newPlaces[venueKey(ev.ListedVenueName, ev.AdminArea)] = place
+	newPlaces[venueKey(ev.ListedVenueName, ev.AdminArea)] = picked
+	place := picked.place
 	// Unresolved venue: staged for review. Auto-publishing here would mint a
 	// coordinate-less venue from the raw name and publish it unreviewed.
 	if place == nil {
 		return placedEvent{ev: ev, unresolved: "unresolved venue"}, nil
 	}
 	fetched := uc.clock()
-	venueID, err := findOrCreateVenue(ctx, venueSpec{
+	venueID, gavePlace, err := findOrCreateVenue(ctx, venueSpec{
 		listedName: ev.ListedVenueName,
 		adminArea:  *ev.AdminArea,
 		timeZone:   *ev.TimeZone,
@@ -363,6 +380,9 @@ func (uc *concertCreationUseCase) placeEvent(ctx context.Context, series *entity
 	}, uc.venueRepo, uc.logger)
 	if err != nil {
 		return placedEvent{}, fmt.Errorf("resolve or create venue for %q: %w", series.Title, err)
+	}
+	if gavePlace && picked.otherName {
+		tally.toCheck = append(tally.toCheck, newVenuePlaceToCheck(venueID, ev.ListedVenueName, ev.AdminArea, place.ProviderUserID))
 	}
 	return placedEvent{ev: ev, venueID: venueID, place: place}, nil
 }
@@ -649,16 +669,16 @@ func buildConcertCandidate(id, artistID, seriesID string, series *entity.Discove
 //
 // The search returns candidates and entity.SelectVenuePlace picks one inside
 // adminArea. It
-// returns (place, nil) on success, (nil, nil) when the search found no place, or
-// (nil, err) on error. A nil place is NOT a skip signal: the concert is still
+// returns the picked place on success, a nil place when the search found none,
+// or an error. A nil place is NOT a skip signal: the concert is still
 // staged for review with its resolved-venue preview absent, so a developer can
 // judge a venue that Google Places could not resolve.
 func (uc *concertCreationUseCase) resolvePlace(
 	ctx context.Context,
 	name string,
 	adminArea *string,
-	cache map[string]*entity.VenuePlace,
-) (*entity.VenuePlace, error) {
+	cache map[string]pickedPlace,
+) (pickedPlace, error) {
 	// Step 1: batch-local cache.
 	if p, ok := cache[venueKey(name, adminArea)]; ok {
 		return p, nil
@@ -667,7 +687,7 @@ func (uc *concertCreationUseCase) resolvePlace(
 	// A transaction step looks nothing up: the places its run recorded are all
 	// it has.
 	if placesSealed(ctx) {
-		return nil, errPlaceNotRecorded
+		return pickedPlace{}, errPlaceNotRecorded
 	}
 
 	// Step 2: call Google Places API.
@@ -677,9 +697,10 @@ func (uc *concertCreationUseCase) resolvePlace(
 	}
 	places, err := uc.placeSearcher.SearchPlace(ctx, name, area)
 	if err != nil {
-		return nil, fmt.Errorf("search place %q: %w", name, err)
+		return pickedPlace{}, fmt.Errorf("search place %q: %w", name, err)
 	}
-	return entity.SelectVenuePlace(name, adminArea, places), nil
+	place, hasListedName := entity.SelectVenuePlace(name, adminArea, places)
+	return pickedPlace{place: place, otherName: place != nil && !hasListedName}, nil
 }
 
 // venueKey returns a composite cache key for the batch-local venue map.

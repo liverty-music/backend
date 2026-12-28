@@ -219,21 +219,25 @@ func ListedVenueKey(listedVenueName string) string {
 // its country whose address tells no Area. Among the counted places it picks
 // the first whose name is the same venue under [ListedVenueKey], otherwise the
 // most relevant. It returns nil when no place counts.
-func SelectVenuePlace(listedVenueName string, adminArea *string, places []*VenuePlace) *VenuePlace {
+//
+// hasListedName reports whether the picked place's name is the same venue as
+// listedVenueName; a place picked only because it is the most relevant may be
+// another venue. It is false when no place is picked.
+func SelectVenuePlace(listedVenueName string, adminArea *string, places []*VenuePlace) (picked *VenuePlace, hasListedName bool) {
 	if adminArea != nil {
 		places = placesInArea(places, *adminArea)
 	}
 	if len(places) == 0 {
-		return nil
+		return nil, false
 	}
 	if key := ListedVenueKey(listedVenueName); key != "" {
 		for _, p := range places {
 			if ListedVenueKey(p.Name) == key {
-				return p
+				return p, true
 			}
 		}
 	}
-	return places[0]
+	return places[0], false
 }
 
 // placesInArea returns, in their order, the places whose address stands for

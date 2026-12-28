@@ -216,6 +216,7 @@ configMapGenerator:
   - migrations/20261227110000_merge_two_venue_duplicates.sql
   - migrations/20261227120000_revoke_direct_grants_of_service_accounts.sql
   - migrations/20261228001013_event_identity_both_start_times.sql
+  - migrations/20261228014546_grant_venue_place_replacement.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir
