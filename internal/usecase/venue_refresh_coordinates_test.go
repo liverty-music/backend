@@ -93,7 +93,7 @@ func TestVenueUseCase_RefreshCoordinates(t *testing.T) {
 		d.venueRepo.EXPECT().ListCoordinatesDue(mock.Anything, refreshStart, usecase.CoordinatesRefreshBatch).Return([]*entity.Venue{dueVenue(1), dueVenue(2)}, nil).Once()
 		d.mapCatalog.EXPECT().GetPlaceCoordinates(mock.Anything, mock.Anything).Return(nil, apperr.New(codes.Unavailable, "catalog down")).Twice()
 		// No SetCoordinates: both Venues keep their coordinates until the
-		// expiry below removes the ones older than 30 days.
+		// expiry below removes the ones older than 28 days.
 		d.venueRepo.EXPECT().ClearExpiredCoordinates(mock.Anything, refreshStart).Return(1, nil).Once()
 
 		got, err := usecase.NewVenueUseCase(d.mapCatalog, nil, d.venueRepo, nil, newTestLogger(t)).RefreshCoordinates(context.Background(), refreshStart)

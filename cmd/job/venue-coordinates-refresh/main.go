@@ -1,7 +1,7 @@
 // Package main provides the venue coordinates refresh CronJob entry point.
 // It reads again the Venues' coordinates that are missing or older than 20
 // days from the map catalog, looks a place up again when the catalog no longer
-// has it, and removes coordinates older than 30 days.
+// has it, and removes coordinates older than 28 days.
 package main
 
 import (

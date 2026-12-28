@@ -153,8 +153,8 @@ COMMENT ON COLUMN venues.id IS 'Unique venue identifier (UUIDv7, application-gen
 COMMENT ON COLUMN venues.name IS 'Venue name: the name its source listed, or the name a member saved; never a name read from the map catalog unsaved';
 COMMENT ON COLUMN venues.admin_area IS 'Code of the first-level Area of the venue (e.g., JP-13, HK)';
 COMMENT ON COLUMN venues.google_place_id IS 'Google Maps Place ID of the venue; kept indefinitely';
-COMMENT ON COLUMN venues.latitude IS 'WGS 84 latitude read from the map catalog at coordinates_fetch_time; cleared after 30 days';
-COMMENT ON COLUMN venues.longitude IS 'WGS 84 longitude read from the map catalog at coordinates_fetch_time; cleared after 30 days';
+COMMENT ON COLUMN venues.latitude IS 'WGS 84 latitude read from the map catalog at coordinates_fetch_time; cleared after 28 days';
+COMMENT ON COLUMN venues.longitude IS 'WGS 84 longitude read from the map catalog at coordinates_fetch_time; cleared after 28 days';
 COMMENT ON COLUMN venues.admin_area_first_level IS 'Always true; with admin_area it lets the foreign key require a first-level Area';
 COMMENT ON COLUMN venues.time_zone IS 'IANA time zone of the venue, in which its events'' wall-clock times are read; one of its country''s zones, equal to the Area''s zone when the Area has one';
 COMMENT ON COLUMN venues.country_code IS 'Country of the venue, the first two letters of admin_area; with time_zone it lets the foreign key require a zone of that country';
