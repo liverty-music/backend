@@ -147,8 +147,8 @@ jobs:
         run: make modernize
       # Every analytics event the backend defines is in the catalogue on
       # specification's main, whose entry merges before the code (OpenSpec
-      # change prepare-fan-web-for-public-launch, design decision 8). A failed
-      # fetch fails the step; rerun the job.
+      # change prepare-fan-web-for-public-launch, design decision 8). A
+      # fetch that still fails after three tries fails the step; rerun the job.
       - name: Check analytics events are catalogued
         run: make check-event-catalog
 
