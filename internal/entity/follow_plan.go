@@ -284,6 +284,18 @@ type FollowPlanSubscriptions interface {
 	//   - Unavailable: the payment provider cannot be reached.
 	StartSubscription(ctx context.Context, userID string, tier FollowPlanTier, providerCustomerID *string) (*StartedFollowPlanSubscription, error)
 
+	// SetCustomerEmail stores the fan's email address on the customer record,
+	// replacing an older one: the payment provider sends its emails about
+	// payments (a receipt, a failed renewal) there. Call it only for a customer
+	// already stored on a FollowPlan, because the address of any other customer
+	// would stay at the payment provider after the fan's account is deleted.
+	//
+	// # Possible errors
+	//
+	//   - NotFound: unknown customer.
+	//   - Unavailable: the payment provider cannot be reached.
+	SetCustomerEmail(ctx context.Context, providerCustomerID, email string) error
+
 	// PreviewSubscriptionChange quotes moving the subscription to the bigger
 	// tier to as of quoteTime, and changes nothing.
 	//
@@ -315,7 +327,9 @@ type FollowPlanSubscriptions interface {
 	ChangeSubscription(ctx context.Context, changeID, providerSubscriptionID string, from, to FollowPlanTier, quoteTime *time.Time) error
 
 	// EndSubscriptions ends at once, with no refund, every subscription of
-	// the customer that has not ended. A customer with none left succeeds.
+	// the customer that has not ended, then removes the email address from the
+	// customer record: it is called when the fan's account goes away. A customer
+	// with none left succeeds.
 	//
 	// # Possible errors
 	//

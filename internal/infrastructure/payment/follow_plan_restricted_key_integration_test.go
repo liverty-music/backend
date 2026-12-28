@@ -102,12 +102,20 @@ func TestFollowPlanRestrictedKey_Integration(t *testing.T) {
 		require.NoError(t, err, "read after: %s", c.name)
 	}
 
+	require.NoError(t, plans.SetCustomerEmail(ctx, customerID, "follow-plan-it@example.com"), "set the email address")
+	customer, err := sc.V1Customers.Retrieve(ctx, customerID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "follow-plan-it@example.com", customer.Email)
+
 	link, err := plans.CreateBillingPageLink(ctx, customerID, "https://example.com/plan")
 	require.NoError(t, err, "open the billing page")
 	assert.True(t, strings.HasPrefix(link, "https://"), link)
 
 	require.NoError(t, plans.EndSubscriptions(ctx, customerID), "end every Subscription")
 	assert.True(t, subscriptionEnded(t, sc, id))
+	customer, err = sc.V1Customers.Retrieve(ctx, customerID, nil)
+	require.NoError(t, err)
+	assert.Empty(t, customer.Email, "Stripe unset the address")
 
 	restricted := stripe.NewClient(key)
 	refused := map[string]func() error{

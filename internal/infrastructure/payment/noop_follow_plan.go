@@ -35,6 +35,11 @@ func (n *NoopFollowPlanSubscriptions) StartSubscription(ctx context.Context, use
 	return nil, n.unavailable(ctx, "start", slog.String("user_id", userID), slog.String("tier", string(tier)))
 }
 
+// SetCustomerEmail returns Unavailable because no Stripe key is configured.
+func (n *NoopFollowPlanSubscriptions) SetCustomerEmail(ctx context.Context, providerCustomerID, _ string) error {
+	return n.unavailable(ctx, "customer email", slog.String("customer_id", providerCustomerID))
+}
+
 // PreviewSubscriptionChange returns Unavailable because no Stripe key is configured.
 func (n *NoopFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, _ time.Time) (*entity.FollowPlanQuote, error) {
 	return nil, n.unavailable(ctx, "preview", slog.String("subscription_id", providerSubscriptionID), slog.String("tier", string(to)))

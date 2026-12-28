@@ -29,7 +29,10 @@ type FollowPlanUseCase interface {
 	// payment confirmation secret, under the lock on the fan's users row.
 	// When the fan had no provider customer id, the FollowPlan is stored at
 	// LiveHouse with the new one before Subscribe answers. The tier changes
-	// only when Sync sees the payment.
+	// only when Sync sees the payment. Once the customer id is stored, the
+	// payment provider gets the fan's email address, to write to the fan about
+	// payments; when that fails, so does Subscribe, and a repeated one goes on
+	// with the same subscription.
 	//
 	// # Possible errors
 	//
@@ -38,7 +41,7 @@ type FollowPlanUseCase interface {
 	//     for Hall or Arena, or paid and the payment provider's notice has not
 	//     arrived yet.
 	//   - each step's own code (Unavailable when the payment provider cannot
-	//     be reached).
+	//     be reached; NotFound when the fan does not exist).
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
 
 	// PreviewTier quotes what SetTier would charge now to move a paying fan to
@@ -119,7 +122,8 @@ type FollowPlanUseCase interface {
 	// subscription, then stores the FollowPlan and removes the follows beyond a
 	// lower limit, in one transaction under the lock on the fan's users row.
 	// When the fan no longer exists, it ends every subscription of the customer
-	// instead. A subscription that is not a follow plan's changes nothing.
+	// instead, one still waiting for its first payment or lapsed unpaid
+	// included. A subscription that is not a follow plan's changes nothing.
 	//
 	// The changes and Syncs of one subscription run one after the other
 	// ([InOrderOf]), so the state stored last is the latest.
@@ -294,6 +298,16 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 		return uc.plans.Upsert(ctx, plan)
 	})
 	if err != nil {
+		return "", err
+	}
+	// Only now is the customer id stored for certain. An address on a customer
+	// that no FollowPlan names would stay at the payment provider after the
+	// fan's account is deleted.
+	fan, err := uc.users.Get(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if err := uc.subscriptions.SetCustomerEmail(ctx, started.ProviderCustomerID, fan.Email); err != nil {
 		return "", err
 	}
 	uc.logger.Info(ctx, "follow plan subscription started", append(attrs,
@@ -523,10 +537,21 @@ func (uc *followPlanUseCase) syncSubscription(ctx context.Context, providerSubsc
 	if errors.Is(err, apperr.ErrNotFound) {
 		return storedFollowPlan{}, nil // not a follow plan's subscription
 	}
-	if err != nil || sub.State == entity.FollowPlanSubscriptionPending {
+	if err != nil {
 		return storedFollowPlan{}, err
 	}
-	stored, err := uc.storeSubscription(ctx, sub)
+	var stored storedFollowPlan
+	if sub.State == entity.FollowPlanSubscriptionPending {
+		// Nothing to store yet. A fan who deleted the account while subscribing
+		// may have left the customer's email address behind.
+		_, err = uc.users.Get(ctx, sub.UserID)
+		if !errors.Is(err, apperr.ErrNotFound) {
+			return storedFollowPlan{}, err
+		}
+		stored, err = storedFollowPlan{FanGone: true}, nil
+	} else {
+		stored, err = uc.storeSubscription(ctx, sub)
+	}
 	stored.UserID, stored.ProviderCustomerID = sub.UserID, sub.ProviderCustomerID
 	return stored, err
 }

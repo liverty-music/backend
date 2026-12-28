@@ -41,8 +41,8 @@ type followPlanCall struct {
 
 // followPlanStub is a minimal Stripe API keyed by "METHOD /path". A route
 // answers with its canned response; an unknown route answers 404
-// resource_missing. Both Prices answer as configured in the deployment unless
-// a test replaces them.
+// resource_missing. Both Prices answer as configured in the deployment, and an
+// update of cus_1 succeeds, unless a test replaces them.
 type followPlanStub struct {
 	mu     sync.Mutex
 	routes map[string]*stubResponse
@@ -55,6 +55,7 @@ func newFollowPlanStub(routes map[string]*stubResponse) *followPlanStub {
 	all := map[string]*stubResponse{
 		"GET /v1/prices/" + hallPrice:  ok(priceBody(hallPrice, 300, "jpy", "month", "inclusive")),
 		"GET /v1/prices/" + arenaPrice: ok(priceBody(arenaPrice, 700, "jpy", "month", "inclusive")),
+		updateCustomer:                 customerUpdated,
 	}
 	maps.Copy(all, routes)
 	return &followPlanStub{routes: all}
@@ -176,6 +177,11 @@ func priceBody(id string, amount int64, currency, interval, taxBehavior string) 
 		"tax_behavior": taxBehavior,
 	}
 }
+
+// updateCustomer is the route that changes the Customer cus_1.
+const updateCustomer = "POST /v1/customers/cus_1"
+
+var customerUpdated = ok(map[string]any{"id": "cus_1", "object": "customer"})
 
 // periodEnd is the end of the stub subscriptions' current period.
 var periodEnd = time.Date(2027, 1, 7, 0, 0, 0, 0, time.UTC)
@@ -365,7 +371,9 @@ func TestStripeFollowPlanSubscriptions_StartSubscription(t *testing.T) {
 		assert.Equal(t, &entity.StartedFollowPlanSubscription{
 			ProviderCustomerID: "cus_new", ProviderSubscriptionID: "sub_1", PaymentConfirmationSecret: "pi_1_secret",
 		}, got)
-		assert.Equal(t, "user-1", stub.form(t, "POST /v1/customers", 0).Get("metadata[user_id]"))
+		customerForm := stub.form(t, "POST /v1/customers", 0)
+		assert.Equal(t, "user-1", customerForm.Get("metadata[user_id]"))
+		assert.False(t, customerForm.Has("email"), "the address waits until the customer id is stored")
 		form := stub.form(t, "POST /v1/subscriptions", 0)
 		assert.Equal(t, "cus_new", form.Get("customer"))
 		assert.Equal(t, hallPrice, form.Get("items[0][price]"))
@@ -1008,6 +1016,38 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 	})
 }
 
+func TestStripeFollowPlanSubscriptions_SetCustomerEmail(t *testing.T) {
+	t.Parallel()
+
+	// @spec components/entity/follow-plan/set-customer-email "Address set"
+	t.Run("Address set", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(nil)
+		plans := newFollowPlans(t, stub)
+
+		require.NoError(t, plans.SetCustomerEmail(context.Background(), "cus_1", "fan@example.com"))
+
+		assert.Equal(t, []string{updateCustomer}, stub.writes())
+		assert.Equal(t, "fan@example.com", stub.form(t, updateCustomer, 0).Get("email"))
+	})
+
+	// @spec components/entity/follow-plan/set-customer-email "Unknown customer"
+	t.Run("Unknown customer", func(t *testing.T) {
+		t.Parallel()
+		plans := newFollowPlans(t, newFollowPlanStub(nil))
+
+		assertCode(t, apperr.ErrNotFound, plans.SetCustomerEmail(context.Background(), "cus_none", "fan@example.com"))
+	})
+
+	// @spec components/entity/follow-plan/set-customer-email "Provider unreachable"
+	t.Run("Provider unreachable", func(t *testing.T) {
+		t.Parallel()
+		plans, ctx := unreachableFollowPlans(t)
+
+		assertCode(t, apperr.ErrUnavailable, plans.SetCustomerEmail(ctx, "cus_1", "fan@example.com"))
+	})
+}
+
 func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 	t.Parallel()
 	const listSubs = "GET /v1/subscriptions"
@@ -1024,6 +1064,7 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 	}
 
 	// @spec components/entity/follow-plan/end-subscriptions "Active subscription"
+	// @spec components/entity/follow-plan/end-subscriptions "Address of a deleted account"
 	t.Run("Active subscription", func(t *testing.T) {
 		t.Parallel()
 		stub := newFollowPlanStub(map[string]*stubResponse{
@@ -1035,7 +1076,10 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 		err := plans.EndSubscriptions(context.Background(), "cus_1")
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1"}, stub.writes(), "it ends at once")
+		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1", updateCustomer}, stub.writes(), "it ends at once")
+		emails, sent := stub.form(t, updateCustomer, 0)["email"]
+		assert.True(t, sent, "the address is unset, which Stripe reads from an empty value")
+		assert.Equal(t, []string{""}, emails)
 		listForm := stub.form(t, listSubs, 0)
 		assert.Equal(t, "cus_1", listForm.Get("customer"))
 		assert.Equal(t, "all", listForm.Get("status"))
@@ -1060,10 +1104,11 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 		err := plans.EndSubscriptions(context.Background(), "cus_1")
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1", "DELETE /v1/subscriptions/sub_2"}, stub.writes())
+		assert.Equal(t, []string{"DELETE /v1/subscriptions/sub_1", "DELETE /v1/subscriptions/sub_2", updateCustomer}, stub.writes())
 	})
 
 	// @spec components/entity/follow-plan/end-subscriptions "Already ended"
+	// @spec components/entity/follow-plan/end-subscriptions "Address when every subscription has already ended"
 	t.Run("Already ended", func(t *testing.T) {
 		t.Parallel()
 		stub := newFollowPlanStub(map[string]*stubResponse{
@@ -1077,7 +1122,33 @@ func TestStripeFollowPlanSubscriptions_EndSubscriptions(t *testing.T) {
 		err := plans.EndSubscriptions(context.Background(), "cus_1")
 
 		require.NoError(t, err)
-		assert.Empty(t, stub.writes(), "nothing changes")
+		assert.Equal(t, []string{updateCustomer}, stub.writes(), "no subscription changes")
+	})
+
+	// @spec components/entity/follow-plan/end-subscriptions "Provider unreachable while removing the address"
+	t.Run("Provider unreachable while removing the address", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs:       list(subscriptionBody("canceled", arenaPrice, nil)),
+			updateCustomer: {status: http.StatusBadGateway, body: stripeErrorBody("api_error", "")},
+		})
+		plans := newFollowPlans(t, stub)
+
+		assertCode(t, apperr.ErrUnavailable, plans.EndSubscriptions(context.Background(), "cus_1"))
+
+		stub.setRoute(updateCustomer, customerUpdated)
+		require.NoError(t, plans.EndSubscriptions(context.Background(), "cus_1"))
+	})
+
+	t.Run("a customer record deleted at Stripe counts as done", func(t *testing.T) {
+		t.Parallel()
+		stub := newFollowPlanStub(map[string]*stubResponse{
+			listSubs:       list(),
+			updateCustomer: {status: http.StatusNotFound, body: stripeErrorBody("invalid_request_error", "resource_missing")},
+		})
+		plans := newFollowPlans(t, stub)
+
+		require.NoError(t, plans.EndSubscriptions(context.Background(), "cus_1"))
 	})
 
 	t.Run("a subscription that ended meanwhile counts as done", func(t *testing.T) {
@@ -1312,6 +1383,7 @@ func TestNoopFollowPlanSubscriptions(t *testing.T) {
 	assertCode(t, apperr.ErrUnavailable, err)
 	assertCode(t, apperr.ErrUnavailable, noop.ChangeSubscription(ctx, "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil))
 	assertCode(t, apperr.ErrUnavailable, noop.EndSubscriptions(ctx, "cus_1"))
+	assertCode(t, apperr.ErrUnavailable, noop.SetCustomerEmail(ctx, "cus_1", "fan@example.com"))
 	_, err = noop.GetSubscription(ctx, "sub_1")
 	assertCode(t, apperr.ErrUnavailable, err)
 	_, err = noop.CreateBillingPageLink(ctx, "cus_1", "https://liverty-music.app/settings/plan")
