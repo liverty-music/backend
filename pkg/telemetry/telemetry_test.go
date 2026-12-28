@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -168,7 +169,7 @@ func TestSetupTelemetry_CloseWithoutCollector(t *testing.T) {
 		{name: "the collector does not answer", url: silent.URL},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			buf := &bytes.Buffer{}
+			buf := &syncBuffer{}
 			logger, err := logging.New(logging.WithWriter(buf), logging.WithFormat(logging.FormatJSON))
 			require.NoError(t, err)
 			closer, err := telemetry.SetupTelemetry(t.Context(), config.TelemetryConfig{
@@ -192,4 +193,23 @@ func TestSetupTelemetry_CloseWithoutCollector(t *testing.T) {
 			assert.NotContains(t, buf.String(), `"level":"ERROR"`)
 		})
 	}
+}
+
+// syncBuffer is a bytes.Buffer safe for the exporters' goroutines, one of which
+// may still log after Close gave up waiting for it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
