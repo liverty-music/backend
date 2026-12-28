@@ -552,7 +552,7 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 	})
 
 	// @spec components/usecase/artist/list-similar "No similar artists"
-	// @spec components/usecase/artist/list-similar "Seed unknown to the catalog"
+	// @spec components/usecase/artist/list-similar "Seed without similar artists"
 	t.Run("returns an empty list and registers nothing without similar artists", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
@@ -585,7 +585,7 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 		assert.Equal(t, []*entity.Artist{corrected}, result)
 	})
 
-	// @spec components/usecase/artist/list-similar "Catalog unavailable"
+	// @spec components/usecase/artist/list-similar "Similar artists unavailable"
 	t.Run("passes on the Unavailable of Artist.ListSimilar", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
