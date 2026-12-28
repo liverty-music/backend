@@ -990,10 +990,11 @@ func (w *apiWiring) receptionServer() *server.ConnectServer {
 // webhookServer builds the Zitadel Actions v2 and Stripe webhook listener.
 func (w *apiWiring) webhookServer() *server.WebhookServer {
 	cfg, logger := w.cfg, w.logger
-	// Zitadel Actions v2 webhook listener — runs on a separate port so the
-	// webhook paths are unreachable via the public GKE Gateway. Validators
-	// share the JWKS cache with `w.jwtValidator` so there is exactly one
-	// refresh goroutine for all JWT verification.
+	// The webhook listener runs on a separate port. The load balancer routes only
+	// /stripe-webhook to it, so the Zitadel Actions v2 paths are reachable only
+	// inside the cluster. Their validators share the JWKS cache with
+	// `w.jwtValidator` so there is exactly one refresh goroutine for all JWT
+	// verification.
 	preAccessTokenHandler := webhook.NewPreAccessTokenHandler(
 		w.jwtValidator.NewWebhookValidator(cfg.Webhook.PreAccessTokenAudience),
 		logger,
@@ -1009,11 +1010,8 @@ func (w *apiWiring) webhookServer() *server.WebhookServer {
 		logger,
 	)
 	// Settlement task 4.3: Stripe webhook handler.
-	// NOTE: the public HTTPS endpoint (GKE Gateway HTTPRoute → server-webhook-svc
-	// on port 9090), Stripe dashboard registration, and the signing secret in
-	// GCP Secret Manager are cloud-provisioning task 5.1. The handler is mounted
-	// here and rejects requests with 503 when STRIPE_WEBHOOK_SIGNING_SECRET is
-	// not yet configured, so the route is safe to expose before task 5.1 lands.
+	// It rejects requests with 503 when STRIPE_WEBHOOK_SIGNING_SECRET is not
+	// configured.
 	stripeWebhookHandler := webhook.NewStripeWebhookHandler(
 		cfg.Stripe.WebhookSigningSecret,
 		w.stripeWebhookSvc,

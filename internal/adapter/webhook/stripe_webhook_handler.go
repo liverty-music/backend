@@ -28,18 +28,12 @@ type stripeWebhookUseCase interface {
 // the Stripe SDK's webhook.ConstructEvent) and then dispatches the parsed event
 // to [usecase.StripeWebhookService], which decides what each event means.
 //
-// # Public endpoint provisioning
+// # Public endpoint
 //
-// The actual HTTPS endpoint (URL, Stripe webhook registration, and the signing
-// secret stored in GCP Secret Manager / exposed via ESO as
-// STRIPE_WEBHOOK_SIGNING_SECRET) is a cloud-provisioning task (task 5.1).
-// This handler is mounted on the existing WebhookServer (port 9090) which is
-// currently an internal-only ClusterIP Service. A separate public-facing route
-// (GKE Gateway HTTPRoute → `server-webhook-svc`) must be added in
-// cloud-provisioning to expose this path to Stripe's delivery IP ranges.
-// The WebhookServer itself supports the additional route without code changes;
-// only the Kubernetes ingress rule and Stripe dashboard configuration are
-// outstanding.
+// The handler is mounted on the WebhookServer (port 9090). The load balancer
+// routes the path `/stripe-webhook`, and no other path of that server, to it.
+// cloud-provisioning holds the route, registers the endpoint with Stripe and
+// provides the signing secret as STRIPE_WEBHOOK_SIGNING_SECRET.
 //
 // # Security note
 //
@@ -81,8 +75,7 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Guard: reject early if the signing secret is not yet configured.
-	// This prevents the endpoint from accepting unverified events before
-	// cloud-provisioning task 5.1 is complete.
+	// This prevents the endpoint from accepting unverified events.
 	if h.signingSecret == "" {
 		h.logger.Warn(ctx, "stripe webhook: signing secret not configured; rejecting request")
 		http.Error(w, "stripe webhook endpoint not yet configured", http.StatusServiceUnavailable)

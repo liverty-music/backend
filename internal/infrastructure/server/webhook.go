@@ -13,17 +13,17 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// WebhookServer is a dedicated HTTP server for Zitadel Actions v2 webhooks.
+// WebhookServer is a dedicated HTTP server for the calls of external systems:
+// Zitadel Actions v2 and Stripe's webhook events.
 //
 // It listens on a separate port from the Connect-RPC server so the webhook
-// paths are physically absent from the public Connect-RPC listener, and
-// therefore unreachable via the GKE Gateway / `server-svc` HTTPRoute.
-// The expected topology is: a new internal-only `server-webhook-svc`
-// ClusterIP Service targets this listener directly, and only Zitadel pods
-// call it over in-cluster DNS.
+// paths are absent from the public Connect-RPC listener. The Kubernetes
+// Service `fan-api-webhook-svc` targets it. Zitadel calls it inside the
+// cluster; the load balancer routes only `/stripe-webhook` to it from the
+// internet, so every other path stays reachable only inside the cluster.
 //
-// The listener has NO authn.Middleware — incoming requests carry their own
-// PAYLOAD_TYPE_JWT body which each handler verifies via WebhookValidator.
+// The listener has NO authn.Middleware: each handler verifies its request
+// itself, by the JWT it carries or by the signature over its body.
 type WebhookServer struct {
 	server  *http.Server
 	logger  *logging.Logger
