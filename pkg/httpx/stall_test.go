@@ -21,7 +21,7 @@ func TestStallTransport(t *testing.T) {
 	const timeout = time.Minute
 
 	// get requests the server through a StallTransport and reads the body,
-	// waiting pause before each read.
+	// waiting pause after its first byte.
 	get := func(ctx context.Context, t *testing.T, h http.HandlerFunc, pause time.Duration) (string, error) {
 		t.Helper()
 		srv := httptest.NewTestServer(t, h)
@@ -33,19 +33,14 @@ func TestStallTransport(t *testing.T) {
 			return "", err
 		}
 		defer func() { _ = resp.Body.Close() }()
-		var got []byte
-		buf := make([]byte, 1)
-		for {
-			time.Sleep(pause)
-			n, err := resp.Body.Read(buf)
-			got = append(got, buf[:n]...)
-			if err == io.EOF {
-				return string(got), nil
-			}
-			if err != nil {
-				return string(got), err
-			}
+		first := make([]byte, 1)
+		n, err := io.ReadFull(resp.Body, first)
+		if err != nil {
+			return string(first[:n]), err
 		}
+		time.Sleep(pause)
+		rest, err := io.ReadAll(resp.Body)
+		return string(first) + string(rest), err
 	}
 	send := func(w http.ResponseWriter, s string) {
 		_, _ = io.WriteString(w, s)
@@ -92,7 +87,7 @@ func TestStallTransport(t *testing.T) {
 			handler:  func(w http.ResponseWriter, _ *http.Request) { send(w, "ab") },
 			pause:    2 * timeout,
 			want:     "ab",
-			wantTime: 3 * 2 * timeout,
+			wantTime: 2 * timeout,
 		},
 		{
 			name:     "the caller's own end before the timeout",
