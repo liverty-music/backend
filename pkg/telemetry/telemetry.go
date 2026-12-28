@@ -32,8 +32,10 @@ func SetupTelemetry(ctx context.Context, telCfg config.TelemetryConfig, environm
 	}
 
 	// OpenTelemetry's default error handler writes plain lines to stderr,
-	// which are recorded at ERROR. A failed export is tried again, at the next
-	// export at the latest.
+	// which are recorded at ERROR. The trace exporter tries an export again when
+	// the connection breaks. The metric exporter (v1.48.0) does not: the next
+	// export carries the current counts, but the gauge values of the failed one
+	// are lost.
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
 		logger.Warn(context.Background(), "OpenTelemetry error", slog.Any("error", err))
 	}))
