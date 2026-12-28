@@ -24,31 +24,13 @@ COMMENT ON COLUMN "_correct_venue_places_backup"."row_data" IS 'The row before t
 -- catalog's terms do not allow to keep.
 SET LOCAL lock_timeout = '5s';
 
--- The lock order of the application is Series, then Event (backend AGENTS.md,
--- "A change that depends on what it read"): every Series and Event this file
--- changes is locked first, before any Venue. A writer that holds a Series and
--- inserts an Event, whose foreign key locks the Venue, is then waited for
--- instead of deadlocking. The ids are the 14 Venues of the merges and the
--- Event that moves.
-DO $$
-DECLARE
-  merged CONSTANT uuid[] := ARRAY[
-    '01a10f24-d4d4-70f2-9f97-5e98f76e7d56', '01a05c3a-8f08-7302-87e1-ba8c64955e54',
-    '01a27e18-3825-7d00-bb13-f2112c093c6c', '01a19677-20b7-7526-b1de-ea0ee682e983',
-    '01a2697b-df95-7f7f-be16-4cbbad91af0f', '01a11b3e-4bc9-72e9-90de-52dd64d5aaa4',
-    '01a25934-c9be-7525-8e99-afb131c9da27', '019e3432-881a-73e9-a1b2-e8e8ee3c0598',
-    '019e3432-9187-7f1c-9568-68bd22c3ce7c', '01a10f26-5653-7bd7-ae06-74413c3419f1',
-    '01a05c45-d5bf-7393-be00-43354e96d31d', '01a05c68-0b7e-7273-aebd-3f11df68d763',
-    '01a05c45-d4a4-7df0-a14d-21db926dcdb6', '019e3432-a719-7003-b98c-769452aeed4c'
-  ];
-  moved CONSTANT uuid := '01a21dce-8134-75d7-8cc2-9375cf51b612';
-BEGIN
-  PERFORM 1 FROM series WHERE id IN (
-    SELECT e.series_id FROM events e WHERE e.venue_id = ANY (merged) OR e.id = moved
-  ) ORDER BY id FOR UPDATE;
-  PERFORM 1 FROM events WHERE venue_id = ANY (merged) OR id = moved ORDER BY id FOR UPDATE;
-END
-$$;
+-- Nothing else writes these tables until the file commits, so a row read here
+-- cannot change, and no row can appear between the statements. Reads go on.
+-- The tables are listed in the order writers take them: Series first (backend
+-- AGENTS.md, "A change that depends on what it read"), and a ticket journey
+-- before the Event its foreign key locks. A writer under way is waited for
+-- while nothing is locked yet, so it cannot deadlock with this file.
+LOCK TABLE series, ticket_journeys, events, venues, concert_candidates IN EXCLUSIVE MODE;
 
 -- 15 Venues get the right place and 24 lose their place. Their coordinates are
 -- removed; the daily venue-coordinates-refresh run reads new ones.
@@ -142,7 +124,7 @@ BEGIN
     ) AS f(venue, wrong, correct)
     ORDER BY 1
   LOOP
-    SELECT * INTO v FROM venues WHERE id = fix.venue FOR UPDATE;
+    SELECT * INTO v FROM venues WHERE id = fix.venue;
     IF NOT FOUND OR v.google_place_id IS DISTINCT FROM fix.wrong THEN
       RAISE NOTICE 'skipped venue %: it no longer holds place %', fix.venue, fix.wrong;
       CONTINUE;
@@ -161,7 +143,7 @@ BEGIN
 
     -- A pending ConcertCandidate that resolved to the wrong place gets the
     -- right one, or none, unless the candidate it would then equal exists.
-    FOR c IN SELECT * FROM concert_candidates WHERE resolved_place_id = fix.wrong ORDER BY id FOR UPDATE
+    FOR c IN SELECT * FROM concert_candidates WHERE resolved_place_id = fix.wrong ORDER BY id
     LOOP
       IF EXISTS (
         SELECT 1 FROM concert_candidates o
@@ -214,8 +196,6 @@ BEGIN
     ) AS p(source, wrong, target)
     ORDER BY 1
   LOOP
-    -- An Event inserted at either Venue meanwhile waits on its foreign key.
-    PERFORM 1 FROM venues WHERE id IN (pair.source, pair.target) ORDER BY id FOR UPDATE;
     SELECT * INTO source_venue FROM venues WHERE id = pair.source;
     IF NOT FOUND OR source_venue.google_place_id IS DISTINCT FROM pair.wrong THEN
       RAISE NOTICE 'skipped merge of venue %: it no longer holds place %', pair.source, pair.wrong;
@@ -226,9 +206,6 @@ BEGIN
       RAISE NOTICE 'skipped merge of venue %: venue % no longer holds a place', pair.source, pair.target;
       CONTINUE;
     END IF;
-    -- Events stored since the first locks are locked too, before they are read.
-    PERFORM 1 FROM events WHERE venue_id IN (pair.source, pair.target) ORDER BY id FOR UPDATE;
-
     -- Leave the pair to a person when it is not clear which Events are one
     -- performance, or when one of them is more than a discovered Event.
     IF EXISTS (
@@ -320,7 +297,7 @@ BEGIN
     )
     WHERE t.id = pair.target;
 
-    FOR c IN SELECT * FROM concert_candidates WHERE resolved_place_id = pair.wrong ORDER BY id FOR UPDATE
+    FOR c IN SELECT * FROM concert_candidates WHERE resolved_place_id = pair.wrong ORDER BY id
     LOOP
       IF EXISTS (
         SELECT 1 FROM concert_candidates o
@@ -349,13 +326,12 @@ DECLARE
   from_venue CONSTANT uuid := '01a21dce-733c-7456-8099-bac034cc826c';
   to_venue CONSTANT uuid := '01a05c5c-6c94-7394-9e44-412650e79b7c';
 BEGIN
-  SELECT * INTO moved FROM events WHERE id = '01a21dce-8134-75d7-8cc2-9375cf51b612' FOR UPDATE;
+  SELECT * INTO moved FROM events WHERE id = '01a21dce-8134-75d7-8cc2-9375cf51b612';
   IF NOT FOUND OR moved.venue_id <> from_venue THEN
     RAISE NOTICE 'skipped the event move: the event is no longer at venue %', from_venue;
     RETURN;
   END IF;
-  PERFORM 1 FROM venues WHERE id = to_venue FOR UPDATE;
-  IF NOT FOUND OR EXISTS (
+  IF NOT EXISTS (SELECT 1 FROM venues WHERE id = to_venue) OR EXISTS (
     SELECT 1 FROM events o WHERE o.venue_id = to_venue AND o.local_event_date = moved.local_event_date
       AND (moved.local_start_time IS NULL OR o.local_start_time IS NULL OR o.local_start_time = moved.local_start_time)
   ) THEN
