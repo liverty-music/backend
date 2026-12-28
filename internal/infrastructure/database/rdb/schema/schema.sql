@@ -64,7 +64,6 @@ CREATE TABLE IF NOT EXISTS artists (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_artists_mbid ON artists(mbid);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_artists_listening_mbid ON artists(listening_mbid);
-CREATE INDEX IF NOT EXISTS idx_artists_known_names ON artists USING gin (known_names);
 
 COMMENT ON TABLE artists IS 'Musical artists or groups that users can subscribe to for concert notifications';
 COMMENT ON COLUMN artists.id IS 'Unique artist identifier (UUIDv7, application-generated)';
@@ -78,7 +77,7 @@ COMMENT ON COLUMN artists.fanart_sync_time IS 'Timestamp of the last successful 
 COMMENT ON COLUMN artists.hero_fanart_image_id IS 'The fanart.tv id of the artist_background image the artist''s hero (the app''s own copies in the served bucket, under cdn/artists/{id}/{hero_fanart_image_id}/) was made from. NULL when the artist has no hero. Written only by the artist-hero-mirror job, after the copies are stored; it is part of an object key, hence the CHECK. The artist''s fanart may no longer list this id.';
 COMMENT ON COLUMN artists.official_site_check_time IS 'Timestamp of the last official-site check in MusicBrainz for this artist, whatever the check found. NULL when never checked.';
 COMMENT ON COLUMN artists.activity_ended IS 'True when MusicBrainz marks the artist''s activity as ended (a group dissolved, a solo artist died); false when it does not or before the artist was first read from MusicBrainz. Name search, charts and similar-artist lists leave out ended artists, and concert and ticket-sale searches skip them.';
-COMMENT ON COLUMN artists.known_names IS 'Names the artist is found by: its name and every alias MusicBrainz gives for it, each once and normalized (Unicode NFKC, lowercased, surrounding white space removed, inner runs made one space). A similar artist the listening service lists without an MBID is matched against them.';
+COMMENT ON COLUMN artists.known_names IS 'Names the artist is found by: its name and every alias MusicBrainz gives for it, each once and normalized (Unicode NFKC, lowercased, surrounding white space removed, inner runs made one space). Name search matches parts of the registered artists'' known names.';
 
 -- The markets each catalog artist is relevant to, derived from the copy of the
 -- music catalog (schema musicbrainz, written by hand in a migration) by the

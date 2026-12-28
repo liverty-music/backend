@@ -57,7 +57,7 @@ type ArtistUseCase interface {
 	//   - Internal: query failure.
 	GetOfficialSite(ctx context.Context, artistID string) (*entity.OfficialSite, error)
 
-	// Search finds the listening service's matches for the query and returns
+	// Search finds the music catalog's matches for the query and returns
 	// them as registered artists, only the ones offered in name search
 	// (Verified with an activity that has not ended, or Ambiguous with
 	// recorded namesakes, among which the fan chooses with ChooseNamesake). A
@@ -74,18 +74,17 @@ type ArtistUseCase interface {
 	//   - Internal: unexpected failure while persisting discovered artists.
 	Search(ctx context.Context, query string) ([]*entity.Artist, error)
 
-	// ListSimilar returns the artists the listening service lists as similar
-	// to the target artist (looked up by its MBID), only the ones
-	// offered to fans. A result without an MBID stands for the registered
-	// artist, other than the target, that alone is known by its name; it
-	// registers nothing. When limit is greater than zero, the result is capped
-	// to that many entries; otherwise every offered artist of the 50-artist
-	// lookup is returned. Artists it registers are Unverified.
+	// ListSimilar returns the artists stored as similar to the target artist
+	// (Artist.ListSimilar), only the ones offered to fans, in the stored
+	// order. When limit is greater than zero, the result is capped to that
+	// many entries; otherwise every offered artist of the 50 read is returned.
+	// Similar artists not registered yet are registered Unverified.
 	//
 	// # Possible errors:
 	//
 	//   - NotFound: no artist has the target artist id.
-	//   - Unavailable: the listening service or the store cannot be reached.
+	//   - Unavailable: the store cannot be reached, no listening dump was ever
+	//     applied, or the music catalog was never filled.
 	//   - Internal: service failure.
 	ListSimilar(ctx context.Context, artistID string, limit int32) ([]*entity.Artist, error)
 
@@ -242,14 +241,15 @@ type ArtistRefreshSummary struct {
 	CircuitBroken bool
 }
 
-// ArtistCacheTTL is how long ArtistUseCase reuses a catalog result (Search,
-// ListSimilar) before consulting the catalog again. Catalog matches and
-// similar artists do not change materially within hours.
+// ArtistCacheTTL is how long ArtistUseCase reuses a Search result before
+// consulting the catalog again. Catalog matches do not change materially
+// within hours.
 const ArtistCacheTTL = 6 * time.Hour
 
-// similarLookupLimit is the number of similar artists ListSimilar asks the
-// catalog for on a cache miss, whatever limit the caller requested. One
-// cached lookup per artist then serves every limit up to it.
+// similarLookupLimit is the number of similar artists ListSimilar reads,
+// whatever limit the caller requested: more than the caller asked for are
+// registered and offered once verified, and the limit is applied to those
+// offered to fans.
 const similarLookupLimit = 50
 
 // artistUseCase implements the ArtistUseCase interface.
@@ -271,7 +271,8 @@ var _ ArtistUseCase = (*artistUseCase)(nil)
 
 // NewArtistUseCase creates a new instance of the artist business logic handler.
 // artistSearcher (the music catalog's name search) serves Search and
-// similarLister (the listening service) ListSimilar; ListTop reads artistRepo.
+// similarLister (the stored similar artists) ListSimilar; ListTop reads
+// artistRepo.
 // namesakes (the music catalog's artists of a name) and describer (the
 // knowledge base's entries for them) are what RunVerifyMBID decides MBIDs with;
 // clock gives the day RefreshDue refreshes.
@@ -406,121 +407,29 @@ func (uc *artistUseCase) Search(ctx context.Context, query string) ([]*entity.Ar
 	return offered(persisted, (*entity.Artist).IsOfferedInSearch), nil
 }
 
-// ListSimilar retrieves artists similar to a specified artist.
-// The catalog is asked for similarLookupLimit artists once per artist and the
-// result is cached under the artist id alone, so calls with any limit share it.
-// Each call leaves out the artists not offered to fans and returns the first
-// limit of the rest, or all of them when limit is 0.
-// Fetched artists with an MBID are auto-persisted to ensure valid database IDs;
-// those without one are matched to registered artists by name.
+// ListSimilar returns the artists similar to the artist that are offered to
+// fans: the first limit of them, or all when limit is 0. It reads
+// similarLookupLimit similar artists whatever the limit and registers those not
+// registered yet, Unverified, so a later call offers them once verified.
 func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit int32) ([]*entity.Artist, error) {
-	cacheKey := fmt.Sprintf("similar:%s", artistID)
-	if cached := uc.cache.Get(cacheKey); cached != nil {
-		if artists, ok := cached.([]*entity.Artist); ok {
-			active, err := uc.offeredNow(ctx, artists, (*entity.Artist).IsOffered)
-			if err != nil {
-				return nil, err
-			}
-			return firstN(active, limit), nil
-		}
-	}
-
-	// Cache miss - fetch artist and get similar artists
 	artist, err := uc.artistRepo.Get(ctx, artistID)
 	if err != nil {
 		return nil, err
 	}
 
-	artists, err := uc.similarLister.ListSimilar(ctx, artist, similarLookupLimit)
+	similar, err := uc.similarLister.ListSimilar(ctx, artist, similarLookupLimit)
 	if err != nil {
 		return nil, err
 	}
 
-	// Register the entries with an MBID, then match the others by name.
-	byMBID, err := uc.registerArtists(ctx, entity.FilterArtistsByMBID(artists))
-	if err != nil {
-		return nil, err
-	}
-	matched, err := uc.matchByName(ctx, artist.ID, artists)
+	registered, err := uc.persistArtists(ctx, similar)
 	if err != nil {
 		return nil, err
 	}
 
-	similar := listedOnce(artists, func(a *entity.Artist) *entity.Artist {
-		if a.MBID == "" {
-			return matched[a]
-		}
-		return registeredAs(byMBID, a)
-	})
-
-	// Cache the full lookup so a later call with a larger limit is served too.
-	// The cache keeps the artists not offered to fans: a later call reads
-	// their status again.
-	uc.cache.Set(cacheKey, similar)
-
-	return firstN(offered(similar, (*entity.Artist).IsOffered), limit), nil
+	return firstN(offered(registered, (*entity.Artist).IsOffered), limit), nil
 }
 
-// matchByName returns, for each result without an MBID that stands for a
-// registered artist, that artist: the only registered one known by the result's
-// name, offered to fans or not, unless it is the seed. It looks all the names
-// up with one call, registers nothing and logs how many results matched.
-func (uc *artistUseCase) matchByName(ctx context.Context, seedID string, results []*entity.Artist) (map[*entity.Artist]*entity.Artist, error) {
-	var unnamed []*entity.Artist
-	var names []string
-	for _, r := range results {
-		if r.MBID == "" {
-			unnamed = append(unnamed, r)
-			names = append(names, r.Name)
-		}
-	}
-	if len(unnamed) == 0 {
-		return nil, nil
-	}
-
-	registered, err := uc.artistRepo.ListByKnownNames(ctx, names)
-	if err != nil {
-		return nil, err
-	}
-
-	matched := make(map[*entity.Artist]*entity.Artist, len(unnamed))
-	var single, several int
-	unmatched := []string{}
-	for _, r := range unnamed {
-		var known []*entity.Artist
-		for _, a := range registered {
-			if a.IsKnownAs(r.Name) {
-				known = append(known, a)
-			}
-		}
-		switch len(known) {
-		case 0:
-			unmatched = append(unmatched, r.Name)
-		case 1:
-			single++
-			if known[0].ID != seedID {
-				matched[r] = known[0]
-			}
-		default:
-			several++
-		}
-	}
-
-	// These counts decide whether looking unmatched names up in the music
-	// catalog is worth building, so they are kept for analysis.
-	uc.logger.Info(ctx, "similar artists without MBID", analyticslog.Attrs(analyticslog.TopicCatalogSync,
-		slog.String("seed_artist_id", seedID),
-		slog.Int("matched", single),
-		slog.Int("matched_several", several),
-		slog.Int("unmatched", len(unmatched)),
-		slog.Any("unmatched_names", unmatched),
-	)...)
-
-	return matched, nil
-}
-
-// firstN returns the first n artists, or all of them when n is 0 or exceeds
-// the length. The returned slice has its capacity clipped so a caller's append
 // cannot write into the cached backing array.
 func firstN(artists []*entity.Artist, n int32) []*entity.Artist {
 	if n <= 0 || int(n) >= len(artists) {
@@ -593,8 +502,7 @@ func (uc *artistUseCase) persistArtists(ctx context.Context, artists []*entity.A
 // listening MBID), creates only missing ones, and returns the registered
 // artists indexed by their MBIDs. New artists are registered as given
 // (Unverified). All input
-// artists must have a non-empty listening MBID, the MBID the listening
-// service returned (caller responsibility).
+// artists must have a non-empty listening MBID (caller responsibility).
 func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.Artist) (map[string]*entity.Artist, error) {
 	if len(artists) == 0 {
 		return map[string]*entity.Artist{}, nil
@@ -605,8 +513,8 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 	span.SetAttributes(attribute.Int("persist.input_count", len(artists)))
 
 	// Step 1: Collect MBIDs.
-	// A match is keyed by its listening MBID, the MBID the listening
-	// service returned, which deciding its MBID does not change.
+	// A match is keyed by its listening MBID, the MBID it was found under,
+	// which deciding its MBID does not change.
 	mbids := make([]string, len(artists))
 	for i, a := range artists {
 		mbids[i] = a.LookupMBID()

@@ -454,17 +454,6 @@ type ArtistRepository interface {
 	//   - Internal: database query failure.
 	ListByMBIDs(ctx context.Context, mbids []string) ([]*Artist, error)
 
-	// ListByKnownNames returns every registered artist that has at least one
-	// of the given names among its known names, a name being compared in the
-	// form [NormalizeName] returns, whatever the artist's MBIDStatus and
-	// ActivityEnded. Each artist is returned once; the order is unspecified.
-	// It is empty when no artist has any of them or no name is given.
-	//
-	// # Possible errors:
-	//
-	//   - Internal: database query failure.
-	ListByKnownNames(ctx context.Context, names []string) ([]*Artist, error)
-
 	// ListTop returns the registered artists offered to fans (MBIDStatus
 	// Verified, ActivityEnded false) that perform in at least one upcoming
 	// concert: a concert visible to fans whose date at its venue is today or
@@ -721,22 +710,25 @@ type ArtistSearcher interface {
 	Search(ctx context.Context, query string) ([]*Artist, error)
 }
 
-// SimilarArtistLister lists the artists a listening service (ListenBrainz)
-// finds similar to an artist.
+// SimilarArtistLister lists the artists similar to an artist, as the lists
+// [SimilarArtistRepository] ReplaceSimilar stored have them.
 type SimilarArtistLister interface {
-	// ListSimilar returns the artists the listening service lists as similar
-	// to the artist, looked up by its MBID (also when its ListeningMBID
-	// differs), in the service's order, each with a name and, when the
-	// service knows it, an MBID. When limit is greater than zero, at most
-	// that many are returned; otherwise the service's default number. It is
-	// empty when the service lists none or does not know the MBID.
+	// ListSimilar returns the artists stored as similar to the artist, found
+	// by its MBID (never its ListeningMBID) or, when no list is stored under
+	// it, by the MBID the music catalog merged it into, in the stored order,
+	// each with the name and MBID the music catalog gives it. It leaves out,
+	// before it applies the limit, a stored artist the catalog does not know
+	// or marks as ended, and the artist itself; a merged MBID stands for the
+	// artist it was merged into, which is listed once, at its first position.
+	// A limit greater than zero returns at most that many; zero returns all.
+	// An artist without a list has an empty result.
 	//
 	// # Possible errors:
 	//
-	//   - Unavailable: the service cannot be reached, does not answer in
-	//     time, is rate-limiting after retries, or answers with anything
-	//     other than its similar-artist data.
+	//   - Unavailable: the store cannot be reached, no listening dump was ever
+	//     applied, or the copy of the music catalog was never filled.
 	//   - Canceled, DeadlineExceeded: the caller's context ended first.
+	//   - Internal: database query failure.
 	ListSimilar(ctx context.Context, artist *Artist, limit int32) ([]*Artist, error)
 }
 

@@ -513,132 +513,59 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 		assert.Equal(t, []*entity.Artist{known}, result)
 	})
 
-	// @spec components/usecase/artist/list-similar "Result without MBID"
-	t.Run("neither registers nor returns a result without an MBID", func(t *testing.T) {
+	// Every case reads 50 similar artists, whatever limit was asked for.
+	// @spec components/usecase/artist/list-similar "Limit given"
+	t.Run("leaves out an ended artist before the limit cut", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 
-		known := verifiedArtist("id-sim-x", "With MBID", "sim-x")
+		fetched, registered, mbids := registeredArtists(t, 50)
+		registered[2].ActivityEnded = true
 		d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
-		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return([]*entity.Artist{
-			entity.NewArtist("With MBID", "sim-x"), entity.NewArtist("No MBID", ""),
-		}, nil).Once()
-		// No Create expectation: registering the result without an MBID fails the mock.
-		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"sim-x"}).Return([]*entity.Artist{known}, nil).Once()
-		d.repo.EXPECT().ListByKnownNames(anyCtx, []string{"No MBID"}).Return([]*entity.Artist{}, nil).Once()
+		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Once()
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Once()
+
+		result, err := d.uc.ListSimilar(ctx, "seed-id", int32(10))
+
+		require.NoError(t, err)
+		want := append([]*entity.Artist{registered[0], registered[1]}, registered[3:11]...)
+		assert.Equal(t, want, result)
+	})
+
+	// @spec components/usecase/artist/list-similar "Limit of zero"
+	t.Run("returns every offered artist for a limit of zero", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+
+		fetched, registered, mbids := registeredArtists(t, 50)
+		for _, a := range registered[42:] {
+			a.MBIDStatus = entity.MBIDStatusUnverified
+		}
+		d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
+		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Once()
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Once()
 
 		result, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
 
 		require.NoError(t, err)
-		assert.Equal(t, []*entity.Artist{known}, result)
+		assert.Equal(t, registered[:42], result)
 	})
 
-	t.Run("asks the catalog for 50 artists and cuts the result to the limit", func(t *testing.T) {
+	// @spec components/usecase/artist/list-similar "No similar artists"
+	// @spec components/usecase/artist/list-similar "Seed unknown to the catalog"
+	t.Run("returns an empty list and registers nothing without similar artists", func(t *testing.T) {
 		t.Parallel()
+		d := newArtistTestDeps(t)
 
-		// @spec components/usecase/artist/list-similar "Limit given"
-		// @spec components/usecase/artist/list-similar "Limit of zero"
-		// @spec components/usecase/artist/list-similar "No similar artists"
-		tests := []struct {
-			name  string
-			limit int32
-			found int
-			want  int
-		}{
-			{name: "limit given", limit: 10, found: 42, want: 10},  // Limit given
-			{name: "limit of zero", limit: 0, found: 42, want: 42}, // Limit of zero
-			{name: "limit above the result", limit: 50, found: 3, want: 3},
-			{name: "no similar artists", limit: 10, found: 0, want: 0}, // No similar artists
-		}
+		d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
+		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return([]*entity.Artist{}, nil).Once()
+		// No ListByMBIDs and no Create expectation: the mocks fail on any call.
 
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				d := newArtistTestDeps(t)
+		result, err := d.uc.ListSimilar(ctx, "seed-id", int32(10))
 
-				fetched, registered, mbids := registeredArtists(t, tc.found)
-				d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
-				d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Once()
-				if tc.found > 0 {
-					d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Once()
-				}
-
-				result, err := d.uc.ListSimilar(ctx, "seed-id", tc.limit)
-
-				assert.NoError(t, err)
-				assert.Equal(t, registered[:tc.want], result)
-			})
-		}
-	})
-
-	t.Run("reuses the cached lookup for the same artist", func(t *testing.T) {
-		t.Parallel()
-
-		// @spec components/usecase/artist/list-similar "Repeated call"
-		// @spec components/usecase/artist/list-similar "Repeated call with a different limit"
-		type call struct {
-			after time.Duration
-			limit int32
-		}
-		tests := []struct {
-			name   string
-			first  call
-			second call
-		}{
-			{name: "same limit 10 minutes apart", first: call{limit: 10}, second: call{after: 10 * time.Minute, limit: 10}}, // Repeated call
-			{name: "smaller limit 1 hour later", first: call{limit: 30}, second: call{after: time.Hour, limit: 10}},         // Repeated call with a different limit
-			{name: "larger limit 1 hour later", first: call{limit: 10}, second: call{after: time.Hour, limit: 30}},
-			{name: "same limit just under 6 hours later", first: call{limit: 10}, second: call{after: 6*time.Hour - time.Minute, limit: 10}},
-		}
-
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				synctest.Test(t, func(t *testing.T) {
-					d := newArtistTestDeps(t)
-
-					fetched, registered, mbids := registeredArtists(t, 42)
-					// Once(): the seed and the catalog are consulted for the first call
-					// only; the second call reads the artists' current status.
-					d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
-					d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Once()
-					d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Twice()
-
-					first, err := d.uc.ListSimilar(ctx, "seed-id", tc.first.limit)
-					require.NoError(t, err)
-					assert.Equal(t, registered[:tc.first.limit], first)
-
-					time.Sleep(tc.second.after)
-
-					second, err := d.uc.ListSimilar(ctx, "seed-id", tc.second.limit)
-					assert.NoError(t, err)
-					assert.Equal(t, registered[:tc.second.limit], second)
-				})
-			})
-		}
-	})
-
-	t.Run("consults the catalog again after the cache TTL", func(t *testing.T) {
-		t.Parallel()
-
-		// @spec components/usecase/artist/list-similar "Result older than 6 hours"
-		synctest.Test(t, func(t *testing.T) {
-			d := newArtistTestDeps(t)
-
-			fetched, registered, mbids := registeredArtists(t, 5)
-			d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Twice()
-			d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Twice()
-			d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Twice()
-
-			_, err := d.uc.ListSimilar(ctx, "seed-id", int32(10))
-			require.NoError(t, err)
-
-			time.Sleep(usecase.ArtistCacheTTL + time.Minute)
-
-			result, err := d.uc.ListSimilar(ctx, "seed-id", int32(10))
-			assert.NoError(t, err)
-			assert.Equal(t, registered, result)
-		})
+		require.NoError(t, err)
+		assert.NotNil(t, result)
+		assert.Empty(t, result)
 	})
 
 	// @spec components/usecase/artist/list-similar "Result under a replaced MBID"
@@ -658,61 +585,8 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 		assert.Equal(t, []*entity.Artist{corrected}, result)
 	})
 
-	// @spec components/usecase/artist/list-similar "Seed whose MBID was corrected"
-	t.Run("looks up the similar artists of a corrected seed by its MBID", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-
-		seed := correctedArtist()
-		d.repo.EXPECT().Get(ctx, seed.ID).Return(seed, nil).Once()
-		// Artist.ListSimilar looks a seed up by its MBID; the use case hands it
-		// the seed whose MBID is the corrected one.
-		d.similar.EXPECT().ListSimilar(ctx, mock.MatchedBy(func(a *entity.Artist) bool {
-			return a.MBID == newMBID
-		}), int32(50)).Return([]*entity.Artist{}, nil).Once()
-
-		result, err := d.uc.ListSimilar(ctx, seed.ID, 0)
-
-		require.NoError(t, err)
-		assert.Empty(t, result)
-	})
-
-	// @spec components/usecase/artist/list-similar "Seed chosen among namesakes"
-	t.Run("looks up the similar artists of a seed without a listening MBID by its MBID", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-
-		seed := entity.NewArtistFromNamesake(&entity.CatalogArtist{MBID: lisaJP, Name: "LiSA"})
-		d.repo.EXPECT().Get(ctx, seed.ID).Return(seed, nil).Once()
-		d.similar.EXPECT().ListSimilar(ctx, mock.MatchedBy(func(a *entity.Artist) bool {
-			return a.ListeningMBID == nil && a.MBID == lisaJP
-		}), int32(50)).Return([]*entity.Artist{entity.NewArtist("Aimer", "mbid-aimer")}, nil).Once()
-		aimer := verifiedArtist("aimer", "Aimer", "mbid-aimer")
-		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"mbid-aimer"}).Return([]*entity.Artist{aimer}, nil).Once()
-
-		result, err := d.uc.ListSimilar(ctx, seed.ID, 0)
-
-		require.NoError(t, err)
-		assert.Equal(t, []*entity.Artist{aimer}, result, "returned as for any seed")
-	})
-
-	// @spec components/usecase/artist/list-similar "Seed unknown to the catalog"
-	t.Run("returns an empty list for a seed the listening service does not know", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-
-		d.repo.EXPECT().Get(ctx, seedArtist.ID).Return(seedArtist, nil).Once()
-		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return([]*entity.Artist{}, nil).Once()
-
-		result, err := d.uc.ListSimilar(ctx, seedArtist.ID, 0)
-
-		require.NoError(t, err)
-		assert.NotNil(t, result)
-		assert.Empty(t, result)
-	})
-
 	// @spec components/usecase/artist/list-similar "Catalog unavailable"
-	t.Run("passes on the listening service's Unavailable", func(t *testing.T) {
+	t.Run("passes on the Unavailable of Artist.ListSimilar", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 
@@ -725,77 +599,28 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 		assert.Nil(t, result)
 	})
 
-	// @spec components/usecase/artist/list-similar "Ended artist within the limit"
-	t.Run("leaves out an ended artist before the limit cut", func(t *testing.T) {
+	// @spec components/usecase/artist/list-similar "Similar artist verified since the last call"
+	t.Run("returns a similar artist verified since the last call", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 
-		fetched, registered, mbids := registeredArtists(t, 12)
-		registered[2].ActivityEnded = true
-		d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
-		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Once()
-		d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Once()
+		created := unverifiedArtist("id-new", "New", "sim-new")
+		verified := verifiedArtist("id-new", "New", "sim-new")
+		d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Twice()
+		d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return([]*entity.Artist{entity.NewArtist("New", "sim-new")}, nil).Twice()
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"sim-new"}).Return([]*entity.Artist{}, nil).Once()
+		d.repo.EXPECT().Create(mock.Anything, mock.AnythingOfType("*entity.Artist")).Return([]*entity.Artist{created}, nil).Once()
 
-		result, err := d.uc.ListSimilar(ctx, "seed-id", int32(10))
+		first, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
+		require.NoError(t, err)
+		require.Empty(t, first)
+
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"sim-new"}).Return([]*entity.Artist{verified}, nil).Once()
+
+		second, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
 
 		require.NoError(t, err)
-		want := append([]*entity.Artist{registered[0], registered[1]}, registered[3:11]...)
-		assert.Equal(t, want, result)
-	})
-
-	// @spec components/usecase/artist/list-similar "Artist marked ended after the result was reused"
-	t.Run("leaves out an artist marked ended since the cached result", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			d := newArtistTestDeps(t)
-
-			fetched, registered, mbids := registeredArtists(t, 3)
-			// Once(): the seed and the catalog are consulted for the first call only.
-			d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
-			d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return(fetched, nil).Once()
-			d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return(registered, nil).Once()
-
-			first, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
-			require.NoError(t, err)
-			require.Len(t, first, 3)
-
-			time.Sleep(time.Hour)
-			ended := verifiedArtist("id-01", "Artist 01", "mbid-01")
-			ended.ActivityEnded = true
-			d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return([]*entity.Artist{registered[0], ended, registered[2]}, nil).Once()
-
-			second, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
-
-			require.NoError(t, err)
-			assert.Equal(t, []*entity.Artist{registered[0], registered[2]}, second)
-		})
-	})
-
-	// @spec components/usecase/artist/list-similar "Similar artist verified after the result"
-	t.Run("returns a similar artist verified since the cached result", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			d := newArtistTestDeps(t)
-
-			created := unverifiedArtist("id-new", "New", "sim-new")
-			d.repo.EXPECT().Get(ctx, "seed-id").Return(seedArtist, nil).Once()
-			d.similar.EXPECT().ListSimilar(ctx, seedArtist, int32(50)).Return([]*entity.Artist{entity.NewArtist("New", "sim-new")}, nil).Once()
-			d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"sim-new"}).Return([]*entity.Artist{}, nil).Once()
-			d.repo.EXPECT().Create(mock.Anything, mock.AnythingOfType("*entity.Artist")).Return([]*entity.Artist{created}, nil).Once()
-
-			first, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
-			require.NoError(t, err)
-			require.Empty(t, first)
-
-			time.Sleep(time.Hour)
-			verified := verifiedArtist("id-new", "New", "sim-new")
-			d.repo.EXPECT().ListByMBIDs(mock.Anything, []string{"sim-new"}).Return([]*entity.Artist{verified}, nil).Once()
-
-			second, err := d.uc.ListSimilar(ctx, "seed-id", int32(0))
-
-			require.NoError(t, err)
-			assert.Equal(t, []*entity.Artist{verified}, second)
-		})
+		assert.Equal(t, []*entity.Artist{verified}, second)
 	})
 
 	// @spec components/usecase/artist/list-similar "Seed artist whose activity has ended"
@@ -814,123 +639,6 @@ func TestArtistUseCase_ListSimilar(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, registered, result)
-	})
-}
-
-func TestArtistUseCase_ListSimilar_NameMatch(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	// knownAs returns a registered artist offered to fans that is known by names.
-	knownAs := func(id, mbid string, names ...string) *entity.Artist {
-		a := verifiedArtist(id, names[0], mbid)
-		a.KnownNames = entity.NewKnownNames(names...)
-		return a
-	}
-	// run expects a lookup whose similar artists are results, those with an
-	// MBID being the registered ones, and whose names without an MBID find
-	// named, and returns what ListSimilar answers for the seed.
-	run := func(t *testing.T, d *artistTestDeps, seed *entity.Artist, results, registered []*entity.Artist, names []string, named []*entity.Artist) []*entity.Artist {
-		t.Helper()
-		d.repo.EXPECT().Get(ctx, seed.ID).Return(seed, nil).Once()
-		d.similar.EXPECT().ListSimilar(ctx, seed, int32(50)).Return(results, nil).Once()
-		if len(registered) > 0 {
-			d.repo.EXPECT().ListByMBIDs(anyCtx, mock.Anything).Return(registered, nil).Once()
-		}
-		// No Create expectation: registering anything here fails the mock.
-		d.repo.EXPECT().ListByKnownNames(anyCtx, names).Return(named, nil).Once()
-
-		got, err := d.uc.ListSimilar(ctx, seed.ID, 0)
-
-		require.NoError(t, err)
-		return got
-	}
-	seed := knownAs("seed-id", "seed-mbid", "Seed", "シード")
-
-	// @spec components/usecase/artist/list-similar "Registered artist listed by a romanized name"
-	// @spec stories/discover-artists "Romanized name"
-	t.Run("returns the artist known by the alias at the result's position", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		first := knownAs("id-first", "mbid-first", "First")
-		last := knownAs("id-last", "mbid-last", "Last")
-		yorushika := knownAs("id-yorushika", "mbid-yorushika", "ヨルシカ", "Yorushika")
-
-		got := run(t, d, seed, []*entity.Artist{
-			entity.NewArtist("First", "mbid-first"), entity.NewArtist("Yorushika", ""), entity.NewArtist("Last", "mbid-last"),
-		}, []*entity.Artist{first, last}, []string{"Yorushika"}, []*entity.Artist{yorushika})
-
-		assert.Equal(t, []*entity.Artist{first, yorushika, last}, got)
-		logs := d.logs.String()
-		assert.Contains(t, logs, "similar artists without MBID")
-		assert.Contains(t, logs, `"seed_artist_id":"seed-id"`)
-		assert.Contains(t, logs, `"matched":1,"matched_several":0,"unmatched":0`)
-	})
-
-	// @spec components/usecase/artist/list-similar "Two registered artists have the name"
-	t.Run("returns neither of two artists sharing the name", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		offeredOne := knownAs("id-1", "mbid-1", "tomoo")
-		unoffered := knownAs("id-2", "mbid-2", "TOMOO")
-		unoffered.MBIDStatus = entity.MBIDStatusUnverified
-
-		got := run(t, d, seed, []*entity.Artist{entity.NewArtist("tomoo", ""), entity.NewArtist("Nobody", "")}, nil,
-			[]string{"tomoo", "Nobody"}, []*entity.Artist{offeredOne, unoffered})
-
-		assert.Empty(t, got)
-		logs := d.logs.String()
-		assert.Contains(t, logs, `"matched":0,"matched_several":1,"unmatched":1`)
-		assert.Contains(t, logs, `"unmatched_names":["Nobody"]`)
-	})
-
-	// @spec components/usecase/artist/list-similar "Matched artist not offered"
-	t.Run("leaves out a matched artist not offered to fans", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		unoffered := knownAs("id-1", "mbid-1", "tomoo")
-		unoffered.ActivityEnded = true
-
-		got := run(t, d, seed, []*entity.Artist{entity.NewArtist("tomoo", "")}, nil, []string{"tomoo"}, []*entity.Artist{unoffered})
-
-		assert.Empty(t, got)
-	})
-
-	// @spec components/usecase/artist/list-similar "Same artist listed twice"
-	t.Run("lists an artist found by MBID and by name once, at its first position", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		other := knownAs("id-other", "mbid-other", "Other")
-		yorushika := knownAs("id-yorushika", "mbid-yorushika", "ヨルシカ", "Yorushika")
-
-		got := run(t, d, seed, []*entity.Artist{
-			entity.NewArtist("Yorushika", ""), entity.NewArtist("Other", "mbid-other"), entity.NewArtist("ヨルシカ", "mbid-yorushika"),
-		}, []*entity.Artist{other, yorushika}, []string{"Yorushika"}, []*entity.Artist{yorushika})
-
-		assert.Equal(t, []*entity.Artist{yorushika, other}, got)
-	})
-
-	// @spec components/usecase/artist/list-similar "Match is the seed"
-	t.Run("does not return the seed", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-
-		got := run(t, d, seed, []*entity.Artist{entity.NewArtist("シード", "")}, nil, []string{"シード"}, []*entity.Artist{seed})
-
-		assert.Empty(t, got)
-	})
-
-	// @spec components/usecase/artist/list-similar "Name lookup fails"
-	t.Run("fails when the name lookup fails", func(t *testing.T) {
-		t.Parallel()
-		d := newArtistTestDeps(t)
-		d.repo.EXPECT().Get(ctx, "seed-id").Return(seed, nil).Once()
-		d.similar.EXPECT().ListSimilar(ctx, seed, int32(50)).Return([]*entity.Artist{entity.NewArtist("tomoo", "")}, nil).Once()
-		d.repo.EXPECT().ListByKnownNames(anyCtx, []string{"tomoo"}).Return(nil, apperr.New(codes.Unavailable, "db down")).Once()
-
-		_, err := d.uc.ListSimilar(ctx, "seed-id", 0)
-
-		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 }
 

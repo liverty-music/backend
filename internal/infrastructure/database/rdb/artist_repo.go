@@ -129,12 +129,6 @@ const (
 	updateArtistKnownNamesQuery = `
 		UPDATE artists SET known_names = $3 WHERE id = $1 AND mbid = $2
 	`
-	// && (overlap) is served by the GIN index on known_names.
-	listArtistsByKnownNamesQuery = `
-		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
-		FROM artists a
-		WHERE a.known_names && $1::text[]
-	`
 	// The slot comes from the UUID's last two bytes, which UUIDv7 fills with
 	// random bits, so artists spread evenly and an artist never changes slot.
 	listArtistsRefreshDueQuery = `
@@ -461,30 +455,6 @@ func (r *ArtistRepository) ListByMBIDs(ctx context.Context, mbids []string) ([]*
 	}
 	if err := rows.Err(); err != nil {
 		return nil, toAppErr(err, "error iterating artist rows by mbids")
-	}
-	return artists, nil
-}
-
-// ListByKnownNames returns the artists that have any of the names among their
-// known names.
-func (r *ArtistRepository) ListByKnownNames(ctx context.Context, names []string) ([]*entity.Artist, error) {
-	known := entity.NewKnownNames(names...)
-	if len(known) == 0 {
-		return []*entity.Artist{}, nil
-	}
-
-	rows, err := r.db.Pool.Query(ctx, listArtistsByKnownNamesQuery, known)
-	if err != nil {
-		return nil, toAppErr(err, "failed to list artists by known names", slog.Int("count", len(known)))
-	}
-	artists, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*entity.Artist, error) {
-		return scanArtist(row.Scan)
-	})
-	if err != nil {
-		return nil, toAppErr(err, "failed to scan artists by known names")
-	}
-	if artists == nil {
-		artists = []*entity.Artist{}
 	}
 	return artists, nil
 }
