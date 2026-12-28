@@ -37,8 +37,8 @@ func requireConfigured(ctx context.Context, w http.ResponseWriter, logger *loggi
 
 // readSignedBody reads the body of an Actions v2 event execution and verifies
 // the HMAC ZITADEL-Signature header against the raw JSON body with the
-// Target's signing key; this is the security boundary alongside the private,
-// internal-only webhook listener. It answers 400 for a missing or unreadable
+// Target's signing key; this is the security boundary alongside the route, as the
+// load balancer does not route the event paths. It answers 400 for a missing or unreadable
 // body and 401 for a signature that does not verify, and reports false.
 func readSignedBody(w http.ResponseWriter, r *http.Request, logger *logging.Logger, handler, signingKey string) ([]byte, bool) {
 	ctx := r.Context()

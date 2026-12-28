@@ -196,9 +196,8 @@ type ServerConfig struct {
 	// Server settings (port, host, timeouts, CORS)
 	Server ServerSettings `envconfig:""`
 
-	// Webhook settings — dedicated listener for Zitadel Actions v2 webhooks.
-	// Runs on a separate port from the public Connect-RPC server so the
-	// webhook paths are physically unreachable via the GKE Gateway.
+	// Webhook settings: the dedicated listener for Zitadel Actions v2 and
+	// Stripe webhooks, on a separate port from the public Connect-RPC server.
 	Webhook WebhookSettings `envconfig:""`
 
 	// JWT configuration
@@ -786,10 +785,10 @@ type GoroutineLeakConfig struct {
 	SampleInterval time.Duration `envconfig:"GOROUTINE_LEAK_SAMPLE_INTERVAL" default:"2m"`
 }
 
-// WebhookSettings is the HTTP server configuration for the Zitadel Actions v2
-// webhook listener. It runs on a separate port and Service (`server-webhook-svc`)
-// from the public Connect-RPC server so the webhook paths are physically
-// absent from the GKE Gateway / `server-svc` HTTPRoute.
+// WebhookSettings is the HTTP server configuration for the listener of the
+// Zitadel Actions v2 and Stripe webhooks. It runs on a separate port and Service
+// (`fan-api-webhook-svc`) from the public Connect-RPC server. The load balancer
+// routes only `/stripe-webhook` to it.
 //
 // `PreAccessTokenAudience` pins the `aud` claim the handler's WebhookValidator
 // requires. It MUST match the value registered on the corresponding Zitadel

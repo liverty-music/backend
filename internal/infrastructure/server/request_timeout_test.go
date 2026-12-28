@@ -83,7 +83,7 @@ func TestConnectServer_RequestTimeout(t *testing.T) {
 	t.Parallel()
 
 	t.Run("give up a concert call after the server's handler timeout", func(t *testing.T) {
-		// @spec components/infrastructure/fan/api/server/request-timeout "Concert call over the limit"
+		// @spec components/infrastructure/backend/process/request-time-limits "Concert call over the limit"
 		t.Parallel()
 		ts := newTimeoutTestServer(t)
 		client := concertv1connect.NewConcertServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
@@ -99,7 +99,7 @@ func TestConnectServer_RequestTimeout(t *testing.T) {
 	})
 
 	t.Run("give up a follow call after the server's handler timeout", func(t *testing.T) {
-		// @spec components/infrastructure/fan/api/server/request-timeout "Other call over the limit"
+		// @spec components/infrastructure/backend/process/request-time-limits "Other call over the limit"
 		t.Parallel()
 		ts := newTimeoutTestServer(t)
 		client := followv1connect.NewFollowServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
