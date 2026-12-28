@@ -402,6 +402,11 @@ type ArtistRepository interface {
 	// A new artist is stored with the known names it was given, with its name
 	// added when missing; a registered artist keeps its known names.
 	//
+	// When neither MBID of a given artist is registered and the music catalog
+	// merged its MBID into another, that other MBID stands for it: the artist
+	// found under it is returned, and a new one is stored with it as its MBID,
+	// keeping the given ListeningMBID.
+	//
 	// # Possible errors:
 	//
 	//   - InvalidArgument: an artist has no MBID, or an MBID or a listening
@@ -537,6 +542,26 @@ type ArtistRepository interface {
 	// Nothing.
 	UpdateMBID(ctx context.Context, id, mbid, name string, activityEnded bool, knownNames []string) error
 
+	// UpdateMergedMBID sets the MBID of the artist with the given id to into,
+	// the MBID the music catalog merged merged into. Both name the same
+	// performer, so unlike UpdateMBID it changes nothing else: the images, the
+	// official site, the check times and the MBIDStatus stay. When the
+	// artist's MBID is no longer merged, it changes nothing and succeeds. It
+	// checks and writes under the lock Create and UpdateMBID share.
+	//
+	// # Possible errors:
+	//
+	//   - InvalidArgument: into is not 36 characters long.
+	//   - NotFound: no artist exists with the provided ID.
+	//   - AlreadyExists: another artist has into as its MBID or its listening
+	//     MBID. Nothing changes.
+	//   - Internal: database execution failure.
+	//
+	// # Announces
+	//
+	// Nothing.
+	UpdateMergedMBID(ctx context.Context, id, merged, into string) error
+
 	// VerifyMBID does what UpdateMBID does, only while the artist is
 	// Unverified and its MBID is lookedUp, the one the decision was made for.
 	// It reports whether it stored the decision: when an admin or another
@@ -579,9 +604,10 @@ type ArtistRepository interface {
 	ListByMBIDStatus(ctx context.Context, status MBIDStatus) ([]*Artist, error)
 
 	// ListRefreshDue returns every artist in one of slots equal shares of all
-	// registered artists, followed or not, ordered by id. An artist's share is
-	// derived from its id alone, so it stays in the same slot on every call
-	// with the same slots. slot runs from 0 to slots-1.
+	// registered artists, followed or not, and every artist whose MBID the
+	// music catalog merged, whatever its share, each once and ordered by id. An
+	// artist's share is derived from its id alone, so it stays in the same slot
+	// on every call with the same slots. slot runs from 0 to slots-1.
 	//
 	// # Possible errors:
 	//
@@ -715,8 +741,10 @@ type ArtistSearcher interface {
 type SimilarArtistLister interface {
 	// ListSimilar returns the artists stored as similar to the artist, found
 	// by its MBID (never its ListeningMBID) or, when no list is stored under
-	// it, by the MBID the music catalog merged it into, in the stored order,
-	// each with the name and MBID the music catalog gives it. It leaves out,
+	// it, by the MBID the music catalog merged it into or, when none is stored
+	// under that either, by an MBID the catalog merged into it (the longest
+	// such list, among equally long ones the one of the smallest MBID), in the
+	// stored order, each with the name and MBID the music catalog gives it. It leaves out,
 	// before it applies the limit, a stored artist the catalog does not know
 	// or marks as ended, and the artist itself; a merged MBID stands for the
 	// artist it was merged into, which is listed once, at its first position.

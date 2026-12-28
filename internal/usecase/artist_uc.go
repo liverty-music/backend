@@ -25,7 +25,8 @@ type ArtistUseCase interface {
 	// its MBID and its listening MBID, its MBID Verified (the caller, an
 	// admin, names it) and the activity status the lookup returned (false
 	// when it failed). It returns the registered artist, which is the already
-	// registered one when the MBID is known.
+	// registered one when the MBID is known. An MBID the catalog merged is
+	// registered under the surviving one (Artist.Create).
 	//
 	// # Possible errors:
 	//
@@ -116,6 +117,12 @@ type ArtistUseCase interface {
 	// while the artist still has that MBID. An MBID the catalog does not know
 	// changes nothing and succeeds, since reading it again cannot succeed.
 	//
+	// The catalog answers a merged MBID with the surviving artist. Refresh
+	// then stores, last, that MBID (Artist.UpdateMergedMBID), so a refresh that
+	// failed before is repeated on the next run. When another registered artist
+	// has the surviving MBID, the artist keeps its own, a warning names both
+	// MBIDs and Refresh succeeds.
+	//
 	// # Possible errors:
 	//
 	//   - Unavailable: the catalog is down or rate-limited.
@@ -193,7 +200,8 @@ type ArtistUseCase interface {
 	// RefreshDue runs one daily refresh. It first refreshes, one at a time,
 	// every Verified artist in today's slot of a 30-day rotation (the days
 	// from 1970-01-01 to today in Japan time, modulo 30), so every Verified
-	// artist is read again once every 30 days. An artist whose MBID is not
+	// artist is read again once every 30 days, and those of the other slots
+	// whose MBID the catalog merged. An artist whose MBID is not
 	// Verified is left out, so that it is not renamed before its MBID is
 	// checked or corrected, and still counts in the summary's Listed. Then
 	// it verifies, one at a time and oldest
@@ -226,7 +234,8 @@ type ArtistRefreshSummary struct {
 	VerifyCircuitBroken bool
 	// Slot is the rotation slot the run refreshed.
 	Slot int
-	// Listed is the number of artists in the slot.
+	// Listed is the number of artists listed for the refresh: those of the
+	// slot and those whose MBID the catalog merged.
 	Listed int
 	// Attempted is the number of artists the run tried to refresh; an artist
 	// whose MBID is not Verified is listed but not attempted.
@@ -656,7 +665,8 @@ func (uc *artistUseCase) Refresh(ctx context.Context, artistID, mbid, currentNam
 }
 
 // refresh reads the artist from the catalog and stores its name, known names
-// and activity status, reporting what it found. Every write names the MBID it
+// and activity status, and the surviving MBID when the catalog merged the
+// artist's, reporting what it found. Every write names the MBID it
 // looked up, so it changes nothing when the MBID was replaced in the meantime.
 func (uc *artistUseCase) refresh(ctx context.Context, artistID, mbid, currentName string) (artistRefreshOutcome, error) {
 	var outcome artistRefreshOutcome
@@ -708,7 +718,32 @@ func (uc *artistUseCase) refresh(ctx context.Context, artistID, mbid, currentNam
 		return outcome, fmt.Errorf("update activity status of artist %s: %w", artistID, err)
 	}
 	outcome.ended = catalog.ActivityEnded
-	return outcome, nil
+
+	// Last, because the writes above name the old MBID: when one of them fails,
+	// the artist keeps the merged MBID and is due again on the next run.
+	if catalog.MBID == mbid {
+		return outcome, nil
+	}
+	return outcome, uc.followMerge(ctx, artistID, mbid, catalog.MBID)
+}
+
+// followMerge gives the artist the MBID the catalog merged its MBID into. When
+// another registered artist has that MBID, both stay as they are.
+func (uc *artistUseCase) followMerge(ctx context.Context, artistID, merged, into string) error {
+	err := uc.artistRepo.UpdateMergedMBID(ctx, artistID, merged, into)
+	switch {
+	case errors.Is(err, apperr.ErrAlreadyExists):
+		// A warning, not an error: nothing combines two artists yet, so an
+		// alert every day would have nothing to do.
+		uc.logger.Warn(ctx, "another artist has the MBID the catalog merged this one into; leaving both apart", analyticslog.Attrs(analyticslog.TopicCatalogSync,
+			slog.String("artist_id", artistID),
+			slog.String("mbid", merged),
+			slog.String("merged_into_mbid", into),
+		)...)
+	case err != nil:
+		return fmt.Errorf("update merged mbid of artist %s: %w", artistID, err)
+	}
+	return nil
 }
 
 // verifyUnverified verifies, one at a time and oldest first, every Unverified
@@ -795,8 +830,8 @@ func (uc *artistUseCase) RefreshDue(ctx context.Context) (ArtistRefreshSummary, 
 	return summary, nil
 }
 
-// refreshSlot refreshes, one at a time, every Verified artist in the
-// summary's slot, recording the outcome in summary. It stops after
+// refreshSlot refreshes, one at a time, every Verified artist due in the
+// summary's slot (Artist.ListRefreshDue), recording the outcome in summary. It stops after
 // entity.ArtistRefreshMaxConsecutiveFailures failures in a row, and when ctx is
 // done it stops without counting or logging the interrupted artist.
 func (uc *artistUseCase) refreshSlot(ctx context.Context, summary *ArtistRefreshSummary) error {

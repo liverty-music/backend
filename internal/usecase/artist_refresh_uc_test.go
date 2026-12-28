@@ -1,8 +1,10 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -169,6 +172,108 @@ func TestArtistUseCase_Refresh(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestArtistUseCase_Refresh_MergedMBID(t *testing.T) {
+	t.Parallel()
+
+	const (
+		artistID = "artist-1"
+		survivor = "f27ec8db-af05-4f36-916e-3d57f91ecf5e"
+	)
+
+	// setup returns a use case whose catalog answers oldMBID with the artist of
+	// survivor, over a repository that expects the writes before the MBID's,
+	// with what UpdateActivityEnded returns, and what the use case logs.
+	setup := func(t *testing.T, answer string, endedErr error) (usecase.ArtistUseCase, *mocks.MockArtistRepository, *mock.Call, *bytes.Buffer) {
+		t.Helper()
+		repo := mocks.NewMockArtistRepository(t)
+		idManager := mocks.NewMockArtistIdentityManager(t)
+		logs := &bytes.Buffer{}
+		logger, err := logging.New(logging.WithFormat(logging.FormatJSON), logging.WithWriter(logs))
+		require.NoError(t, err)
+		uc := usecase.NewArtistUseCase(repo, nil, nil, nil, idManager, nil, nil, nil, time.Now, logger)
+
+		idManager.EXPECT().GetArtist(anyCtx, oldMBID).Return(&entity.Artist{Name: "New Name", MBID: answer, ActivityEnded: true}, nil).Once()
+		name := repo.EXPECT().UpdateName(anyCtx, artistID, oldMBID, "New Name").Return(true, nil).Once()
+		names := repo.EXPECT().UpdateKnownNames(anyCtx, artistID, oldMBID, []string{"new name"}).Return(nil).NotBefore(name).Once()
+		ended := repo.EXPECT().UpdateActivityEnded(anyCtx, artistID, oldMBID, true).Return(endedErr).NotBefore(names).Once()
+		return uc, repo, ended, logs
+	}
+
+	// @spec components/usecase/artist/refresh "MBID merged"
+	t.Run("MBID merged", func(t *testing.T) {
+		t.Parallel()
+		uc, repo, lastWrite, _ := setup(t, survivor, nil)
+		repo.EXPECT().UpdateMergedMBID(anyCtx, artistID, oldMBID, survivor).Return(nil).NotBefore(lastWrite).Once()
+
+		require.NoError(t, uc.Refresh(t.Context(), artistID, oldMBID, "Old Name"))
+	})
+
+	// @spec components/usecase/artist/refresh "MBID not merged"
+	t.Run("MBID not merged", func(t *testing.T) {
+		t.Parallel()
+		// The mock fails the test on a call to UpdateMergedMBID.
+		uc, _, _, _ := setup(t, oldMBID, nil)
+
+		require.NoError(t, uc.Refresh(t.Context(), artistID, oldMBID, "Old Name"))
+	})
+
+	// @spec components/usecase/artist/refresh "Write before it fails"
+	t.Run("Write before it fails", func(t *testing.T) {
+		t.Parallel()
+		uc, _, _, _ := setup(t, survivor, apperr.ErrUnavailable)
+
+		err := uc.Refresh(t.Context(), artistID, oldMBID, "Old Name")
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	// @spec components/usecase/artist/refresh "Survivor already registered"
+	t.Run("Survivor already registered", func(t *testing.T) {
+		t.Parallel()
+		uc, repo, _, logs := setup(t, survivor, nil)
+		repo.EXPECT().UpdateMergedMBID(anyCtx, artistID, oldMBID, survivor).Return(apperr.ErrAlreadyExists).Once()
+
+		require.NoError(t, uc.Refresh(t.Context(), artistID, oldMBID, "Old Name"))
+
+		assert.NotContains(t, logs.String(), `"level":"ERROR"`)
+		var warning string
+		for line := range strings.Lines(logs.String()) {
+			if strings.Contains(line, `"level":"WARN"`) {
+				warning += line
+			}
+		}
+		for _, want := range []string{`"artist_id":"` + artistID + `"`, `"mbid":"` + oldMBID + `"`, `"merged_into_mbid":"` + survivor + `"`, `"catalog_sync"`} {
+			assert.Contains(t, warning, want)
+		}
+	})
+
+	t.Run("the merged MBID cannot be stored", func(t *testing.T) {
+		t.Parallel()
+		uc, repo, _, _ := setup(t, survivor, nil)
+		repo.EXPECT().UpdateMergedMBID(anyCtx, artistID, oldMBID, survivor).Return(apperr.ErrUnavailable).Once()
+
+		err := uc.Refresh(t.Context(), artistID, oldMBID, "Old Name")
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	// @spec components/usecase/artist/refresh "Ambiguous artist with a merged MBID"
+	t.Run("Ambiguous artist with a merged MBID", func(t *testing.T) {
+		t.Parallel()
+		repo := mocks.NewMockArtistRepository(t)
+		// Neither the catalog nor a write is expected for the artist.
+		uc := newRefreshUseCase(t, repo, mocks.NewMockArtistIdentityManager(t), time.Now)
+		artist := &entity.Artist{ID: artistID, Name: "Penthouse", MBID: oldMBID, MBIDStatus: entity.MBIDStatusAmbiguous}
+		repo.EXPECT().ListByMBIDStatus(anyCtx, entity.MBIDStatusUnverified).Return([]*entity.Artist{}, nil).Once()
+		repo.EXPECT().ListRefreshDue(anyCtx, 30, mock.AnythingOfType("int")).Return([]*entity.Artist{artist}, nil).Once()
+
+		summary, err := uc.RefreshDue(t.Context())
+
+		require.NoError(t, err)
+		assert.Zero(t, summary.Attempted)
+	})
 }
 
 func TestArtistUseCase_Refresh_MBIDCorrectedDuringRefresh(t *testing.T) {

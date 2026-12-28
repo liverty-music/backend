@@ -126,6 +126,46 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 		assert.Equal(t, similarMBIDs(5, 6), mbidsOf(got))
 	})
 
+	// @spec components/entity/artist/list-similar "List stored under the merged MBID"
+	t.Run("List stored under the merged MBID", func(t *testing.T) {
+		t.Parallel()
+		repo := setup(t, 5, nil, map[int]int{1: 2}, similar(1, 3, 4))
+
+		got := list(t, repo, seedOf(2), 0)
+
+		assert.Equal(t, similarMBIDs(3, 4), mbidsOf(got))
+	})
+
+	// @spec components/entity/artist/list-similar "Both have a list"
+	t.Run("Both have a list", func(t *testing.T) {
+		t.Parallel()
+		repo := setup(t, 6, nil, map[int]int{1: 2}, similar(1, 3, 4, 5), similar(2, 6))
+
+		got := list(t, repo, seedOf(2), 0)
+
+		assert.Equal(t, similarMBIDs(6), mbidsOf(got))
+	})
+
+	// @spec components/entity/artist/list-similar "Several merged MBIDs with a list"
+	t.Run("Several merged MBIDs with a list", func(t *testing.T) {
+		t.Parallel()
+		repo := setup(t, 83, nil, map[int]int{1: 3, 2: 3},
+			similar(1, numbers(4, 23)...), similar(2, numbers(24, 83)...))
+
+		got := list(t, repo, seedOf(3), 0)
+
+		assert.Equal(t, similarMBIDs(numbers(24, 83)...), mbidsOf(got))
+	})
+
+	t.Run("of equally long lists under merged MBIDs, the smallest MBID's", func(t *testing.T) {
+		t.Parallel()
+		repo := setup(t, 5, nil, map[int]int{1: 3, 2: 3}, similar(2, 5), similar(1, 4))
+
+		got := list(t, repo, seedOf(3), 0)
+
+		assert.Equal(t, similarMBIDs(4), mbidsOf(got))
+	})
+
 	// @spec components/entity/artist/list-similar "Artist without a list"
 	t.Run("Artist without a list", func(t *testing.T) {
 		t.Parallel()
