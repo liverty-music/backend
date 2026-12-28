@@ -54,7 +54,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     ./cmd/job/sales-phase-discovery \
     ./cmd/job/sales-reminders \
     ./cmd/job/venue-coordinates-refresh \
-    ./cmd/job/musicbrainz-import
+    ./cmd/job/musicbrainz-import \
+    ./cmd/job/listenbrainz-import
 
 # --- Server target ---
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS server
@@ -106,6 +107,14 @@ FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb3
 ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 COPY --from=build-static /out/musicbrainz-import /musicbrainz-import
 ENTRYPOINT ["/musicbrainz-import"]
+
+# --- ListenBrainz Import Job target ---
+# Streams the head of the ListenBrainz statistics dump (about 0.7 GB) into the
+# similar artists: no file is written to disk.
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS listenbrainz-import
+ENV GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
+COPY --from=build-static /out/listenbrainz-import /listenbrainz-import
+ENTRYPOINT ["/listenbrainz-import"]
 
 # --- Sales Reminders Job target ---
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS sales-reminders

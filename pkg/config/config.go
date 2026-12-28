@@ -900,6 +900,27 @@ func (c *MusicCatalogImportConfig) Validate() error {
 	return nil
 }
 
+// ListeningImportConfig is the configuration of the listenbrainz-import job,
+// which replaces the similar artists with those worked out from the newest
+// listening dump.
+type ListeningImportConfig struct {
+	BaseConfig
+
+	// DumpBaseURL is the download site of the listening service's full dumps.
+	DumpBaseURL string `envconfig:"LISTENING_DUMP_BASE_URL" default:"https://data.metabrainz.org/pub/musicbrainz/listenbrainz/fullexport/"`
+}
+
+// Validate validates ListeningImportConfig including base checks.
+func (c *ListeningImportConfig) Validate() error {
+	if err := c.BaseConfig.Validate(); err != nil {
+		return err
+	}
+	if c.DumpBaseURL == "" {
+		return fmt.Errorf("LISTENING_DUMP_BASE_URL must not be empty")
+	}
+	return nil
+}
+
 // IdentityConfig is the configuration for the identity service, the only
 // workload that holds identity-provider credentials. It has no database and
 // no messaging: it serves one listener per calling workload and a gRPC health
@@ -1119,7 +1140,7 @@ func requireSet(vars ...envVar) error {
 // LoggingConfig is loadable on its own so a process can build its logger
 // before, and independently of, its workload config.
 type Loadable interface {
-	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | IdentityConfig | SeriesImageProcessorConfig | WorkerConfig | LoggingConfig
+	ServerConfig | JobConfig | ArtistHeroMirrorConfig | MusicCatalogImportConfig | ListeningImportConfig | IdentityConfig | SeriesImageProcessorConfig | WorkerConfig | LoggingConfig
 }
 
 // Load loads configuration from environment variables into the specified workload config type.

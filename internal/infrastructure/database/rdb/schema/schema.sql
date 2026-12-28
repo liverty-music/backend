@@ -113,6 +113,33 @@ COMMENT ON TABLE artist_search_terms IS 'Every name and alias of a catalog artis
 COMMENT ON COLUMN artist_search_terms.mbid IS 'The catalog artist''s MBID (musicbrainz.artists.mbid)';
 COMMENT ON COLUMN artist_search_terms.term IS 'One name or alias of the artist in the form entity.SearchName returns';
 
+-- The similar artists of every artist (OpenSpec change
+-- keep-similar-artists-in-own-db), worked out by the listenbrainz-import job
+-- from one listening dump and replaced whole with each new one. Keyed by MBID,
+-- not by artists.id: many similar artists are not registered when a list is
+-- made. One array for each artist, not a row for each pair: a list is always
+-- read and replaced whole.
+CREATE TABLE IF NOT EXISTS artist_similar_mbids (
+    mbid UUID PRIMARY KEY,
+    similar_mbids UUID[] NOT NULL
+);
+
+COMMENT ON TABLE artist_similar_mbids IS 'The artists similar to each artist with enough listeners in the applied listening dump (listening_dump_state). Rewritten whole by the listenbrainz-import job with each new dump.';
+COMMENT ON COLUMN artist_similar_mbids.mbid IS 'The artist''s MBID, as the listening dump gives it';
+COMMENT ON COLUMN artist_similar_mbids.similar_mbids IS 'The MBIDs of its similar artists, most similar first';
+
+CREATE TABLE IF NOT EXISTS listening_dump_state (
+    singleton BOOLEAN PRIMARY KEY DEFAULT true,
+    dump_id TEXT NOT NULL,
+    listener_count INTEGER NOT NULL,
+    CONSTRAINT chk_listening_dump_state_singleton CHECK (singleton)
+);
+
+COMMENT ON TABLE listening_dump_state IS 'The listening dump the similar artists (artist_similar_mbids) were made from. At most one row; none until the first import.';
+COMMENT ON COLUMN listening_dump_state.singleton IS 'Always true; the primary key keeps the table to one row';
+COMMENT ON COLUMN listening_dump_state.dump_id IS 'The identifier of the applied listening dump, such as 20261215-000003';
+COMMENT ON COLUMN listening_dump_state.listener_count IS 'The number of listeners the dump had; a dump with far fewer is refused';
+
 -- Artist official site
 CREATE TABLE IF NOT EXISTS artist_official_site (
     id UUID PRIMARY KEY,

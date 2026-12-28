@@ -77,7 +77,7 @@ func TestRolesHoldWhatTheCodeUses(t *testing.T) {
 	unintended, err := planner.Unintended(ctx, roles)
 	require.NoError(t, err)
 	assert.Empty(t, unintended, "privileges that no process may have: revoke them in the migration that adds them")
-	assert.Len(t, processes, 14, "a new or removed process needs a change of this count and of its role")
+	assert.Len(t, processes, 15, "a new or removed process needs a change of this count and of its role")
 	for process, roots := range processes {
 		reach, err := program.Reach(roots...)
 		require.NoError(t, err, process)

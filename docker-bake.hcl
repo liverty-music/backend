@@ -30,6 +30,7 @@ variable "images" {
     { name = "sales-reminders", target = "sales-reminders" },
     { name = "venue-coordinates-refresh", target = "venue-coordinates-refresh" },
     { name = "musicbrainz-import", target = "musicbrainz-import" },
+    { name = "listenbrainz-import", target = "listenbrainz-import" },
     { name = "series-image-processor", target = "series-image-processor" },
     { name = "artist-hero-mirror", target = "artist-hero-mirror" },
   ]
