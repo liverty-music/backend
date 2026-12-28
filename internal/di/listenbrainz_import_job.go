@@ -48,7 +48,7 @@ func InitializeListenBrainzImportJobApp(ctx context.Context) (*ListenBrainzImpor
 	}
 
 	// The dump is one response of minutes: the client has no overall timeout,
-	// and the job's context ends it.
+	// and the source gives up a download that sends nothing.
 	source := listenbrainzdump.NewSource(cfg.DumpBaseURL, &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}, logger)
 	importUC := usecase.NewSimilarArtistImporter(source, rdb.NewSimilarArtistRepository(db), logger)
 
