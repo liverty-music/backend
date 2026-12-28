@@ -331,17 +331,28 @@ func (s *StripeFollowPlanSubscriptions) ChangeSubscription(ctx context.Context, 
 	case to.IsSmallerThan(from):
 		return s.scheduleSmallerTier(ctx, sub, schedule, s.priceByTier[to])
 	default: // the current tier
-		if sub.PendingUpdate != nil {
-			return s.withdrawWaitingUpgrade(ctx, sub)
-		}
-		if err := s.releaseSchedule(ctx, schedule); err != nil {
-			return err
-		}
-		if sub.CancelAtPeriodEnd {
-			return s.setCancelAtPeriodEnd(ctx, sub.ID, false)
-		}
+		return s.withdrawChange(ctx, sub, schedule)
+	}
+}
+
+// withdrawChange returns the Subscription to its current tier: it withdraws a
+// scheduled move or end and voids the charge of an upgrade the fan has not paid.
+func (s *StripeFollowPlanSubscriptions) withdrawChange(ctx context.Context, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule) error {
+	if err := s.releaseSchedule(ctx, schedule); err != nil {
+		return err
+	}
+	if sub.PendingUpdate == nil && !sub.CancelAtPeriodEnd {
 		return nil
 	}
+	if sub.PendingUpdate != nil {
+		// Scheduling the end voids the waiting charge; cancel_at_period_end=false
+		// alone leaves it payable. Writing the Price back would void it too,
+		// but would undo the upgrade of a fan who pays at the same moment.
+		if err := s.setCancelAtPeriodEnd(ctx, sub.ID, true); err != nil {
+			return err
+		}
+	}
+	return s.setCancelAtPeriodEnd(ctx, sub.ID, false)
 }
 
 // stripeMinimumChargeJPY is the smallest amount Stripe charges in JPY. An
@@ -641,26 +652,6 @@ func (s *StripeFollowPlanSubscriptions) releaseSchedule(ctx context.Context, sch
 func (s *StripeFollowPlanSubscriptions) setCancelAtPeriodEnd(ctx context.Context, id string, cancel bool) error {
 	if _, err := s.client.V1Subscriptions.Update(ctx, id, &stripe.SubscriptionUpdateParams{CancelAtPeriodEnd: new(cancel)}); err != nil {
 		return s.appErr(ctx, err, "failed to set cancel_at_period_end")
-	}
-	return nil
-}
-
-// withdrawWaitingUpgrade voids the charge of an upgrade the fan has not paid
-// and clears a scheduled end. Stripe voids it only for an update of the Price:
-// sending cancel_at_period_end=false alone leaves the charge payable (checked
-// in the sandbox on 2026-12-28). No Schedule is attached, since the upgrade
-// released it.
-func (s *StripeFollowPlanSubscriptions) withdrawWaitingUpgrade(ctx context.Context, sub *stripe.Subscription) error {
-	item := firstItem(sub)
-	if item == nil {
-		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
-	}
-	if _, err := s.client.V1Subscriptions.Update(ctx, sub.ID, &stripe.SubscriptionUpdateParams{
-		Items:             []*stripe.SubscriptionUpdateItemParams{{ID: stripe.String(item.ID), Price: stripe.String(item.Price.ID)}},
-		ProrationBehavior: stripe.String("none"),
-		CancelAtPeriodEnd: new(false),
-	}); err != nil {
-		return s.appErr(ctx, err, "failed to withdraw an upgrade that waits for payment")
 	}
 	return nil
 }
