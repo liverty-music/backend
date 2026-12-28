@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,7 @@ func lockWaiters(t *testing.T, db *rdb.Database) int {
 // lock.
 func waitForLockWaiters(t *testing.T, db *rdb.Database, n int) {
 	t.Helper()
-	require.Eventually(t, func() bool { return lockWaiters(t, db) >= n }, 10*time.Second, 5*time.Millisecond,
+	testutil.Eventually(t, func() bool { return lockWaiters(t, db) >= n }, 10*time.Second, 5*time.Millisecond,
 		"%d backends wait for a lock", n)
 }
 

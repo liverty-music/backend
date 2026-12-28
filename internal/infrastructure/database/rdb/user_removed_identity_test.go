@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,7 +73,7 @@ func TestUserRepository_CreateWhileTheUserIsRemoved(t *testing.T) {
 			_, err := repo.Create(ctx, newTestUser("ext-racing", "racing-2@example.com", "Again"))
 			created <- err
 		}()
-		require.Eventually(t, func() bool {
+		testutil.Eventually(t, func() bool {
 			return countRows(t, db, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0
 		}, 10*time.Second, 10*time.Millisecond, "the create waits for the removal")
 		return nil

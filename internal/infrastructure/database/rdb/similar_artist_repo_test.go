@@ -166,7 +166,7 @@ func TestSimilarArtistRepository(t *testing.T) {
 		go func() {
 			done <- repo.ReplaceSimilar(ctx, "20270101-000003", 102000, []entity.SimilarArtists{similar(5, 6)})
 		}()
-		require.Eventually(t, func() bool {
+		testutil.Eventually(t, func() bool {
 			return queryCount(t, db, `SELECT count(*) FROM pg_stat_activity
 				WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 1
 		}, 10*time.Second, 10*time.Millisecond, "the replacement waits")

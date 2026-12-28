@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -235,7 +236,7 @@ func TestAdmin_ResumeAndForkKeepTheDiscoveryQueue(t *testing.T) {
 	// A run that DBOS cancels at its deadline keeps its queue.
 	require.NoError(t, client.Start(ctx, usecase.WorkflowCreateFromDiscovered, "cancelled-batch", "wait",
 		queue, usecase.WithDeadline(time.Now().Add(3*time.Second))))
-	require.Eventually(t, func() bool { return workflowStatus(t, dsn, "cancelled-batch") == "CANCELLED" }, waitLimit, 100*time.Millisecond)
+	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, "cancelled-batch") == "CANCELLED" }, waitLimit, 100*time.Millisecond)
 	require.NoError(t, client.Resume(ctx, "cancelled-batch"))
 	assert.Equal(t, usecase.ConcertDiscoveryQueue, workflowQueue(t, dsn, "cancelled-batch"))
 

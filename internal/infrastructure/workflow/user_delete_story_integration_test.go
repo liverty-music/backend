@@ -15,6 +15,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-apperr/apperr"
@@ -168,7 +169,7 @@ func TestDeleteMyAccountStory_CannotComplete(t *testing.T) {
 	var runID string
 	require.NoError(t, s.db.Pool.QueryRow(ctx,
 		`SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid LIKE 'delete-user:' || $1 || ':%'`, s.fan.ID).Scan(&runID))
-	require.Eventually(t, func() bool { return needsAdmin(workflowStatus(t, s.dsn, runID)) },
+	testutil.Eventually(t, func() bool { return needsAdmin(workflowStatus(t, s.dsn, runID)) },
 		waitLimit, 200*time.Millisecond, "an admin is told")
 	assert.False(t, s.identities.removed.Load())
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
@@ -160,7 +161,7 @@ func TestConcertSearch_WaitingRetriesDelayNoOne(t *testing.T) {
 	ninth := w.start(t, "ninth")
 
 	// Well within the minute the 8 wait.
-	require.Eventually(t, func() bool { return workflowStatus(t, w.dsn, ninth) == "SUCCESS" }, 30*time.Second, 100*time.Millisecond)
+	testutil.Eventually(t, func() bool { return workflowStatus(t, w.dsn, ninth) == "SUCCESS" }, 30*time.Second, 100*time.Millisecond)
 	assert.Contains(t, w.called(), "ninth")
 	assert.Equal(t, 8, w.runs(t, "PENDING"), "the 8 still wait to retry")
 }
@@ -179,7 +180,7 @@ func TestConcertSearch_SameSearchStartedTwice(t *testing.T) {
 
 	id := w.start(t, "artist-1")
 	require.Equal(t, id, w.start(t, "artist-1"))
-	require.Eventually(t, func() bool { return workflowStatus(t, w.dsn, id) == "SUCCESS" }, waitLimit, 100*time.Millisecond)
+	testutil.Eventually(t, func() bool { return workflowStatus(t, w.dsn, id) == "SUCCESS" }, waitLimit, 100*time.Millisecond)
 	w.start(t, "artist-1")
 
 	assert.Never(t, func() bool { return len(w.called()) > 1 }, 3*time.Second, 100*time.Millisecond)

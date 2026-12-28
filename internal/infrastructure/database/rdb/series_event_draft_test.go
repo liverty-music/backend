@@ -418,7 +418,7 @@ func TestSeriesRepository_Update_WaitsForAPurchaseWithoutADeadlock(t *testing.T)
 
 	saved := make(chan error, 1)
 	go func() { saved <- f.repo.Update(f.ctx, s, events, []string{f.artistID}) }()
-	require.Eventually(t, backendBlocking(t, db, uint32(pid)), 10*time.Second, 20*time.Millisecond, "the save waits for the purchase")
+	testutil.Eventually(t, backendBlocking(t, db, uint32(pid)), 10*time.Second, 20*time.Millisecond, "the save waits for the purchase")
 
 	_, err = purchase.Exec(f.ctx, `SELECT 1 FROM events WHERE id = $1 FOR SHARE`, ids[0])
 	require.NoError(t, err, "the purchase reads its event")
