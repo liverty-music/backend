@@ -172,8 +172,8 @@ func TestConcertSearchQueue_StartsEightAMinute(t *testing.T) {
 	assert.Equal(t, time.Minute, usecase.ConcertSearchQueuePeriod)
 }
 
-// @spec components/usecase/concert/search-new-concerts "Same attempt started twice"
-func TestConcertSearch_SameAttemptStartedTwice(t *testing.T) {
+// @spec components/usecase/concert/search-new-concerts "Same search started twice"
+func TestConcertSearch_SameSearchStartedTwice(t *testing.T) {
 	t.Parallel()
 	w := startSearchWorker(t, time.Second, func(context.Context, string) error { return nil })
 
