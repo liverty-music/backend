@@ -75,10 +75,10 @@ func TestLoad_ServerConfig(t *testing.T) {
 				Server: ServerSettings{
 					Port:                    8080,
 					Host:                    "localhost",
-					ReadHeaderTimeout:       500 * time.Millisecond,
-					ReadTimeout:             1 * time.Second,
+					ReadHeaderTimeout:       5 * time.Second,
+					ReadTimeout:             30 * time.Second,
 					HandlerTimeout:          30 * time.Second,
-					IdleTimeout:             3 * time.Second,
+					IdleTimeout:             620 * time.Second,
 					AllowedOrigins:          nil,
 					AdminPort:               8090,
 					AdminAllowedOrigins:     nil,
@@ -90,9 +90,9 @@ func TestLoad_ServerConfig(t *testing.T) {
 				Webhook: WebhookSettings{
 					Port:                   9090,
 					Host:                   "0.0.0.0",
-					ReadHeaderTimeout:      500 * time.Millisecond,
+					ReadHeaderTimeout:      5 * time.Second,
 					ReadTimeout:            5 * time.Second,
-					IdleTimeout:            30 * time.Second,
+					IdleTimeout:            620 * time.Second,
 					PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
 				},
 				GCP: GCPConfig{
@@ -185,9 +185,9 @@ func TestLoad_ServerConfig(t *testing.T) {
 				Webhook: WebhookSettings{
 					Port:                   9090,
 					Host:                   "0.0.0.0",
-					ReadHeaderTimeout:      500 * time.Millisecond,
+					ReadHeaderTimeout:      5 * time.Second,
 					ReadTimeout:            5 * time.Second,
-					IdleTimeout:            30 * time.Second,
+					IdleTimeout:            620 * time.Second,
 					PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
 				},
 				GCP: GCPConfig{
