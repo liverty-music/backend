@@ -95,7 +95,7 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		picked := followed[15:]
 		require.NoError(t, f.plans.SetKeptArtists(ctx, f.userID, picked))
 
-		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierLiveHouse, nil)
+		plan, _, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierLiveHouse, nil)
 		require.NoError(t, err)
 		require.Equal(t, entity.FollowPlanTierHall, plan.Tier, "HALL lasts until the period ends")
 		require.NotNil(t, plan.NextTier)
@@ -123,7 +123,7 @@ func TestFollowPlanStory_Integration(t *testing.T) {
 		require.NotNil(t, hall.PeriodEndTime)
 		f.advanceClock(sc, paid.clockID, time.Now().Add(15*24*time.Hour))
 
-		plan, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierArena, nil)
+		plan, _, err := f.plans.SetTier(ctx, f.userID, entity.FollowPlanTierArena, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.FollowPlanTierArena, plan.Tier, "ARENA at once, as SetTier answers")

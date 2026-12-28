@@ -111,7 +111,7 @@ make run   # or however you start the server locally
 stripe listen --api-key rk_test_… \
   --forward-to localhost:9090/stripe-webhook \
   --events charge.refunded,charge.dispute.created,charge.dispute.funds_withdrawn,\
-charge.dispute.closed,transfer.created,transfer.reversed,payout.paid,payout.failed
+charge.dispute.closed,radar.early_fraud_warning.created,transfer.created,transfer.reversed,payout.paid,payout.failed
 
 # Terminal 3 — fire an event, twice, to check idempotency
 stripe trigger charge.dispute.created --api-key rk_test_…

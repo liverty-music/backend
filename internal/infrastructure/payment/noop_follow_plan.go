@@ -55,6 +55,11 @@ func (n *NoopFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, prov
 	return n.unavailable(ctx, "end", slog.String("customer_id", providerCustomerID))
 }
 
+// GetSubscriptionIDByPayment returns Unavailable because no Stripe key is configured.
+func (n *NoopFollowPlanSubscriptions) GetSubscriptionIDByPayment(ctx context.Context, providerPaymentID string) (string, error) {
+	return "", n.unavailable(ctx, "read by payment", slog.String("provider_payment_id", providerPaymentID))
+}
+
 // GetSubscription returns Unavailable because no Stripe key is configured.
 func (n *NoopFollowPlanSubscriptions) GetSubscription(ctx context.Context, providerSubscriptionID string) (*entity.FollowPlanSubscription, error) {
 	return nil, n.unavailable(ctx, "read", slog.String("subscription_id", providerSubscriptionID))

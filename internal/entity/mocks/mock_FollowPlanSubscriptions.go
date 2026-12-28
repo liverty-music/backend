@@ -326,6 +326,72 @@ func (_c *MockFollowPlanSubscriptions_GetSubscription_Call) RunAndReturn(run fun
 	return _c
 }
 
+// GetSubscriptionIDByPayment provides a mock function for the type MockFollowPlanSubscriptions
+func (_mock *MockFollowPlanSubscriptions) GetSubscriptionIDByPayment(ctx context.Context, providerPaymentID string) (string, error) {
+	ret := _mock.Called(ctx, providerPaymentID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetSubscriptionIDByPayment")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, error)); ok {
+		return returnFunc(ctx, providerPaymentID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) string); ok {
+		r0 = returnFunc(ctx, providerPaymentID)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, providerPaymentID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetSubscriptionIDByPayment'
+type MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call struct {
+	*mock.Call
+}
+
+// GetSubscriptionIDByPayment is a helper method to define mock.On call
+//   - ctx context.Context
+//   - providerPaymentID string
+func (_e *MockFollowPlanSubscriptions_Expecter) GetSubscriptionIDByPayment(ctx any, providerPaymentID any) *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call {
+	return &MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call{Call: _e.mock.On("GetSubscriptionIDByPayment", ctx, providerPaymentID)}
+}
+
+func (_c *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call) Run(run func(ctx context.Context, providerPaymentID string)) *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call) Return(s string, err error) *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call) RunAndReturn(run func(ctx context.Context, providerPaymentID string) (string, error)) *MockFollowPlanSubscriptions_GetSubscriptionIDByPayment_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // PreviewSubscriptionChange provides a mock function for the type MockFollowPlanSubscriptions
 func (_mock *MockFollowPlanSubscriptions) PreviewSubscriptionChange(ctx context.Context, providerSubscriptionID string, to entity.FollowPlanTier, quoteTime time.Time) (*entity.FollowPlanQuote, error) {
 	ret := _mock.Called(ctx, providerSubscriptionID, to, quoteTime)

@@ -293,9 +293,10 @@ func (s *StripeFollowPlanSubscriptions) reusePending(ctx context.Context, userID
 // any scheduled change, so a Schedule and a pending cancel never coexist:
 //
 //   - a bigger tier is charged with the prorated difference invoiced at once
-//     to the saved card (error_if_incomplete); a pending cancel is withdrawn
-//     in the same update, so a declined charge leaves the scheduled end as it
-//     was;
+//     to the saved card (pending_if_incomplete); a scheduled cancel is
+//     withdrawn in the same update. When the card does not pay, Stripe applies none of
+//     the update until the fan pays its invoice, so the tier and the scheduled
+//     end stay as they were;
 //   - a smaller paid tier clears a pending cancel, then replaces the attached
 //     Schedule's next phase or creates a Schedule whose next phase has it;
 //   - LiveHouse releases an attached Schedule, then sets cancel_at_period_end;
@@ -501,16 +502,19 @@ func restoreContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), 4*stripeHTTPTimeout)
 }
 
-// upgrade moves the Subscription to the bigger tier at once and charges the
-// prorated difference to the saved card.
+// upgrade charges the prorated difference to the saved card and moves the
+// Subscription to the bigger tier once it is paid. When the card does not pay,
+// the update stays pending (https://docs.stripe.com/billing/subscriptions/pending-updates)
+// until the fan pays its invoice, it expires after 23 hours, or a later update
+// voids it.
 //
 // A Schedule can be attached only in its last phase (a scheduled move to a
 // smaller tier has happened and the Schedule releases with the period), since
 // a move is only ever scheduled to a tier smaller than the current one and
 // nothing is smaller than Hall but LiveHouse, which is a cancel, not a
 // Schedule. Releasing it changes nothing the fan sees, so it is released before
-// the charge; a declined charge then leaves the Subscription as it was. A
-// Schedule that still has a next phase would be lost by a declined charge, so
+// the charge; an unpaid charge then leaves the Subscription as it was. A
+// Schedule that still has a next phase would be lost by an unpaid charge, so
 // it fails loudly instead of being released.
 func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, changeID string, sub *stripe.Subscription, schedule *stripe.SubscriptionSchedule, to entity.FollowPlanTier, quoteTime *time.Time) error {
 	item := firstItem(sub)
@@ -534,22 +538,26 @@ func (s *StripeFollowPlanSubscriptions) upgrade(ctx context.Context, changeID st
 	params := &stripe.SubscriptionUpdateParams{
 		Items:             []*stripe.SubscriptionUpdateItemParams{{ID: stripe.String(item.ID), Price: stripe.String(s.priceByTier[to])}},
 		ProrationBehavior: stripe.String("always_invoice"),
-		// A charge the card refuses or the fan must confirm fails the update
-		// and leaves the Subscription at its tier.
-		PaymentBehavior: stripe.String("error_if_incomplete"),
+		// A charge the card refuses or the fan must authenticate leaves the
+		// Subscription at its tier and waits for the fan.
+		PaymentBehavior: stripe.String("pending_if_incomplete"),
+		// Withdrawn in the same update, so a scheduled end is withdrawn exactly
+		// when the difference is paid. Sent without a scheduled end too: Stripe
+		// voids a waiting charge only when a later update conflicts with it, and
+		// this makes scheduling the end conflict.
+		CancelAtPeriodEnd: new(false),
 	}
 	params.SetIdempotencyKey("follow-plan-change:" + changeID)
 	if quoteTime != nil {
 		params.ProrationDate = new(quoteTime.Unix())
 	}
-	if sub.CancelAtPeriodEnd {
-		// Withdrawn in the same update, so it is withdrawn exactly when the
-		// charge succeeds: a declined charge leaves the scheduled end, and a
-		// charged upgrade never keeps it.
-		params.CancelAtPeriodEnd = new(false)
-	}
-	if _, err := s.client.V1Subscriptions.Update(ctx, sub.ID, params); err != nil {
+	updated, err := s.client.V1Subscriptions.Update(ctx, sub.ID, params)
+	if err != nil {
 		return s.appErr(ctx, err, "failed to move the subscription to a bigger tier")
+	}
+	if updated.PendingUpdate != nil {
+		s.logger.Info(ctx, "Stripe Subscription waits for the fan to pay a bigger tier", slog.String("subscription_id", sub.ID), slog.String("tier", string(to)))
+		return nil
 	}
 	s.logger.Info(ctx, "Stripe Subscription moved to a bigger tier", slog.String("subscription_id", sub.ID), slog.String("tier", string(to)))
 	return nil
@@ -712,7 +720,36 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 		out.PeriodEndTime = &end
 	}
 	out.NextTier = s.nextTier(sub, tier)
+	if sub.PendingUpdate != nil && sub.LatestInvoice != nil && sub.LatestInvoice.ConfirmationSecret != nil {
+		out.PaymentConfirmationSecret = sub.LatestInvoice.ConfirmationSecret.ClientSecret
+	}
 	return out, nil
+}
+
+// GetSubscriptionIDByPayment implements [entity.FollowPlanSubscriptions]: a
+// PaymentIntent leads to its Subscription through the invoice it paid.
+func (s *StripeFollowPlanSubscriptions) GetSubscriptionIDByPayment(ctx context.Context, providerPaymentID string) (string, error) {
+	params := &stripe.InvoicePaymentListParams{
+		Payment: &stripe.InvoicePaymentListPaymentParams{
+			Type:          stripe.String(string(stripe.InvoicePaymentPaymentTypePaymentIntent)),
+			PaymentIntent: stripe.String(providerPaymentID),
+		},
+	}
+	params.AddExpand("data.invoice")
+	for paid, err := range s.client.V1InvoicePayments.List(ctx, params).All(ctx) {
+		if err != nil {
+			return "", s.repeatableAppErr(ctx, err, "failed to find the invoice of a payment")
+		}
+		if paid.Invoice == nil || paid.Invoice.Parent == nil || paid.Invoice.Parent.SubscriptionDetails == nil {
+			continue
+		}
+		details := paid.Invoice.Parent.SubscriptionDetails
+		if details.Subscription != nil && details.Metadata[followPlanMetadataUserID] != "" {
+			return details.Subscription.ID, nil
+		}
+	}
+	return "", apperr.New(codes.NotFound, "the payment was made for no follow plan subscription",
+		slog.String("provider_payment_id", providerPaymentID))
 }
 
 // followPlanPriceMetadataTier is the Price metadata key cloud-provisioning
@@ -770,11 +807,13 @@ func (s *StripeFollowPlanSubscriptions) CreateBillingPageLink(ctx context.Contex
 
 // retrieveSubscription reads the Subscription with its Schedule and the
 // Prices of the Schedule's phases expanded, so a scheduled move to a Price
-// that a price change replaced is read by its follow_plan_tier metadata.
+// that a price change replaced is read by its follow_plan_tier metadata, and
+// the payment secret of its latest invoice, which a pending update waits for.
 func (s *StripeFollowPlanSubscriptions) retrieveSubscription(ctx context.Context, id string) (*stripe.Subscription, error) {
 	params := &stripe.SubscriptionRetrieveParams{}
 	params.AddExpand("schedule")
 	params.AddExpand("schedule.phases.items.price")
+	params.AddExpand("latest_invoice.confirmation_secret")
 	sub, err := s.client.V1Subscriptions.Retrieve(ctx, id, params)
 	if err != nil {
 		return nil, s.repeatableAppErr(ctx, err, "failed to retrieve the subscription")
@@ -783,17 +822,14 @@ func (s *StripeFollowPlanSubscriptions) retrieveSubscription(ctx context.Context
 }
 
 // appErr maps a Stripe failure of a follow plan call: an unknown object
-// (resource_missing, which Stripe answers with 400 or 404) is NotFound, a card
-// refusal or a payment that needs the fan is FailedPrecondition, a rate limit
-// or an unreachable provider is Unavailable, and everything else maps as
-// [toMoneyAppErr] does.
+// (resource_missing, which Stripe answers with 400 or 404) is NotFound, a rate
+// limit or an unreachable provider is Unavailable, and everything else maps as
+// [toMoneyAppErr] does. No call here fails for the card: a charge it does not
+// pay waits for the fan.
 func (s *StripeFollowPlanSubscriptions) appErr(ctx context.Context, err error, msg string) error {
 	if stripeErr, ok := errors.AsType[*stripe.Error](err); ok {
-		switch {
-		case stripeErr.Code == stripe.ErrorCodeResourceMissing || stripeErr.HTTPStatusCode == http.StatusNotFound:
+		if stripeErr.Code == stripe.ErrorCodeResourceMissing || stripeErr.HTTPStatusCode == http.StatusNotFound {
 			return toPaymentAppErrCode(ctx, err, codes.NotFound, msg, s.logger)
-		case isCardRefusal(err):
-			return toPaymentAppErrCode(ctx, err, codes.FailedPrecondition, msg, s.logger)
 		}
 	}
 	return toMoneyAppErr(ctx, err, msg, s.logger)

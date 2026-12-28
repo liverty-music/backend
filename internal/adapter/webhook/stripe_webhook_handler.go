@@ -123,6 +123,7 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		ProviderPaymentID: providerPaymentID,
 	}
 	h.extractDispute(ctx, event, &parsed)
+	h.extractFraudWarning(ctx, event, &parsed)
 	h.extractSubscription(ctx, event, &parsed)
 
 	dispatchErr := h.webhookSvc.HandleEvent(ctx, parsed)
@@ -163,12 +164,13 @@ type chargeObjectData struct {
 }
 
 // extractChargeContext parses the charge ref and payment_intent ref from
-// charge.* events. For charge.refunded the data.object is a Charge so the
+// charge.* events and an early fraud warning, which names both as a Dispute
+// does. For charge.refunded the data.object is a Charge so the
 // charge ref is object.id. For charge.dispute.* events the data.object is a
 // Dispute so the charge ref is object.charge. In both cases payment_intent is
 // a top-level field on the object.
 //
-// Returns empty strings for non-charge events or on parse failure.
+// Returns empty strings for other events or on parse failure.
 func (h *StripeWebhookHandler) extractChargeContext(ctx context.Context, event stripe.Event) (providerChargeID, providerPaymentID string) {
 	// For payment_intent.* events the data.object is the PaymentIntent itself.
 	switch usecase.StripeEventType(event.Type) {
@@ -188,7 +190,8 @@ func (h *StripeWebhookHandler) extractChargeContext(ctx context.Context, event s
 	case usecase.StripeEventChargeRefunded,
 		usecase.StripeEventChargeDisputeCreated,
 		usecase.StripeEventChargeDisputeFundsWithdrawn,
-		usecase.StripeEventChargeDisputeClosed:
+		usecase.StripeEventChargeDisputeClosed,
+		usecase.StripeEventRadarEarlyFraudWarningCreated:
 	default:
 		return "", ""
 	}
@@ -203,7 +206,7 @@ func (h *StripeWebhookHandler) extractChargeContext(ctx context.Context, event s
 	}
 
 	// Resolve the charge ref: for a Charge object use its own id; for a Dispute
-	// object use the `charge` field.
+	// or an early fraud warning use the `charge` field.
 	if usecase.StripeEventType(event.Type) == usecase.StripeEventChargeRefunded {
 		providerChargeID = obj.ID
 	} else {
@@ -265,6 +268,23 @@ func (h *StripeWebhookHandler) extractDispute(ctx context.Context, event stripe.
 	if due := dispute.EvidenceDetails.DueBy; due > 0 {
 		parsed.EvidenceDueTime = new(time.Unix(due, 0).UTC())
 	}
+}
+
+// extractFraudWarning fills the id of a radar.early_fraud_warning.created
+// event, whose data.object is the warning.
+func (h *StripeWebhookHandler) extractFraudWarning(ctx context.Context, event stripe.Event, parsed *usecase.StripeWebhookEvent) {
+	if parsed.Type != usecase.StripeEventRadarEarlyFraudWarningCreated {
+		return
+	}
+	var warning struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(event.Data.Raw, &warning); err != nil || warning.ID == "" {
+		h.logger.Warn(ctx, "stripe webhook: could not extract the early fraud warning id",
+			slog.String("event_id", event.ID))
+		return
+	}
+	parsed.ProviderFraudWarningID = warning.ID
 }
 
 // extractSubscription fills the Subscription id of a customer.subscription.*

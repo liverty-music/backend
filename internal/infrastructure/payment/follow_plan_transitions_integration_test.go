@@ -2,6 +2,7 @@ package payment_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 		arena     = entity.FollowPlanTierArena
 	)
 	choose := func(f *storyFan, tier entity.FollowPlanTier) {
-		_, err := f.plans.SetTier(ctx, f.userID, tier, nil)
+		_, _, err := f.plans.SetTier(ctx, f.userID, tier, nil)
 		require.NoError(f.t, err)
 	}
 	paying := func(tier, then entity.FollowPlanTier) func(*storyFan, *stripe.Client) paidSubscription {
@@ -154,9 +155,10 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 				quoteTime = &quote.QuoteTime
 			}
 
-			got, err := f.plans.SetTier(ctx, f.userID, tt.to, quoteTime)
+			got, secret, err := f.plans.SetTier(ctx, f.userID, tt.to, quoteTime)
 
 			require.NoError(t, err)
+			assert.Empty(t, secret, "nothing is left to pay")
 			requirePlan(t, got, tt.tier, tt.next)
 			assert.Len(t, f.followedIDs(), seeded, "nothing is unfollowed when the fan chooses")
 			charged := paidTotal(t, sc, paid.subscriptionID) - before
@@ -205,9 +207,10 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 		assert.InDelta(t, arena.MonthlyPrice()+13, quote.NextChargeAmount, 3)
 		assert.WithinDuration(t, periodEnd, quote.NextChargeTime, 0)
 
-		got, err := f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
+		got, secret, err := f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
 
 		require.NoError(t, err)
+		assert.Empty(t, secret, "nothing is left to pay")
 		requirePlan(t, got, arena, none)
 		assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID), "nothing is charged at once")
 		f.advanceClock(sc, paid.clockID, periodEnd.Add(3*time.Hour))
@@ -235,15 +238,18 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 			}
 		})
 
-		_, err = f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
+		_, _, err = f.plans.SetTier(ctx, f.userID, arena, &quote.QuoteTime)
 
 		assert.ErrorIs(t, err, apperr.ErrAborted)
 		requirePlan(t, f.plan(), hall, none)
 	})
 
-	// A card that refuses the upgrade charge changes nothing: not the tier,
-	// not a scheduled end, and nothing is collected.
+	// A card that does not pay the upgrade changes nothing: not the tier, not a
+	// scheduled end, and nothing is collected until the fan pays.
 	for _, from := range []planStart{atHall, hallEnding, movedToHall} {
+		// @spec components/entity/follow-plan/change-subscription "Card declined"
+		// @spec components/entity/follow-plan/change-subscription "Asked again while a charge waits"
+		// @spec components/entity/follow-plan/change-subscription "Paid with another card"
 		t.Run(from.name+" to arena with a declining card", func(t *testing.T) {
 			t.Parallel()
 			running <- struct{}{}
@@ -251,17 +257,82 @@ func TestFollowPlanTransitions_Integration(t *testing.T) {
 
 			f := newStoryFan(t, subscriptions, logger)
 			paid := from.reach(f, sc)
-			f.useDecliningCard(sc, paid)
+			f.useCard(sc, paid, "pm_card_chargeCustomerFail")
 			before := paidTotal(t, sc, paid.subscriptionID)
 
-			_, err := f.plans.SetTier(ctx, f.userID, arena, nil)
+			got, first, err := f.plans.SetTier(ctx, f.userID, arena, nil)
 
-			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-			require.NoError(t, f.sync(ctx, paid.subscriptionID))
-			requirePlan(t, f.plan(), from.tier, from.next)
+			require.NoError(t, err)
+			requirePlan(t, got, from.tier, from.next)
+			require.NotEmpty(t, first)
 			assert.Equal(t, before, paidTotal(t, sc, paid.subscriptionID))
+
+			_, second, err := f.plans.SetTier(ctx, f.userID, arena, nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, second)
+			assert.Equal(t, stripe.PaymentIntentStatusCanceled, paymentOf(t, sc, first).Status, "only the last charge can be paid")
+
+			other := f.payWaitingCharge(sc, paid, second)
+			f.syncUntil(paid.subscriptionID, func(c *assert.CollectT, plan *entity.FollowPlan) {
+				assert.Equal(c, arena, plan.Tier)
+				assert.Nil(c, plan.NextTier, "the scheduled end is withdrawn")
+			})
+			sub, err := sc.V1Subscriptions.Retrieve(ctx, paid.subscriptionID, nil)
+			require.NoError(t, err)
+			require.NotNil(t, sub.DefaultPaymentMethod)
+			assert.Equal(t, other, sub.DefaultPaymentMethod.ID, "the card that paid is the saved card")
 		})
 	}
+
+	// @spec components/entity/follow-plan/change-subscription "The bank asks for authentication"
+	// @spec components/entity/follow-plan/change-subscription "Returned to LiveHouse while a charge waits"
+	for _, from := range []planStart{atHall, hallEnding} {
+		t.Run(from.name+" to arena with a card that must be authenticated, then to LIVE HOUSE", func(t *testing.T) {
+			t.Parallel()
+			running <- struct{}{}
+			defer func() { <-running }()
+
+			f := newStoryFan(t, subscriptions, logger)
+			paid := from.reach(f, sc)
+			f.useCard(sc, paid, "pm_card_authenticationRequired")
+
+			got, secret, err := f.plans.SetTier(ctx, f.userID, arena, nil)
+
+			require.NoError(t, err)
+			requirePlan(t, got, from.tier, from.next)
+			require.NotEmpty(t, secret)
+			assert.Equal(t, stripe.PaymentIntentStatusRequiresAction, paymentOf(t, sc, secret).Status)
+
+			got, _, err = f.plans.SetTier(ctx, f.userID, liveHouse, nil)
+
+			require.NoError(t, err)
+			requirePlan(t, got, hall, liveHouse)
+			assert.Equal(t, stripe.PaymentIntentStatusCanceled, paymentOf(t, sc, secret).Status, "the charge can no longer be paid")
+		})
+	}
+}
+
+// paymentOf reads the PaymentIntent a payment confirmation secret completes.
+func paymentOf(t *testing.T, sc *stripe.Client, secret string) *stripe.PaymentIntent {
+	t.Helper()
+	id, _, ok := strings.Cut(secret, "_secret_")
+	require.True(t, ok)
+	pi, err := sc.V1PaymentIntents.Retrieve(context.Background(), id, nil)
+	require.NoError(t, err)
+	return pi
+}
+
+// payWaitingCharge pays with a card that works, as the fan's browser does, and
+// returns that card's id.
+func (f *storyFan) payWaitingCharge(sc *stripe.Client, paid paidSubscription, secret string) string {
+	f.t.Helper()
+	ctx := context.Background()
+	card, err := sc.V1PaymentMethods.Attach(ctx, "pm_card_mastercard", &stripe.PaymentMethodAttachParams{Customer: stripe.String(paid.customerID)})
+	require.NoError(f.t, err)
+	pi, err := sc.V1PaymentIntents.Confirm(ctx, paymentOf(f.t, sc, secret).ID, &stripe.PaymentIntentConfirmParams{PaymentMethod: stripe.String(card.ID)})
+	require.NoError(f.t, err)
+	require.Equal(f.t, stripe.PaymentIntentStatusSucceeded, pi.Status)
+	return card.ID
 }
 
 // requirePlan checks the tier and the scheduled tier ("" for none).
@@ -294,17 +365,16 @@ func (f *storyFan) waitPaidTotal(sc *stripe.Client, subscriptionID string, want 
 	}, 2*time.Minute, 3*time.Second)
 }
 
-// useDecliningCard makes the card on the subscription one that can no longer
-// be charged.
-func (f *storyFan) useDecliningCard(sc *stripe.Client, paid paidSubscription) {
+// useCard makes the test card the one the subscription charges.
+func (f *storyFan) useCard(sc *stripe.Client, paid paidSubscription, testCard string) {
 	f.t.Helper()
 	ctx := context.Background()
-	failing, err := sc.V1PaymentMethods.Attach(ctx, "pm_card_chargeCustomerFail", &stripe.PaymentMethodAttachParams{
+	card, err := sc.V1PaymentMethods.Attach(ctx, testCard, &stripe.PaymentMethodAttachParams{
 		Customer: stripe.String(paid.customerID),
 	})
-	require.NoError(f.t, err, "attach the declining test card (needs PaymentMethods: Write)")
+	require.NoError(f.t, err, "attach the test card (needs PaymentMethods: Write)")
 	_, err = sc.V1Subscriptions.Update(ctx, paid.subscriptionID, &stripe.SubscriptionUpdateParams{
-		DefaultPaymentMethod: stripe.String(failing.ID),
+		DefaultPaymentMethod: stripe.String(card.ID),
 	})
 	require.NoError(f.t, err)
 }

@@ -81,6 +81,9 @@ func TestFollowPlanRestrictedKey_Integration(t *testing.T) {
 	id := started.ProviderSubscriptionID
 	paymentIntentID := confirm(started.PaymentConfirmationSecret)
 	waitActive(id)
+	disputed, err := plans.GetSubscriptionIDByPayment(ctx, paymentIntentID)
+	require.NoError(t, err, "find the Subscription of a payment")
+	assert.Equal(t, id, disputed)
 
 	quoteTime := time.Now().Truncate(time.Second)
 	_, err = plans.PreviewSubscriptionChange(ctx, id, entity.FollowPlanTierArena, quoteTime)

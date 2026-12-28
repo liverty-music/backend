@@ -65,7 +65,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription_Transitions(t *testing
 	}{
 		{atHall, liveHouse, want{writes: []string{updateSub}, cancel: "true"}},
 		{atHall, hall, want{}},
-		{atHall, arena, want{writes: []string{updateSub}, charges: true}},
+		{atHall, arena, want{writes: []string{updateSub}, cancel: "false", charges: true}},
 
 		{hallEnding, liveHouse, want{writes: []string{updateSub}, cancel: "true"}},
 		{hallEnding, hall, want{writes: []string{updateSub}, cancel: "false"}},
@@ -85,7 +85,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription_Transitions(t *testing
 
 		{movedToHall, liveHouse, want{writes: []string{releaseSched, updateSub}, cancel: "true"}},
 		{movedToHall, hall, want{writes: []string{releaseSched}}},
-		{movedToHall, arena, want{writes: []string{releaseSched, updateSub}, charges: true}},
+		{movedToHall, arena, want{writes: []string{releaseSched, updateSub}, cancel: "false", charges: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.from.name+" to "+string(tt.to), func(t *testing.T) {
@@ -119,7 +119,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription_Transitions(t *testing
 				if tt.want.charges {
 					assert.Equal(t, arenaPrice, form.Get("items[0][price]"))
 					assert.Equal(t, "always_invoice", form.Get("proration_behavior"))
-					assert.Equal(t, "error_if_incomplete", form.Get("payment_behavior"))
+					assert.Equal(t, "pending_if_incomplete", form.Get("payment_behavior"))
 				} else {
 					assert.Empty(t, form.Get("items[0][price]"), "nothing but an upgrade changes the Price now")
 					assert.Empty(t, form.Get("proration_behavior"), "nothing but an upgrade charges now")

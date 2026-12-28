@@ -77,7 +77,8 @@ func (h *FollowPlanHandler) PreviewTier(ctx context.Context, req *rpc.PreviewTie
 	return &rpc.PreviewTierResponse{Quote: pb.FromFollowPlanQuote(quote)}, nil
 }
 
-// SetTier changes the paying caller's tier and returns the stored FollowPlan.
+// SetTier changes the paying caller's tier and returns the stored FollowPlan,
+// with the payment secret of an upgrade the fan still has to pay.
 func (h *FollowPlanHandler) SetTier(ctx context.Context, req *rpc.SetTierRequest) (*rpc.SetTierResponse, error) {
 	user, err := h.caller(ctx)
 	if err != nil {
@@ -88,11 +89,15 @@ func (h *FollowPlanHandler) SetTier(ctx context.Context, req *rpc.SetTierRequest
 		t := req.GetQuoteTime().AsTime()
 		quoteTime = &t
 	}
-	plan, err := h.followPlanUC.SetTier(ctx, user.ID, pb.FollowPlanTierFromProto[req.GetTier()], quoteTime)
+	plan, secret, err := h.followPlanUC.SetTier(ctx, user.ID, pb.FollowPlanTierFromProto[req.GetTier()], quoteTime)
 	if err != nil {
 		return nil, err
 	}
-	return &rpc.SetTierResponse{FollowPlan: pb.FromFollowPlan(plan)}, nil
+	resp := &rpc.SetTierResponse{FollowPlan: pb.FromFollowPlan(plan)}
+	if secret != "" {
+		resp.PaymentConfirmationSecret = &entityv1.PaymentConfirmationSecret{Value: secret}
+	}
+	return resp, nil
 }
 
 // SetKeptArtists stores the artists the caller keeps when the limit drops.

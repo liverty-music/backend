@@ -203,6 +203,25 @@ func subscriptionBody(status, price string, extra map[string]any) map[string]any
 	return body
 }
 
+// invoiceWithSecret is an invoice of sub_1 with its payment's secret expanded.
+func invoiceWithSecret(status string) map[string]any {
+	return map[string]any{
+		"id": "in_1", "object": "invoice", "status": status,
+		"confirmation_secret": map[string]any{"client_secret": "pi_1_secret_x", "type": "payment_intent"},
+	}
+}
+
+// waitingUpgradeBody is sub_1 at HALL while its upgrade to ARENA waits for the
+// fan to pay the difference.
+func waitingUpgradeBody(extra map[string]any) map[string]any {
+	body := subscriptionBody("active", hallPrice, map[string]any{
+		"pending_update": map[string]any{"expires_at": periodEnd.Unix()},
+		"latest_invoice": invoiceWithSecret("open"),
+	})
+	maps.Copy(body, extra)
+	return body
+}
+
 // scheduleBody is the active Schedule sched_1 in its first phase, moving to
 // nextPrice when the period ends ("" for a Schedule in its last phase).
 func scheduleBody(currentPrice, nextPrice string) map[string]any {
@@ -695,7 +714,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		assert.Equal(t, "si_1", form.Get("items[0][id]"))
 		assert.Equal(t, arenaPrice, form.Get("items[0][price]"), "the subscription is at Arena at once")
 		assert.Equal(t, "always_invoice", form.Get("proration_behavior"), "the rest of the period's difference is charged now")
-		assert.Equal(t, "error_if_incomplete", form.Get("payment_behavior"))
+		assert.Equal(t, "pending_if_incomplete", form.Get("payment_behavior"))
 	})
 
 	// @spec components/entity/follow-plan/change-subscription "Arena to Hall"
@@ -769,7 +788,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		form := stub.form(t, updateSub, 0)
 		assert.Equal(t, arenaPrice, form.Get("items[0][price]"))
 		assert.Equal(t, "always_invoice", form.Get("proration_behavior"))
-		assert.Equal(t, "error_if_incomplete", form.Get("payment_behavior"), "a declined charge changes nothing")
+		assert.Equal(t, "pending_if_incomplete", form.Get("payment_behavior"), "an unpaid charge changes nothing")
 		assert.Equal(t, "false", form.Get("cancel_at_period_end"), "it renews at Arena")
 	})
 
@@ -792,18 +811,21 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 	})
 
 	// @spec components/entity/follow-plan/change-subscription "Card declined"
-	t.Run("Card declined", func(t *testing.T) {
+	// @spec components/entity/follow-plan/change-subscription "The bank asks for authentication"
+	t.Run("the saved card does not pay the upgrade", func(t *testing.T) {
 		t.Parallel()
+		waiting := waitingUpgradeBody(map[string]any{"cancel_at_period_end": true})
 		stub := newFollowPlanStub(map[string]*stubResponse{
 			getSub:    ok(subscriptionBody("active", hallPrice, map[string]any{"cancel_at_period_end": true})),
-			updateSub: {status: http.StatusPaymentRequired, body: stripeErrorBody("card_error", "card_declined")},
+			updateSub: ok(waiting),
 		})
 		plans := newFollowPlans(t, stub)
 
 		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
-		assertCode(t, apperr.ErrFailedPrecondition, err)
+		require.NoError(t, err)
 		assert.Equal(t, []string{updateSub}, stub.writes(), "the scheduled end is left in place")
+		assert.Equal(t, "pending_if_incomplete", stub.form(t, updateSub, 0).Get("payment_behavior"), "Stripe applies the change once it is paid")
 	})
 
 	t.Run("a failed Schedule puts the scheduled end back", func(t *testing.T) {
@@ -1338,6 +1360,89 @@ func TestStripeFollowPlanSubscriptions_GetSubscription(t *testing.T) {
 	}
 }
 
+func TestStripeFollowPlanSubscriptions_GetSubscription_WaitingUpgrade(t *testing.T) {
+	t.Parallel()
+	const getSub = "GET /v1/subscriptions/sub_1"
+
+	// @spec components/entity/follow-plan/get-subscription "Upgrade waiting for payment"
+	t.Run("Upgrade waiting for payment", func(t *testing.T) {
+		t.Parallel()
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(waitingUpgradeBody(nil))}))
+
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanSubscriptionActive, got.State)
+		assert.Equal(t, entity.FollowPlanTierHall, got.Tier)
+		assert.Equal(t, "pi_1_secret_x", got.PaymentConfirmationSecret)
+	})
+
+	// @spec components/entity/follow-plan/get-subscription "Upgrade paid"
+	t.Run("Upgrade paid", func(t *testing.T) {
+		t.Parallel()
+		// Stripe still returns the secret of the paid invoice.
+		paid := subscriptionBody("active", arenaPrice, map[string]any{"latest_invoice": invoiceWithSecret("paid")})
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(paid)}))
+
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanTierArena, got.Tier)
+		assert.Empty(t, got.PaymentConfirmationSecret)
+	})
+}
+
+func TestStripeFollowPlanSubscriptions_GetSubscriptionIDByPayment(t *testing.T) {
+	t.Parallel()
+	const list = "GET /v1/invoice_payments"
+	payments := func(parents ...any) *stubResponse {
+		data := []any{}
+		for _, parent := range parents {
+			data = append(data, map[string]any{"id": "inpay_1", "object": "invoice_payment", "invoice": map[string]any{"id": "in_1", "object": "invoice", "parent": parent}})
+		}
+		return ok(map[string]any{"object": "list", "url": "/v1/invoice_payments", "has_more": false, "data": data})
+	}
+	subscription := func(metadata map[string]any) map[string]any {
+		return map[string]any{"type": "subscription_details", "subscription_details": map[string]any{"subscription": "sub_1", "metadata": metadata}}
+	}
+
+	tests := []struct {
+		name string
+		resp *stubResponse
+		want string
+		err  error
+	}{
+		// @spec components/entity/follow-plan/get-subscription-id-by-payment "Payment of a renewal"
+		{"Payment of a renewal", payments(subscription(map[string]any{"user_id": "user-1"})), "sub_1", nil},
+		// @spec components/entity/follow-plan/get-subscription-id-by-payment "Payment of a ticket"
+		{"Payment of a ticket", payments(), "", apperr.ErrNotFound},
+		{"an invoice of no subscription", payments(nil), "", apperr.ErrNotFound},
+		{"a subscription that names no fan", payments(subscription(nil)), "", apperr.ErrNotFound},
+		{"Stripe answers with a server error", &stubResponse{status: http.StatusInternalServerError, body: stripeErrorBody("api_error", "")}, "", apperr.ErrUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{list: tt.resp}))
+
+			got, err := plans.GetSubscriptionIDByPayment(context.Background(), "pi_1")
+
+			assert.ErrorIs(t, err, tt.err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+
+	// @spec components/entity/follow-plan/get-subscription-id-by-payment "Provider unreachable"
+	t.Run("Provider unreachable", func(t *testing.T) {
+		t.Parallel()
+		plans, ctx := unreachableFollowPlans(t)
+
+		_, err := plans.GetSubscriptionIDByPayment(ctx, "pi_1")
+
+		assertCode(t, apperr.ErrUnavailable, err)
+	})
+}
+
 func TestStripeFollowPlanSubscriptions_CreateBillingPageLink(t *testing.T) {
 	t.Parallel()
 	const createSession = "POST /v1/billing_portal/sessions"
@@ -1385,6 +1490,8 @@ func TestNoopFollowPlanSubscriptions(t *testing.T) {
 	assertCode(t, apperr.ErrUnavailable, noop.EndSubscriptions(ctx, "cus_1"))
 	assertCode(t, apperr.ErrUnavailable, noop.SetCustomerEmail(ctx, "cus_1", "fan@example.com"))
 	_, err = noop.GetSubscription(ctx, "sub_1")
+	assertCode(t, apperr.ErrUnavailable, err)
+	_, err = noop.GetSubscriptionIDByPayment(ctx, "pi_1")
 	assertCode(t, apperr.ErrUnavailable, err)
 	_, err = noop.CreateBillingPageLink(ctx, "cus_1", "https://liverty-music.app/settings/plan")
 	assertCode(t, apperr.ErrUnavailable, err)

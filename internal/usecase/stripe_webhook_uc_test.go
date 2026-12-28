@@ -25,7 +25,7 @@ type webhookFixture struct {
 	cards     *entitymocks.MockCardAuthorizationRepository
 	lottery   *ucmocks.MockLotteryEntryUseCase
 	resale    *ucmocks.MockResaleEntryUseCase
-	plans     *ucmocks.MockFollowPlanSyncStarter
+	plans     *ucmocks.MockFollowPlanStarter
 	svc       usecase.StripeWebhookService
 }
 
@@ -38,7 +38,7 @@ func newWebhookFixture(t *testing.T) *webhookFixture {
 		cards:     entitymocks.NewMockCardAuthorizationRepository(t),
 		lottery:   ucmocks.NewMockLotteryEntryUseCase(t),
 		resale:    ucmocks.NewMockResaleEntryUseCase(t),
-		plans:     ucmocks.NewMockFollowPlanSyncStarter(t),
+		plans:     ucmocks.NewMockFollowPlanStarter(t),
 	}
 	f.svc = usecase.NewStripeWebhookService(f.processed, f.orders, f.disputes, f.cards, f.lottery, f.resale, f.plans, newTestLogger(t))
 	return f
@@ -154,8 +154,38 @@ func TestStripeWebhook_DisputeIsAnswered(t *testing.T) {
 		f := newWebhookFixture(t)
 		f.firstDelivery("evt_1")
 		f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_none").Return(nil, apperr.ErrNotFound).Once()
+		f.plans.EXPECT().StopRenewal(mock.Anything, usecase.StopRenewalRequest{ProviderPaymentID: "pi_none", CauseID: "du_1"}).Return(nil).Once()
 
 		require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_none", "needs_response")))
+	})
+
+	// @spec components/adapter/fan/api/webhook/payment-events "Dispute on a plan payment"
+	for _, eventType := range []usecase.StripeEventType{usecase.StripeEventChargeDisputeCreated, usecase.StripeEventChargeDisputeFundsWithdrawn} {
+		t.Run(string(eventType)+" on a plan payment stops the renewal", func(t *testing.T) {
+			t.Parallel()
+			// No DisputeUseCase runs: the strict mock fails on any call.
+			f := newWebhookFixture(t)
+			f.firstDelivery("evt_1")
+			f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_plan").Return(nil, apperr.ErrNotFound).Once()
+			f.plans.EXPECT().StopRenewal(mock.Anything, usecase.StopRenewalRequest{ProviderPaymentID: "pi_plan", CauseID: "du_1"}).Return(nil).Once()
+
+			require.NoError(t, f.svc.HandleEvent(ctx, disputeEvent("evt_1", eventType, "pi_plan", "needs_response")))
+		})
+	}
+
+	// @spec components/adapter/fan/api/webhook/payment-events "StopRenewal fails"
+	t.Run("StopRenewal fails", func(t *testing.T) {
+		t.Parallel()
+		f := newWebhookFixture(t)
+		// Not marked processed, so a redelivery handles it again: the strict
+		// mock fails on a MarkProcessed call.
+		f.processed.EXPECT().IsProcessed(mock.Anything, "evt_1").Return(false, nil).Once()
+		f.orders.EXPECT().GetByProviderPaymentID(mock.Anything, "pi_plan").Return(nil, apperr.ErrNotFound).Once()
+		f.plans.EXPECT().StopRenewal(mock.Anything, mock.Anything).Return(apperr.New(codes.Unavailable, "provider down")).Once()
+
+		err := f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_plan", "needs_response"))
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
 	})
 
 	t.Run("a dispute without a payment is acknowledged", func(t *testing.T) {
@@ -177,6 +207,34 @@ func TestStripeWebhook_DisputeIsAnswered(t *testing.T) {
 		err := f.svc.HandleEvent(ctx, disputeEvent("evt_1", usecase.StripeEventChargeDisputeCreated, "pi_1", "needs_response"))
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
+	})
+}
+
+func TestStripeWebhook_FraudWarning(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/adapter/fan/api/webhook/payment-events "Fraud warning on a plan payment"
+	t.Run("Fraud warning on a plan payment", func(t *testing.T) {
+		t.Parallel()
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+		f.plans.EXPECT().StopRenewal(mock.Anything, usecase.StopRenewalRequest{ProviderPaymentID: "pi_plan", CauseID: "issfr_1", FraudWarning: true}).Return(nil).Once()
+
+		require.NoError(t, f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
+			ProviderEventID: "evt_1", Type: usecase.StripeEventRadarEarlyFraudWarningCreated,
+			ProviderPaymentID: "pi_plan", ProviderFraudWarningID: "issfr_1",
+		}))
+	})
+
+	t.Run("a warning without a payment is acknowledged", func(t *testing.T) {
+		t.Parallel()
+		f := newWebhookFixture(t)
+		f.firstDelivery("evt_1")
+
+		require.NoError(t, f.svc.HandleEvent(ctx, usecase.StripeWebhookEvent{
+			ProviderEventID: "evt_1", Type: usecase.StripeEventRadarEarlyFraudWarningCreated, ProviderFraudWarningID: "issfr_1",
+		}))
 	})
 }
 
