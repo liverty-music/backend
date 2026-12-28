@@ -1,6 +1,7 @@
 -- The identity rule counts both start times of an Event: the one fans see and
 -- the EventDraft's (OpenSpec change keep-one-event-per-concert, design "Verify
--- findings"). No EventDraft exists yet, so no stored row can break it.
+-- findings"). Production held no EventDraft when this was written (2,377 events,
+-- none with draft_series_id, no pair the new constraint refuses; 2026-12-28).
 --
 -- Replacing the constraint locks events while it reads every row. Give up rather
 -- than queue writes behind a lock that another transaction holds.
