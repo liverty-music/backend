@@ -17,6 +17,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/cache"
+	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,14 +66,33 @@ func (c *storyArtistCatalog) ListSimilar(context.Context, *entity.Artist, int32)
 }
 
 // storyMusicBrainz knows every artist under the name it was registered with,
-// marks the activity of the MBIDs in ended as ended, and lists as namesakes of
-// a name every MBID it knows under that name.
+// marks the activity of the MBIDs in ended as ended, answers an MBID in merged
+// with the artist it was merged into, fails for the MBIDs in unavailable, counts
+// the reads of each MBID in reads, and lists as namesakes of a name every MBID
+// it knows under that name.
 type storyMusicBrainz struct {
-	names map[string]string
-	ended map[string]bool
+	names       map[string]string
+	ended       map[string]bool
+	merged      map[string]string
+	unavailable map[string]bool
+	reads       map[string]int
+}
+
+func newStoryMusicBrainz() *storyMusicBrainz {
+	return &storyMusicBrainz{
+		names: map[string]string{}, ended: map[string]bool{}, merged: map[string]string{},
+		unavailable: map[string]bool{}, reads: map[string]int{},
+	}
 }
 
 func (m *storyMusicBrainz) GetArtist(_ context.Context, mbid string) (*entity.Artist, error) {
+	m.reads[mbid]++
+	if m.unavailable[mbid] {
+		return nil, apperr.ErrUnavailable
+	}
+	if into, ok := m.merged[mbid]; ok {
+		mbid = into
+	}
 	return &entity.Artist{Name: m.names[mbid], MBID: mbid, ActivityEnded: m.ended[mbid]}, nil
 }
 
@@ -149,7 +169,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 		logger:     logger,
 		found:      &storyArtistCatalog{},
 		catalog:    &storyImageCatalog{lookups: map[string]int{}},
-		mb:         &storyMusicBrainz{names: map[string]string{}, ended: map[string]bool{}},
+		mb:         newStoryMusicBrainz(),
 	}
 	results := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { _ = results.Close() })
@@ -634,5 +654,66 @@ func TestStory_DiscoverArtists_AmbiguousMBID(t *testing.T) {
 		require.NoError(t, errs[1])
 		assert.Equal(t, chosen[0].ID, chosen[1].ID, "both calls return the one registered artist")
 		assert.Equal(t, 1, countHolders(t, db, other))
+	})
+}
+
+// mergeByDump applies a new dump of the music catalog in which the MBID from
+// was merged into into, the MBID of the artist name.
+func (s *discoverStory) mergeByDump(name, from, into string) {
+	s.t.Helper()
+	survivor := catalogArtistOf(1, name)
+	survivor.MBID = into
+	_, err := rdb.NewCatalogArtistRepository(s.db).Sync(s.ctx, "20261228-002205", []entity.Market{catalogMarketJP},
+		[]entity.MarketedCatalogArtist{marketed(survivor)},
+		[]entity.CatalogRedirect{{MergedMBID: from, MBID: into}})
+	require.NoError(s.t, err)
+	s.mb.names[into] = name
+	s.mb.merged[from] = into
+}
+
+func TestStory_DiscoverArtists_MergedMBID(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+
+	t.Run("a followed artist stays one artist", func(t *testing.T) {
+		// @spec stories/discover-artists "Followed artist merged in the catalog"
+		s := newDiscoverStory(t, db)
+		artist := s.register("Merged Band")
+		s.follow(artist.ID)
+		survivor := uuid.NewV4().String()
+		s.mergeByDump("Merged Band", artist.MBID, survivor)
+		mark := announcementMark(t, db)
+
+		s.runRefreshDays(time.Now(), 1)
+		s.found.results = found("Merged Band", survivor)
+		got, err := s.artists.Search(s.ctx, "Merged Band")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{artist.ID}, artistIDs(got), "the artist the fan follows")
+		assert.Equal(t, 1, countHolders(t, db, survivor))
+		assert.Empty(t, s.createdSince(mark, survivor), "no other artist is registered")
+	})
+
+	t.Run("a similar-artist list naming the surviving MBID returns the registered artist", func(t *testing.T) {
+		// @spec stories/discover-artists "Merged artist among similar artists"
+		s := newDiscoverStory(t, db)
+		seed := s.register("Seed Band")
+		artist := s.register("Other Merged Band")
+		survivor := uuid.NewV4().String()
+		s.mergeByDump("Other Merged Band", artist.MBID, survivor)
+		lists := rdb.NewSimilarArtistRepository(db)
+		require.NoError(t, lists.ReplaceSimilar(s.ctx, "20261215-000003", 101313,
+			[]entity.SimilarArtists{{MBID: seed.MBID, SimilarMBIDs: []string{survivor}}}))
+		results := cache.NewMemoryCache(usecase.ArtistCacheTTL)
+		t.Cleanup(func() { _ = results.Close() })
+		artists := usecase.NewArtistUseCase(s.artistRepo, nil, s.found, lists, s.mb, s.mb, s.kb, results, time.Now, s.logger)
+		s.runRefreshDays(time.Now(), 1)
+		mark := announcementMark(t, db)
+
+		got, err := artists.ListSimilar(s.ctx, seed.ID, 10)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{artist.ID}, artistIDs(got))
+		assert.Empty(t, s.createdSince(mark, survivor))
 	})
 }

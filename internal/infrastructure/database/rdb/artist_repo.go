@@ -38,10 +38,25 @@ const (
 		ON CONFLICT DO NOTHING
 		RETURNING id
 	`
-	// artistMBIDLockQuery takes the lock UpdateMBID and Create share, so a
-	// registration cannot slip an MBID in between UpdateMBID's check and its
-	// update. It is held to the end of the transaction.
+	// artistMBIDLockQuery takes the lock Create, UpdateMBID and
+	// UpdateMergedMBID share, so a registration cannot slip an MBID in between
+	// another's check and its write. It is held to the end of the transaction.
 	artistMBIDLockQuery = `SELECT pg_advisory_xact_lock(hashtextextended('artists.mbid', 0))`
+	// selectUnregisteredArtistsQuery reads, of the given artists (their MBIDs
+	// $1 and listening MBIDs $2, NULL for none), those neither of whose MBIDs
+	// is the mbid or listening_mbid of a registered artist: the position of
+	// each, from 1, and the MBID the catalog merged its MBID into, NULL when it
+	// did not.
+	selectUnregisteredArtistsQuery = `
+		SELECT t.ord, r.mbid
+		FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS t(mbid, listening_mbid, ord)
+		LEFT JOIN musicbrainz.artist_redirects r ON r.merged_mbid = t.mbid
+		WHERE NOT EXISTS (
+			SELECT 1 FROM artists x
+			WHERE x.mbid IN (t.mbid, t.listening_mbid) OR x.listening_mbid IN (t.mbid, t.listening_mbid)
+		)
+		ORDER BY t.ord
+	`
 	// Fetch back the artists of the given MBIDs, an MBID matching the artist's
 	// mbid or its listening_mbid (NULL matches nothing), once per artist in
 	// the order of the first given MBID that finds it (WITH ORDINALITY), with
@@ -131,10 +146,14 @@ const (
 	`
 	// The slot comes from the UUID's last two bytes, which UUIDv7 fills with
 	// random bits, so artists spread evenly and an artist never changes slot.
+	// An artist whose MBID the catalog merged is due on every slot, so it takes
+	// the surviving MBID the next day; it then has no redirect and is back in
+	// its own slot only.
 	listArtistsRefreshDueQuery = `
 		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `
 		FROM artists a
 		WHERE ((get_byte(uuid_send(a.id), 14) << 8) | get_byte(uuid_send(a.id), 15)) % $1 = $2
+		   OR EXISTS (SELECT 1 FROM musicbrainz.artist_redirects r WHERE r.merged_mbid = a.mbid)
 		ORDER BY a.id
 	`
 	listStaleOfficialSiteQuery = `
@@ -166,6 +185,11 @@ const (
 			SELECT 1 FROM artists
 			WHERE id <> $1 AND (mbid = $2 OR listening_mbid = $2)
 		)
+	`
+	// The merged and the surviving MBID name one performer, so nothing else
+	// about the artist changes.
+	updateArtistMergedMBIDQuery = `
+		UPDATE artists SET mbid = $2 WHERE id = $1
 	`
 	// What was read from the replaced MBID's person is cleared with it;
 	// listening_mbid is kept.
@@ -241,12 +265,14 @@ func scanArtist(scan func(dest ...any) error, extra ...any) (*entity.Artist, err
 	return &a, nil
 }
 
-// Create registers the artists entity.MergeArtistsByMBID keeps, no two
-// sharing an MBID, with an unnest bulk insert, after taking the lock
-// UpdateMBID shares. An artist either of whose MBIDs is the mbid or
-// listening_mbid of a registered artist (also one a concurrent call
-// registered first) registers nothing. It returns, for each given artist in
-// input order, the registered artist found under either of its MBIDs.
+// Create registers the given artists neither of whose MBIDs is the mbid or
+// listening_mbid of a registered artist, with an unnest bulk insert, under the
+// lock UpdateMBID and UpdateMergedMBID share. An MBID of such an artist that
+// the catalog merged is first replaced with the surviving one, and of the
+// artists then sharing an MBID only the one entity.MergeArtistsByMBID keeps is
+// inserted. It returns, for each given artist in input order, the registered
+// artist found under either of its MBIDs. The given artists are not changed
+// apart from the id a new one without an id gets.
 //
 // # Announces
 //
@@ -258,12 +284,8 @@ func (r *ArtistRepository) Create(ctx context.Context, artists ...*entity.Artist
 		return []*entity.Artist{}, nil
 	}
 
-	merged, err := entity.MergeArtistsByMBID(artists)
-	if err != nil {
-		return nil, err
-	}
-	cols, err := newArtistColumns(merged)
-	if err != nil {
+	// Every given artist is checked, also one that turns out to be registered.
+	if _, err := entity.MergeArtistsByMBID(artists); err != nil {
 		return nil, err
 	}
 
@@ -278,13 +300,25 @@ func (r *ArtistRepository) Create(ctx context.Context, artists ...*entity.Artist
 		return nil, toAppErr(err, "failed to lock artist mbids")
 	}
 
+	given, unregistered, err := resolveUnregistered(ctx, tx, artists)
+	if err != nil {
+		return nil, err
+	}
+	merged, err := entity.MergeArtistsByMBID(unregistered)
+	if err != nil {
+		return nil, err
+	}
+	cols, err := newArtistColumns(merged)
+	if err != nil {
+		return nil, err
+	}
 	inserted, err := insertArtists(ctx, tx, cols)
 	if err != nil {
 		return nil, err
 	}
 
 	// Fetch back all registered artists (new and pre-existing) by MBID.
-	byMBID, created, err := fetchRegistered(ctx, tx, givenMBIDs(artists), inserted)
+	byMBID, created, err := fetchRegistered(ctx, tx, givenMBIDs(given), inserted)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +329,7 @@ func (r *ArtistRepository) Create(ctx context.Context, artists ...*entity.Artist
 		return nil, toAppErr(err, "failed to commit artist create transaction")
 	}
 
-	result := registeredInInputOrder(artists, byMBID)
+	result := registeredInInputOrder(given, byMBID)
 
 	r.db.logger.Info(ctx, "artists created",
 		slog.String("entityType", "artist"),
@@ -303,6 +337,50 @@ func (r *ArtistRepository) Create(ctx context.Context, artists ...*entity.Artist
 	)
 
 	return result, nil
+}
+
+// resolveUnregistered returns the given artists (nil ones skipped) as given,
+// in input order, and those of them neither of whose MBIDs is registered. In
+// both, an unregistered artist whose MBID the catalog merged is a copy with the
+// surviving MBID; its listening MBID stays as given. It runs under the artist
+// MBID lock, so the answer holds until the transaction ends.
+func resolveUnregistered(ctx context.Context, tx pgx.Tx, artists []*entity.Artist) (given, unregistered []*entity.Artist, err error) {
+	given = make([]*entity.Artist, 0, len(artists))
+	mbids := make([]string, 0, len(artists))
+	listeningMBIDs := make([]*string, 0, len(artists))
+	for _, a := range artists {
+		if a == nil {
+			continue
+		}
+		given = append(given, a)
+		mbids = append(mbids, a.MBID)
+		listeningMBIDs = append(listeningMBIDs, a.ListeningMBID)
+	}
+
+	rows, err := tx.Query(ctx, selectUnregisteredArtistsQuery, mbids, listeningMBIDs)
+	if err != nil {
+		return nil, nil, toAppErr(err, "failed to select the unregistered artists")
+	}
+	var (
+		position  int
+		surviving *string
+	)
+	_, err = pgx.ForEachRow(rows, []any{&position, &surviving}, func() error {
+		a := given[position-1]
+		if surviving != nil {
+			resolved := *a
+			resolved.MBID = *surviving
+			// An artist without an id gets one on the copy that is inserted.
+			a = &resolved
+			given[position-1] = a
+		}
+		unregistered = append(unregistered, a)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, toAppErr(err, "failed to scan the unregistered artists")
+	}
+	return given, unregistered, nil
 }
 
 // fetchRegistered reads the artists of the given MBIDs, an MBID matching an
@@ -608,16 +686,9 @@ func (r *ArtistRepository) updateMBID(ctx context.Context, id string, lookedUp *
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, artistMBIDLockQuery); err != nil {
-		return false, toAppErr(err, "failed to lock artist mbids")
-	}
-
-	var (
-		current string
-		status  entity.MBIDStatus
-	)
-	if err := tx.QueryRow(ctx, lockArtistForMBIDUpdateQuery, id).Scan(&current, &status); err != nil {
-		return false, toAppErr(err, "failed to lock artist for mbid update", slog.String("id", id))
+	current, status, err := lockForMBIDUpdate(ctx, tx, id)
+	if err != nil {
+		return false, err
 	}
 	if lookedUp != nil && (status != entity.MBIDStatusUnverified || current != *lookedUp) {
 		return false, nil
@@ -648,15 +719,83 @@ func (r *ArtistRepository) updateMBID(ctx context.Context, id string, lookedUp *
 	return true, nil
 }
 
-// replaceMBID gives the locked artist another MBID and removes the official
-// site of the replaced one.
-func replaceMBID(ctx context.Context, tx pgx.Tx, id, mbid, name string, activityEnded bool, known []string) error {
+// UpdateMergedMBID gives the artist the MBID the catalog merged its MBID
+// into, changing no other column, only while its mbid is still merged. It runs
+// in one transaction under the lock Create and UpdateMBID share and the
+// artist's row lock.
+//
+// # Announces
+//
+// Nothing.
+func (r *ArtistRepository) UpdateMergedMBID(ctx context.Context, id, merged, into string) error {
+	if err := entity.ValidateMBID(into); err != nil {
+		return err
+	}
+
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return toAppErr(err, "failed to begin artist merged mbid transaction")
+	}
+	// Rollback is a no-op after a successful Commit.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	current, _, err := lockForMBIDUpdate(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	// An admin corrected the MBID after it was read: their choice stays.
+	if current != merged {
+		return nil
+	}
+	if err := requireMBIDFree(ctx, tx, id, into); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, updateArtistMergedMBIDQuery, id, into); err != nil {
+		return toAppErr(err, "failed to update artist merged mbid", slog.String("id", id))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return toAppErr(err, "failed to commit artist merged mbid transaction")
+	}
+
+	r.db.logger.Info(ctx, "artist mbid followed a catalog merge",
+		slog.String("entityType", "artist"),
+		slog.String("id", id),
+		slog.String("old_mbid", merged),
+		slog.String("new_mbid", into),
+	)
+	return nil
+}
+
+// lockForMBIDUpdate takes the lock Create shares and the artist's row lock,
+// and returns the artist's MBID and MBIDStatus.
+func lockForMBIDUpdate(ctx context.Context, tx pgx.Tx, id string) (mbid string, status entity.MBIDStatus, err error) {
+	if _, err := tx.Exec(ctx, artistMBIDLockQuery); err != nil {
+		return "", "", toAppErr(err, "failed to lock artist mbids")
+	}
+	if err := tx.QueryRow(ctx, lockArtistForMBIDUpdateQuery, id).Scan(&mbid, &status); err != nil {
+		return "", "", toAppErr(err, "failed to lock artist for mbid update", slog.String("id", id))
+	}
+	return mbid, status, nil
+}
+
+// requireMBIDFree fails with AlreadyExists when an artist other than id has
+// mbid as its mbid or listening_mbid.
+func requireMBIDFree(ctx context.Context, tx pgx.Tx, id, mbid string) error {
 	var taken bool
 	if err := tx.QueryRow(ctx, artistMBIDTakenQuery, id, mbid).Scan(&taken); err != nil {
 		return toAppErr(err, "failed to check whether the mbid belongs to another artist", slog.String("id", id))
 	}
 	if taken {
 		return apperr.New(codes.AlreadyExists, "another artist has the mbid", slog.String("id", id), slog.String("mbid", mbid))
+	}
+	return nil
+}
+
+// replaceMBID gives the locked artist another MBID and removes the official
+// site of the replaced one.
+func replaceMBID(ctx context.Context, tx pgx.Tx, id, mbid, name string, activityEnded bool, known []string) error {
+	if err := requireMBIDFree(ctx, tx, id, mbid); err != nil {
+		return err
 	}
 
 	if _, err := tx.Exec(ctx, updateArtistMBIDQuery, id, mbid, name, activityEnded, known); err != nil {

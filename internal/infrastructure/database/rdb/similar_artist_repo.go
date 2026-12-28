@@ -34,22 +34,30 @@ const (
 	// listSimilarArtistsQuery reads the artists similar to the artist with
 	// MBID $1, at most $2 of them (0: all), in the stored order. The list is
 	// the one stored under $1 or, when there is none, under the MBID the
-	// catalog merged $1 into. A stored MBID the catalog merged stands for the
+	// catalog merged $1 into or, when there is none either, under an MBID the
+	// catalog merged into $1 (the longest, then the smallest MBID): the lists
+	// keep the MBIDs of the listening dump, which can be older than the
+	// catalog. COALESCE evaluates a lookup only when those before it found
+	// nothing, so artist_redirects is scanned by mbid, which has no index, only
+	// for an artist without a list of its own. A stored MBID the catalog merged stands for the
 	// artist it was merged into, which is listed once, at its first position;
 	// one the catalog does not know or marks as ended is left out, as is the
 	// given artist itself, all before the limit.
 	listSimilarArtistsQuery = `
 		WITH list AS (
-			SELECT similar_mbids FROM (
-				SELECT 0 AS preference, similar_mbids FROM artist_similar_mbids WHERE mbid = ($1::text)::uuid
-				UNION ALL
-				SELECT 1, s.similar_mbids
-				FROM musicbrainz.artist_redirects r
-				JOIN artist_similar_mbids s ON s.mbid = r.mbid::uuid
-				WHERE r.merged_mbid = $1::text
-			) stored
-			ORDER BY preference
-			LIMIT 1
+			SELECT COALESCE(
+				(SELECT similar_mbids FROM artist_similar_mbids WHERE mbid = ($1::text)::uuid),
+				(SELECT s.similar_mbids
+					FROM musicbrainz.artist_redirects r
+					JOIN artist_similar_mbids s ON s.mbid = r.mbid::uuid
+					WHERE r.merged_mbid = $1::text),
+				(SELECT s.similar_mbids
+					FROM musicbrainz.artist_redirects r
+					JOIN artist_similar_mbids s ON s.mbid = r.merged_mbid::uuid
+					WHERE r.mbid = $1::text
+					ORDER BY cardinality(s.similar_mbids) DESC, s.mbid
+					LIMIT 1)
+			) AS similar_mbids
 		), listed AS (
 			SELECT COALESCE(r.mbid, u.mbid::text) AS mbid, min(u.position) AS position
 			FROM list
