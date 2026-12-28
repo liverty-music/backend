@@ -20,7 +20,7 @@ type VenueRepository struct {
 }
 
 // venueColumns are the columns scanVenue reads.
-const venueColumns = `id, name, admin_area, time_zone, google_place_id, latitude, longitude, coordinates_fetch_time, listed_venue_name`
+const venueColumns = `id, name, admin_area, time_zone, google_place_id, latitude, longitude, coordinates_fetch_time, listed_venue_name, other_listed_venue_names`
 
 const (
 	// insertVenueQuery uses an untargeted ON CONFLICT DO NOTHING so a lost race or
@@ -46,7 +46,8 @@ const (
 	getVenueByListedNameQuery = `
 		SELECT ` + venueColumns + `
 		FROM venues
-		WHERE listed_venue_name = $1 AND admin_area = $2
+		WHERE admin_area = $2 AND (listed_venue_name = $1 OR $1 = ANY (other_listed_venue_names))
+		ORDER BY (listed_venue_name = $1) DESC NULLS LAST, id
 		LIMIT 1
 	`
 	setVenueCoordinatesQuery = `
@@ -90,14 +91,17 @@ func (r *VenueRepository) CheckNew(ctx context.Context, venue *entity.Venue) err
 }
 
 // Create inserts a new venue and returns the id of the surviving row. It is an
-// idempotent get-or-create: the insert uses ON CONFLICT DO NOTHING, so a lost
-// race or a violation on either partial-unique index resolves to the existing
-// row instead of erroring. When the insert is suppressed, it re-SELECTs by
-// google_place_id first (the more canonical identity) and then by
-// (listed_venue_name, admin_area), returning whichever row won.
+// idempotent get-or-create: it first looks for a row holding the venue's place
+// id or listed name (findExisting), since the unique index covers only the own
+// listed name, not the other listed venue names. The insert uses ON CONFLICT DO
+// NOTHING, so a lost race or a violation on either partial-unique index resolves
+// to the existing row instead of erroring.
 func (r *VenueRepository) Create(ctx context.Context, venue *entity.Venue) (string, error) {
 	if err := r.CheckNew(ctx, venue); err != nil {
 		return "", err
+	}
+	if id, err := r.findExisting(ctx, venue); err != nil || id != "" {
+		return id, err
 	}
 	var lat, lng *float64
 	if venue.Coordinates != nil {
@@ -128,29 +132,38 @@ func (r *VenueRepository) Create(ctx context.Context, venue *entity.Venue) (stri
 		slog.String("name", venue.Name),
 	)
 
-	if venue.GooglePlaceID != nil {
-		existing, selErr := r.GetByPlaceID(ctx, *venue.GooglePlaceID)
-		if selErr == nil {
-			return existing.ID, nil
-		}
-		if !errors.Is(selErr, apperr.ErrNotFound) {
-			return "", fmt.Errorf("re-select venue by place ID after conflict: %w", selErr)
-		}
-	}
-
-	if venue.ListedVenueName != nil {
-		existing, selErr := r.GetByListedName(ctx, *venue.ListedVenueName, *venue.AdminArea)
-		if selErr == nil {
-			return existing.ID, nil
-		}
-		if !errors.Is(selErr, apperr.ErrNotFound) {
-			return "", fmt.Errorf("re-select venue by listed name after conflict: %w", selErr)
-		}
+	if id, err := r.findExisting(ctx, venue); err != nil || id != "" {
+		return id, err
 	}
 
 	// The insert was suppressed but neither key found a surviving row — should be
 	// unreachable, but surface it rather than returning an empty id.
 	return "", apperr.New(codes.Internal, "venue create suppressed by conflict but no surviving row found")
+}
+
+// findExisting returns the id of the venue that already is venue: the one
+// holding its place id (the more canonical identity), else the one its listed
+// name and admin area find. It returns "" when there is none.
+func (r *VenueRepository) findExisting(ctx context.Context, venue *entity.Venue) (string, error) {
+	if venue.GooglePlaceID != nil {
+		existing, err := r.GetByPlaceID(ctx, *venue.GooglePlaceID)
+		if err == nil {
+			return existing.ID, nil
+		}
+		if !errors.Is(err, apperr.ErrNotFound) {
+			return "", fmt.Errorf("find venue by place ID: %w", err)
+		}
+	}
+	if venue.ListedVenueName != nil && *venue.ListedVenueName != "" {
+		existing, err := r.GetByListedName(ctx, *venue.ListedVenueName, *venue.AdminArea)
+		if err == nil {
+			return existing.ID, nil
+		}
+		if !errors.Is(err, apperr.ErrNotFound) {
+			return "", fmt.Errorf("find venue by listed name: %w", err)
+		}
+	}
+	return "", nil
 }
 
 // BackfillPlaceID sets google_place_id on a venue that currently has none. It is
@@ -279,7 +292,7 @@ func scanVenue(row pgx.Row) (*entity.Venue, error) {
 	var lat, lng sql.NullFloat64
 	var fetch sql.NullTime
 	var area, zone, place, listed sql.NullString
-	if err := row.Scan(&v.ID, &v.Name, &area, &zone, &place, &lat, &lng, &fetch, &listed); err != nil {
+	if err := row.Scan(&v.ID, &v.Name, &area, &zone, &place, &lat, &lng, &fetch, &listed, &v.OtherListedVenueNames); err != nil {
 		return nil, err
 	}
 	v.AdminArea, v.TimeZone, v.GooglePlaceID, v.ListedVenueName = nullString(area), nullString(zone), nullString(place), nullString(listed)
@@ -311,8 +324,8 @@ func (r *VenueRepository) GetByPlaceID(ctx context.Context, placeID string) (*en
 	return v, nil
 }
 
-// GetByListedName retrieves a venue by the exact raw scraped name and its
-// admin area, both required. Returns NotFound when no match exists.
+// GetByListedName implements entity.VenueRepository: the venue in the admin
+// area whose own or other listed venue name is exactly the given one.
 func (r *VenueRepository) GetByListedName(ctx context.Context, listedVenueName, adminArea string) (*entity.Venue, error) {
 	if listedVenueName == "" || adminArea == "" {
 		return nil, apperr.New(codes.InvalidArgument, "a listed venue name and an admin area are required")
