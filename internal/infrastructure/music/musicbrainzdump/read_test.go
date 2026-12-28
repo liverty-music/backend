@@ -1,15 +1,21 @@
 package musicbrainzdump_test
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/infrastructure/music/musicbrainzdump"
 )
 
 const (
@@ -242,5 +248,82 @@ func TestSource_ReadDump(t *testing.T) {
 		_, err := s.ReadDump(ctx, dumpID)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+}
+
+// stallingAt serves the dump's checksum list, and of the archive only the
+// first sent bytes: then the connection stays open and nothing more comes.
+func stallingAt(archive []byte, sent int) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/fullexport/{dir}/SHA256SUMS", publishing{latest: dumpID, dirs: map[string][]byte{dumpID: archive}}.handler())
+	mux.HandleFunc("/fullexport/{dir}/mbdump.tar.bz2", func(w http.ResponseWriter, r *http.Request) {
+		if sent > 0 {
+			_, _ = w.Write(archive[:sent])
+			_ = http.NewResponseController(w).Flush()
+		}
+		<-r.Context().Done()
+	})
+	return mux
+}
+
+// The clock of these tests is fake: they wait the real limits in no time.
+func TestSource_ReadDump_SiteStopsSending(t *testing.T) {
+	t.Parallel()
+	archive := tarBZ2(t, fixtureMembers("31"))
+
+	for name, sent := range map[string]int{"before the answer": 0, "part way": len(archive) / 2} {
+		// @spec components/entity/catalog-artist/read-dump "Download interrupted"
+		t.Run("Download interrupted/"+name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				srv := httptest.NewTestServer(t, stallingAt(archive, sent))
+				src := musicbrainzdump.NewSource(srv.URL+"/fullexport/", srv.Client(), newLogger(t))
+				// Far beyond the limit, as the job's own deadline is.
+				ctx, cancel := context.WithTimeout(t.Context(), 4*time.Hour)
+				defer cancel()
+				start := time.Now()
+
+				_, err := src.ReadDump(ctx, dumpID)
+
+				assert.ErrorIs(t, err, apperr.ErrUnavailable)
+				assert.Equal(t, 2*time.Minute, time.Since(start))
+			})
+		})
+	}
+
+	t.Run("a download that keeps sending slowly is read to its end", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.Handle("/fullexport/{dir}/SHA256SUMS", publishing{latest: dumpID, dirs: map[string][]byte{dumpID: archive}}.handler())
+			mux.HandleFunc("/fullexport/{dir}/mbdump.tar.bz2", func(w http.ResponseWriter, _ *http.Request) {
+				for part := range slices.Chunk(archive, len(archive)/10) {
+					time.Sleep(90 * time.Second)
+					_, _ = w.Write(part)
+					_ = http.NewResponseController(w).Flush()
+				}
+			})
+			srv := httptest.NewTestServer(t, mux)
+			src := musicbrainzdump.NewSource(srv.URL+"/fullexport/", srv.Client(), newLogger(t))
+
+			dump, err := src.ReadDump(t.Context(), dumpID)
+
+			require.NoError(t, err)
+			assert.Len(t, dump.Artists, 4)
+		})
+	})
+
+	t.Run("a run asked to stop", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			srv := httptest.NewTestServer(t, stallingAt(archive, len(archive)/2))
+			src := musicbrainzdump.NewSource(srv.URL+"/fullexport/", srv.Client(), newLogger(t))
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(time.Minute, cancel)
+
+			_, err := src.ReadDump(ctx, dumpID)
+
+			assert.ErrorIs(t, err, apperr.ErrCanceled)
+		})
 	})
 }

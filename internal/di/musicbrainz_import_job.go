@@ -55,8 +55,8 @@ func InitializeMusicBrainzImportJobApp(ctx context.Context) (*MusicBrainzImportJ
 		return nil, err
 	}
 
-	// The dump is one response of minutes: the client has no overall timeout,
-	// and the job's context ends it.
+	// The dump is one response of minutes to an hour: the client has no overall
+	// timeout, and the source gives up a download that sends nothing.
 	source := musicbrainzdump.NewSource(cfg.DumpBaseURL, &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport)}, logger)
 	importUC := usecase.NewCatalogArtistImporter(source, rdb.NewCatalogArtistRepository(db), markets, logger)
 

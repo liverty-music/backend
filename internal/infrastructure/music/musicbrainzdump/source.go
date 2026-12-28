@@ -29,6 +29,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/api"
+	"github.com/liverty-music/backend/pkg/httpx"
 )
 
 const (
@@ -44,8 +45,12 @@ const (
 
 	// metadataTimeout bounds each request for a small file (LATEST, a
 	// directory listing, SHA256SUMS). The download itself has no overall
-	// deadline: it takes minutes and ends with the caller's context.
+	// deadline: it takes minutes to an hour.
 	metadataTimeout = 30 * time.Second
+
+	// downloadStallTimeout is how long the download may send nothing before it
+	// is given up as a site that stopped answering.
+	downloadStallTimeout = 2 * time.Minute
 
 	// maxMetadataBytes caps a small file read.
 	maxMetadataBytes = 1 << 20
@@ -71,12 +76,17 @@ type Source struct {
 var _ entity.CatalogSource = (*Source)(nil)
 
 // NewSource creates a source reading from baseURL (normally
-// [DefaultBaseURL]) with client; a nil client gets a plain one.
+// [DefaultBaseURL]) with client; a nil client gets a plain one. The client must
+// have no overall timeout, since the download takes minutes to an hour; the
+// source itself gives up a request whose site sends nothing for
+// [downloadStallTimeout].
 func NewSource(baseURL string, client *http.Client, logger *logging.Logger) *Source {
 	if client == nil {
 		client = &http.Client{}
 	}
-	return &Source{baseURL: strings.TrimRight(baseURL, "/") + "/", client: client, logger: logger}
+	bounded := *client
+	bounded.Transport = httpx.NewStallTransport(client.Transport, downloadStallTimeout)
+	return &Source{baseURL: strings.TrimRight(baseURL, "/") + "/", client: &bounded, logger: logger}
 }
 
 // GetPublishedDump implements [entity.CatalogSource].
@@ -155,11 +165,21 @@ func checksumOf(sums []byte, file string) (string, bool) {
 }
 
 // get reads a small file of the download site, mapping its failures to apperr
-// codes: a missing file is NotFound, an unreachable site or a server error
-// Unavailable.
+// codes: a missing file is NotFound; an unreachable site, a server error or a
+// site that does not answer within [metadataTimeout] Unavailable. Only the
+// caller's own deadline is DeadlineExceeded.
 func (s *Source) get(ctx context.Context, path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	bounded, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
+	body, err := s.read(bounded, path)
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, apperr.New(codes.Unavailable, "the catalog's download site does not answer", slog.String("path", path))
+	}
+	return body, err
+}
+
+// read requests a small file of the download site and returns its content.
+func (s *Source) read(ctx context.Context, path string) ([]byte, error) {
 	resp, err := s.open(ctx, path)
 	if err != nil {
 		return nil, err
