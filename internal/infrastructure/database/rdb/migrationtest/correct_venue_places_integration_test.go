@@ -220,10 +220,11 @@ func TestMigration_CorrectVenuePlaces(t *testing.T) {
 }
 
 // TestMigration_CorrectVenuePlacesConcurrentWriter applies the migration while
-// a transaction, holding a Series as discovery does, stores an Event of a
-// concert the surviving Venue already has at a Venue about to be merged, and a
-// fan's ticket journey for it. The migration waits for the transaction without
-// deadlocking it, and the journey moves to the kept Event.
+// a transaction is under way that locks a ConcertCandidate and then its Series,
+// as an approval does, and then stores an Event of a concert the surviving
+// Venue already has at a Venue about to be merged, with a fan's ticket journey
+// for it. The migration lets the transaction finish without deadlocking it, and
+// the journey moves to the kept Event.
 func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	ctx := context.Background()
 	conn, apply := setupScratchDatabase(t, ctx, correctPlacesPrevious)
@@ -234,6 +235,7 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 		require.NoError(t, err, sql)
 	}
 	series, fan, kept, late := id(1), id(2), id(10), id(11)
+	artist, candidate := id(3), id(4)
 	mustExec(`SET session_replication_role = replica`)
 	mustExec(`INSERT INTO venues (id, name, listed_venue_name, admin_area, time_zone, google_place_id)
 		VALUES ($1, 'Hall', 'Hall', 'JP-23', 'Asia/Tokyo', $2), ($3, 'Kept', 'Kept', 'JP-23', 'Asia/Tokyo', 'place-kept')`,
@@ -241,6 +243,9 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	mustExec(`INSERT INTO users (id, provider_user_id, email, name, preferred_language) VALUES ($1, 'fan', 'fan@example.com', 'Fan', 'ja')`, fan)
 	mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, series)
 	mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-01')`, kept, series, nagoyaKept)
+	mustExec(`INSERT INTO artists (id, name, mbid) VALUES ($1, 'Band', $2)`, artist, id(100))
+	mustExec(`INSERT INTO concert_candidates (id, artist_id, series_id, title, local_date, listed_venue_name)
+		VALUES ($1, $2, $3, 'Tour', '2027-03-01', 'Somewhere')`, candidate, artist, series)
 	mustExec(`SET session_replication_role = origin`)
 
 	writer, err := pgx.ConnectConfig(ctx, conn.Config().Copy())
@@ -248,7 +253,7 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	defer func() { assert.NoError(t, writer.Close(ctx)) }()
 	tx, err := writer.Begin(ctx)
 	require.NoError(t, err)
-	_, err = tx.Exec(ctx, `SELECT 1 FROM series WHERE id = $1 FOR UPDATE`, series)
+	_, err = tx.Exec(ctx, `SELECT 1 FROM concert_candidates WHERE id = $1 FOR UPDATE`, candidate)
 	require.NoError(t, err)
 
 	applied := make(chan struct{})
@@ -256,8 +261,10 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 		defer close(applied)
 		apply(correctPlacesVersion)
 	}()
-	waitForBlockedSession(t, ctx, conn)
+	waitForWaitingSession(t, ctx, conn)
 
+	_, err = tx.Exec(ctx, `SELECT 1 FROM series WHERE id = $1 FOR UPDATE`, series)
+	require.NoError(t, err)
 	_, err = tx.Exec(ctx, `INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-01')`, late, series, nagoyaHall)
 	require.NoError(t, err)
 	_, err = tx.Exec(ctx, `INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, late)
@@ -272,16 +279,16 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	assert.Equal(t, 1, journeys)
 }
 
-// waitForBlockedSession returns once a session of conn's database waits for a
-// lock.
-func waitForBlockedSession(t *testing.T, ctx context.Context, conn *pgx.Conn) {
+// waitForWaitingSession returns once a session of conn's database waits for a
+// lock, or sleeps before it tries its locks again.
+func waitForWaitingSession(t *testing.T, ctx context.Context, conn *pgx.Conn) {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		var n int
-		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n))
+		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND (wait_event_type = 'Lock' OR wait_event = 'PgSleep')`).Scan(&n))
 		if n > 0 {
 			return
 		}
-		require.True(t, time.Now().Before(deadline), "no session waited for a lock")
+		require.True(t, time.Now().Before(deadline), "no session waited")
 	}
 }

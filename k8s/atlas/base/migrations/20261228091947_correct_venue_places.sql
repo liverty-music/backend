@@ -26,11 +26,24 @@ SET LOCAL lock_timeout = '5s';
 
 -- Nothing else writes these tables until the file commits, so a row read here
 -- cannot change, and no row can appear between the statements. Reads go on.
--- The tables are listed in the order writers take them: Series first (backend
--- AGENTS.md, "A change that depends on what it read"), and a ticket journey
--- before the Event its foreign key locks. A writer under way is waited for
--- while nothing is locked yet, so it cannot deadlock with this file.
-LOCK TABLE series, ticket_journeys, events, venues, concert_candidates IN EXCLUSIVE MODE;
+-- Writers lock these tables in different orders (an approval takes the
+-- ConcertCandidate before the Series, a Series delete the other way round), so
+-- no order of one waiting LOCK is free of deadlocks. The file takes all of
+-- them at once or none: while it waits for writers it holds nothing.
+DO $$
+BEGIN
+  FOR attempt IN 1..100 LOOP
+    BEGIN
+      LOCK TABLE series, ticket_journeys, events, venues, concert_candidates IN EXCLUSIVE MODE NOWAIT;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      -- Leaving this block releases the locks it took.
+      PERFORM pg_sleep(0.1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'could not lock the tables: writers kept them busy' USING ERRCODE = 'lock_not_available';
+END
+$$;
 
 -- 15 Venues get the right place and 24 lose their place. Their coordinates are
 -- removed; the daily venue-coordinates-refresh run reads new ones.
