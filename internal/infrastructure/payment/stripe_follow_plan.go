@@ -826,8 +826,8 @@ func toPaymentAppErrCode(ctx context.Context, err error, code codes.Code, msg st
 
 // subscriptionState maps a Subscription status to FollowPlan terms: active and
 // trialing are Active, past_due PaymentFailed, canceled and unpaid Ended, and
-// incomplete, incomplete_expired (and anything else) Pending, which Sync
-// ignores.
+// incomplete, incomplete_expired (and anything else) Pending, which Sync does
+// not store.
 func subscriptionState(status stripe.SubscriptionStatus) entity.FollowPlanSubscriptionState {
 	switch status {
 	case stripe.SubscriptionStatusActive, stripe.SubscriptionStatusTrialing:

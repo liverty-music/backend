@@ -793,6 +793,20 @@ func TestFollowPlanUseCase_Sync(t *testing.T) {
 		sub := activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall)
 		sub.State = entity.FollowPlanSubscriptionPending
 		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(sub, nil)
+		d.users.EXPECT().Get(ctx, "user-1").Return(&entity.User{ID: "user-1"}, nil)
+
+		require.NoError(t, d.sync(ctx, "sub_1"))
+	})
+
+	t.Run("fan deleted before paying", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow-plan/sync "Fan deleted before paying"
+		d := newFollowPlanTestDeps(t)
+		sub := activeSubscription("user-1", "sub_1", entity.FollowPlanTierHall)
+		sub.State = entity.FollowPlanSubscriptionPending
+		d.subscriptions.EXPECT().GetSubscription(ctx, "sub_1").Return(sub, nil)
+		d.users.EXPECT().Get(ctx, "user-1").Return(nil, apperr.ErrNotFound)
+		d.subscriptions.EXPECT().EndSubscriptions(ctx, "cus_1").Return(nil)
 
 		require.NoError(t, d.sync(ctx, "sub_1"))
 	})

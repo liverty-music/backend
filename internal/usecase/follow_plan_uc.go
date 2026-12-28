@@ -122,7 +122,8 @@ type FollowPlanUseCase interface {
 	// subscription, then stores the FollowPlan and removes the follows beyond a
 	// lower limit, in one transaction under the lock on the fan's users row.
 	// When the fan no longer exists, it ends every subscription of the customer
-	// instead. A subscription that is not a follow plan's changes nothing.
+	// instead, one still waiting for its first payment or lapsed unpaid
+	// included. A subscription that is not a follow plan's changes nothing.
 	//
 	// The changes and Syncs of one subscription run one after the other
 	// ([InOrderOf]), so the state stored last is the latest.
@@ -536,10 +537,21 @@ func (uc *followPlanUseCase) syncSubscription(ctx context.Context, providerSubsc
 	if errors.Is(err, apperr.ErrNotFound) {
 		return storedFollowPlan{}, nil // not a follow plan's subscription
 	}
-	if err != nil || sub.State == entity.FollowPlanSubscriptionPending {
+	if err != nil {
 		return storedFollowPlan{}, err
 	}
-	stored, err := uc.storeSubscription(ctx, sub)
+	var stored storedFollowPlan
+	if sub.State == entity.FollowPlanSubscriptionPending {
+		// Nothing to store yet. A fan who deleted the account while subscribing
+		// may have left the customer's email address behind.
+		_, err = uc.users.Get(ctx, sub.UserID)
+		if !errors.Is(err, apperr.ErrNotFound) {
+			return storedFollowPlan{}, err
+		}
+		stored, err = storedFollowPlan{FanGone: true}, nil
+	} else {
+		stored, err = uc.storeSubscription(ctx, sub)
+	}
 	stored.UserID, stored.ProviderCustomerID = sub.UserID, sub.ProviderCustomerID
 	return stored, err
 }
