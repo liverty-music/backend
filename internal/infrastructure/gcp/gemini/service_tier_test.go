@@ -33,6 +33,8 @@ type modelTransport struct {
 	// lost ends every request with a connection error instead of an answer;
 	// cut ends it while the answer is read.
 	lost, cut bool
+	// late answers after the delay even when the request has ended by then.
+	late bool
 }
 
 // modelRequest is what one request asked for.
@@ -66,8 +68,12 @@ func (m *modelTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}, nil
 	}
 	delay, status, resp := m.answer(n)
+	ended := req.Context().Done()
+	if m.late {
+		ended = nil
+	}
 	select {
-	case <-req.Context().Done():
+	case <-ended:
 		return nil, req.Context().Err()
 	case <-time.After(delay):
 	}
@@ -164,6 +170,26 @@ func TestSearch_ServiceTier(t *testing.T) {
 			reported := reporter.reported()
 			require.Len(t, reported, 1)
 			assert.Equal(t, "deadline_exceeded", reported[0].gen.ErrorKind)
+		})
+	})
+
+	// @spec components/entity/concert/search "Caller stops during a call"
+	t.Run("ends with its caller, not with the budget of the request", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			reporter := &recordingReporter{}
+			s := newTierSearcher(t, gemini.Config{ServiceTier: gemini.ServiceTierFlex, Reporter: reporter}, &modelTransport{answer: answer(time.Hour)})
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(time.Minute, cancel)
+			start := time.Now()
+
+			_, err := s.Search(ctx, artist, nil, from)
+
+			assert.ErrorIs(t, err, apperr.ErrCanceled)
+			assert.Equal(t, time.Minute, time.Since(start))
+			reported := reporter.reported()
+			require.Len(t, reported, 1)
+			assert.Equal(t, "cancelled", reported[0].gen.ErrorKind)
 		})
 	})
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -180,24 +181,23 @@ func TestSearch_CallerDeadlineDecidesOverTheFailure(t *testing.T) {
 	t.Parallel()
 
 	from := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
-	artist := &entity.Artist{Name: "Test Artist"}
-	officialSite := &entity.OfficialSite{URL: "https://example.com"}
+	artist := &entity.Artist{ID: "artist-1", Name: "Test Artist"}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		// The answer comes a minute after the caller's deadline.
+		transport := &modelTransport{late: true, answer: func(int) (time.Duration, int, string) {
+			return 2 * time.Minute, http.StatusServiceUnavailable, errBody503
+		}}
+		s := newTierSearcher(t, gemini.Config{ServiceTier: gemini.ServiceTierFlex}, transport)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
 
-	s, calls := newTestSearcher(t, gemini.Config{}, nil, func(int32, map[string]any) (int, string) {
-		// The call is detached from the caller's context, so it outlives the
-		// deadline and then is refused.
-		<-ctx.Done()
-		return http.StatusServiceUnavailable, errBody503
+		got, err := s.Search(ctx, artist, nil, from)
+
+		assert.Empty(t, got)
+		assert.ErrorIs(t, err, apperr.ErrDeadlineExceeded)
+		assert.Len(t, transport.sent(), 1)
 	})
-
-	got, err := s.Search(ctx, artist, officialSite, from)
-
-	assert.Nil(t, got)
-	assert.ErrorIs(t, err, apperr.ErrDeadlineExceeded)
-	assert.Equal(t, int32(1), calls.Load())
 }
 
 // @spec components/entity/concert/search "Response not completed"
@@ -349,26 +349,23 @@ func TestSearch_DeadlinePassedDuringSuccessfulCallFails(t *testing.T) {
 	t.Parallel()
 
 	from := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
-	artist := &entity.Artist{Name: "Test Artist"}
-	officialSite := &entity.OfficialSite{URL: "https://example.com"}
-	successBody := `{"series": [{"title": "Late Show", "source_url": "https://example.com/late", "events": [
-		{"venue": "Test Hall", "country": "JP", "admin_area": "", "local_date": "2026-03-01", "open_time": "", "start_time": ""}]}]}`
+	artist := &entity.Artist{ID: "artist-1", Name: "Test Artist"}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		// The answer comes a minute after the caller's deadline.
+		transport := &modelTransport{late: true, answer: func(int) (time.Duration, int, string) {
+			return 2 * time.Minute, http.StatusOK, geminiResponse(oneShowBody, "STOP")
+		}}
+		s := newTierSearcher(t, gemini.Config{ServiceTier: gemini.ServiceTierFlex}, transport)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
 
-	s, calls := newTestSearcher(t, gemini.Config{}, nil, func(int32, map[string]any) (int, string) {
-		// The call is detached from the caller's context, so it outlives the
-		// deadline and then answers with concerts.
-		<-ctx.Done()
-		return http.StatusOK, geminiResponse(successBody, "STOP")
+		got, err := s.Search(ctx, artist, nil, from)
+
+		assert.Empty(t, got)
+		assert.ErrorIs(t, err, apperr.ErrDeadlineExceeded)
+		assert.Len(t, transport.sent(), 1)
 	})
-
-	got, err := s.Search(ctx, artist, officialSite, from)
-
-	assert.ErrorIs(t, err, apperr.ErrDeadlineExceeded)
-	assert.Empty(t, got)
-	assert.Equal(t, int32(1), calls.Load())
 }
 
 // @spec components/entity/concert/search "Response without text"
