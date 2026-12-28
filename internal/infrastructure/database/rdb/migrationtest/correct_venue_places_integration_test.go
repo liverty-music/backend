@@ -279,6 +279,63 @@ func TestMigration_CorrectVenuePlacesConcurrentWriter(t *testing.T) {
 	assert.Equal(t, 1, journeys)
 }
 
+// TestMigration_CorrectVenuePlacesWaitsForWriters applies the migration while
+// a transaction holds a row of one table that the migration does not change,
+// for each table it locks: the migration waits for the transaction.
+func TestMigration_CorrectVenuePlacesWaitsForWriters(t *testing.T) {
+	ctx := context.Background()
+	artist, series, venueID, event, fan, candidate := id(1), id(2), id(3), id(4), id(5), id(6)
+
+	for table, lock := range map[string]struct{ query, id string }{
+		"series":             {`SELECT 1 FROM series WHERE id = $1 FOR UPDATE`, series},
+		"ticket_journeys":    {`SELECT 1 FROM ticket_journeys WHERE user_id = $1 FOR UPDATE`, fan},
+		"events":             {`SELECT 1 FROM events WHERE id = $1 FOR UPDATE`, event},
+		"venues":             {`SELECT 1 FROM venues WHERE id = $1 FOR UPDATE`, venueID},
+		"concert_candidates": {`SELECT 1 FROM concert_candidates WHERE id = $1 FOR UPDATE`, candidate},
+	} {
+		t.Run(table, func(t *testing.T) {
+			conn, apply := setupScratchDatabase(t, ctx, correctPlacesPrevious)
+			mustExec := func(sql string, args ...any) {
+				t.Helper()
+				_, err := conn.Exec(ctx, sql, args...)
+				require.NoError(t, err, sql)
+			}
+			mustExec(`SET session_replication_role = replica`)
+			mustExec(`INSERT INTO artists (id, name, mbid) VALUES ($1, 'Band', $2)`, artist, id(100))
+			mustExec(`INSERT INTO users (id, provider_user_id, email, name, preferred_language) VALUES ($1, 'fan', 'fan@example.com', 'Fan', 'ja')`, fan)
+			mustExec(`INSERT INTO series (id, title, type) VALUES ($1, 'Tour', 'TOUR')`, series)
+			mustExec(`INSERT INTO venues (id, name, admin_area, time_zone) VALUES ($1, 'Hall', 'JP-13', 'Asia/Tokyo')`, venueID)
+			mustExec(`INSERT INTO events (id, series_id, venue_id, local_event_date) VALUES ($1, $2, $3, '2027-02-01')`, event, series, venueID)
+			mustExec(`INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, event)
+			mustExec(`INSERT INTO concert_candidates (id, artist_id, series_id, title, local_date, listed_venue_name)
+				VALUES ($1, $2, $3, 'Tour', '2027-03-01', 'Somewhere')`, candidate, artist, series)
+			mustExec(`SET session_replication_role = origin`)
+
+			writer, err := pgx.ConnectConfig(ctx, conn.Config().Copy())
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, writer.Close(ctx)) }()
+			tx, err := writer.Begin(ctx)
+			require.NoError(t, err)
+			_, err = tx.Exec(ctx, lock.query, lock.id)
+			require.NoError(t, err)
+
+			applied := make(chan struct{})
+			go func() {
+				defer close(applied)
+				apply(correctPlacesVersion)
+			}()
+			waitForWaitingSession(t, ctx, conn)
+			select {
+			case <-applied:
+				assert.Fail(t, "the migration did not wait for the writer")
+			case <-time.After(time.Second):
+			}
+			require.NoError(t, tx.Commit(ctx))
+			<-applied
+		})
+	}
+}
+
 // waitForWaitingSession returns once a session of conn's database waits for a
 // lock, or sleeps before it tries its locks again.
 func waitForWaitingSession(t *testing.T, ctx context.Context, conn *pgx.Conn) {
