@@ -190,18 +190,23 @@ func moveIntoTarget(ctx context.Context, tx pgx.Tx, source, target *entity.Event
 	if err := exec("failed to delete merged event", deleteMergedEventQuery, sourceID); err != nil {
 		return err
 	}
-	// A start time the target would take from the source is left unknown when a
-	// third event at its Venue on that date has it.
+	return writeMergedTarget(ctx, tx, target, &next, attrs)
+}
+
+// writeMergedTarget stores the target as the merge leaves it. A start time it
+// would take from the source stays unknown when a third event at its Venue on
+// that date has it.
+func writeMergedTarget(ctx context.Context, tx pgx.Tx, target, next *entity.Event, attrs []slog.Attr) error {
 	if next.StartTime != nil && target.StartTime == nil {
 		var taken bool
-		if err := tx.QueryRow(ctx, startTimeTakenQuery, target.VenueID, target.LocalDate, targetID, next.StartTime.String()).Scan(&taken); err != nil {
+		if err := tx.QueryRow(ctx, startTimeTakenQuery, target.VenueID, target.LocalDate, target.ID, next.StartTime.String()).Scan(&taken); err != nil {
 			return toAppErr(err, "failed to check the merged event's start time", attrs...)
 		}
 		if taken {
 			next.StartTime = nil
 		}
 	}
-	if err := writeEventRow(ctx, tx, &next); err != nil {
+	if err := writeEventRow(ctx, tx, next); err != nil {
 		if isIdentityViolation(err) {
 			return apperr.Wrap(err, codes.FailedPrecondition, "another event holds the merged event's slot", attrs...)
 		}
