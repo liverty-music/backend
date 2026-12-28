@@ -490,22 +490,7 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 	case outcomeFill:
 		return uc.fill(ctx, b, d.event, ev)
 	case outcomeName:
-		// An event takes one show: another start time of the batch for it
-		// would be dropped by Concert.Create, so an admin decides.
-		if start, ok := b.named[d.event.ID]; ok && !entity.SameTimeOfDay(start, ev.StartTime) {
-			return uc.stage(ctx, b, candidate, &d.event.Event, "the event already takes another show of the batch")
-		}
-		b.named[d.event.ID] = ev.StartTime
-		// An Event only its Organizer knows takes this Series; one already in
-		// the catalog keeps its own.
-		seriesID := b.seriesID
-		if d.event.IsInCatalog() {
-			seriesID = d.event.SeriesID
-		}
-		c := ev.ToConcertUnderSeries(b.artistID, seriesID, entity.NewID(), p.venueID)
-		c.NamedEventID = d.event.ID
-		b.plan(c)
-		return nil
+		return uc.nameEvent(ctx, b, candidate, d.event, p)
 	case outcomeStage:
 		return uc.stage(ctx, b, candidate, &d.event.Event, "collision")
 	case outcomeAddPerformer:
@@ -517,6 +502,27 @@ func (uc *concertCreationUseCase) decideEvent(ctx context.Context, b *seriesBatc
 		b.plan(ev.ToConcertUnderSeries(b.artistID, b.seriesID, entity.NewID(), p.venueID))
 		return nil
 	}
+}
+
+// nameEvent collects the Concert that names target as the found show, or
+// stages the show when target already takes another show of the batch.
+func (uc *concertCreationUseCase) nameEvent(ctx context.Context, b *seriesBatch, candidate *entity.ConcertCandidate, target *entity.Concert, p placedEvent) error {
+	// An event takes one show: another start time of the batch for it would be
+	// dropped by Concert.Create, so an admin decides.
+	if start, ok := b.named[target.ID]; ok && !entity.SameTimeOfDay(start, p.ev.StartTime) {
+		return uc.stage(ctx, b, candidate, &target.Event, "the event already takes another show of the batch")
+	}
+	b.named[target.ID] = p.ev.StartTime
+	// An Event only its Organizer knows takes this Series; one already in the
+	// catalog keeps its own.
+	seriesID := b.seriesID
+	if target.IsInCatalog() {
+		seriesID = target.SeriesID
+	}
+	c := p.ev.ToConcertUnderSeries(b.artistID, seriesID, entity.NewID(), p.venueID)
+	c.NamedEventID = target.ID
+	b.plan(c)
+	return nil
 }
 
 // claimMatched notes that an Organizer's unknown-start event stands for the
