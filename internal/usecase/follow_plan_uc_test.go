@@ -305,11 +305,17 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, new("cus_new")).Return(started, nil)
 		d.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", Email: "fan@example.com"}, nil)
 		d.subscriptions.EXPECT().SetCustomerEmail(mock.Anything, "cus_new", "fan@example.com").
-			Return(apperr.New(codes.Unavailable, "stripe down"))
+			Return(apperr.New(codes.Unavailable, "stripe down")).Once()
+		d.subscriptions.EXPECT().SetCustomerEmail(mock.Anything, "cus_new", "fan@example.com").Return(nil).Once()
 
 		_, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
 
-		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		require.ErrorIs(t, err, apperr.ErrUnavailable)
+
+		secret, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
+
+		require.NoError(t, err)
+		assert.Equal(t, "secret", secret, "the repeated Subscribe goes on with the same subscription")
 	})
 
 	t.Run("subscribe twice at once", func(t *testing.T) {
