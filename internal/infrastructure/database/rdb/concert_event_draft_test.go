@@ -152,8 +152,11 @@ func testConcertEventDrafts(t *testing.T, fixture func(t *testing.T) *visibility
 	t.Run("correct the start time", func(t *testing.T) {
 		// @spec components/entity/concert/set-event-venue-and-times "Start time corrected"
 		f, id, v, _ := correct(t)
+		fan := seedUser(t, f.db, "fan", entity.NewID()+"@example.test", entity.NewID())
+		f.exec(`INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, id)
 		require.NoError(t, f.repo.SetEventVenueAndTimes(f.ctx, id, v, &at19, nil))
 		assert.Equal(t, "19:00", f.stored(id).start)
+		assert.Equal(t, 1, f.count(`SELECT count(*) FROM ticket_journeys WHERE user_id = $1 AND event_id = $2`, fan, id), "the fan still tracks it")
 	})
 
 	t.Run("move to another hall", func(t *testing.T) {
