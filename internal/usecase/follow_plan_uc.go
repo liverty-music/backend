@@ -471,7 +471,7 @@ func (uc *followPlanUseCase) OpenBillingPage(ctx context.Context, userID string)
 	if err != nil {
 		return "", err
 	}
-	if !stored || plan.ProviderCustomerID == nil {
+	if !stored || !plan.BillingPageAvailable() {
 		return "", apperr.New(codes.FailedPrecondition, "the fan never started paying", slog.String("user_id", userID))
 	}
 	return uc.subscriptions.CreateBillingPageLink(ctx, *plan.ProviderCustomerID, uc.returnURL)

@@ -102,6 +102,13 @@ type FollowPlan struct {
 	ProviderSubscriptionID *string
 }
 
+// BillingPageAvailable reports whether the fan can open the payment provider's
+// billing page. It needs only the provider's customer, so the page stays
+// available after the paid plan ends, for the receipts of the paid months.
+func (p *FollowPlan) BillingPageAvailable() bool {
+	return p.ProviderCustomerID != nil
+}
+
 // MaxKeptArtists is the most artists a fan may pick to keep.
 const MaxKeptArtists = 100
 
