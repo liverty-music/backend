@@ -39,6 +39,22 @@ const (
 func newChainTestServer(t *testing.T, handlerErr func() error) *httptest.Server {
 	t.Helper()
 
+	cfg := config.ServerSettings{
+		Host:              "127.0.0.1",
+		HandlerTimeout:    5 * time.Second,
+		ReadHeaderTimeout: 2 * time.Second,
+		ReadTimeout:       2 * time.Second,
+		IdleTimeout:       5 * time.Second,
+	}
+	ts := httptest.NewServer(newChainServer(t, cfg, handlerErr).Handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// newChainServer is the server of newChainTestServer with the given settings.
+func newChainServer(t *testing.T, cfg config.ServerSettings, handlerErr func() error) *server.ConnectServer {
+	t.Helper()
+
 	logger, err := logging.New()
 	require.NoError(t, err)
 
@@ -65,17 +81,7 @@ func newChainTestServer(t *testing.T, handlerErr func() error) *httptest.Server 
 	healthHandler := func(s *connect.Server) {
 		grpchealth.Register(s, grpchealth.NewStaticChecker())
 	}
-	cfg := config.ServerSettings{
-		Host:              "127.0.0.1",
-		HandlerTimeout:    5 * time.Second,
-		ReadHeaderTimeout: 2 * time.Second,
-		ReadTimeout:       2 * time.Second,
-		IdleTimeout:       5 * time.Second,
-	}
-	srv := server.NewConnectServer(cfg, logger, authFunc, rateLimiter, healthHandler, nil, nil, register)
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(ts.Close)
-	return ts
+	return server.NewConnectServer(cfg, logger, authFunc, rateLimiter, healthHandler, nil, nil, register)
 }
 
 // callChain makes one unary call to procedure and returns the client error.
