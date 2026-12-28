@@ -230,6 +230,15 @@ func (s *StripeFollowPlanSubscriptions) StartSubscription(ctx context.Context, u
 	}, nil
 }
 
+// SetCustomerEmail implements [entity.FollowPlanSubscriptions]. Stripe unsets
+// the address for an empty email.
+func (s *StripeFollowPlanSubscriptions) SetCustomerEmail(ctx context.Context, providerCustomerID, email string) error {
+	if _, err := s.client.V1Customers.Update(ctx, providerCustomerID, &stripe.CustomerUpdateParams{Email: stripe.String(email)}); err != nil {
+		return s.repeatableAppErr(ctx, err, "failed to set the email address of the Customer")
+	}
+	return nil
+}
+
 // reusePending looks at the customer's follow plan subscriptions before a new
 // one is started, so one fan never pays twice: one that is paid or being paid
 // fails with FailedPrecondition (the fan paid and the notice has not arrived);
@@ -649,6 +658,11 @@ func (s *StripeFollowPlanSubscriptions) EndSubscriptions(ctx context.Context, pr
 			return s.repeatableAppErr(ctx, err, "failed to end a subscription")
 		}
 		s.logger.Info(ctx, "Stripe Subscription ended", slog.String("subscription_id", sub.ID), slog.String("customer_id", providerCustomerID))
+	}
+	// Stripe keeps the Customer for the payment history; an empty value unsets
+	// the address. A Customer deleted in the Dashboard has none left to remove.
+	if err := s.SetCustomerEmail(ctx, providerCustomerID, ""); err != nil && !errors.Is(err, apperr.ErrNotFound) {
+		return err
 	}
 	return nil
 }
