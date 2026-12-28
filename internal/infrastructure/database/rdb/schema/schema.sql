@@ -1599,6 +1599,20 @@ COMMENT ON COLUMN user_home_areas.user_id IS 'The user whose home this is';
 COMMENT ON COLUMN user_home_areas.area_code IS 'Code of the first-level Area of the home (e.g., JP-13, HK)';
 COMMENT ON COLUMN user_home_areas.area_first_level IS 'Always true; with area_code it lets the foreign key require a first-level Area';
 
+-- Rollback snapshot of the one-time correction of stored venue places (OpenSpec
+-- change correct-venue-places, design D6). No code reads it; drop it in a later
+-- migration once the correction is verified in prod.
+CREATE TABLE IF NOT EXISTS _correct_venue_places_backup (
+    id UUID PRIMARY KEY DEFAULT uuidv7(),
+    entity TEXT NOT NULL,
+    row_data JSONB NOT NULL
+);
+
+COMMENT ON TABLE _correct_venue_places_backup IS 'One-time rollback snapshot of the correction of stored venue places (correct-venue-places D6): every row the migration deleted or changed, as it was before, venues without their coordinates. No code reads it';
+COMMENT ON COLUMN _correct_venue_places_backup.id IS 'Surrogate key (UUIDv7), in the order the rows were saved';
+COMMENT ON COLUMN _correct_venue_places_backup.entity IS 'What the row was and what the migration did to it: the table name, followed by deleted, changed or moved';
+COMMENT ON COLUMN _correct_venue_places_backup.row_data IS 'The row before the migration, as to_jsonb of the table row';
+
 -- Venues name a first-level Area and a time zone of its country (OpenSpec
 -- change globalize-venues, Decisions 1 and 5). They are added here, after
 -- the reference tables they refer to.
