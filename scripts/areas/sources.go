@@ -22,7 +22,7 @@ import (
 // .github/workflows/areas-release-check.yml opens an issue when a newer one
 // exists.
 const (
-	cldrTag         = "release-49"
+	cldrTag         = "release-49-1"
 	tzdataVersion   = "2026f"
 	naturalEarthTag = "v5.1.2"
 )
