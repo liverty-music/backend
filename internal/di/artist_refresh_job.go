@@ -44,7 +44,7 @@ func InitializeArtistRefreshJobApp(ctx context.Context) (*ArtistRefreshJobApp, e
 		return nil, err
 	}
 
-	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, cfg.ShutdownTimeout, logger)
+	telemetryCloser, err := telemetry.SetupTelemetry(ctx, cfg.Telemetry, cfg.Environment, logger)
 	if err != nil {
 		return nil, err
 	}

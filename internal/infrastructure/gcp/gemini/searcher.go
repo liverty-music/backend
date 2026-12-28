@@ -578,10 +578,8 @@ func (s *ConcertSearcher) searchAttrs(artist *entity.Artist, officialSiteURL str
 // checkGroundedPass returns the error the outcome of the grounded pass makes
 // of the search: its own permanent failure, Unavailable when its request
 // failed transiently (so the caller can try again later, instead of reading it
-// as "no concerts"), or the end of the caller's context. Each call runs detached from ctx so an in-flight
-// request is not cut off mid-response; a call that succeeds after the caller's
-// deadline or cancellation must still fail the search: the caller has given up
-// on it.
+// as "no concerts"), or the end of the caller's context. A call that succeeds
+// just as ctx ends must still fail the search: the caller has given up on it.
 func checkGroundedPass(ctx context.Context, pm *PassMetadata, transient bool, err error, attrs []slog.Attr, logger *logging.Logger) error {
 	if err != nil {
 		logger.Warn(ctx, "grounded call failed permanently, aborting Search",
@@ -679,13 +677,10 @@ func (s *ConcertSearcher) executePass(
 ) (*PassMetadata, string, bool, error) {
 	pm := &PassMetadata{RetryCount: 1}
 
-	// Detach from the parent context for the duration of the Gemini call, then
-	// re-impose the request's budget (Config.callTimeout): cancelling the
-	// in-flight GenerateContent mid-response would leave Gemini in an ambiguous
-	// state (URLContext fetch partially started, grounding chunks recorded but
-	// not delivered). Worst-case teardown is one stuck request × that budget on
-	// top of the parent's deadline.
-	reqCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.config.callTimeout())
+	// The call ends with ctx: Search fails once ctx has ended, whatever the
+	// model answers, and a stopping worker waits only seconds for its steps,
+	// while the budget of a flex request is minutes.
+	reqCtx, cancel := context.WithTimeout(ctx, s.config.callTimeout())
 	defer cancel()
 
 	start := time.Now()
