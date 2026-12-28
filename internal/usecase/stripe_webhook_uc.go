@@ -380,8 +380,16 @@ func (s *stripeWebhookService) startSettle(ctx context.Context, event StripeWebh
 			slog.String("event_id", event.ProviderEventID), slog.String("status", event.ProviderDisputeStatus))
 	}
 	orderID, ok, err := s.disputedOrder(ctx, event)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		// A follow plan's payment has no Settlement to correct: the opened
+		// dispute already stopped the renewal and alerted an admin.
+		s.logger.Info(ctx, "stripe webhook: a dispute of no order was closed",
+			slog.String("provider_dispute_id", event.ProviderDisputeID), slog.String("provider_payment_id", event.ProviderPaymentID),
+			slog.String("status", event.ProviderDisputeStatus))
+		return nil
 	}
 	if err := s.disputes.StartSettle(ctx, SettleDisputeRequest{
 		OrderID:           orderID,
