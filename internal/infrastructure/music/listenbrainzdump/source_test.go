@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -93,11 +94,18 @@ func newLogger(t *testing.T) *logging.Logger {
 // dirName is the directory of a dump on the site, with its sequence number.
 func dirName(id string) string { return "listenbrainz-dump-2852-" + id + "-full" }
 
-// site serves a download site: the index and, for each dump, its directory
-// listing, with the checksum of the statistics when the dump is complete.
-// serve answers a request for a statistics archive.
+// site serves the download site of siteHandler and returns its base URL.
 func site(t *testing.T, complete map[string]bool, serve http.HandlerFunc) string {
 	t.Helper()
+	server := httptest.NewServer(siteHandler(complete, serve))
+	t.Cleanup(server.Close)
+	return server.URL + "/fullexport/"
+}
+
+// siteHandler is a download site: the index and, for each dump, its directory
+// listing, with the checksum of the statistics when the dump is complete.
+// serve answers a request for a statistics archive.
+func siteHandler(complete map[string]bool, serve http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/fullexport/{$}", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprint(w, `<html><body><a href="../">../</a>`)
@@ -124,9 +132,7 @@ func site(t *testing.T, complete map[string]bool, serve http.HandlerFunc) string
 			mux.HandleFunc("/fullexport/"+dirName(id)+"/listenbrainz-statistics-dump-"+id+".tar.zst", serve)
 		}
 	}
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	return server.URL + "/fullexport/"
+	return mux
 }
 
 // serving answers with the bytes of an archive.
@@ -202,16 +208,16 @@ func TestSource_GetPublishedListeningDump(t *testing.T) {
 
 	t.Run("a site that does not answer", func(t *testing.T) {
 		t.Parallel()
-		server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
-		}))
-		t.Cleanup(server.Close)
-		source := listenbrainzdump.NewSource(server.URL+"/fullexport/", nil, newLogger(t))
-		listenbrainzdump.SetMetadataTimeout(source, 200*time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			server := httptest.NewTestServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}))
+			source := listenbrainzdump.NewSource(server.URL+"/fullexport/", server.Client(), newLogger(t))
 
-		_, err := source.GetPublishedListeningDump(ctx)
+			_, err := source.GetPublishedListeningDump(t.Context())
 
-		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+			assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		})
 	})
 
 	// @spec components/entity/artist/get-published-listening-dump "No complete dump"
@@ -339,19 +345,25 @@ func TestSource_ReadListeningDump(t *testing.T) {
 		for name, sent := range map[string]int{"before the answer": 0, "part way": len(body) / 2} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				url := site(t, map[string]bool{dumpID: true}, func(w http.ResponseWriter, r *http.Request) {
-					if sent > 0 {
-						_, _ = w.Write(body[:sent])
-						_ = http.NewResponseController(w).Flush()
-					}
-					<-r.Context().Done()
+				synctest.Test(t, func(t *testing.T) {
+					server := httptest.NewTestServer(t, siteHandler(map[string]bool{dumpID: true}, func(w http.ResponseWriter, r *http.Request) {
+						if sent > 0 {
+							_, _ = w.Write(body[:sent])
+							_ = http.NewResponseController(w).Flush()
+						}
+						<-r.Context().Done()
+					}))
+					source := listenbrainzdump.NewSource(server.URL+"/fullexport/", server.Client(), newLogger(t))
+					// Far beyond the limit, as the job's own deadline is.
+					ctx, cancel := context.WithTimeout(t.Context(), 4*time.Hour)
+					defer cancel()
+					start := time.Now()
+
+					_, err := source.ReadListeningDump(ctx, dumpID)
+
+					assert.ErrorIs(t, err, apperr.ErrUnavailable)
+					assert.Equal(t, 2*time.Minute, time.Since(start))
 				})
-				source := listenbrainzdump.NewSource(url, nil, newLogger(t))
-				listenbrainzdump.SetStallTimeout(source, 200*time.Millisecond)
-
-				_, err := source.ReadListeningDump(context.Background(), dumpID)
-
-				assert.ErrorIs(t, err, apperr.ErrUnavailable)
 			})
 		}
 	})

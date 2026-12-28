@@ -68,6 +68,9 @@ const (
 	baseURL = "https://webservice.fanart.tv/v3/music/"
 	// fanart.tv rate limits are generous but we throttle to be a good citizen.
 	rateLimitInterval = 200 * time.Millisecond
+	// requestTimeout bounds one request, its body included. Waiting for the
+	// throttler or for the next try does not count.
+	requestTimeout = 30 * time.Second
 )
 
 // client implements entity.ArtistImageResolver using the fanart.tv API.
@@ -79,14 +82,18 @@ type client struct {
 	logger     *logging.Logger
 }
 
-// NewClient creates a new fanart.tv client.
+// NewClient creates a new fanart.tv client that sends its requests with
+// httpClient, each for at most [requestTimeout]; nil means
+// [http.DefaultClient].
 func NewClient(apiKey string, httpClient *http.Client, logger *logging.Logger) *client {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	bounded := *httpClient
+	bounded.Timeout = requestTimeout
 	return &client{
 		apiKey:     apiKey,
-		httpClient: httpClient,
+		httpClient: &bounded,
 		baseURL:    baseURL,
 		throttler:  throttle.New(rateLimitInterval, 100),
 		logger:     logger.With(slog.String("component", "fanarttv")),
@@ -129,11 +136,20 @@ func (c *client) send(ctx context.Context, req *http.Request, mbid string) (*htt
 	)
 }
 
+// requestError maps a failure to get an answer: the end of the caller's context
+// keeps its code; [requestTimeout] and every other failure is Unavailable.
+func requestError(ctx context.Context, err error, msg string) error {
+	if ctx.Err() != nil {
+		return api.FromHTTP(err, nil, msg)
+	}
+	return apperr.Wrap(err, codes.Unavailable, msg)
+}
+
 // decodeFanart reads at most 1 MiB of the response body and decodes it.
-func decodeFanart(r io.Reader) (*entity.Fanart, error) {
+func decodeFanart(ctx context.Context, r io.Reader) (*entity.Fanart, error) {
 	body, err := io.ReadAll(io.LimitReader(r, 1<<20))
 	if err != nil {
-		return nil, apperr.Wrap(err, codes.Internal, "failed to read fanarttv response body")
+		return nil, requestError(ctx, err, "failed to read fanarttv response body")
 	}
 	var fanart entity.Fanart
 	if err := json.Unmarshal(body, &fanart); err != nil {
@@ -157,7 +173,7 @@ func (c *client) ResolveImages(ctx context.Context, mbid string) (*entity.Fanart
 
 	resp, err := c.send(ctx, req, mbid)
 	if err != nil {
-		return nil, api.FromHTTP(err, nil, "fanarttv api request failed")
+		return nil, requestError(ctx, err, "fanarttv api request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -173,7 +189,7 @@ func (c *client) ResolveImages(ctx context.Context, mbid string) (*entity.Fanart
 		return nil, err
 	}
 
-	fanart, err := decodeFanart(resp.Body)
+	fanart, err := decodeFanart(ctx, resp.Body)
 	if err != nil {
 		return nil, err
 	}

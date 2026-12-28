@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -219,6 +220,38 @@ func TestClient_ResolveImages_ContextEnd(t *testing.T) {
 
 			assert.Nil(t, got)
 			assert.ErrorIs(t, err, tt.wantErr)
+		})
+	}
+}
+
+// The clock of this test is fake: it waits the real time limit in no time.
+func TestClient_ResolveImages_CatalogStopsAnswering(t *testing.T) {
+	t.Parallel()
+
+	for name, sent := range map[string]string{"before the answer": "", "part way": `{"name":`} {
+		// @spec components/entity/artist/resolve-images "Catalog unreachable"
+		t.Run("Catalog unreachable/"+name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if sent != "" {
+						_, _ = w.Write([]byte(sent))
+						_ = http.NewResponseController(w).Flush()
+					}
+					<-r.Context().Done()
+				}))
+				client := fanarttv.NewClient(testAPIKey, server.Client(), newTestLogger(t))
+				defer func() { _ = client.Close() }()
+				client.SetBaseURL(server.URL + "/")
+				// Far beyond the limit, as the job's own deadline is.
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Hour)
+				defer cancel()
+
+				got, err := client.ResolveImages(ctx, "test-mbid")
+
+				assert.Nil(t, got)
+				assert.ErrorIs(t, err, apperr.ErrUnavailable)
+			})
 		})
 	}
 }

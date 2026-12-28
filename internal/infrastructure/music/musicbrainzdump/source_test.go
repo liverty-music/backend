@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
@@ -173,5 +174,20 @@ func TestSource_GetPublishedDump(t *testing.T) {
 		_, err := src.GetPublishedDump(ctx)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+	})
+
+	// @spec components/entity/catalog-artist/get-published-dump "Download site unreachable"
+	t.Run("Download site unreachable/it never answers", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			srv := httptest.NewTestServer(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}))
+			src := musicbrainzdump.NewSource(srv.URL+"/fullexport/", srv.Client(), newLogger(t))
+
+			_, err := src.GetPublishedDump(t.Context())
+
+			assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		})
 	})
 }

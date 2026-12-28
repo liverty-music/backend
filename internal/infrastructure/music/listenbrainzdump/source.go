@@ -28,6 +28,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/api"
+	"github.com/liverty-music/backend/pkg/httpx"
 )
 
 const (
@@ -38,8 +39,7 @@ const (
 	userAgent = "LivertyMusic/1.0.0 ( contact: support@liverty-music.app )"
 
 	// metadataTimeout bounds each request for a directory listing. The
-	// download itself has no overall deadline: it takes minutes and ends with
-	// the caller's context.
+	// download itself has no overall deadline: it takes minutes.
 	metadataTimeout = 30 * time.Second
 
 	// downloadStallTimeout is how long the download may send nothing before it
@@ -75,29 +75,24 @@ type dumpDir struct {
 // Source implements [entity.ListeningDumpSource] over MetaBrainz's download
 // site.
 type Source struct {
-	baseURL         string
-	client          *http.Client
-	metadataTimeout time.Duration
-	stallTimeout    time.Duration
-	logger          *logging.Logger
+	baseURL string
+	client  *http.Client
+	logger  *logging.Logger
 }
 
 var _ entity.ListeningDumpSource = (*Source)(nil)
 
 // NewSource creates a source reading from baseURL (normally
 // [DefaultBaseURL]) with client; a nil client gets a plain one. The client must
-// have no overall timeout, since the download takes minutes.
+// have no overall timeout, since the download takes minutes; the source itself
+// gives up a request whose site sends nothing for [downloadStallTimeout].
 func NewSource(baseURL string, client *http.Client, logger *logging.Logger) *Source {
 	if client == nil {
 		client = &http.Client{}
 	}
-	return &Source{
-		baseURL:         strings.TrimRight(baseURL, "/") + "/",
-		client:          client,
-		metadataTimeout: metadataTimeout,
-		stallTimeout:    downloadStallTimeout,
-		logger:          logger,
-	}
+	bounded := *client
+	bounded.Transport = httpx.NewStallTransport(client.Transport, downloadStallTimeout)
+	return &Source{baseURL: strings.TrimRight(baseURL, "/") + "/", client: &bounded, logger: logger}
 }
 
 // GetPublishedListeningDump implements [entity.ListeningDumpSource]. A dump is
@@ -140,7 +135,7 @@ func (s *Source) listDumps(ctx context.Context) ([]dumpDir, error) {
 // get reads a directory listing of the site. A site that does not answer in
 // time cannot be reached: only the caller's own deadline is reported as one.
 func (s *Source) get(ctx context.Context, path string) ([]byte, error) {
-	bounded, cancel := context.WithTimeout(ctx, s.metadataTimeout)
+	bounded, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
 	body, err := s.read(bounded, path)
 	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {

@@ -11,7 +11,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
@@ -32,10 +31,6 @@ const (
 	maxWindow = 128 << 20
 )
 
-// errStalled is the cause of a download cancelled because the site sent
-// nothing for too long.
-var errStalled = errors.New("the download site stopped sending")
-
 // statisticsLine is one line of the all-time artist statistics. It holds more
 // than is read here, the listener's id included, which is deliberately not
 // decoded.
@@ -48,20 +43,6 @@ type statisticsEntry struct {
 	// ArtistMBID is empty when the service could not match the artist.
 	ArtistMBID  string `json:"artist_mbid"`
 	ListenCount int64  `json:"listen_count"`
-}
-
-// stallReader cancels the download when one read of the body waits longer than
-// the timeout. The time between reads, spent on parsing, does not count.
-type stallReader struct {
-	r       io.Reader
-	timer   *time.Timer
-	timeout time.Duration
-}
-
-func (r *stallReader) Read(p []byte) (int, error) {
-	r.timer.Reset(r.timeout)
-	defer r.timer.Stop()
-	return r.r.Read(p)
 }
 
 // ReadListeningDump implements [entity.ListeningDumpSource].
@@ -80,25 +61,19 @@ func (s *Source) ReadListeningDump(ctx context.Context, dumpID string) (*entity.
 
 	// As soon as the statistics end, the request is cancelled and its body
 	// closed, which ends the download: the rest of the archive is never read.
-	downloadCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	timer := time.AfterFunc(s.stallTimeout, func() { cancel(errStalled) })
-	defer timer.Stop()
+	downloadCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	resp, err := s.open(downloadCtx, dirs[i].name+"/"+statisticsArchive(dumpID))
 	if err != nil {
-		if errors.Is(context.Cause(downloadCtx), errStalled) {
-			return nil, downloadFailure(errStalled, dumpID)
-		}
 		return nil, err
 	}
-	timer.Stop()
 	defer func() {
-		cancel(nil)
+		cancel()
 		_ = resp.Body.Close()
 	}()
 
-	body := &readError{r: &stallReader{r: resp.Body, timer: timer, timeout: s.stallTimeout}}
+	body := &readError{r: resp.Body}
 	dump, err := readStatistics(body, dumpID)
 	if err == nil {
 		return dump, nil
@@ -107,8 +82,6 @@ func (s *Source) ReadListeningDump(ctx context.Context, dumpID string) (*entity.
 	switch {
 	case ctx.Err() != nil:
 		return nil, downloadFailure(ctx.Err(), dumpID)
-	case errors.Is(context.Cause(downloadCtx), errStalled):
-		return nil, downloadFailure(errStalled, dumpID)
 	case body.err != nil:
 		return nil, downloadFailure(body.err, dumpID)
 	case errors.Is(err, io.ErrUnexpectedEOF):
