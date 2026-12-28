@@ -7,8 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/maps/google"
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -141,7 +146,7 @@ func TestPlaceSearcher_SearchPlace_Places(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		}))
 		t.Cleanup(server.Close)
-		client := google.NewClient(staticTokenSource(), "test-project", server.Client(), nil, testLogger(t))
+		client := google.NewClient(staticTokenSource(), "test-project", server.Client(), areasByCode(t), testLogger(t))
 		client.SetBaseURL(server.URL)
 
 		places, err := google.NewPlaceSearcher(client).SearchPlace(context.Background(), "日本武道館", "JP-13")
@@ -170,5 +175,116 @@ func TestPlaceSearcher_SearchPlace_Places(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, ids)
 		assert.Empty(t, names)
+	})
+}
+
+// areasByCode knows the Areas the searches of these tests are in, by code.
+func areasByCode(t *testing.T) *mocks.MockAreaRepository {
+	t.Helper()
+	known := map[string]*entity.Area{
+		"JP-07": {Code: "JP-07", CountryCode: "JP", NameEN: "Fukushima", NameJA: new("福島県")},
+		"JP-23": {Code: "JP-23", CountryCode: "JP", NameEN: "Aichi", NameJA: new("愛知県")},
+		"JP-13": {Code: "JP-13", CountryCode: "JP", NameEN: "Tokyo", NameJA: new("東京都")},
+		"US-CA": {Code: "US-CA", CountryCode: "US", NameEN: "California"},
+		"US-GA": {Code: "US-GA", CountryCode: "US", NameEN: "Georgia", NameJA: new("ジョージア州")},
+		"US-NY": {Code: "US-NY", CountryCode: "US", NameEN: "New York"},
+		"DE-BE": {Code: "DE-BE", CountryCode: "DE", NameEN: "Berlin"},
+	}
+	areas := mocks.NewMockAreaRepository(t)
+	areas.EXPECT().Resolve(mock.Anything, mock.Anything, (*string)(nil)).RunAndReturn(
+		func(_ context.Context, code string, _ *string) (*entity.Area, error) {
+			if area, ok := known[code]; ok {
+				return area, nil
+			}
+			return nil, apperr.New(codes.NotFound, "no area")
+		}).Maybe()
+	return areas
+}
+
+// searchRecorded searches name in area against a catalog that answers body,
+// and returns the query sent and the ids of the places returned.
+func searchRecorded(t *testing.T, name, area, body string) (string, []string, error) {
+	t.Helper()
+	var query string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Contains(t, r.Header.Get("X-Goog-FieldMask"), "places.types")
+		var req struct {
+			TextQuery string `json:"textQuery"`
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		query = req.TextQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	client := google.NewClient(staticTokenSource(), "test-project", server.Client(), areasByCode(t), testLogger(t))
+	client.SetBaseURL(server.URL)
+
+	places, err := google.NewPlaceSearcher(client).SearchPlace(context.Background(), name, area)
+	ids := []string{}
+	for _, p := range places {
+		ids = append(ids, p.ProviderUserID)
+	}
+	return query, ids, err
+}
+
+func TestPlaceSearcher_SearchPlace_OnlyHalls(t *testing.T) {
+	t.Parallel()
+
+	// @spec components/entity/venue/search-place "Road found before the hall"
+	t.Run("Road found before the hall", func(t *testing.T) {
+		t.Parallel()
+		_, ids, err := searchRecorded(t, "郡山#9", "JP-07", `{"places":[
+			{"id":"road","displayName":{"text":"架空9号線"},"types":["route"]},
+			{"id":"livehouse","displayName":{"text":"架空ライブハウス"},"types":["live_music_venue","point_of_interest","establishment"]}]}`)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"livehouse"}, ids)
+	})
+
+	// @spec components/entity/venue/search-place "Name of a city"
+	t.Run("Name of a city", func(t *testing.T) {
+		t.Parallel()
+		_, ids, err := searchRecorded(t, "Berlin, Germany", "DE-BE", `{"places":[
+			{"id":"city","displayName":{"text":"Berlin"},"types":["locality","political"]}]}`)
+
+		require.NoError(t, err)
+		assert.Empty(t, ids)
+	})
+
+	// @spec components/entity/venue/search-place "Stop with the name of a hall"
+	t.Run("Stop with the name of a hall", func(t *testing.T) {
+		t.Parallel()
+		_, ids, err := searchRecorded(t, "Terminal 5", "US-NY", `{"places":[
+			{"id":"stop","displayName":{"text":"Terminal 5"},"types":["light_rail_station","transit_station","point_of_interest"]},
+			{"id":"hall","displayName":{"text":"Terminal 5"},"types":["event_venue","point_of_interest"]}]}`)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"hall"}, ids)
+	})
+}
+
+func TestPlaceSearcher_SearchPlace_Query(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, listed, area, want string }{
+		{name: "Japanese name in Japan", listed: "郡山#9", area: "JP-07", want: "郡山#9 福島県"},
+		{name: "English name elsewhere", listed: "The Eastern", area: "US-GA", want: "The Eastern Georgia"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			query, _, err := searchRecorded(t, tt.listed, tt.area, `{}`)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, query)
+		})
+	}
+
+	t.Run("fail with Internal for a code that is no Area", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := searchRecorded(t, "Hall", "ZZ-99", `{}`)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
 	})
 }
