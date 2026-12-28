@@ -1,4 +1,4 @@
-h1:KF/wrJ3BWQzKhVMuz/9WgmY5Ezm8V4DklooSav3yV+c=
+h1:s5wu1F8PYKl8fBbvSrPAWaNj+DWk0OKlAG913PTUyVQ=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -207,3 +207,5 @@ h1:KF/wrJ3BWQzKhVMuz/9WgmY5Ezm8V4DklooSav3yV+c=
 20261228091947_correct_venue_places.sql h1:QA4lwcOOGH8GncDmbDblH2Ugp1J5Zc6busPZq+ojaqU=
 20261228103852_create_similar_artists.sql h1:QC4vHMZGhRf6xzKMjVa4xfilBm8mEIf0zCVfQPsTRJY=
 20261228103858_create_listenbrainz_import_role.sql h1:pZ+OgI0k8Q41oqwdBeMfvDfAH8fnAmQKtMJCuaf3lJw=
+20261228132259_drop_artists_known_names_index.sql h1:WoJpK1TAFY9MXpHBtCfaJE8A351Ly+h9WLvG9WRvcss=
+20261228132300_grant_list_similar.sql h1:K0FlTKN3M6yCq0s7gWuFfdNme01y0jcd41aw7HHWnF8=

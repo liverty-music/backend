@@ -29,75 +29,12 @@ func createKnownAs(t *testing.T, repo *rdb.ArtistRepository, name, mbid string, 
 	return created[0]
 }
 
-// idsByKnownNames returns the ids ListByKnownNames finds for the names.
-func idsByKnownNames(t *testing.T, repo *rdb.ArtistRepository, names ...string) []string {
+// knownNamesOf returns the known names stored for the artist.
+func knownNamesOf(t *testing.T, repo *rdb.ArtistRepository, id string) []string {
 	t.Helper()
-	artists, err := repo.ListByKnownNames(context.Background(), names)
+	artist, err := repo.Get(context.Background(), id)
 	require.NoError(t, err)
-	ids := make([]string, len(artists))
-	for i, a := range artists {
-		ids[i] = a.ID
-	}
-	return ids
-}
-
-func TestArtistRepository_ListByKnownNames(t *testing.T) {
-	t.Parallel()
-	db := newTestDB(t)
-	repo := rdb.NewArtistRepository(db, testAnnouncer)
-	ctx := context.Background()
-
-	// @spec components/entity/artist/list-by-known-names "Found by an alias"
-	t.Run("Found by an alias", func(t *testing.T) {
-		cleanTables(t, db)
-		yorushika := createKnownAs(t, repo, "ヨルシカ", knownNamesMBIDA, "Yorushika")
-
-		got, err := repo.ListByKnownNames(ctx, []string{"Yorushika"})
-
-		require.NoError(t, err)
-		require.Len(t, got, 1)
-		assert.Equal(t, yorushika, got[0])
-		assert.Equal(t, []string{"ヨルシカ", "yorushika"}, got[0].KnownNames)
-	})
-
-	// @spec components/entity/artist/list-by-known-names "Two artists share a name"
-	t.Run("Two artists share a name", func(t *testing.T) {
-		cleanTables(t, db)
-		first := createKnownAs(t, repo, "tomoo", knownNamesMBIDA)
-		second := createKnownAs(t, repo, "TOMOO", knownNamesMBIDB)
-		// Neither the MBID status nor an ended activity hides an artist.
-		setMBIDStatus(t, db, first.ID, entity.MBIDStatusAmbiguous)
-		require.NoError(t, repo.UpdateActivityEnded(ctx, second.ID, knownNamesMBIDB, true))
-
-		assert.ElementsMatch(t, []string{first.ID, second.ID}, idsByKnownNames(t, repo, "tomoo"))
-	})
-
-	// @spec components/entity/artist/list-by-known-names "Several names of one artist"
-	t.Run("Several names of one artist", func(t *testing.T) {
-		cleanTables(t, db)
-		artist := createKnownAs(t, repo, "ヨルシカ", knownNamesMBIDA, "Yorushika")
-
-		assert.Equal(t, []string{artist.ID}, idsByKnownNames(t, repo, "ヨルシカ", "YORUSHIKA"))
-	})
-
-	// @spec components/entity/artist/list-by-known-names "No artist"
-	t.Run("No artist", func(t *testing.T) {
-		cleanTables(t, db)
-		createKnownAs(t, repo, "tomoo kosugi", knownNamesMBIDA)
-
-		got, err := repo.ListByKnownNames(ctx, []string{"tomoo"})
-
-		require.NoError(t, err)
-		assert.Equal(t, []*entity.Artist{}, got)
-	})
-
-	// @spec components/entity/artist/list-by-known-names "Empty input"
-	t.Run("Empty input", func(t *testing.T) {
-		got, err := repo.ListByKnownNames(ctx, nil)
-
-		require.NoError(t, err)
-		assert.Equal(t, []*entity.Artist{}, got)
-	})
+	return artist.KnownNames
 }
 
 func TestArtistRepository_UpdateKnownNames(t *testing.T) {
@@ -115,8 +52,6 @@ func TestArtistRepository_UpdateKnownNames(t *testing.T) {
 		err := repo.UpdateKnownNames(ctx, before.ID, knownNamesMBIDA, []string{"ヨルシカ", "Yorushika"})
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{before.ID}, idsByKnownNames(t, repo, "yorushika"))
-		assert.Empty(t, idsByKnownNames(t, repo, "old alias"))
 		after, err := repo.Get(ctx, before.ID)
 		require.NoError(t, err)
 		before.KnownNames = []string{"ヨルシカ", "yorushika"}
@@ -159,8 +94,7 @@ func TestArtistRepository_Create_KnownNames(t *testing.T) {
 		// The name is not among the given known names: Create adds it.
 		artist := createKnownAs(t, repo, "ヨルシカ", knownNamesMBIDA, "Yorushika")
 
-		assert.Equal(t, []string{artist.ID}, idsByKnownNames(t, repo, "ヨルシカ"))
-		assert.Equal(t, []string{artist.ID}, idsByKnownNames(t, repo, "yorushika"))
+		assert.ElementsMatch(t, []string{"ヨルシカ", "yorushika"}, knownNamesOf(t, repo, artist.ID))
 	})
 
 	// @spec components/entity/artist/create "New artist without aliases"
@@ -171,7 +105,7 @@ func TestArtistRepository_Create_KnownNames(t *testing.T) {
 
 		assert.Equal(t, []string{"saucy dog"}, artist.KnownNames)
 		assert.Equal(t, []string{`quote " and \ {brace}, comma`, "null"}, other.KnownNames)
-		assert.Equal(t, []string{other.ID}, idsByKnownNames(t, repo, `Quote " and \ {brace}, comma`))
+		assert.Equal(t, other.KnownNames, knownNamesOf(t, repo, other.ID), "the names are stored as given")
 	})
 
 	// @spec components/entity/artist/create "Already registered"
@@ -182,7 +116,7 @@ func TestArtistRepository_Create_KnownNames(t *testing.T) {
 		again := createKnownAs(t, repo, "ヨルシカ", knownNamesMBIDA, "Other Alias")
 
 		assert.Equal(t, first, again)
-		assert.Empty(t, idsByKnownNames(t, repo, "other alias"))
+		assert.NotContains(t, knownNamesOf(t, repo, first.ID), "other alias")
 	})
 }
 
@@ -200,9 +134,8 @@ func TestArtistRepository_UpdateMBID_KnownNames(t *testing.T) {
 		err := repo.UpdateMBID(ctx, artist.ID, knownNamesMBIDB, "Penthouse", false, []string{"ペントハウス"})
 
 		require.NoError(t, err)
-		assert.Equal(t, []string{artist.ID}, idsByKnownNames(t, repo, "ペントハウス"))
-		assert.Equal(t, []string{artist.ID}, idsByKnownNames(t, repo, "penthouse"), "the stored name is added")
-		assert.Empty(t, idsByKnownNames(t, repo, "uk penthouse"))
+		assert.ElementsMatch(t, []string{"penthouse", "ペントハウス"}, knownNamesOf(t, repo, artist.ID),
+			"the given names replace the earlier ones, with the stored name added")
 	})
 
 	t.Run("own MBID replaces the known names", func(t *testing.T) {

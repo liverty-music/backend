@@ -65,7 +65,6 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	gcsstorage "github.com/liverty-music/backend/internal/infrastructure/gcp/storage"
 	googlemaps "github.com/liverty-music/backend/internal/infrastructure/maps/google"
-	"github.com/liverty-music/backend/internal/infrastructure/music/listenbrainz"
 	infrapayment "github.com/liverty-music/backend/internal/infrastructure/payment"
 	infrapocketsign "github.com/liverty-music/backend/internal/infrastructure/pocketsign"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
@@ -246,10 +245,9 @@ func (w *apiWiring) buildCatalogue() error {
 	// The music catalog is read from the copy in the database, which the
 	// musicbrainz-import job keeps current; nothing is sent to MusicBrainz.
 	catalog := rdb.NewCatalogArtistRepository(db)
-	listenbrainzClient := listenbrainz.NewClient(musicHTTPClient, logger)
 	wikidataClient := wikidata.NewClient(musicHTTPClient, logger)
 
-	// Cache - Artist discovery results (search, similar) for usecase.ArtistCacheTTL (6 h)
+	// Cache - name search results, for usecase.ArtistCacheTTL (6 h)
 	w.artistCache = cache.NewMemoryCache(usecase.ArtistCacheTTL)
 
 	// Infrastructure - email verification (fan workload) through the identity
@@ -277,10 +275,9 @@ func (w *apiWiring) buildCatalogue() error {
 		return err
 	}
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog, rdb.NewTransactor(w.db))
-	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, listenbrainzClient, catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
+	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, rdb.NewSimilarArtistRepository(db), catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
 	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, rdb.NewTransactor(w.db), w.businessMetrics, logger)
-	w.externals = append(w.externals, listenbrainzClient)
 	return nil
 }
 

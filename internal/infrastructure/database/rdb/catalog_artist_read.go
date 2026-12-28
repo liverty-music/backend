@@ -141,7 +141,13 @@ const (
 // It fails with Unavailable when no dump has been applied: a database without
 // a first import fails loudly instead of answering "no match".
 func (r *CatalogArtistRepository) readCopy(ctx context.Context, fn func(pgx.Tx) error) error {
-	tx, err := r.db.Pool.Raw().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	return readCatalogCopy(ctx, r.db, fn)
+}
+
+// readCatalogCopy is [CatalogArtistRepository.readCopy] for every repository
+// that reads the copy.
+func readCatalogCopy(ctx context.Context, db *Database, fn func(pgx.Tx) error) error {
+	tx, err := db.Pool.Raw().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return toAppErr(err, "failed to begin reading the catalog copy")
 	}

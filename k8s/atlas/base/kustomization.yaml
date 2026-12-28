@@ -222,6 +222,8 @@ configMapGenerator:
   - migrations/20261228091947_correct_venue_places.sql
   - migrations/20261228103852_create_similar_artists.sql
   - migrations/20261228103858_create_listenbrainz_import_role.sql
+  - migrations/20261228132259_drop_artists_known_names_index.sql
+  - migrations/20261228132300_grant_list_similar.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

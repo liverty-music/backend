@@ -13,13 +13,17 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// SimilarArtistRepository implements [entity.SimilarArtistRepository] over the
-// tables artist_similar_mbids and listening_dump_state.
+// SimilarArtistRepository implements [entity.SimilarArtistRepository] and
+// [entity.SimilarArtistLister] over the tables artist_similar_mbids and
+// listening_dump_state.
 type SimilarArtistRepository struct {
 	db *Database
 }
 
-var _ entity.SimilarArtistRepository = (*SimilarArtistRepository)(nil)
+var (
+	_ entity.SimilarArtistRepository = (*SimilarArtistRepository)(nil)
+	_ entity.SimilarArtistLister     = (*SimilarArtistRepository)(nil)
+)
 
 // NewSimilarArtistRepository creates the repository of the similar artists.
 func NewSimilarArtistRepository(db *Database) *SimilarArtistRepository {
@@ -27,6 +31,40 @@ func NewSimilarArtistRepository(db *Database) *SimilarArtistRepository {
 }
 
 const (
+	// listSimilarArtistsQuery reads the artists similar to the artist with
+	// MBID $1, at most $2 of them (0: all), in the stored order. The list is
+	// the one stored under $1 or, when there is none, under the MBID the
+	// catalog merged $1 into. A stored MBID the catalog merged stands for the
+	// artist it was merged into, which is listed once, at its first position;
+	// one the catalog does not know or marks as ended is left out, as is the
+	// given artist itself, all before the limit.
+	listSimilarArtistsQuery = `
+		WITH list AS (
+			SELECT similar_mbids FROM (
+				SELECT 0 AS preference, similar_mbids FROM artist_similar_mbids WHERE mbid = ($1::text)::uuid
+				UNION ALL
+				SELECT 1, s.similar_mbids
+				FROM musicbrainz.artist_redirects r
+				JOIN artist_similar_mbids s ON s.mbid = r.mbid::uuid
+				WHERE r.merged_mbid = $1::text
+			) stored
+			ORDER BY preference
+			LIMIT 1
+		), listed AS (
+			SELECT COALESCE(r.mbid, u.mbid::text) AS mbid, min(u.position) AS position
+			FROM list
+			CROSS JOIN unnest(list.similar_mbids) WITH ORDINALITY AS u(mbid, position)
+			LEFT JOIN musicbrainz.artist_redirects r ON r.merged_mbid = u.mbid::text
+			GROUP BY 1
+		)
+		SELECT a.mbid, a.name
+		FROM listed l
+		JOIN musicbrainz.artists a ON a.mbid = l.mbid
+		WHERE NOT a.activity_ended
+			AND a.mbid <> COALESCE((SELECT mbid FROM musicbrainz.artist_redirects WHERE merged_mbid = $1::text), $1::text)
+		ORDER BY l.position
+		LIMIT NULLIF($2::int, 0)`
+
 	// similarArtistLockQuery serialises replacements, so two runs of the
 	// import cannot interleave, also before the first dump was ever applied.
 	// Readers take no lock.
@@ -121,4 +159,39 @@ func similarArtistsRow(s entity.SimilarArtists) ([]any, error) {
 		}
 	}
 	return []any{mbid, similar}, nil
+}
+
+// ListSimilar implements [entity.SimilarArtistLister]. It reads the stored
+// list and the copy of the catalog in one snapshot.
+func (r *SimilarArtistRepository) ListSimilar(ctx context.Context, artist *entity.Artist, limit int32) ([]*entity.Artist, error) {
+	artists := []*entity.Artist{}
+	err := readCatalogCopy(ctx, r.db, func(tx pgx.Tx) error {
+		applied, err := appliedListeningDumpOf(tx.QueryRow(ctx, getAppliedListeningDumpQuery))
+		if err != nil {
+			return err
+		}
+		if applied == nil {
+			return apperr.New(codes.Unavailable, "no listening dump has been applied yet")
+		}
+		rows, err := tx.Query(ctx, listSimilarArtistsQuery, artist.MBID, max(limit, 0))
+		if err != nil {
+			return toAppErr(err, "failed to list the similar artists")
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var mbid, name string
+			if err := rows.Scan(&mbid, &name); err != nil {
+				return toAppErr(err, "failed to scan a similar artist")
+			}
+			artists = append(artists, entity.NewArtist(name, mbid))
+		}
+		if err := rows.Err(); err != nil {
+			return toAppErr(err, "failed to list the similar artists")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return artists, nil
 }

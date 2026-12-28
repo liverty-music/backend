@@ -25,7 +25,7 @@
 //	// During initialization:
 //	shutdown.Init(logger)
 //	shutdown.AddDrainPhase(cache)
-//	shutdown.AddExternalPhase(listenbrainzClient, musicbrainzClient)
+//	shutdown.AddExternalPhase(wikidataClient, jwtValidator)
 //	shutdown.AddObservePhase(telemetryCloser)
 //	shutdown.AddDatastorePhase(db)
 //
@@ -99,7 +99,7 @@ func AddDrainPhase(c ...io.Closer) {
 
 // AddExternalPhase registers closers for outbound API clients.
 // Typical closers: HTTP clients with persistent connections, gRPC client
-// connections, or third-party SDK clients (e.g. ListenBrainz, MusicBrainz).
+// connections, or third-party SDK clients.
 func AddExternalPhase(c ...io.Closer) {
 	mu.Lock()
 	defer mu.Unlock()
