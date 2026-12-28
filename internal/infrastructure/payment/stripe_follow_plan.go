@@ -341,18 +341,28 @@ func (s *StripeFollowPlanSubscriptions) withdrawChange(ctx context.Context, sub 
 	if err := s.releaseSchedule(ctx, schedule); err != nil {
 		return err
 	}
-	if sub.PendingUpdate == nil && !sub.CancelAtPeriodEnd {
+	if sub.PendingUpdate == nil {
+		if sub.CancelAtPeriodEnd {
+			return s.setCancelAtPeriodEnd(ctx, sub.ID, false)
+		}
 		return nil
 	}
-	if sub.PendingUpdate != nil {
-		// Scheduling the end voids the waiting charge; cancel_at_period_end=false
-		// alone leaves it payable. Writing the Price back would void it too,
-		// but would undo the upgrade of a fan who pays at the same moment.
-		if err := s.setCancelAtPeriodEnd(ctx, sub.ID, true); err != nil {
-			return err
-		}
+	item := firstItem(sub)
+	if item == nil {
+		return apperr.New(codes.Internal, "the subscription has no item", slog.String("subscription_id", sub.ID))
 	}
-	return s.setCancelAtPeriodEnd(ctx, sub.ID, false)
+	// Any update of the item voids the waiting charge; cancel_at_period_end
+	// alone does not when it stays false. The quantity is always 1, so when the
+	// fan pays at the same moment, the update leaves the bigger tier in place;
+	// writing the Price back would undo it.
+	if _, err := s.client.V1Subscriptions.Update(ctx, sub.ID, &stripe.SubscriptionUpdateParams{
+		Items:             []*stripe.SubscriptionUpdateItemParams{{ID: stripe.String(item.ID), Quantity: new(int64(1))}},
+		ProrationBehavior: stripe.String("none"),
+		CancelAtPeriodEnd: new(false),
+	}); err != nil {
+		return s.appErr(ctx, err, "failed to withdraw an upgrade that waits for payment")
+	}
+	return nil
 }
 
 // stripeMinimumChargeJPY is the smallest amount Stripe charges in JPY. An
