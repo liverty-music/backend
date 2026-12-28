@@ -32,6 +32,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Compare the pins with the latest releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,14 +51,15 @@ jobs:
           test -n "$cldr_pin"
           test -n "$tz_pin"
 
-          # CLDR publishes numbered releases (release-49) beside other tags.
+          # scripts/areas picks the newest numbered release (release-49, or
+          # release-49-1 for 49.1) and is tested there.
           cldr_latest=$(gh api 'repos/unicode-org/cldr/releases?per_page=50' \
-            --jq '[.[] | select(.prerelease | not) | .tag_name | select(test("^release-[0-9]+$")) | ltrimstr("release-") | tonumber] | max | "release-\(.)"')
+            --jq '.[] | select(.prerelease | not) | .tag_name' | go run ./scripts/areas -newest-cldr "$cldr_pin")
           tz_latest=$(curl -fsS https://data.iana.org/time-zones/tzdb/version)
           echo "CLDR pinned $cldr_pin, latest $cldr_latest; tzdata pinned $tz_pin, latest $tz_latest"
 
           newer=()
-          if [ "${cldr_latest#release-}" -gt "${cldr_pin#release-}" ]; then newer+=("CLDR $cldr_latest"); fi
+          if [ "$cldr_latest" != "$cldr_pin" ]; then newer+=("CLDR $cldr_latest"); fi
           # tzdata versions (2026f) sort as strings.
           if [[ "$tz_latest" > "$tz_pin" ]]; then newer+=("tzdata $tz_latest"); fi
           if [ ${#newer[@]} -eq 0 ]; then

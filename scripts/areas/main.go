@@ -19,6 +19,9 @@
 // then writes a migration that remaps or deletes the value (the venues,
 // homes and sales that use a code), and removes its key from seed.json in
 // the same change, so the next run passes.
+//
+// With -newest-cldr it only compares CLDR release tags, for the weekly check in
+// .github/workflows/areas-release-check.yml.
 package main
 
 import (
@@ -45,7 +48,16 @@ func run() error {
 	cache, _ := os.UserCacheDir()
 	src := flag.String("src", filepath.Join(cache, "liverty-areas", cldrTag+"_"+tzdataVersion+"_"+naturalEarthTag), "directory the pinned sources are downloaded to")
 	out := flag.String("out", "", "migration file to write")
+	newest := flag.String("newest-cldr", "", "a CLDR release tag; print the newest of it and the tags read from stdin, one per line, and exit")
 	flag.Parse()
+	if *newest != "" {
+		tag, err := newestCLDR(*newest, os.Stdin)
+		if err != nil {
+			return err
+		}
+		fmt.Println(tag)
+		return nil
+	}
 	if *out == "" {
 		return errors.New("-out is required")
 	}
