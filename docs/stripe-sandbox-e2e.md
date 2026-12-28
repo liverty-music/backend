@@ -35,7 +35,8 @@ override to check that an ordinary card is asked to authenticate.
 
 ## Environment sandboxes
 
-Each context has its own Stripe sandbox. Keys live in env/secret vaults,
+Each context except production has its own Stripe sandbox; production uses the
+live account. Keys live in env/secret vaults,
 **never** in source.
 
 | Context | Stripe account | Key location |
@@ -44,7 +45,7 @@ Each context has its own Stripe sandbox. Keys live in env/secret vaults,
 | test — ci | `ci` sandbox | GitHub Actions repo secret `STRIPE_TEST_SECRET_KEY` |
 | test — ci, with production's permissions | `ci` sandbox | Pulumi ESC `liverty-music/prod` `pulumiConfig.stripeTestFollowPlanKey` → GitHub Actions repo secret `STRIPE_TEST_FOLLOW_PLAN_KEY` |
 | dev | `dev` sandbox | Pulumi ESC → GSM → ESO (`pulumi env set liverty-music/dev pulumiConfig.stripeSecretKey`) |
-| prod | the sandbox `pannpers.dev sandbox` until the switch to the live account `pannpers.dev` | Pulumi ESC → GSM → ESO (`pulumi env set liverty-music/prod pulumiConfig.stripeSecretKey`) |
+| prod | none: production uses the live account `pannpers.dev` (since 2026-12-26) | Pulumi ESC → GSM → ESO (`pulumi env set liverty-music/prod pulumiConfig.stripeSecretKey`) |
 
 > **Every deployed environment needs Stripe.** Outside `ENVIRONMENT=local` the API
 > refuses to start without `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SIGNING_SECRET`, so
