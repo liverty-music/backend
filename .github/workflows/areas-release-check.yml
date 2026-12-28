@@ -45,6 +45,17 @@ jobs:
           ASSIGNEE: pannpers
         run: |
           set -euo pipefail
+          # Runs a read up to three times. Only the output of the try that
+          # succeeds is printed: gh prints the body of an error response too.
+          retry() {
+            local out try
+            for try in 1 2 3; do
+              if out=$("$@"); then printf '%s\n' "$out"; return 0; fi
+              echo "failed (try $try of 3): $*" >&2
+              if [ "$try" -lt 3 ]; then sleep $((try * 5)); fi
+            done
+            return 1
+          }
           pin() { sed -n "s/^[[:space:]]*$1[[:space:]]*= \"\(.*\)\"/\1/p" scripts/areas/sources.go; }
           cldr_pin="${CLDR_PIN_OVERRIDE:-$(pin cldrTag)}"
           tz_pin="${TZDATA_PIN_OVERRIDE:-$(pin tzdataVersion)}"
@@ -53,9 +64,9 @@ jobs:
 
           # scripts/areas picks the newest numbered release (release-49, or
           # release-49-1 for 49.1) and is tested there.
-          cldr_latest=$(gh api 'repos/unicode-org/cldr/releases?per_page=50' \
+          cldr_latest=$(retry gh api 'repos/unicode-org/cldr/releases?per_page=50' \
             --jq '.[] | select(.prerelease | not) | .tag_name' | go run ./scripts/areas -newest-cldr "$cldr_pin")
-          tz_latest=$(curl -fsS https://data.iana.org/time-zones/tzdb/version)
+          tz_latest=$(retry curl -fsS --max-time 30 https://data.iana.org/time-zones/tzdb/version)
           echo "CLDR pinned $cldr_pin, latest $cldr_latest; tzdata pinned $tz_pin, latest $tz_latest"
 
           newer=()
@@ -68,7 +79,9 @@ jobs:
           fi
 
           title="Area data: $(IFS=', '; echo "${newer[*]}") released"
-          if gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json title --jq '.[].title' | grep -Fxq "$title"; then
+          # A failed list must fail the step, not open a second issue.
+          open_titles=$(retry gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json title --jq '.[].title')
+          if grep -Fxq "$title" <<<"$open_titles"; then
             echo "An open issue already says so: $title"
             exit 0
           fi

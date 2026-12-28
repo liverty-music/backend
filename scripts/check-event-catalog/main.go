@@ -26,6 +26,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cenkalti/backoff/v7"
+	"github.com/liverty-music/backend/pkg/httpx"
 )
 
 const (
@@ -37,7 +40,11 @@ const (
 	tableHeading   = "## Event catalogue"
 	removedHeading = "### Removed events"
 
-	fetchTimeout = 30 * time.Second
+	// One failed response from the host must not fail CI. fetchTimeout limits
+	// each try, and the wait doubles after each one.
+	fetchTries     = 3
+	fetchTimeout   = 30 * time.Second
+	fetchFirstWait = 2 * time.Second
 )
 
 // eventCell matches a table row whose first cell is a backticked event name.
@@ -47,15 +54,15 @@ func main() {
 	catalog := flag.String("catalog", catalogURL, "URL or file path of the event catalogue")
 	flag.Parse()
 
-	if err := run(context.Background(), *catalog, eventsFile); err != nil {
+	if err := run(context.Background(), *catalog, eventsFile, fetchFirstWait); err != nil {
 		fmt.Fprintln(os.Stderr, "check-event-catalog:", err)
 		os.Exit(1)
 	}
 }
 
 // run checks the constants of the Go file at eventsPath against the catalogue
-// at catalog.
-func run(ctx context.Context, catalog, eventsPath string) error {
+// at catalog. firstWait is the wait before a failed fetch is tried again.
+func run(ctx context.Context, catalog, eventsPath string, firstWait time.Duration) error {
 	source, err := os.ReadFile(eventsPath)
 	if err != nil {
 		return fmt.Errorf("read the event constants: %w", err)
@@ -64,7 +71,7 @@ func run(ctx context.Context, catalog, eventsPath string) error {
 	if err != nil {
 		return err
 	}
-	markdown, err := read(ctx, catalog)
+	markdown, err := read(ctx, catalog, firstWait)
 	if err != nil {
 		return fmt.Errorf("read the event catalogue from %s: %w", catalog, err)
 	}
@@ -140,16 +147,33 @@ func specEvents(value *ast.ValueSpec) ([]event, error) {
 	return events, nil
 }
 
-// read returns the content at source, an http(s) URL or a file path.
-func read(ctx context.Context, source string) ([]byte, error) {
+// read returns the content at source, an http(s) URL or a file path. A fetch
+// that fails for a reason that can pass is tried again.
+func read(ctx context.Context, source string, firstWait time.Duration) ([]byte, error) {
 	if !strings.HasPrefix(source, "https://") && !strings.HasPrefix(source, "http://") {
 		return os.ReadFile(source)
 	}
+	waits := backoff.NewExponentialBackOff()
+	waits.InitialInterval = firstWait
+	waits.Multiplier = 2
+	return backoff.Retry(ctx, func() ([]byte, error) { return fetch(ctx, source) },
+		backoff.WithBackOff(waits),
+		backoff.WithMaxTries(fetchTries),
+		backoff.WithMaxElapsedTime(0), // fetchTries and fetchTimeout are the limits.
+		backoff.WithNotify(func(err error, wait time.Duration) {
+			fmt.Fprintf(os.Stderr, "check-event-catalog: %v; trying again in %s\n", err, wait.Round(time.Millisecond))
+		}),
+	)
+}
+
+// fetch reads url once. Its error is permanent when another try would get the
+// same answer, such as a 404.
+func fetch(ctx context.Context, url string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, backoff.Permanent(err)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -157,7 +181,11 @@ func read(ctx context.Context, source string) ([]byte, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch failed: HTTP %s", resp.Status)
+		err := fmt.Errorf("fetch failed: HTTP %s", resp.Status)
+		if httpx.IsRetryableStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError {
+			return nil, err
+		}
+		return nil, backoff.Permanent(err)
 	}
 	return io.ReadAll(resp.Body)
 }

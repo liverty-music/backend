@@ -26,11 +26,17 @@ lint: $(GOLANGCI_LINT)
 	$(GOLANGCI_LINT) run --timeout=3m --build-tags=integration ./...
 
 # The install script is taken from the same tag as the binary, and it verifies
-# the release tarball against the release's checksums.
+# the release tarball against the release's checksums. It downloads without a
+# retry, so the whole install is tried three times.
 $(GOLANGCI_LINT):
 	@echo "==> Installing golangci-lint $(GOLANGCI_LINT_VERSION)..."
 	@rm -rf bin/.golangci-lint-tmp
-	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_LINT_VERSION)/install.sh | sh -s -- -b bin/.golangci-lint-tmp $(GOLANGCI_LINT_VERSION)
+	@for try in 1 2 3; do \
+		curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/$(GOLANGCI_LINT_VERSION)/install.sh | sh -s -- -b bin/.golangci-lint-tmp $(GOLANGCI_LINT_VERSION); \
+		if [ -x bin/.golangci-lint-tmp/golangci-lint ]; then exit 0; fi; \
+		echo "golangci-lint install failed (try $$try of 3)" >&2; \
+		if [ $$try -lt 3 ]; then sleep $$((try * 2)); fi; \
+	done; exit 1
 	mv bin/.golangci-lint-tmp/golangci-lint $@
 	@rm -rf bin/.golangci-lint-tmp
 

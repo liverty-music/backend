@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,7 +107,7 @@ func TestRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := run(context.Background(), serve(t, http.StatusOK, tt.catalog), eventsGo(t, tt.constants))
+			err := run(context.Background(), serve(t, http.StatusOK, tt.catalog), eventsGo(t, tt.constants), time.Millisecond)
 
 			if len(tt.wantErr) == 0 {
 				assert.NoError(t, err)
@@ -122,7 +124,7 @@ func TestRun(t *testing.T) {
 		t.Parallel()
 		url := serve(t, http.StatusNotFound, "not found")
 
-		err := run(context.Background(), url, eventsGo(t, userCreated))
+		err := run(context.Background(), url, eventsGo(t, userCreated), time.Millisecond)
 
 		assert.ErrorContains(t, err, url)
 		assert.ErrorContains(t, err, "404")
@@ -133,6 +135,54 @@ func TestRun(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "event-catalog.md")
 		require.NoError(t, os.WriteFile(path, []byte(catalog), 0o600))
 
-		assert.NoError(t, run(context.Background(), path, eventsGo(t, userCreated)))
+		assert.NoError(t, run(context.Background(), path, eventsGo(t, userCreated), time.Millisecond))
 	})
+}
+
+func TestRun_FetchRetry(t *testing.T) {
+	t.Parallel()
+
+	// dropped stands for a connection closed before any response.
+	const dropped = 0
+
+	tests := []struct {
+		name string
+		// answers are the server's responses in order; the last one repeats.
+		answers   []int
+		wantCalls int32
+		wantErr   string
+	}{
+		{name: "try again after HTTP 503", answers: []int{503, 200}, wantCalls: 2},
+		{name: "try again after HTTP 500", answers: []int{500, 200}, wantCalls: 2},
+		{name: "try again after HTTP 429", answers: []int{429, 200}, wantCalls: 2},
+		{name: "try again after a network error", answers: []int{dropped, 200}, wantCalls: 2},
+		{name: "fail with the last error after the last try", answers: []int{500, 500, 503}, wantCalls: 3, wantErr: "503"},
+		{name: "fail at once on HTTP 404", answers: []int{404, 200}, wantCalls: 1, wantErr: "404"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				status := tt.answers[min(int(calls.Add(1)), len(tt.answers))-1]
+				if status == dropped {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(catalog))
+			}))
+			t.Cleanup(srv.Close)
+
+			err := run(context.Background(), srv.URL, eventsGo(t, "\tEventUserCreated AnalyticsEventName = \"user.created\"\n"), time.Millisecond)
+
+			assert.Equal(t, tt.wantCalls, calls.Load())
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
