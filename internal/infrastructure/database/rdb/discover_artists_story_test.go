@@ -151,21 +151,14 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 		catalog:    &storyImageCatalog{lookups: map[string]int{}},
 		mb:         &storyMusicBrainz{names: map[string]string{}, ended: map[string]bool{}},
 	}
-	s.newArtistUseCase()
+	results := cache.NewMemoryCache(usecase.ArtistCacheTTL)
+	t.Cleanup(func() { _ = results.Close() })
+	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.found, s.mb, s.mb, s.kb, results, time.Now, logger)
 	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
 	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testAnnouncer), s.artistRepo, storyNoOfficialSite{}, rdb.NewTransactor(db),
 		storyFollowMetrics{}, logger)
 	s.imageSync = usecase.NewArtistImageSyncUseCase(s.artistRepo, s.catalog, time.Now, logger)
 	return s
-}
-
-// newArtistUseCase gives the story an ArtistUseCase with an empty result
-// cache, which is what a call made more than 6 hours after the last one meets.
-func (s *discoverStory) newArtistUseCase() {
-	s.t.Helper()
-	discoveries := cache.NewMemoryCache(usecase.ArtistCacheTTL)
-	s.t.Cleanup(func() { _ = discoveries.Close() })
-	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.found, s.mb, s.mb, s.kb, discoveries, time.Now, s.logger)
 }
 
 // upcomingInJapan gives each artist an upcoming discovered concert at a venue
@@ -209,8 +202,8 @@ func (s *discoverStory) register(name string) *entity.Artist {
 	return artist
 }
 
-// found makes the listening service list artists of the given names and
-// MBIDs, in order.
+// found returns artists of the given names and MBIDs, in order, as the catalog
+// search and Artist.ListSimilar list them.
 func found(namesAndMBIDs ...string) []*entity.Artist {
 	artists := make([]*entity.Artist, 0, len(namesAndMBIDs)/2)
 	for i := 0; i+1 < len(namesAndMBIDs); i += 2 {
@@ -365,7 +358,6 @@ func TestStory_DiscoverArtists_RegisteredAndEnriched(t *testing.T) {
 		assert.Equal(t, entity.MBIDStatusUnverified, registered.MBIDStatus)
 
 		s.handleCreated(announced[0])
-		s.newArtistUseCase() // more than 6 hours later
 
 		second, err := s.artists.ListSimilar(s.ctx, seed.ID, 10)
 		require.NoError(t, err)

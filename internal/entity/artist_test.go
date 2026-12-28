@@ -294,8 +294,8 @@ func TestMergeArtistsByMBID(t *testing.T) {
 	first := &entity.Artist{ID: "a-1", Name: "First", MBID: mbid1, ListeningMBID: new(mbid1)}
 	second := &entity.Artist{ID: "a-2", Name: "Second", MBID: mbid1, ListeningMBID: new(mbid1)}
 	other := &entity.Artist{ID: "a-3", Name: "Other", MBID: mbid2, ListeningMBID: new(mbid2)}
-	// corrected is found by the listening service under mbid3 and was
-	// corrected to mbid1, which first already has.
+	// corrected was first found under mbid3 and was corrected to mbid1, which
+	// first already has.
 	corrected := &entity.Artist{ID: "a-4", Name: "Corrected", MBID: mbid1, ListeningMBID: new(mbid3)}
 
 	got, err := entity.MergeArtistsByMBID([]*entity.Artist{first, nil, second, other, corrected})

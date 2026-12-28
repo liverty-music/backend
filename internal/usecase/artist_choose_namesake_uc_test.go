@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// lisaItalian is the MBID the listening service files "Lisa" under, an
-	// Italian singer; lisaJP (LiSA) and lisaBP (BLACKPINK's Lisa) are its
+	// lisaItalian is the MBID "Lisa" was first found under, an Italian
+	// singer's; lisaJP (LiSA) and lisaBP (BLACKPINK's Lisa) are its
 	// well-known namesakes.
 	lisaItalian = "fde67432-278f-4a41-9e2f-0d1b35d8a3dc"
 	lisaJP      = "85d76093-9865-4605-97fa-8c910929d366"
