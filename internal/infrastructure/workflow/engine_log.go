@@ -18,6 +18,12 @@ var retriedByCaller = map[string]struct{}{
 	"Retrying closed database connection":  {},
 	"Retrying database network error":      {},
 	"Error waiting for notification":       {},
+	// A subscription to the notifications that lost its connection, whose
+	// rollback therefore fails too. The listener subscribes again; when it gives
+	// up, DBOS writes "Failed to acquire listener connection", which stays at
+	// ERROR.
+	"Failed to rollback transaction after LISTEN error": {},
+	"Failed to rollback transaction after COMMIT error": {},
 	// One attempt of newContext to connect. It tries again, and returns the
 	// error of the last attempt, which the process logs as its failed start.
 	"failed to create system database": {},
