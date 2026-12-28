@@ -153,6 +153,17 @@ func TestSimilarArtistRepository(t *testing.T) {
 	t.Run("Reader during the replacement", func(t *testing.T) {
 		t.Parallel()
 		db, repo := setup(t)
+		similarCatalog(t, db, 6, nil, nil)
+		// listed returns the artists similar to artist n as a reader gets them.
+		// A reader the replacement blocked would run into the timeout.
+		listed := func(n int) []string {
+			t.Helper()
+			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			artists, err := repo.ListSimilar(readCtx, entity.NewArtist("Seed", similarMBID(n)), 0)
+			require.NoError(t, err)
+			return mbidsOf(artists)
+		}
 
 		// Hold the replacement between its writes and its commit: it records
 		// the dump last, which this lock lets it wait for while readers go on.
@@ -171,11 +182,13 @@ func TestSimilarArtistRepository(t *testing.T) {
 				WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 1
 		}, 10*time.Second, 10*time.Millisecond, "the replacement waits")
 
-		assert.Equal(t, before, storedLists(t, db), "a reader sees the lists from before")
+		assert.Equal(t, similarMBIDs(3, 4), listed(1), "the list from before")
+		assert.Empty(t, listed(5), "the new list is not there yet")
 
 		require.NoError(t, blocker.Rollback(ctx))
 		require.NoError(t, <-done)
-		assert.Equal(t, listsOf(similar(5, 6)), storedLists(t, db))
+		assert.Empty(t, listed(1))
+		assert.Equal(t, similarMBIDs(6), listed(5))
 	})
 
 	t.Run("two replacements do not interleave", func(t *testing.T) {

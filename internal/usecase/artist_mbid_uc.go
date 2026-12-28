@@ -95,8 +95,8 @@ func (uc *artistUseCase) decideMBID(ctx context.Context, name, mbid string) (mbi
 		return ambiguous(candidates, wellKnown, fmt.Sprintf("%d of the %d artists of the name are well known", len(wellKnown), len(candidates))), nil
 	}
 	if catalog == nil {
-		// An MBID the catalog does not know needs a person: an Unverified
-		// artist always comes from the listening service.
+		// An MBID the catalog does not know needs a person: verifying it would
+		// offer fans an artist the catalog cannot describe.
 		return ambiguous(candidates, wellKnown, "the catalog does not know MBID "+chosen), nil
 	}
 	decided := verified(catalog, chosen, name, candidates)
