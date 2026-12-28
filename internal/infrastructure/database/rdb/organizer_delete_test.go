@@ -260,6 +260,19 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM settlement_splits WHERE settlement_id = $1`, p.settlementID), "split")
 	})
 
+	// The deletion removes the Series first and the Organizer last.
+	t.Run("removes a refunded order in the order the deletion runs", func(t *testing.T) {
+		// @spec components/usecase/organizer/delete "Refunded order"
+		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
+		p := seedPurchase(t, db, o, entity.OrderStatusRefunded, entity.SettlementStatusReversed, true)
+
+		require.NoError(t, repo.RemoveSeries(ctx, o.organizerID))
+		require.NoError(t, repo.Delete(ctx, o.organizerID))
+
+		assertOrganizerRecords(t, db, o, false)
+		assertPurchaseRecords(t, db, p, false)
+	})
+
 	t.Run("deletes a resold ticket's listing with the event", func(t *testing.T) {
 		// @spec components/entity/organizer/delete "Resold ticket"
 		e := seedRemovableEvent(t, db, entity.OrganizerStatusDeactivated)
@@ -340,6 +353,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 		},
 		{
 			// @spec components/entity/organizer/delete "Payout account"
+			// @spec components/entity/organizer/remove-series "Payout account"
 			name: "a payout account",
 			setup: func(t *testing.T) (deletableOrganizer, *seededPurchase) {
 				o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)

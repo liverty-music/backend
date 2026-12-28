@@ -2,6 +2,7 @@ package entity
 
 import (
 	"log/slog"
+	"slices"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
@@ -41,21 +42,42 @@ func (e *Event) IdentifyingStartTime() *TimeOfDay {
 	return e.StartTime
 }
 
-// StartTimesOverlap reports whether two performances at one Venue on one date
-// with these identifying start times may be the same one: a start time that is
-// unknown may be any time of the day, so only two known start times that
-// differ are certainly two performances.
-func StartTimesOverlap(a, b *TimeOfDay) bool {
-	return a == nil || b == nil || *a == *b
+// startTimes returns the known start times of a stored Event: its own and its
+// EventDraft's.
+func (e *Event) startTimes() []TimeOfDay {
+	var times []TimeOfDay
+	if e.StartTime != nil {
+		times = append(times, *e.StartTime)
+	}
+	if e.Draft != nil && e.Draft.StartTime != nil {
+		times = append(times, *e.Draft.StartTime)
+	}
+	return times
 }
 
-// MayBeSamePerformanceAs reports whether the two Events break the identity
-// rule beside each other: the same Venue and local date, with identifying start
-// times that overlap ([StartTimesOverlap]). Two such Events cannot both exist.
-// Series, performers and listed venue name play no part.
+// OccupiesStartTime reports whether the stored Event has t as its own start
+// time or its EventDraft's. An unknown t matches only an Event with neither.
+func (e *Event) OccupiesStartTime(t *TimeOfDay) bool {
+	times := e.startTimes()
+	if t == nil {
+		return len(times) == 0
+	}
+	return slices.Contains(times, *t)
+}
+
+// MayBeSamePerformanceAs reports whether the two stored Events break the
+// identity rule beside each other: the same Venue and local date, unless both
+// have a start time and share none, counting for each its own and its
+// EventDraft's. A start time that is unknown may be any time of the day. Two
+// such Events cannot both exist. Series, performers and listed venue name play
+// no part.
 func (e *Event) MayBeSamePerformanceAs(other *Event) bool {
-	return e.VenueID == other.VenueID && e.LocalDate.Equal(other.LocalDate) &&
-		StartTimesOverlap(e.IdentifyingStartTime(), other.IdentifyingStartTime())
+	if e.VenueID != other.VenueID || !e.LocalDate.Equal(other.LocalDate) {
+		return false
+	}
+	times, others := e.startTimes(), other.startTimes()
+	return len(times) == 0 || len(others) == 0 ||
+		slices.ContainsFunc(times, func(t TimeOfDay) bool { return slices.Contains(others, t) })
 }
 
 // CheckCanPrepare reports whether the Event can get an EventDraft of the

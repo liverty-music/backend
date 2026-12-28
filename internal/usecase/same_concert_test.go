@@ -21,6 +21,7 @@ func stored(id, venue, start, listed string, others []string, state string, arti
 			panic(err)
 		}
 		c.StartTime = todAt(h, m)
+		c.OwnStartTime = c.StartTime
 	}
 	if listed != "" {
 		c.ListedVenueName = &listed
@@ -63,6 +64,7 @@ func TestDecideFoundEvent(t *testing.T) {
 	prepared := func(id, venueID, start, name, artistID string) *entity.Concert {
 		c := stored(id, venueID, start, name, nil, "DRAFT", artistID)
 		c.OutsideCatalog = true
+		c.OwnStartTime = nil
 		c.Draft = &entity.EventDraft{ArtistIDs: []string{artistID}}
 		return c
 	}
@@ -70,8 +72,14 @@ func TestDecideFoundEvent(t *testing.T) {
 		c.Draft = &entity.EventDraft{ArtistIDs: []string{artistID}}
 		return c
 	}
+	// alsoShows gives the event a start time fans see beside the identifying
+	// one its EventDraft gives it.
+	alsoShows := func(c *entity.Concert, own *entity.TimeOfDay) *entity.Concert {
+		c.OwnStartTime = own
+		return c
+	}
 	hidden := func(c *entity.Concert) *entity.Concert {
-		c.StartTimeHidden = true
+		c.OwnStartTime = nil
 		return c
 	}
 
@@ -236,12 +244,32 @@ func TestDecideFoundEvent(t *testing.T) {
 			wantOutcome: "name", wantEvent: "e2",
 		},
 		{
-			// The Event lists 18:00 and its EventDraft says 19:00, so the finds
-			// return the identifying 19:00: finding 18:00 again is never published.
-			name:        "own event whose EventDraft moved the start, listed again at the former time: stage",
-			found:       found(zeppHa, at18),
-			venueEvents: []*entity.Concert{hidden(stored("e1", venue, "19:00", zeppHa, nil, "", a))},
+			// @spec components/usecase/concert/create-from-discovered "Another spelling of a known show"
+			name:  "listing without a start time beside a known show keeps the prepared event private",
+			found: found(kyoEn, nil),
+			venueEvents: []*entity.Concert{
+				stored("e1", venue, "13:00", kyoJa, nil, "", a),
+				prepared("p1", venue, "18:00", "Hall", a),
+			},
 			wantOutcome: "stage", wantEvent: "e1",
+		},
+		{
+			// @spec components/usecase/concert/create-from-discovered "Time of another Artist's show"
+			name:  "time of another Artist's show is not filled onto an event prepared at another time",
+			found: found(zeppHa, at13),
+			venueEvents: []*entity.Concert{
+				alsoShows(stored("e1", venue, "18:00", zeppHa, nil, "", a), nil),
+				stored("e2", venue, "13:00", zeppHa, nil, "", "artist-b"),
+			},
+			wantOutcome: "stage", wantEvent: "e2",
+		},
+		{
+			// The Event lists 18:00 and its EventDraft says 19:00: a listing
+			// at 18:00 is the show fans already see.
+			name:        "own event whose EventDraft moved the start, listed again at the former time: nothing",
+			found:       found(zeppHa, at18),
+			venueEvents: []*entity.Concert{alsoShows(stored("e1", venue, "19:00", zeppHa, nil, "", a), at18)},
+			wantOutcome: "nothing", wantEvent: "e1",
 		},
 		{
 			// @spec components/usecase/concert/create-from-discovered "Start time only the Organizer knew is announced"

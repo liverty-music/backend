@@ -279,6 +279,62 @@ func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
 		assert.Equal(t, "Old Title", got.Title)
 	})
 
+	// beside is the Artist's Event at venue-1 that shows own to fans (nil for
+	// none) and has an EventDraft at 18:00, as the finds return it.
+	beside := func(start *entity.TimeOfDay) *entity.Concert {
+		c := own()
+		c.OwnStartTime = start
+		c.Draft = &entity.EventDraft{ArtistIDs: []string{artist.ID}, StartTime: at18}
+		return c
+	}
+
+	t.Run("Start time corrected beside a prepared one", func(t *testing.T) {
+		t.Parallel()
+		d := newApprovalTestDeps(t, artist)
+		existing := beside(todAt(17, 0))
+		sc := approvalAt(d, "New Name", aug1, todAt(19, 0), []*entity.Concert{existing}, []*entity.Concert{existing})
+		d.concertRepo.EXPECT().SetEventVenueAndTimes(mock.Anything, "event-a", "venue-1", todAt(19, 0), (*entity.TimeOfDay)(nil)).Return(nil).Once()
+		d.concertRepo.EXPECT().UpdateEventListedVenueName(mock.Anything, "event-a", "New Name").Return(nil).Once()
+		d.seriesRepo.EXPECT().Get(mock.Anything, "series-a").Return(&entity.Series{ID: "series-a", Title: "Old Title"}, nil).Once()
+		d.logsRejection()
+		d.deletes(sc.ID)
+
+		_, err := approveWith(d, sc, usecase.ApproveResolutionAdoptCandidate)
+
+		require.NoError(t, err)
+		require.Len(t, d.rejections, 1)
+		assert.Equal(t, todAt(17, 0), d.rejections[0].StartTime, "the start time fans saw is recorded")
+	})
+
+	t.Run("Time an EventDraft holds", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Time an EventDraft holds"
+		d := newApprovalTestDeps(t, artist)
+		existing := beside(todAt(13, 0))
+		sc := approvalAt(d, "Hall", aug1, at18, []*entity.Concert{existing}, []*entity.Concert{existing})
+
+		// No Create or Delete expectation: the ConcertCandidate is kept.
+		_, err := approveWith(d, sc, usecase.ApproveResolutionPublishSeparately)
+
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+
+	t.Run("Second show beside a prepared one without a time of its own", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Second show beside a prepared one without a time of its own"
+		d := newApprovalTestDeps(t, artist)
+		existing := beside(nil)
+		sc := approvalAt(d, "Hall", aug1, todAt(13, 0), []*entity.Concert{existing}, []*entity.Concert{existing})
+		d.inserts()
+		d.deletes(sc.ID)
+
+		_, err := approveWith(d, sc, usecase.ApproveResolutionPublishSeparately)
+
+		require.NoError(t, err)
+		require.Len(t, d.createdConcerts, 1)
+		assert.Equal(t, todAt(13, 0), d.createdConcerts[0].StartTime)
+	})
+
 	t.Run("Concert moved to another hall", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert-candidate/approve "Concert moved to another hall"

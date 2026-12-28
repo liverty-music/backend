@@ -724,9 +724,9 @@ type ConcertRepository interface {
 	// of them with their performers or none.
 	//
 	// A Concert is stored in the event it names ([Event.NamedEventID]), or
-	// else in the event at its Venue and local date with the same identifying
-	// start time ([EventDraft.IdentifyingStartTime], two unknown start times
-	// being the same); with none, Create stores a new event. An existing event
+	// else in the event at its Venue and local date that has its start time, as
+	// its own or its EventDraft's ([Event.OccupiesStartTime], two unknown start
+	// times being the same); with none, Create stores a new event. An existing event
 	// keeps its id and EventDraft and takes the performers. One in the catalog
 	// has its start and open time filled only where they are unknown; one
 	// that only its Organizer knew takes the Concert's Series, listed venue
@@ -774,8 +774,8 @@ type ConcertRepository interface {
 	// Each is returned with its id, Series id, Venue id, listed venue name,
 	// other listed venue names, local date, start and open time, publish state,
 	// performing Artists (ids only) and whether it is in the catalog; Venue
-	// and Series are not resolved. The start time is the identifying one,
-	// marked when fans do not see it ([Event.StartTimeHidden]). An event that
+	// and Series are not resolved. The start time is the identifying one, and
+	// the one fans see is returned beside it ([Event.OwnStartTime]). An event that
 	// is not in the catalog is returned with its EventDraft's start time,
 	// listed venue name and performers. It returns an empty list (no error)
 	// when the inputs are empty or no event matches.
@@ -803,8 +803,8 @@ type ConcertRepository interface {
 	// is never overwritten and a nil time leaves the event unchanged. An
 	// unknown event id is ignored, and so is the id of an Organizer's event,
 	// which keeps its times. An EventDraft is never changed. An empty request changes nothing.
-	// A filled start time cannot meet another event's, because an event whose
-	// start time is unknown is the only one at its Venue on its date.
+	// A start time that another event at the Venue on that date has, as its own
+	// or its EventDraft's, is not filled.
 	FillEventStartTimes(ctx context.Context, eventIDs []string, startTimes, openTimes []*TimeOfDay) error
 	// UpdateEventListedVenueName sets the event's listed venue name to the
 	// given name and keeps the name it replaces among the event's other listed

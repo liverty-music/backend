@@ -588,8 +588,9 @@ func (uc *concertCandidateUseCase) adoptCandidate(ctx context.Context, sc *entit
 	if err := uc.concertRepo.UpdateEventListedVenueName(ctx, existing.ID, sc.ListedVenueName); err != nil {
 		return fmt.Errorf("adopt-candidate: update listed venue name: %w", err)
 	}
-	// A start time only the EventDraft knew was never listed to fans.
-	replaced := sc.StartTime != nil && existing.StartTime != nil && !existing.StartTimeHidden && !existing.HasStartTime(sc.StartTime)
+	// Only a start time fans saw was listed to them; one only the EventDraft
+	// knows was not.
+	replaced := sc.StartTime != nil && existing.OwnStartTime != nil && !entity.SameTimeOfDay(existing.OwnStartTime, sc.StartTime)
 	if replaced {
 		if err := uc.recordReplacedListing(ctx, sc, existing, reviewerID); err != nil {
 			return fmt.Errorf("adopt-candidate: record the replaced listing: %w", err)
@@ -608,7 +609,7 @@ func (uc *concertCandidateUseCase) recordReplacedListing(ctx context.Context, sc
 		return fmt.Errorf("get series of event %s: %w", existing.ID, err)
 	}
 	listed := *sc
-	listed.Title, listed.StartTime, listed.OpenTime = series.Title, existing.StartTime, existing.OpenTime
+	listed.Title, listed.StartTime, listed.OpenTime = series.Title, existing.OwnStartTime, existing.OpenTime
 	if existing.ListedVenueName != nil {
 		listed.ListedVenueName = *existing.ListedVenueName
 	}

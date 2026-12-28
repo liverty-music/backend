@@ -318,14 +318,15 @@ COMMENT ON INDEX idx_events_draft_series_id IS 'Finds the events a first-party s
 ALTER TABLE events ADD CONSTRAINT ex_events_identity EXCLUDE USING gist (
     venue_id WITH =,
     local_event_date WITH =,
-    (CASE WHEN COALESCE(draft_local_start_time, local_start_time) IS NULL
-        THEN int4range(NULL, NULL)
-        ELSE int4range(
-            EXTRACT(EPOCH FROM COALESCE(draft_local_start_time, local_start_time))::int,
-            EXTRACT(EPOCH FROM COALESCE(draft_local_start_time, local_start_time))::int + 1)
+    (CASE WHEN local_start_time IS NULL AND draft_local_start_time IS NULL
+        THEN int4multirange(int4range(NULL, NULL))
+        ELSE (CASE WHEN local_start_time IS NULL THEN int4multirange()
+                ELSE int4multirange(int4range(EXTRACT(EPOCH FROM local_start_time)::int, EXTRACT(EPOCH FROM local_start_time)::int + 1)) END)
+           + (CASE WHEN draft_local_start_time IS NULL THEN int4multirange()
+                ELSE int4multirange(int4range(EXTRACT(EPOCH FROM draft_local_start_time)::int, EXTRACT(EPOCH FROM draft_local_start_time)::int + 1)) END)
     END) WITH &&
 ) DEFERRABLE INITIALLY IMMEDIATE;
-COMMENT ON CONSTRAINT ex_events_identity ON events IS 'Physical identity of a performance: one event per (venue, local date, local start time), whether the start time is the one fans see or the EventDraft''s, and only one event per (venue, local date) while a start time is unknown. CANCELLED events count, so a cancelled concert is not stored again. Deferrable so that two dates of one day can trade their start times in one transaction.';
+COMMENT ON CONSTRAINT ex_events_identity ON events IS 'Physical identity of a performance: two events at one venue on one local date each have a start time and share none, counting for each the one fans see and the EventDraft''s. An event with neither leaves no room for a second one. CANCELLED events count, so a cancelled concert is not stored again. Deferrable so that two dates of one day can trade their start times in one transaction.';
 
 -- Concerts table
 CREATE TABLE IF NOT EXISTS concerts (

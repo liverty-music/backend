@@ -63,10 +63,16 @@ const (
 
 	// fillEventStartTimesQuery sets local_start_time / local_open_time on events
 	// by id, only where currently NULL (COALESCE never overwrites a known time).
-	// The three arrays are zipped element-wise.
+	// A start time that another event at the Venue on that date has, as its own
+	// or its EventDraft's, is not filled. The three arrays are zipped
+	// element-wise.
 	fillEventStartTimesQuery = `
 		UPDATE events e
-		SET local_start_time = COALESCE(e.local_start_time, u.start_time::time),
+		SET local_start_time = COALESCE(e.local_start_time, CASE WHEN NOT EXISTS (
+		        SELECT 1 FROM events o
+		        WHERE o.venue_id = e.venue_id AND o.local_event_date = e.local_event_date AND o.id <> e.id
+		          AND u.start_time::time IN (o.local_start_time, o.draft_local_start_time)
+		    ) THEN u.start_time::time END),
 		    local_open_time  = COALESCE(e.local_open_time, u.open_time::time)
 		FROM unnest($1::uuid[], $2::text[], $3::text[]) AS u(id, start_time, open_time)
 		WHERE e.id = u.id
@@ -748,7 +754,7 @@ func (r *ConcertRepository) FindEventsByArtistAndDate(ctx context.Context, artis
 
 // findEvents runs one of the find-events queries and scans its rows into
 // Concerts whose Artists carry only their ids. The start time is the
-// identifying one; an event outside the catalog is returned with its
+// identifying one, beside the event's own start time; an event outside the catalog is returned with its
 // EventDraft's details and performers.
 func (r *ConcertRepository) findEvents(ctx context.Context, by, query string, args ...any) ([]*entity.Concert, error) {
 	rows, err := r.db.Pool.Query(ctx, query, args...)
@@ -767,11 +773,10 @@ func (r *ConcertRepository) findEvents(ctx context.Context, by, query string, ar
 		found := *e
 		if e.OutsideCatalog {
 			found = e.AsPrepared()
-			found.StartTimeHidden = found.StartTime != nil
 			performerIDs = e.Draft.ArtistIDs
 		} else {
 			found.StartTime = e.IdentifyingStartTime()
-			found.StartTimeHidden = !entity.SameTimeOfDay(found.StartTime, e.StartTime)
+			found.OwnStartTime = e.StartTime
 		}
 		c := &entity.Concert{Event: found}
 		for _, id := range performerIDs {

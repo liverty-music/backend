@@ -249,7 +249,7 @@ func createTarget(c *entity.Concert, events map[string]*entity.Event) (*entity.E
 		slices.Sort(ids)
 		for _, id := range ids {
 			e := events[id]
-			if e.VenueID == c.VenueID && e.LocalDate.Equal(c.LocalDate) && entity.SameTimeOfDay(e.IdentifyingStartTime(), c.StartTime) {
+			if e.VenueID == c.VenueID && e.LocalDate.Equal(c.LocalDate) && e.OccupiesStartTime(c.StartTime) {
 				target = e
 				break
 			}

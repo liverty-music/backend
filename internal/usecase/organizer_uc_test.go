@@ -1304,6 +1304,7 @@ func TestOrganizerUseCase_Delete(t *testing.T) {
 				wantErr: apperr.ErrFailedPrecondition,
 			},
 			{
+				// @spec components/usecase/organizer/delete "Deletion takes longer than the caller waits"
 				name:    "Unavailable while it is still going on",
 				await:   func(any) error { return apperr.New(codes.DeadlineExceeded, "still running") },
 				wantErr: apperr.ErrUnavailable,
@@ -1315,7 +1316,7 @@ func TestOrganizerUseCase_Delete(t *testing.T) {
 				d := newOrganizerTestDeps(t)
 				d.orgRepo.EXPECT().Get(ctx, orgID).Return(deactivated, nil).Once()
 				d.workflows.EXPECT().Start(ctx, usecase.WorkflowDeleteOrganizer, mock.Anything, usecase.DeleteOrganizerRequest{OrganizerID: orgID}, mock.Anything, mock.Anything).Return(nil).Once()
-				d.workflows.EXPECT().Await(ctx, mock.Anything, mock.Anything, mock.Anything).
+				d.workflows.EXPECT().Await(ctx, mock.Anything, 8*time.Second, mock.Anything).
 					RunAndReturn(func(_ context.Context, _ string, _ time.Duration, out any) error { return tt.await(out) }).Once()
 
 				assert.ErrorIs(t, d.uc.Delete(ctx, orgID), tt.wantErr)
@@ -1394,7 +1395,6 @@ func TestOrganizerUseCase_Delete(t *testing.T) {
 	all := append(append([]string{"series"}, files...), "organization", "organizer")
 
 	// @spec components/usecase/organizer/delete "Deactivated test Organizer"
-	// @spec components/usecase/organizer/delete "Refunded order"
 	t.Run("removes the Series, the image files, the Organization, then the Organizer", func(t *testing.T) {
 		t.Parallel()
 		d := newOrganizerTestDeps(t)
@@ -1421,6 +1421,7 @@ func TestOrganizerUseCase_Delete(t *testing.T) {
 		assert.Equal(t, append(append([]string{"series"}, files...), "organizer"), e.calls)
 	})
 
+	// @spec components/usecase/organizer/delete "Server stops part-way"
 	t.Run("a run that stopped after any step goes on without repeating one", func(t *testing.T) {
 		t.Parallel()
 		for _, stopAt := range []string{"delete-series-images", "delete-organization", "delete-organizer"} {

@@ -1314,6 +1314,9 @@ func foundAs(events []*entity.Event, artistIDs ...string) []*entity.Concert {
 	concerts := make([]*entity.Concert, len(events))
 	for i, e := range events {
 		concerts[i] = &entity.Concert{Event: *e}
+		// As the finds return it: the start time fans see beside the
+		// identifying one.
+		concerts[i].OwnStartTime = e.StartTime
 		for _, a := range artistIDs {
 			concerts[i].Artists = append(concerts[i].Artists, &entity.Artist{ID: a})
 		}
