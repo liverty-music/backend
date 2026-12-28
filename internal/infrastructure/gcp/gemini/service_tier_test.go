@@ -173,25 +173,52 @@ func TestSearch_ServiceTier(t *testing.T) {
 		})
 	})
 
-	// @spec components/entity/concert/search "Caller stops during a call"
-	t.Run("ends with its caller, not with the budget of the request", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			reporter := &recordingReporter{}
-			s := newTierSearcher(t, gemini.Config{ServiceTier: gemini.ServiceTierFlex, Reporter: reporter}, &modelTransport{answer: answer(time.Hour)})
-			ctx, cancel := context.WithCancel(t.Context())
-			time.AfterFunc(time.Minute, cancel)
-			start := time.Now()
+	for _, tt := range []struct {
+		name     string
+		stop     func(context.Context) (context.Context, context.CancelFunc)
+		want     error
+		wantKind string
+	}{
+		{
+			// @spec components/entity/concert/search "Caller stops during a call"
+			name: "ends when its caller cancels it, not with the budget of the request",
+			stop: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(ctx)
+				time.AfterFunc(time.Minute, cancel)
+				return ctx, cancel
+			},
+			want:     apperr.ErrCanceled,
+			wantKind: "cancelled",
+		},
+		{
+			// @spec components/entity/concert/search "Caller deadline passes during a call"
+			name: "ends at its caller's deadline, not with the budget of the request",
+			stop: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, time.Minute)
+			},
+			want:     apperr.ErrDeadlineExceeded,
+			wantKind: "deadline_exceeded",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				reporter := &recordingReporter{}
+				s := newTierSearcher(t, gemini.Config{ServiceTier: gemini.ServiceTierFlex, Reporter: reporter}, &modelTransport{answer: answer(time.Hour)})
+				ctx, cancel := tt.stop(t.Context())
+				defer cancel()
+				start := time.Now()
 
-			_, err := s.Search(ctx, artist, nil, from)
+				_, err := s.Search(ctx, artist, nil, from)
 
-			assert.ErrorIs(t, err, apperr.ErrCanceled)
-			assert.Equal(t, time.Minute, time.Since(start))
-			reported := reporter.reported()
-			require.Len(t, reported, 1)
-			assert.Equal(t, "cancelled", reported[0].gen.ErrorKind)
+				assert.ErrorIs(t, err, tt.want)
+				assert.Equal(t, time.Minute, time.Since(start))
+				reported := reporter.reported()
+				require.Len(t, reported, 1)
+				assert.Equal(t, tt.wantKind, reported[0].gen.ErrorKind)
+			})
 		})
-	})
+	}
 
 	for _, tt := range []struct {
 		name      string
