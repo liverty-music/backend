@@ -157,9 +157,18 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 		assert.Equal(t, similarMBIDs(numbers(24, 83)...), mbidsOf(got))
 	})
 
-	t.Run("of equally long lists under merged MBIDs, the smallest MBID's", func(t *testing.T) {
+	// @spec components/entity/artist/list-similar "Equally long lists under merged MBIDs"
+	t.Run("Equally long lists under merged MBIDs", func(t *testing.T) {
 		t.Parallel()
-		repo := setup(t, 5, nil, map[int]int{1: 3, 2: 3}, similar(2, 5), similar(1, 4))
+		db := newTestDB(t)
+		similarCatalog(t, db, 5, nil, map[int]int{1: 3, 2: 3})
+		repo := rdb.NewSimilarArtistRepository(db)
+		require.NoError(t, repo.ReplaceSimilar(ctx, "20261215-000003", 101313,
+			[]entity.SimilarArtists{similar(2, 5), similar(1, 4)}))
+		// Store the smaller MBID's redirect last, as its list is, so that the
+		// order the rows are read in cannot stand in for the tie rule.
+		_, err := db.Pool.Exec(ctx, `UPDATE musicbrainz.artist_redirects SET mbid = mbid WHERE merged_mbid = $1`, similarMBID(1))
+		require.NoError(t, err)
 
 		got := list(t, repo, seedOf(3), 0)
 
