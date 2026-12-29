@@ -135,10 +135,11 @@ type User struct {
 	ProviderUserID string
 	// Email is the user's email address, at most 165 characters.
 	Email string
-	// EmailVerified is whether the User confirmed Email with the code of an
-	// EmailVerification (EmailVerification.Confirm). It stays true until Email
-	// changes; what the identity provider says about the address does not
-	// count. The payment gates and passkey recovery read it.
+	// EmailVerified is whether a code sent to Email was typed: during sign-up
+	// (NewUser.EmailVerified) or later (EmailVerification.Confirm). It stays
+	// true until Email changes. What the identity provider says about an
+	// existing User's address does not count. The payment gates and passkey
+	// recovery read it.
 	EmailVerified bool
 	// Name is the user's display name.
 	Name string
@@ -177,6 +178,9 @@ type NewUser struct {
 	ProviderUserID string
 	// Email is the user's email address, at most 165 characters.
 	Email string
+	// EmailVerified is whether the code emailed to Email was typed during
+	// sign-up (User.EmailVerified of the new User).
+	EmailVerified bool
 	// Name is the user's display name.
 	Name string
 	// PreferredLanguage is the user's preferred ISO 639-1 two-letter language code
@@ -190,7 +194,7 @@ type NewUser struct {
 
 // ValidateEmail reports whether the new user's email is at most
 // [EmailMaxLen] characters. The email comes from the identity provider's
-// verified claims, so its form is not checked again here.
+// signed claims, so its form is not checked again here.
 func (n *NewUser) ValidateEmail() error {
 	if utf8.RuneCountInString(n.Email) > EmailMaxLen {
 		return apperr.New(codes.InvalidArgument, "email must be at most 165 characters")
@@ -204,6 +208,7 @@ func CreateUser(params *NewUser) *User {
 		ID:                NewID(),
 		ProviderUserID:    params.ProviderUserID,
 		Email:             params.Email,
+		EmailVerified:     params.EmailVerified,
 		Name:              params.Name,
 		PreferredLanguage: params.PreferredLanguage,
 		TimeZone:          params.TimeZone,

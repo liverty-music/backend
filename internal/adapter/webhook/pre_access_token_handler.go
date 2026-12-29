@@ -24,11 +24,12 @@ import (
 // `append_claims` array whose entries are merged into the outgoing access
 // token's claim set.
 //
-// Per identity-management spec, every issued access token MUST carry the
-// authenticated user's `email` claim. This handler extracts `email` from the
-// webhook payload's `user.human.email` field and returns it as an
-// `append_claims` entry. Machine users (no `user.human.email`) are passed
-// through with an empty `append_claims` so token issuance still succeeds.
+// Every access token of a user with an email address carries the claims
+// `email` (the payload's `user.human.email`) and `email_verified` (its
+// `user.human.is_email_verified`, false when the payload does not say so).
+// UserService.Create reads the second to tell whether the address was
+// confirmed during sign-up. Machine users (no `user.human`) are passed through
+// with an empty `append_claims` so token issuance still succeeds.
 type PreAccessTokenHandler struct {
 	validator TokenValidator
 	logger    *logging.Logger
@@ -59,6 +60,8 @@ type preAccessTokenPayload struct {
 	User struct {
 		Human *struct {
 			Email string `json:"email"`
+			// Zitadel omits the field when it is false.
+			IsEmailVerified bool `json:"is_email_verified"`
 		} `json:"human,omitempty"`
 	} `json:"user"`
 }
@@ -125,10 +128,10 @@ func (h *PreAccessTokenHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 
 	resp := preAccessTokenResponse{AppendClaims: []appendClaim{}}
 	if payload.User.Human != nil && payload.User.Human.Email != "" {
-		resp.AppendClaims = append(resp.AppendClaims, appendClaim{
-			Key:   "email",
-			Value: payload.User.Human.Email,
-		})
+		resp.AppendClaims = append(resp.AppendClaims,
+			appendClaim{Key: "email", Value: payload.User.Human.Email},
+			appendClaim{Key: "email_verified", Value: payload.User.Human.IsEmailVerified},
+		)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

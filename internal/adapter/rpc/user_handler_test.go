@@ -257,6 +257,33 @@ func TestUserHandler_Create(t *testing.T) {
 		assert.Equal(t, "ja", resp.GetUser().GetPreferredLanguage())
 	})
 
+	for _, tt := range []struct {
+		name     string
+		verified bool
+	}{
+		// @spec components/adapter/fan/api/rpc/user "Token says verified"
+		{name: "tell the usecase the email is verified when the token says so", verified: true},
+		// @spec components/adapter/fan/api/rpc/user "Token does not say"
+		{name: "tell the usecase the email is not verified when the token does not say", verified: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, userUC := newUserHandler(t)
+			userUC.EXPECT().Create(mock.Anything, mock.MatchedBy(func(nu *entity.NewUser) bool {
+				return nu.EmailVerified == tt.verified
+			})).Return(&entity.User{ID: testCallerUserID, Email: "id@example.com", EmailVerified: tt.verified}, nil).Once()
+			ctx := authctx.WithClaims(context.Background(), &authctx.Claims{Sub: testCallerExtID, Email: "id@example.com", Name: "Identity Name", EmailVerified: tt.verified})
+
+			resp, err := h.Create(ctx, &userv1.CreateRequest{
+				Email:             &entitypb.Email{Value: "id@example.com"},
+				PreferredLanguage: "ja",
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.verified, resp.GetUser().GetEmailVerified())
+		})
+	}
+
 	// @spec components/adapter/fan/api/rpc/user "Request email differs from the identity"
 	t.Run("take the email from the sign-in identity, not the request", func(t *testing.T) {
 		t.Parallel()
