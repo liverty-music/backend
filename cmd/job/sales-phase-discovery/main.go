@@ -10,12 +10,10 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 	_ "time/tzdata" // embed IANA timezone DB; distroless/static has no system tzdata
 
+	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/analyticslog"
@@ -32,19 +30,10 @@ const (
 )
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "sales-phase-discovery job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "sales-phase-discovery", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting sales-phase-discovery job")
 
 	var app *di.TicketSaleDiscoveryJobApp
@@ -83,11 +72,7 @@ func run(bootLogger *logging.Logger) error {
 		return err
 	})
 
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "sales-phase-discovery: interrupted by signal",
-			slog.String("cause", cause.Error()),
-		)
-	}
+	unfinished := jobrun.Unfinished(ctx, result.CircuitBroken)
 
 	// Artists the run did not reach are not counted as succeeded.
 	app.Logger.Info(ctx, "sales-phase-discovery: complete", analyticslog.Attrs(analyticslog.TopicJobResult,
@@ -97,7 +82,7 @@ func run(bootLogger *logging.Logger) error {
 		slog.Int("failures", result.Failed),
 		slog.Bool("circuit_broken", result.CircuitBroken),
 	)...)
-	return nil
+	return unfinished
 }
 
 // discoverResult is how far a run got: the artists it reached, the searches
@@ -126,7 +111,7 @@ func discoverArtists(ctx context.Context, logger *logging.Logger, artists []*ent
 		)
 		err := discover(itemCtx, artist)
 		if err != nil && ctx.Err() != nil {
-			// Asked to stop: not a failure; the artist is left to the next run.
+			// Asked to stop: no failure of this artist; it is left to the next run.
 			span.End()
 			result.Attempted--
 			break

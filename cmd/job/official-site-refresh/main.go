@@ -4,11 +4,9 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
+	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/pkg/analyticslog"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -21,19 +19,10 @@ import (
 const fallbackShutdownTimeout = 10 * time.Second
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "official site refresh job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "official site refresh", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting official site refresh job")
 
 	// Register shutdown before DI so partially-initialized resources are
@@ -65,11 +54,7 @@ func run(bootLogger *logging.Logger) error {
 		return err
 	}
 
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal",
-			slog.String("cause", cause.Error()),
-		)
-	}
+	unfinished := jobrun.Unfinished(ctx, summary.CircuitBroken)
 
 	app.Logger.Info(ctx, "official site refresh job complete", analyticslog.Attrs(analyticslog.TopicJobResult,
 		slog.Int("followed_artists", summary.Followed),
@@ -81,5 +66,5 @@ func run(bootLogger *logging.Logger) error {
 		slog.Bool("circuit_broken", summary.CircuitBroken),
 	)...)
 
-	return nil
+	return unfinished
 }

@@ -10,12 +10,10 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 	_ "time/tzdata" // embed IANA timezone DB; distroless/static has no system tzdata
 
+	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/pkg/analyticslog"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -26,19 +24,10 @@ import (
 const remindersFallbackShutdownTimeout = 10 * time.Second
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "sales-reminders job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "sales-reminders", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting sales-reminders job")
 
 	var app *di.SalesRemindersJobApp
@@ -68,8 +57,10 @@ func run(bootLogger *logging.Logger) error {
 		return err
 	}
 
+	unfinished := jobrun.Unfinished(ctx, false)
+
 	app.Logger.Info(ctx, "sales-reminders: scan complete", analyticslog.Attrs(analyticslog.TopicJobResult,
 		slog.Int("reminders_published", published),
 	)...)
-	return nil
+	return unfinished
 }

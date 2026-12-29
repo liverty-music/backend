@@ -7,11 +7,9 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
+	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/pkg/analyticslog"
 	"github.com/liverty-music/backend/pkg/shutdown"
@@ -24,19 +22,10 @@ import (
 const fallbackShutdownTimeout = 10 * time.Second
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "venue coordinates refresh job failed", err)
-		// Exit non-zero so the Job is recorded as failed; the next day's run
-		// lists the Venues this one could not refresh.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "venue coordinates refresh", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	start := time.Now()
 	bootLogger.Info(ctx, "starting venue coordinates refresh job")
 
