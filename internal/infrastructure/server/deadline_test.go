@@ -11,6 +11,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,10 @@ func TestConnectServer_AnswersDeadlineExceededWhenTheCallersTimeEnds(t *testing.
 	url := testutil.NewDatabase(t).URL("app")
 
 	// Another transaction holds the table the call reads.
-	blocker, err := newAPIPool(t, url, 1).Begin(context.Background())
+	// Setup: it must not fail on a slow machine that takes long to connect.
+	setup, cancel := usecase.MustFinish(context.Background(), time.Minute)
+	defer cancel()
+	blocker, err := newAPIPool(t, url, 1).Begin(setup)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = blocker.Rollback(context.Background()) })
 	_, err = blocker.Exec(context.Background(), `LOCK TABLE artists IN ACCESS EXCLUSIVE MODE`)

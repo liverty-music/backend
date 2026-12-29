@@ -122,8 +122,12 @@ func TestUserDelete_BusyDatabaseDuringTheWait(t *testing.T) {
 	}
 	t.Cleanup(release)
 	api := s.start(func() {
+		// Setup: taken without the API's wait limit, which a slow machine can
+		// reach while it is still making a connection.
+		setup, cancel := usecase.MustFinish(ctx, time.Minute)
+		defer cancel()
 		for range s.apiPool.Raw().Config().MaxConns {
-			conn, err := s.apiPool.Acquire(ctx)
+			conn, err := s.apiPool.Acquire(setup)
 			require.NoError(t, err)
 			held = append(held, conn)
 		}
