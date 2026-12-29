@@ -677,19 +677,12 @@ COMMENT ON COLUMN rejected_concerts.reject_time IS 'Timestamp when the concert w
 -- ============================================================
 
 -- Users indexes
-CREATE INDEX IF NOT EXISTS idx_users_provider_user_id ON users(provider_user_id);
-COMMENT ON INDEX idx_users_provider_user_id IS 'Speeds up user lookup by the identity provider''s ID (Zitadel sub claim)';
-
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower ON users(lower(email));
 COMMENT ON INDEX uq_users_email_lower IS 'One user per email address when letter case is ignored; also serves the lookup by email that ignores letter case (passkey recovery)';
 
 -- Artists indexes
 CREATE INDEX IF NOT EXISTS idx_artists_name ON artists(name);
 COMMENT ON INDEX idx_artists_name IS 'Speeds up artist search by name';
-
--- Artist official site indexes
-CREATE INDEX IF NOT EXISTS idx_artist_official_site_artist_id ON artist_official_site(artist_id);
-COMMENT ON INDEX idx_artist_official_site_artist_id IS 'Optimizes retrieval of official site for an artist';
 
 -- Venues indexes
 CREATE UNIQUE INDEX IF NOT EXISTS idx_venues_google_place_id ON venues (google_place_id) WHERE google_place_id IS NOT NULL;
@@ -722,9 +715,6 @@ CREATE INDEX IF NOT EXISTS idx_concert_artists_artist_id ON concert_artists(arti
 COMMENT ON INDEX idx_concert_artists_artist_id IS 'Optimizes lookup of all events for a given artist (reverse direction of the composite PK)';
 
 -- Followed artists indexes
-CREATE INDEX IF NOT EXISTS idx_followed_artists_user_id ON followed_artists(user_id);
-COMMENT ON INDEX idx_followed_artists_user_id IS 'Optimizes retrieval of all followed artists for a user';
-
 CREATE INDEX IF NOT EXISTS idx_followed_artists_artist_id ON followed_artists(artist_id);
 COMMENT ON INDEX idx_followed_artists_artist_id IS 'Optimizes finding all followers of an artist';
 
@@ -752,6 +742,9 @@ COMMENT ON INDEX uq_concert_candidates_by_listed_name IS 'Natural-key dedup fall
 CREATE INDEX IF NOT EXISTS idx_concert_candidates_find_time ON concert_candidates(find_time);
 COMMENT ON INDEX idx_concert_candidates_find_time IS 'Orders the review queue by discovery time';
 
+CREATE INDEX IF NOT EXISTS idx_concert_candidates_series_id ON concert_candidates(series_id);
+COMMENT ON INDEX idx_concert_candidates_series_id IS 'Optimizes reading and deleting a series'' candidates and the foreign key check of a series delete';
+
 -- Rejected concerts indexes
 CREATE INDEX IF NOT EXISTS idx_rejected_concerts_artist_id ON rejected_concerts(artist_id);
 COMMENT ON INDEX idx_rejected_concerts_artist_id IS 'Supports per-artist analysis of repeated rejection patterns and discovery reading an artist''s entries';
@@ -773,9 +766,6 @@ COMMENT ON COLUMN organizer_artists.artist_id IS 'Artist represented by the orga
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_organizer_artists_artist_id ON organizer_artists(artist_id);
 COMMENT ON INDEX uq_organizer_artists_artist_id IS 'Each artist is represented by at most one organizer';
-
-CREATE INDEX IF NOT EXISTS idx_organizer_artists_organizer_id ON organizer_artists(organizer_id);
-COMMENT ON INDEX idx_organizer_artists_organizer_id IS 'Optimizes listing the artists an organizer represents';
 
 -- Identity verifications table
 -- The result of a fan's 本人確認 (identity check): binds one account (users
@@ -913,9 +903,6 @@ COMMENT ON COLUMN ticket_sale_reminders.ticket_sale_id IS 'Reference to the tick
 COMMENT ON COLUMN ticket_sale_reminders.stage IS 'Reminder stage: 1=APPLY_OPEN (at the start for a lottery, 30 minutes before it for a first-come sale), 2=APPLY_CLOSE_24H (24h before the end, lottery only). 3 (APPLY_CLOSE_1H) and 4 (RESULT_DAY) are not used.';
 COMMENT ON COLUMN ticket_sale_reminders.send_time IS 'Timestamp when the reminder was dispatched';
 
-CREATE INDEX IF NOT EXISTS idx_ticket_sale_reminders_user_id ON ticket_sale_reminders(user_id);
-COMMENT ON INDEX idx_ticket_sale_reminders_user_id IS 'Optimizes lookup of all reminders for a user';
-
 CREATE INDEX IF NOT EXISTS idx_ticket_sale_reminders_ticket_sale_id ON ticket_sale_reminders(ticket_sale_id);
 COMMENT ON INDEX idx_ticket_sale_reminders_ticket_sale_id IS 'Optimizes lookup of all reminder records for a ticket sale';
 
@@ -1050,6 +1037,9 @@ COMMENT ON INDEX idx_orders_ticket_stock_status IS 'Optimizes the sold and held 
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_card_authorization_id ON orders(card_authorization_id) WHERE card_authorization_id IS NOT NULL;
 COMMENT ON INDEX uq_orders_card_authorization_id IS 'At most one order per card authorization; the lookup of a lottery entry, checkout or resale entry by its card authorization';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_provider_payment_id ON orders(provider_payment_id) WHERE provider_payment_id IS NOT NULL;
+COMMENT ON INDEX uq_orders_provider_payment_id IS 'At most one order per captured payment; the lookup of the order a dispute is about';
 
 -- Order refunds: the refund record of a Refunded order. A row exists exactly
 -- for an order with status 2 (Refunded); Order.CommitRefund is its only writer
@@ -1257,6 +1247,9 @@ COMMENT ON COLUMN resale_listings.ticket_stock_id IS 'The ticket stock the ticke
 CREATE UNIQUE INDEX IF NOT EXISTS uq_resale_listings_listed_ticket ON resale_listings(ticket_id) WHERE status = 1;
 COMMENT ON INDEX uq_resale_listings_listed_ticket IS 'At most one Listed listing per ticket: a concurrent second listing loses with a unique violation';
 
+CREATE INDEX IF NOT EXISTS idx_resale_listings_ticket_id ON resale_listings(ticket_id);
+COMMENT ON INDEX idx_resale_listings_ticket_id IS 'Optimizes finding a ticket''s listings in any status and the foreign key check of a ticket delete';
+
 CREATE INDEX IF NOT EXISTS idx_resale_listings_listed_by_ticket_stock ON resale_listings(ticket_stock_id, create_time) WHERE status = 1;
 COMMENT ON INDEX idx_resale_listings_listed_by_ticket_stock IS 'Optimizes listing the open listings of a ticket stock, oldest first';
 
@@ -1332,6 +1325,9 @@ COMMENT ON INDEX idx_settlements_status IS 'Optimizes the payout sweeper''s List
 
 CREATE INDEX IF NOT EXISTS idx_settlements_organizer_id ON settlements(organizer_id);
 COMMENT ON INDEX idx_settlements_organizer_id IS 'Optimizes listing an Organizer''s settlements for the console';
+
+CREATE INDEX IF NOT EXISTS idx_settlements_event_id ON settlements(event_id);
+COMMENT ON INDEX idx_settlements_event_id IS 'Optimizes the blocker check and the deletes of an event removal';
 
 -- Disputes: one row per dispute a card issuer opened against an Order's
 -- captured payment. One payment can carry more than one.
@@ -1485,6 +1481,9 @@ COMMENT ON COLUMN admissions.admit_time IS 'When the ticket was let in; equal to
 
 CREATE INDEX IF NOT EXISTS idx_admissions_scanner_id ON admissions(scanner_id);
 COMMENT ON INDEX idx_admissions_scanner_id IS 'Supports the scanners foreign key and per-scanner admission lookups';
+
+CREATE INDEX IF NOT EXISTS idx_admissions_event_id ON admissions(event_id);
+COMMENT ON INDEX idx_admissions_event_id IS 'Supports the events foreign key and the blocker check and deletes of an event removal';
 
 -- Rejected scans: the append-only note of a refused scan or of one refused
 -- ticket in it. ticket_id is absent exactly for reason Forged. It carries no
