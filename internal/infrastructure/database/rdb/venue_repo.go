@@ -98,14 +98,14 @@ func (r *VenueRepository) CheckNew(ctx context.Context, venue *entity.Venue) err
 // NOTHING, so a place id stored at the same time under another admin area's
 // lock resolves to the existing row instead of erroring.
 //
-// A listed venue name that is missing (entity.NormalizeVenueName) is stored as
-// none.
+// A listed venue name that is missing (it has no entity.ListedVenueKey) is
+// stored as none.
 func (r *VenueRepository) Create(ctx context.Context, venue *entity.Venue) (string, error) {
 	if err := r.CheckNew(ctx, venue); err != nil {
 		return "", err
 	}
 	listed := venue.ListedVenueName
-	if listed != nil && entity.NormalizeVenueName(*listed) == "" {
+	if listed != nil && entity.ListedVenueKey(*listed) == "" {
 		listed = nil
 	}
 	var lat, lng *float64
@@ -164,7 +164,7 @@ func (r *VenueRepository) Create(ctx context.Context, venue *entity.Venue) (stri
 // findExisting returns the id of the venue that already is the one to create:
 // the one holding the place id (the more canonical identity), else the one
 // listed under the same name in the admin area. It returns "" when there is
-// none.
+// stored as none.
 func findExisting(ctx context.Context, q venueQuerier, placeID, listedVenueName *string, adminArea string) (string, error) {
 	if placeID != nil {
 		existing, err := scanVenue(q.QueryRow(ctx, getVenueByPlaceIDQuery, *placeID))
@@ -378,7 +378,7 @@ func (r *VenueRepository) GetByPlaceID(ctx context.Context, placeID string) (*en
 // area whose own or other listed venue name names the same venue as the given
 // one.
 func (r *VenueRepository) GetByListedName(ctx context.Context, listedVenueName, adminArea string) (*entity.Venue, error) {
-	if adminArea == "" || entity.NormalizeVenueName(listedVenueName) == "" {
+	if adminArea == "" || entity.ListedVenueKey(listedVenueName) == "" {
 		return nil, apperr.New(codes.InvalidArgument, "a listed venue name and an admin area are required")
 	}
 	v, err := selectByListedName(ctx, r.db.Pool, listedVenueName, adminArea)

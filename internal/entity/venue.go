@@ -221,7 +221,7 @@ type VenueRepository interface {
 	// # Possible errors
 	//
 	//  - InvalidArgument: If the admin area is empty or the name is missing
-	//    ([NormalizeVenueName]).
+	//    (it has no [ListedVenueKey]).
 	//  - NotFound: If no venue of the admin area is listed under that name.
 	GetByListedName(ctx context.Context, listedVenueName, adminArea string) (*Venue, error)
 

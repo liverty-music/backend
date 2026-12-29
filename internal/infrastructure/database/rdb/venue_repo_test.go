@@ -654,17 +654,23 @@ func TestVenueRepository_Create_UnannouncedListedName(t *testing.T) {
 	repo := rdb.NewVenueRepository(db)
 	ctx := context.Background()
 
-	var ids []string
-	for range 2 {
-		id, err := repo.Create(ctx, &entity.Venue{ID: uuid.NewV7().String(), Name: "Somewhere", AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("TBA")})
-		require.NoError(t, err)
-		ids = append(ids, id)
-	}
+	// "・" survives the normalization and has no ListedVenueKey.
+	for _, listed := range []string{"TBA", "・"} {
+		var ids []string
+		for range 2 {
+			id, err := repo.Create(ctx, &entity.Venue{ID: uuid.NewV7().String(), Name: "Somewhere", AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: &listed})
+			require.NoError(t, err, listed)
+			ids = append(ids, id)
+		}
 
-	assert.NotEqual(t, ids[0], ids[1], "a missing listed name identifies no Venue")
-	got, err := repo.Get(ctx, ids[0])
-	require.NoError(t, err)
-	assert.Nil(t, got.ListedVenueName)
+		assert.NotEqual(t, ids[0], ids[1], "a missing listed name identifies no Venue: %q", listed)
+		got, err := repo.Get(ctx, ids[0])
+		require.NoError(t, err)
+		assert.Nil(t, got.ListedVenueName, listed)
+
+		_, err = repo.GetByListedName(ctx, listed, "JP-13")
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument, listed)
+	}
 }
 
 // setOtherListedVenueNames gives a stored venue other listed venue names, as
