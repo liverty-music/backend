@@ -122,6 +122,16 @@ func TestCompare(t *testing.T) {
 		assert.Empty(t, findingsOf(t, planner, role, reach))
 	})
 
+	t.Run("a statement passed on by a promoted method", func(t *testing.T) {
+		t.Parallel()
+
+		reach := reachOf(t, "forwarded")
+
+		assert.Empty(t, reach.Unknown, "the method the compiler made has no statement of its own")
+		require.Len(t, reach.Statements, 1)
+		assert.Contains(t, reach.Statements[0].Func, "testdata/forwarded.read")
+	})
+
 	t.Run("a statement whose text cannot be worked out", func(t *testing.T) {
 		t.Parallel()
 
