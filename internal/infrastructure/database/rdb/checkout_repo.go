@@ -71,10 +71,15 @@ const (
 		INSERT INTO checkouts (id, order_id, ticket_sale_id, status, hold_expire_time)
 		VALUES ($1, $2, $3, 1, $4)
 	`
+	// checkoutSetCardAuthorizationQuery stores the card authorization $2 on the
+	// Order of the Held checkout $1. It also requires the Order to be Pending:
+	// when the update waits for a transaction that ends the Checkout and voids
+	// the Order, PostgreSQL checks the condition again on the new version of
+	// the Order only, and still sees the Checkout as Held.
 	checkoutSetCardAuthorizationQuery = `
 		UPDATE orders o SET card_authorization_id = $2
 		FROM checkouts c
-		WHERE c.order_id = o.id AND c.id = $1 AND c.status = 1
+		WHERE c.order_id = o.id AND c.id = $1 AND c.status = 1 AND o.status = 4
 		  AND (o.card_authorization_id IS NULL OR o.card_authorization_id = $2)
 	`
 	// checkoutCommitQuery judges the hold and records the commit time at the
