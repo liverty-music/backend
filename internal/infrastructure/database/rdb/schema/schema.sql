@@ -186,7 +186,7 @@ COMMENT ON COLUMN venues.admin_area_first_level IS 'Always true; with admin_area
 COMMENT ON COLUMN venues.time_zone IS 'IANA time zone of the venue, in which its events'' wall-clock times are read; one of its country''s zones, equal to the Area''s zone when the Area has one';
 COMMENT ON COLUMN venues.country_code IS 'Country of the venue, the first two letters of admin_area; with time_zone it lets the foreign key require a zone of that country';
 COMMENT ON COLUMN venues.coordinates_fetch_time IS 'When the coordinates were read from the map catalog; set exactly when they are';
-COMMENT ON COLUMN venues.listed_venue_name IS 'Raw scraped venue name as returned by Gemini; used for DB-first lookup to avoid redundant Places API calls';
+COMMENT ON COLUMN venues.listed_venue_name IS 'The name as first listed by a source or Organizer, normalized; the venue is found by it in its admin area, which avoids redundant Places API calls';
 COMMENT ON COLUMN venues.other_listed_venue_names IS 'Other listed venue names the venue is also found by: names of Venues merged into it. Only migrations write it.';
 
 -- Series type enum
@@ -675,7 +675,7 @@ COMMENT ON INDEX idx_venues_google_place_id IS 'Ensures uniqueness of Google Map
 CREATE UNIQUE INDEX IF NOT EXISTS idx_venues_listed_name_admin_area
     ON venues (listed_venue_name, admin_area) NULLS NOT DISTINCT
     WHERE listed_venue_name IS NOT NULL;
-COMMENT ON INDEX idx_venues_listed_name_admin_area IS 'One venue per scraped name and admin area: the DB-first venue lookup, and a conflict that VenueRepository.Create resolves to the existing row';
+COMMENT ON INDEX idx_venues_listed_name_admin_area IS 'One venue per exact listed venue name and admin area; VenueRepository.Create also looks for the same listed venue under a lock of the admin area';
 
 -- Series indexes (first-party authoring)
 CREATE INDEX IF NOT EXISTS idx_series_organizer_id ON series(organizer_id) WHERE organizer_id IS NOT NULL;
@@ -1634,7 +1634,7 @@ CREATE TABLE IF NOT EXISTS _correct_venue_places_backup (
     row_data JSONB NOT NULL
 );
 
-COMMENT ON TABLE _correct_venue_places_backup IS 'One-time rollback snapshot of the correction of stored venue places (correct-venue-places D6): every row the migration deleted or changed, as it was before, venues without their coordinates. No code reads it';
+COMMENT ON TABLE _correct_venue_places_backup IS 'Rollback snapshot of the one-time corrections of stored venues (correct-venue-places D6, keep-one-venue-per-hall decision 4): every row such a migration deleted or changed, as it was before, venues without their coordinates. No code reads it';
 COMMENT ON COLUMN _correct_venue_places_backup.id IS 'Surrogate key (UUIDv7), in the order the rows were saved';
 COMMENT ON COLUMN _correct_venue_places_backup.entity IS 'What the row was and what the migration did to it: the table name, followed by deleted, changed or moved';
 COMMENT ON COLUMN _correct_venue_places_backup.row_data IS 'The row before the migration, as to_jsonb of the table row';
