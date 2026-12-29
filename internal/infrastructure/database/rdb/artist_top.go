@@ -9,9 +9,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// defaultTopLimit is the number of artists ListTop returns for a limit of 0.
-const defaultTopLimit = 50
-
 // listTopArtistsQuery lists the artists offered to fans (Verified, activity
 // not ended) that perform in an upcoming fan-visible concert, one whose date
 // at its venue is today or later: first those with an upcoming concert in the
@@ -33,74 +30,17 @@ const listTopArtistsQuery = `
 	LIMIT $2
 `
 
-// countryCodeByName maps the English country names the fan app derives from
-// a device's time zone (frontend src/util/detect-country.ts) to their ISO
-// 3166-1 alpha-2 codes, the country_code of a venue. These are the only
-// names ListTop recognizes; they are not all CLDR names ("Czech Republic",
-// "Turkey"), so the countries table cannot stand in for this one.
-var countryCodeByName = map[string]string{
-	"Japan":                "JP",
-	"South Korea":          "KR",
-	"China":                "CN",
-	"Taiwan":               "TW",
-	"Singapore":            "SG",
-	"Thailand":             "TH",
-	"Indonesia":            "ID",
-	"Philippines":          "PH",
-	"Vietnam":              "VN",
-	"Malaysia":             "MY",
-	"India":                "IN",
-	"United States":        "US",
-	"Canada":               "CA",
-	"Mexico":               "MX",
-	"Brazil":               "BR",
-	"Argentina":            "AR",
-	"Chile":                "CL",
-	"Colombia":             "CO",
-	"Peru":                 "PE",
-	"United Kingdom":       "GB",
-	"Germany":              "DE",
-	"France":               "FR",
-	"Italy":                "IT",
-	"Spain":                "ES",
-	"Netherlands":          "NL",
-	"Belgium":              "BE",
-	"Switzerland":          "CH",
-	"Austria":              "AT",
-	"Sweden":               "SE",
-	"Norway":               "NO",
-	"Denmark":              "DK",
-	"Finland":              "FI",
-	"Poland":               "PL",
-	"Czech Republic":       "CZ",
-	"Hungary":              "HU",
-	"Portugal":             "PT",
-	"Ireland":              "IE",
-	"Greece":               "GR",
-	"Romania":              "RO",
-	"Turkey":               "TR",
-	"Russia":               "RU",
-	"Ukraine":              "UA",
-	"Australia":            "AU",
-	"New Zealand":          "NZ",
-	"United Arab Emirates": "AE",
-	"Israel":               "IL",
-	"South Africa":         "ZA",
-	"Egypt":                "EG",
-	"Nigeria":              "NG",
-}
-
 // ListTop returns the artists offered to fans that have an upcoming concert,
 // those with one in the named country first (see listTopArtistsQuery). A
-// country name countryCodeByName does not hold, the empty one included,
-// orders every artist by its upcoming concerts anywhere. A limit of 0 means
-// defaultTopLimit.
+// country name [entity.TopCountryCode] does not recognize orders every artist
+// by its upcoming concerts anywhere. A limit of 0 means
+// [entity.DefaultTopLimit].
 func (r *ArtistRepository) ListTop(ctx context.Context, country string, limit int32) ([]*entity.Artist, error) {
 	if limit <= 0 {
-		limit = defaultTopLimit
+		limit = entity.DefaultTopLimit
 	}
 	var code *string
-	if c, ok := countryCodeByName[country]; ok {
+	if c, ok := entity.TopCountryCode(country); ok {
 		code = &c
 	}
 
