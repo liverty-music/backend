@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
@@ -182,6 +183,40 @@ func TestUserUseCase_RunApplyEmailChange(t *testing.T) {
 		_, err = d.uc.RunApplyEmailChange(ctx, flow, in)
 
 		assert.NoError(t, err)
+	})
+
+	t.Run("payment provider does not answer", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/infrastructure/backend/process/database-decisions "Payment provider does not answer about an email address"
+		synctest.Test(t, func(t *testing.T) {
+			d := newEmailChangeDeps(t)
+			d.user("new@example.com")
+			d.paid()
+			d.identities.EXPECT().SetIdentityEmail(mock.Anything, "identity-1", "new@example.com").Return(nil).Once()
+			// The first call is never answered. It has a limit of its own: the
+			// workflow's is 24 hours.
+			d.customers.EXPECT().SetCustomerEmail(mock.Anything, "cus_1", "new@example.com").
+				RunAndReturn(func(ctx context.Context, _, _ string) error {
+					select {
+					case <-ctx.Done():
+						return apperr.Wrap(ctx.Err(), codes.Unavailable, "payment provider")
+					case <-time.After(24 * time.Hour):
+						return apperr.New(codes.Internal, "the call has no limit")
+					}
+				}).Once()
+			d.customers.EXPECT().SetCustomerEmail(mock.Anything, "cus_1", "new@example.com").Return(nil).Once()
+			flow := newReplayFlow()
+			start := time.Now()
+
+			_, err := d.uc.RunApplyEmailChange(t.Context(), flow, in)
+
+			// The step ends, and the User's lock with it, with an error the
+			// engine tries again.
+			require.ErrorIs(t, err, apperr.ErrUnavailable)
+			assert.Equal(t, 30*time.Second, time.Since(start))
+			_, err = d.uc.RunApplyEmailChange(t.Context(), flow, in)
+			assert.NoError(t, err)
+		})
 	})
 
 	t.Run("account deleted since", func(t *testing.T) {
