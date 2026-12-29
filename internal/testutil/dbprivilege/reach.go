@@ -278,7 +278,7 @@ func (w *walk) collect() Reach {
 		for _, block := range f.Blocks {
 			for _, instr := range block.Instrs {
 				if call, ok := instr.(ssa.CallInstruction); ok {
-					c.call(name, f.Synthetic != "" && f.Signature.Recv() != nil, call.Common())
+					c.call(name, isForwarder(f), call.Common())
 				}
 			}
 		}
@@ -286,9 +286,22 @@ func (w *walk) collect() Reach {
 	return c.reach
 }
 
+// isForwarder reports whether f is a method the compiler made to forward a
+// call, such as a promoted method of an embedded field. An instance of a
+// generic method, which the compiler makes too, has a body of its own.
+func isForwarder(f *ssa.Function) bool {
+	return f.Signature.Recv() != nil && strings.HasPrefix(f.Synthetic, "wrapper for ")
+}
+
 // call records what the call of the function name hands to pgx, if anything.
 func (c *collector) call(name string, forwarder bool, call *ssa.CallCommon) {
-	if arg, ok := startCall(call); ok && !forwarder {
+	// A method the compiler made to forward a call, such as a promoted method
+	// of an embedded pgx.Tx, has nothing of its own: what its caller hands it
+	// is read where the caller calls it.
+	if forwarder {
+		return
+	}
+	if arg, ok := startCall(call); ok {
 		c.start(name, arg)
 		return
 	}

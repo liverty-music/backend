@@ -2,9 +2,35 @@ package usecase
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 )
+
+// ErrNoFreeConnection is what a database call of an API server fails with,
+// as Unavailable, when it got no connection for as long as a call waits for
+// one while other calls held theirs: the server is busy. The database was not
+// asked anything.
+var ErrNoFreeConnection = errors.New("no database connection became free")
+
+type mustFinishKey struct{}
+
+// MustFinish returns the context of work that has to finish whether or not its
+// caller is still there: it is not canceled with the call but ends after
+// limit, and it waits for a database connection within that time instead of
+// failing with [ErrNoFreeConnection] as a call would. Work that may be given up
+// is detached without it, and keeps the limit of a call.
+func MustFinish(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), mustFinishKey{}, true), limit)
+}
+
+// HasToFinish reports whether ctx is one [MustFinish] returned, or a
+// context derived from it.
+func HasToFinish(ctx context.Context) bool {
+	must, _ := ctx.Value(mustFinishKey{}).(bool)
+	return must
+}
 
 // Transactor runs a check and the writes that depend on it in one database
 // transaction, one after the other with every other run that locks the same

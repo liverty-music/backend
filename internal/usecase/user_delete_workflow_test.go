@@ -82,6 +82,7 @@ func TestUserUseCase_Delete(t *testing.T) {
 	}{
 		{
 			// @spec components/usecase/user/delete "Existing user"
+			// @spec components/usecase/user/delete "Order of the removal"
 			name: "removes the user and then the identity",
 		},
 		{
@@ -284,6 +285,7 @@ func TestUserUseCase_RunDeleteUser(t *testing.T) {
 	})
 
 	// @spec components/usecase/user/delete "Identity provider down for a minute"
+	// @spec components/usecase/user/delete "Removal takes longer than the wait"
 	t.Run("Delete succeeds when the wait ends first, and the run removes the identity later", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)

@@ -13,6 +13,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/dbproxy"
 )
 
 var (
@@ -126,14 +127,14 @@ func TestCatalogArtistRepository_GetAppliedDump(t *testing.T) {
 func TestCatalogArtistRepository_GetAppliedDump_StoreUnreachable(t *testing.T) {
 	t.Parallel()
 	clone := testutil.NewDatabase(t)
-	proxy := startProxy(t, clone.Port)
+	proxy := dbproxy.Start(t, clone.Port)
 	through := clone
-	through.Port = proxy.port()
+	through.Port = proxy.Port()
 	repo := rdb.NewCatalogArtistRepository(openTestDB(t, through, 2))
 	_, err := repo.GetAppliedDump(context.Background())
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 
-	proxy.stop()
+	proxy.Stop()
 
 	for range 4 {
 		_, err = repo.GetAppliedDump(context.Background())
@@ -402,9 +403,9 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 func TestCatalogArtistRepository_Sync_StoreUnreachable(t *testing.T) {
 	t.Parallel()
 	clone := testutil.NewDatabase(t)
-	proxy := startProxy(t, clone.Port)
+	proxy := dbproxy.Start(t, clone.Port)
 	through := clone
-	through.Port = proxy.port()
+	through.Port = proxy.Port()
 	db := openTestDB(t, through, 2)
 	repo := rdb.NewCatalogArtistRepository(db)
 	artists := []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "One"))}
@@ -412,7 +413,7 @@ func TestCatalogArtistRepository_Sync_StoreUnreachable(t *testing.T) {
 	_, err := repo.Sync(context.Background(), "A", markets, artists, nil)
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 
-	proxy.stop()
+	proxy.Stop()
 
 	for range 4 {
 		_, err = repo.Sync(context.Background(), "B", markets, artists, nil)

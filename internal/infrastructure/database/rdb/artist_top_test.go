@@ -7,6 +7,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/dbproxy"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -194,14 +195,14 @@ func TestArtistRepository_ListTop_StoreUnreachable(t *testing.T) {
 	ctx := context.Background()
 	clone := testutil.NewDatabase(t)
 
-	proxy := startProxy(t, clone.Port)
+	proxy := dbproxy.Start(t, clone.Port)
 	through := clone
-	through.Port = proxy.port()
+	through.Port = proxy.Port()
 	repo := rdb.NewArtistRepository(openTestDB(t, through, 2), testAnnouncer)
 	_, err := repo.ListTop(ctx, "Japan", 0)
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 
-	proxy.stop()
+	proxy.Stop()
 
 	// The first calls use the connections the stop broke; later ones fail to
 	// connect.

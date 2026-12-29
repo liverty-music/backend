@@ -147,7 +147,7 @@ func (r *CatalogArtistRepository) readCopy(ctx context.Context, fn func(pgx.Tx) 
 // readCatalogCopy is [CatalogArtistRepository.readCopy] for every repository
 // that reads the copy.
 func readCatalogCopy(ctx context.Context, db *Database, fn func(pgx.Tx) error) error {
-	tx, err := db.Pool.Raw().BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := db.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return toAppErr(err, "failed to begin reading the catalog copy")
 	}

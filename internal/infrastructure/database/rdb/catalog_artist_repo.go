@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 
@@ -110,7 +109,7 @@ func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, marke
 	// second run waits here and then diffs the copy as the first left it. The
 	// same connection runs every transaction, because a first import takes
 	// several and the pool of a job may hold one connection only.
-	conn, err := r.db.Pool.Raw().Acquire(ctx)
+	conn, err := r.db.Pool.Acquire(ctx)
 	if err != nil {
 		return entity.CatalogSyncResult{}, toAppErr(err, "failed to connect for the catalog sync")
 	}
@@ -152,7 +151,7 @@ func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, marke
 
 // syncFirstImport fills a copy that holds no dump, chunk by chunk, and ends
 // with the transaction that finish makes.
-func (r *CatalogArtistRepository) syncFirstImport(ctx context.Context, conn *pgxpool.Conn, dumpID string, artists []entity.MarketedCatalogArtist, finish func(pgx.Tx, []string) error) (entity.CatalogSyncResult, error) {
+func (r *CatalogArtistRepository) syncFirstImport(ctx context.Context, conn *Conn, dumpID string, artists []entity.MarketedCatalogArtist, finish func(pgx.Tx, []string) error) (entity.CatalogSyncResult, error) {
 	existing, err := readFingerprints(ctx, conn)
 	if err != nil {
 		return entity.CatalogSyncResult{}, err
@@ -173,7 +172,7 @@ func (r *CatalogArtistRepository) syncFirstImport(ctx context.Context, conn *pgx
 
 // inTx runs fn in a transaction on conn, whose session holds the lock of the
 // catalog sync, refuses a dump older than the one the copy holds, and commits.
-func (r *CatalogArtistRepository) inTx(ctx context.Context, conn *pgxpool.Conn, dumpID string, fn func(pgx.Tx) error) error {
+func (r *CatalogArtistRepository) inTx(ctx context.Context, conn *Conn, dumpID string, fn func(pgx.Tx) error) error {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return toAppErr(err, "failed to begin the catalog sync")
@@ -195,7 +194,7 @@ func (r *CatalogArtistRepository) inTx(ctx context.Context, conn *pgxpool.Conn, 
 // releaseCatalogSyncConn frees the lock of the session and returns the
 // connection to the pool. A connection whose lock cannot be freed is closed
 // instead, so a lock never outlives the run.
-func releaseCatalogSyncConn(ctx context.Context, conn *pgxpool.Conn) {
+func releaseCatalogSyncConn(ctx context.Context, conn *Conn) {
 	ctx = context.WithoutCancel(ctx)
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, catalogSyncLockKey); err != nil {
 		_ = conn.Hijack().Close(ctx)

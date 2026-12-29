@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
@@ -115,11 +116,21 @@ func (uc *followUseCase) Follow(ctx context.Context, userID string, artistID str
 	uc.logger.Info(ctx, "User followed artist", slog.String("user_id", userID), slog.String("artist_id", artistID))
 	uc.metrics.RecordFollow(ctx, "follow")
 
-	bgCtx := context.WithoutCancel(ctx)
-	go uc.resolveAndPersistOfficialSite(bgCtx, artistID)
+	// It waits for a database connection only as long as a call does, so that
+	// these lookups never queue up ahead of calls on a busy server: the
+	// official site refresh job picks up an artist one of them misses.
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), officialSiteLookupTimeout)
+	go func() {
+		defer cancel()
+		uc.resolveAndPersistOfficialSite(lookupCtx, artistID)
+	}()
 
 	return nil
 }
+
+// officialSiteLookupTimeout bounds the lookup Follow starts in the background.
+// It is long enough for a burst of follows to take their turns at MusicBrainz.
+const officialSiteLookupTimeout = 5 * time.Minute
 
 // resolveAndPersistOfficialSite fetches the official site URL from MusicBrainz
 // and persists it for the given artist. It is intended to run in a background

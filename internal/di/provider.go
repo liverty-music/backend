@@ -24,6 +24,11 @@ import (
 )
 
 const (
+	// apiConnectionWaitLimit is how long a call of an API server or the
+	// webhook server waits for a database connection before it fails with
+	// Unavailable. It is longer than a passing burst and well below the 10
+	// seconds of the readiness check.
+	apiConnectionWaitLimit = 3 * time.Second
 	// receptionUnknownTokenLimit is how many calls with unknown link tokens
 	// a client may make within receptionUnknownTokenWindow before
 	// further scanner calls are refused with ResourceExhausted.
@@ -163,7 +168,7 @@ func InitializeApp(ctx context.Context) (*App, error) {
 		logger.Warn(ctx, "⚠️  CORS not configured, browser requests will fail")
 	}
 
-	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger)
+	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger, rdb.WithConnectionWaitLimit(apiConnectionWaitLimit))
 	if err != nil {
 		return nil, err
 	}

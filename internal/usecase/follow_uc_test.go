@@ -131,6 +131,12 @@ func TestFollowUseCase_Follow(t *testing.T) {
 	})
 }
 
+// hasTimeLimit reports whether ctx has a time limit.
+func hasTimeLimit(ctx context.Context) bool {
+	_, ok := ctx.Deadline()
+	return ok
+}
+
 // TestFollowUseCase_Follow_OfficialSite covers the lookup of the artist's
 // official site that Follow starts in the background after it answered. In a
 // synctest bubble, Wait returns once that work has ended.
@@ -171,7 +177,8 @@ func TestFollowUseCase_Follow_OfficialSite(t *testing.T) {
 			d := newFollowTestDeps(t)
 			d.followRepo.EXPECT().Follow(mock.Anything, "user-1", "artist-1").Return(nil).Once()
 			// The strict catalog mock expects no lookup.
-			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, "artist-1").Return(&entity.OfficialSite{}, nil).Once()
+			// Nobody waits for the lookup, so it has a time limit of its own.
+			d.artistRepo.EXPECT().GetOfficialSite(mock.MatchedBy(hasTimeLimit), "artist-1").Return(&entity.OfficialSite{}, nil).Once()
 
 			assert.NoError(t, d.uc.Follow(t.Context(), "user-1", "artist-1"))
 			synctest.Wait()
