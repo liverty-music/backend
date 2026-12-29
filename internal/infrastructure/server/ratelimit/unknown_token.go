@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/pannpers/go-logging/logging"
 )
 
 // ClientThrottle counts calls per client, such as the calls made with unknown
@@ -94,19 +95,18 @@ func (t *ClientThrottle) recentLocked(client string, now time.Time) []time.Time 
 // throttle to the given procedures: a client already blocked is refused with
 // ResourceExhausted before the handler runs, and a call whose error satisfies
 // isUnknownToken counts as one unknown-token call of its client. The client
-// is keyed by its IP as seen by the load balancer (see [ClientIP]), else by
-// the peer address. Place it inside the error-handling interceptor so it sees
-// the handler's own error.
+// is keyed by its address (see [ClientAddress]). Place it inside the
+// error-handling interceptor so it sees the handler's own error.
 //
 // It applies to unary RPCs only and passes streaming RPCs through unchanged,
 // as the v1 unary interceptor did.
-func NewUnknownTokenInterceptor(throttle *ClientThrottle, procedures map[string]bool, isUnknownToken func(error) bool) connect.ServerInterceptor {
+func NewUnknownTokenInterceptor(throttle *ClientThrottle, procedures map[string]bool, isUnknownToken func(error) bool, logger *logging.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			if spec.StreamType != connect.StreamTypeUnary || !procedures[spec.Procedure] {
 				return next(ctx, spec, stream)
 			}
-			client := clientKey(ctx)
+			client := ClientAddress(ctx, logger)
 			if throttle.Blocked(client) {
 				return connect.NewError(connect.CodeResourceExhausted,
 					"too many calls with unknown links; try again later")
@@ -128,30 +128,17 @@ func NewUnknownTokenInterceptor(throttle *ClientThrottle, procedures map[string]
 //
 // It applies to unary RPCs only and passes streaming RPCs through unchanged,
 // as the v1 unary interceptor did.
-func NewClientQuotaInterceptor(throttle *ClientThrottle, procedures map[string]bool) connect.ServerInterceptor {
+func NewClientQuotaInterceptor(throttle *ClientThrottle, procedures map[string]bool, logger *logging.Logger) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 			if spec.StreamType != connect.StreamTypeUnary || !procedures[spec.Procedure] {
 				return next(ctx, spec, stream)
 			}
-			if !throttle.Allow(clientKey(ctx)) {
+			if !throttle.Allow(ClientAddress(ctx, logger)) {
 				return connect.NewError(connect.CodeResourceExhausted,
 					"too many requests; try again later")
 			}
 			return next(ctx, spec, stream)
 		}
 	}
-}
-
-// clientKey identifies the client of the RPC served with ctx by its IP as seen
-// by the load balancer (see [ClientIP]), else by the peer address.
-func clientKey(ctx context.Context) string {
-	if client := ClientIP(requestHeader(ctx)); client != "" {
-		return client
-	}
-	var peerAddr string
-	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		peerAddr = info.PeerAddr
-	}
-	return ClientIPFromAddr(peerAddr)
 }

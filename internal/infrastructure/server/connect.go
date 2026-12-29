@@ -66,7 +66,11 @@ func interceptorChain(logger *logging.Logger, rateLimiter *ratelimit.Limiter, ex
 		logger.Error(context.Background(), "failed to create the tracing interceptor; serving without tracing", err)
 		tracingInterceptor = passThroughInterceptor
 	}
-	accessLogInterceptor := loggingconnect.NewAccessLogInterceptor(logger)
+	accessLogInterceptor := loggingconnect.NewAccessLogInterceptor(logger,
+		// The client address the limits count by. The library's remote_addr is
+		// the first entry of X-Forwarded-For, which a caller can write.
+		logging.WithHTTPHeaders([]string{ratelimit.ClientAddressHeader}),
+	)
 	validationInterceptor := validate.NewServerInterceptor()
 
 	// Interceptor chain — execution order matters.
@@ -108,7 +112,7 @@ func interceptorChain(logger *logging.Logger, rateLimiter *ratelimit.Limiter, ex
 	// extraInterceptors; validation runs last so it is innermost.
 	interceptors := []connect.ServerInterceptor{
 		tracingInterceptor,
-		ratelimit.NewInterceptor(rateLimiter),
+		ratelimit.NewInterceptor(rateLimiter, logger),
 		accessLogInterceptor,
 		apperrconnect.NewErrorHandlingInterceptor(logger),
 		newRecoverInterceptor(logger),

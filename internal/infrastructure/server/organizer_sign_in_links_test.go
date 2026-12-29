@@ -39,7 +39,7 @@ func newOrganizerSignInTestServer(t *testing.T) (organizerv1connect.OrganizerSer
 	public := auth.OrganizerPublicProcedures()
 	authFunc := auth.NewAuthFunc(authmocks.NewMockTokenValidator(t), public)
 	interceptors := []connect.ServerInterceptor{
-		ratelimit.NewClientQuotaInterceptor(ratelimit.NewClientThrottle(10, 60*time.Minute, time.Now), public),
+		ratelimit.NewClientQuotaInterceptor(ratelimit.NewClientThrottle(10, 60*time.Minute, time.Now), public, logger),
 		auth.NewOrgScopedInterceptor("organizer-console-project", public),
 	}
 	organizerUC := usecasemocks.NewMockOrganizerUseCase(t)
@@ -63,7 +63,7 @@ func newOrganizerSignInTestServer(t *testing.T) (organizerv1connect.OrganizerSer
 // signInLinksRequest is the context and SendSignInLinks request of a call
 // without a sign-in from the client at ip.
 func signInLinksRequest(email, ip string) (context.Context, *organizerv1.SendSignInLinksRequest) {
-	return withHeader(context.Background(), "X-Forwarded-For", ip),
+	return throughLoadBalancer(context.Background(), ip),
 		&organizerv1.SendSignInLinksRequest{Email: &entityv1.Email{Value: email}}
 }
 
@@ -110,7 +110,7 @@ func TestOrganizerServer_SendSignInLinks(t *testing.T) {
 		client, _, _ := newOrganizerSignInTestServer(t)
 		req := &organizerv1.SendSignInLinksRequest{}
 
-		_, err := client.SendSignInLinks(withHeader(context.Background(), "X-Forwarded-For", "203.0.113.4"), req)
+		_, err := client.SendSignInLinks(throughLoadBalancer(context.Background(), "203.0.113.4"), req)
 
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	})

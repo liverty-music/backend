@@ -784,10 +784,12 @@ func (w *apiWiring) consumerServer() *server.ConnectServer {
 		ratelimit.NewClientQuotaInterceptor(
 			ratelimit.NewClientThrottle(passkeyRecoveryClientLimit, passkeyRecoveryClientWindow, time.Now),
 			auth.FanClientLimitedProcedures(),
+			logger,
 		),
 		ratelimit.NewClientQuotaInterceptor(
 			ratelimit.NewClientThrottle(verifyEmailClientLimit, verifyEmailClientWindow, time.Now),
 			auth.FanEmailVerificationProcedures(),
+			logger,
 		),
 	}
 	srv := server.NewConnectServer(cfg.Server, logger, w.authFunc, w.rateLimiter, w.healthHandler, fanInterceptors, publicRoutes, handlers...)
@@ -944,6 +946,7 @@ func (w *apiWiring) organizerServer() *server.ConnectServer {
 		ratelimit.NewClientQuotaInterceptor(
 			ratelimit.NewClientThrottle(signInLinksClientLimit, signInLinksClientWindow, time.Now),
 			auth.OrganizerPublicProcedures(),
+			logger,
 		),
 		auth.NewOrgScopedInterceptor(cfg.OrganizerConsoleProjectID, auth.OrganizerPublicProcedures()),
 	}
@@ -973,6 +976,7 @@ func (w *apiWiring) receptionServer() *server.ConnectServer {
 			ratelimit.NewClientThrottle(receptionUnknownTokenLimit, receptionUnknownTokenWindow, time.Now),
 			auth.ReceptionPublicProcedures(),
 			func(err error) bool { return errors.Is(err, usecase.ErrUnknownScannerLinkToken) },
+			logger,
 		),
 	}
 	receptionHandlers := []server.RPCHandlerFunc{
