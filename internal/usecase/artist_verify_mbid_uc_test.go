@@ -498,7 +498,7 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 	})
 
 	// @spec components/usecase/artist/verify-mbid "Run stopped while verifying"
-	t.Run("a run asked to stop while verifying ends without an error", func(t *testing.T) {
+	t.Run("a run asked to stop while verifying counts no failed artist", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 		stopCtx, stop := context.WithCancel(ctx)
@@ -515,7 +515,7 @@ func TestArtistUseCase_RefreshDue_VerifiesUnverified(t *testing.T) {
 
 		summary, err := d.uc.RefreshDue(stopCtx)
 
-		require.NoError(t, err, "a stopped run is not a failure")
+		require.NoError(t, err, "the job, not the usecase, fails a stopped run")
 		assert.Zero(t, summary.VerifyFailed)
 		assert.Zero(t, summary.VerifyAttempted)
 		assert.False(t, summary.VerifyCircuitBroken)

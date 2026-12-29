@@ -1,4 +1,4 @@
-package jobrun
+package jobrun_test
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,14 +30,14 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	Main(logger, "helper", func(ctx context.Context, _ *logging.Logger) error {
+	jobrun.Main(logger, "helper", func(ctx context.Context, _ *logging.Logger) error {
 		switch mode {
 		case "finishes":
 			return nil
 		case "fails":
 			return errors.New("broken")
 		case "gives-up":
-			return Unfinished(ctx, true)
+			return jobrun.Unfinished(ctx, true)
 		}
 		// Works until it is asked to stop, like a loop over many items.
 		fmt.Println("working")
@@ -44,7 +45,7 @@ func TestMain(m *testing.M) {
 		case <-ctx.Done():
 		case <-time.After(30 * time.Second):
 		}
-		return Unfinished(ctx, false)
+		return jobrun.Unfinished(ctx, false)
 	})
 }
 
@@ -59,13 +60,13 @@ func TestMainExitCode(t *testing.T) {
 		noLogs   string
 	}{
 		// @spec components/infrastructure/backend/process/failure-alerts "Run that finishes its work"
-		{name: "finished run succeeds", mode: "finishes", wantCode: 0, noLogs: `"ERROR"`},
+		{name: "finished run succeeds", mode: "finishes", wantCode: 0, noLogs: "level=ERROR"},
 		// @spec components/infrastructure/backend/process/failure-alerts "Run that fails"
-		{name: "failed run fails the Job", mode: "fails", wantCode: 1, wantLogs: "helper job failed"},
+		{name: "failed run fails the Job", mode: "fails", wantCode: 1, wantLogs: `level=ERROR msg="helper job failed"`},
 		// @spec components/infrastructure/backend/process/failure-alerts "Run that gives up"
-		{name: "run that gave up fails the Job", mode: "gives-up", wantCode: 1, wantLogs: ErrCircuitBroken.Error()},
+		{name: "run that gave up fails the Job", mode: "gives-up", wantCode: 1, wantLogs: jobrun.ErrCircuitBroken.Error()},
 		// @spec components/infrastructure/backend/process/failure-alerts "Run asked to stop before it finished"
-		{name: "stopped run fails the Job without an ERROR", mode: "works", stop: true, wantCode: 1, wantLogs: "job interrupted by signal", noLogs: `"ERROR"`},
+		{name: "stopped run fails the Job without an ERROR", mode: "works", stop: true, wantCode: 1, wantLogs: `level=WARN msg="job interrupted by signal"`, noLogs: "level=ERROR"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,7 +104,7 @@ func TestUnfinished(t *testing.T) {
 	errStop := errors.New("terminated signal received")
 	cancel(errStop)
 
-	require.NoError(t, Unfinished(context.Background(), false))
-	require.ErrorIs(t, Unfinished(context.Background(), true), ErrCircuitBroken)
-	require.ErrorIs(t, Unfinished(stopped, false), errStop)
+	require.NoError(t, jobrun.Unfinished(context.Background(), false))
+	require.ErrorIs(t, jobrun.Unfinished(context.Background(), true), jobrun.ErrCircuitBroken)
+	require.ErrorIs(t, jobrun.Unfinished(stopped, false), errStop)
 }
