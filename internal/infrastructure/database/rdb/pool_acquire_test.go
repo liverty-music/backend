@@ -217,7 +217,7 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		released := make(chan struct{})
 		timer := time.AfterFunc(500*time.Millisecond, func() { release(); close(released) })
 		defer timer.Stop()
-		ctx, cancel := context.WithTimeout(usecase.MustFinish(context.Background()), 10*time.Second)
+		ctx, cancel := usecase.MustFinish(context.Background(), 10*time.Second)
 		defer cancel()
 
 		_, err := tp.Exec(ctx, `SELECT 1`)

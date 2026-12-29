@@ -881,11 +881,10 @@ func (uc *userUseCase) RequestPasskeyRecovery(ctx context.Context, email string)
 		uc.logger.Info(ctx, "passkey recovery not started: per-address limit reached")
 		return
 	}
-	bgCtx := MustFinish(ctx)
+	bgCtx, cancel := MustFinish(ctx, passkeyRecoveryTimeout)
 	uc.background(func() {
-		ctx, cancel := context.WithTimeout(bgCtx, passkeyRecoveryTimeout)
 		defer cancel()
-		uc.startPasskeyRecovery(ctx, email)
+		uc.startPasskeyRecovery(bgCtx, email)
 	})
 }
 

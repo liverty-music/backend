@@ -395,6 +395,10 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 	return nil
 }
 
+// identitiesTurnOffTimeout bounds turnOffIfDeactivated, which goes on when its
+// caller has gone.
+const identitiesTurnOffTimeout = 30 * time.Second
+
 // turnOffIfDeactivated turns off the identities of the Organizer's
 // Organization when the Organizer was deactivated while it was provisioned: the
 // deactivation could not reach the ones Provision created after it, and no
@@ -402,7 +406,8 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 // caller has gone away or the server is busy. It fails with
 // identitiesLeftOnError only.
 func (uc *organizerUseCase) turnOffIfDeactivated(ctx context.Context, org *entity.Organizer) error {
-	ctx = MustFinish(ctx)
+	ctx, cancel := MustFinish(ctx, identitiesTurnOffTimeout)
+	defer cancel()
 	current, err := uc.organizerRepo.Get(ctx, org.ID)
 	if errors.Is(err, apperr.ErrNotFound) {
 		return nil

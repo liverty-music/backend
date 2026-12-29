@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 )
@@ -16,12 +17,12 @@ var ErrNoFreeConnection = errors.New("no database connection became free")
 type mustFinishKey struct{}
 
 // MustFinish returns the context of work that has to finish whether or not its
-// caller is still there: it is not canceled with the call, and it waits for a
-// database connection as long as its own time lets it instead of failing with
-// [ErrNoFreeConnection] as a call would. Work that may be given up is detached
-// with [context.WithoutCancel] alone.
-func MustFinish(ctx context.Context) context.Context {
-	return context.WithValue(context.WithoutCancel(ctx), mustFinishKey{}, true)
+// caller is still there: it is not canceled with the call but ends after
+// limit, and it waits for a database connection within that time instead of
+// failing with [ErrNoFreeConnection] as a call would. Work that may be given up
+// is detached without it, and keeps the limit of a call.
+func MustFinish(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), mustFinishKey{}, true), limit)
 }
 
 // HasToFinish reports whether ctx is one [MustFinish] returned, or a
