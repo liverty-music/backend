@@ -12,6 +12,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/dbproxy"
 )
 
 // similarMBID returns a well-formed MBID for the test artist n.
@@ -214,12 +215,12 @@ func TestSimilarArtistRepository(t *testing.T) {
 
 // storeBehindProxy returns the repository through a proxy that a test stops to
 // make the store unreachable.
-func storeBehindProxy(t *testing.T) (*rdb.SimilarArtistRepository, *stoppableProxy) {
+func storeBehindProxy(t *testing.T) (*rdb.SimilarArtistRepository, *dbproxy.Proxy) {
 	t.Helper()
 	clone := testutil.NewDatabase(t)
-	proxy := startProxy(t, clone.Port)
+	proxy := dbproxy.Start(t, clone.Port)
 	through := clone
-	through.Port = proxy.port()
+	through.Port = proxy.Port()
 	repo := rdb.NewSimilarArtistRepository(openTestDB(t, through, 2))
 	_, err := repo.GetAppliedListeningDump(context.Background())
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
@@ -231,7 +232,7 @@ func TestSimilarArtistRepository_GetAppliedListeningDump_StoreUnreachable(t *tes
 	t.Parallel()
 	repo, proxy := storeBehindProxy(t)
 
-	proxy.stop()
+	proxy.Stop()
 
 	for range 4 {
 		_, err := repo.GetAppliedListeningDump(context.Background())
@@ -244,7 +245,7 @@ func TestSimilarArtistRepository_ReplaceSimilar_StoreUnreachable(t *testing.T) {
 	t.Parallel()
 	repo, proxy := storeBehindProxy(t)
 
-	proxy.stop()
+	proxy.Stop()
 
 	for range 4 {
 		err := repo.ReplaceSimilar(context.Background(), "20261215-000003", 1, []entity.SimilarArtists{similar(1, 2)})

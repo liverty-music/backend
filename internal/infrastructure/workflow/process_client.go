@@ -130,6 +130,9 @@ func (c *ProcessClient) Await(ctx context.Context, id string, timeout time.Durat
 			return decodeResult(id, r, out)
 		case wait.Err() != nil:
 			return toAppErr(wait.Err(), "await workflow "+id)
+		case errors.Is(err, usecase.ErrNoFreeConnection):
+			// The server is busy, which says nothing about the run: its result
+			// is not there yet, and the next poll reads again.
 		case errors.Is(err, pgx.ErrNoRows):
 			return apperr.New(codes.NotFound, "no workflow has the id "+id)
 		case err != nil:

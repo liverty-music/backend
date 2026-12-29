@@ -2,11 +2,13 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"connectrpc.com/grpchealth/v2"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 	"golang.org/x/sync/singleflight"
 )
@@ -39,16 +41,23 @@ type DBPinger interface {
 //
 // Any other service name (the empty name is what kubelet readiness and the
 // Gateway health check ask for) reports readiness: NOT_SERVING while shutting
-// down or while the database is unreachable. Readiness never adds database
-// load: at most one database check runs at a time, its result is reused for
-// readinessTTL, and concurrent probes share the check in flight. A probe that
-// ends before the check completes answers from the last completed result, or
-// NOT_SERVING before any result exists.
+// down or while the database is unreachable. A check that got no connection,
+// because every one stayed in use, learned nothing about the database: the
+// result before it stays.
+//
+// Readiness never adds database load: at most one database check runs at a
+// time, its result is reused for readinessTTL, and concurrent probes share the
+// check in flight. A probe that ends before the check completes answers from
+// the last completed result, or NOT_SERVING before any result exists.
 type HealthCheckHandler struct {
 	db           DBPinger
 	logger       *logging.Logger
 	now          func() time.Time
 	shuttingDown atomic.Bool
+	// ttl and checkTimeout are readinessTTL and readinessCheckTimeout; tests
+	// scale them down.
+	ttl          time.Duration
+	checkTimeout time.Duration
 
 	checks singleflight.Group
 	mu     sync.Mutex
@@ -64,9 +73,11 @@ type readinessResult struct {
 // NewHealthCheckHandler creates a new health check handler.
 func NewHealthCheckHandler(db DBPinger, logger *logging.Logger) *HealthCheckHandler {
 	return &HealthCheckHandler{
-		db:     db,
-		logger: logger,
-		now:    time.Now,
+		db:           db,
+		logger:       logger,
+		now:          time.Now,
+		ttl:          readinessTTL,
+		checkTimeout: readinessCheckTimeout,
 	}
 }
 
@@ -103,7 +114,7 @@ func (h *HealthCheckHandler) ready(ctx context.Context) bool {
 	h.mu.Lock()
 	last := h.last
 	h.mu.Unlock()
-	if !last.at.IsZero() && h.now().Sub(last.at) < readinessTTL {
+	if !last.at.IsZero() && h.now().Sub(last.at) < h.ttl {
 		return last.serving
 	}
 
@@ -120,10 +131,18 @@ func (h *HealthCheckHandler) ready(ctx context.Context) bool {
 
 // checkDB pings the database under its own timeout and records the result.
 func (h *HealthCheckHandler) checkDB() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), readinessCheckTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), h.checkTimeout)
 	defer cancel()
 
 	err := h.db.Ping(ctx)
+	if errors.Is(err, usecase.ErrNoFreeConnection) {
+		// Long queries or lock waits hold every connection. The database was
+		// not asked, so a busy server stays in service.
+		h.logger.Warn(ctx, "readiness check got no database connection; keeping the previous result")
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.last.serving
+	}
 	if err != nil {
 		h.logger.Error(ctx, "readiness check failed: database ping failed", err)
 	}

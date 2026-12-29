@@ -58,7 +58,7 @@ func poolConfigOf(dbCfg config.DatabaseConfig) (*pgxpool.Config, error) {
 
 // New creates a new database instance and waits, for up to startupBudget,
 // until the database answers a ping.
-func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger *logging.Logger) (*Database, error) {
+func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger *logging.Logger, opts ...PoolOption) (*Database, error) {
 	poolConfig, err := poolConfigOf(dbCfg)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger 
 	}
 
 	database := &Database{
-		Pool:   NewTracedPool(pool, dbCfg.Name, dbCfg.Host),
+		Pool:   NewTracedPool(pool, dbCfg.Name, dbCfg.Host, opts...),
 		logger: logger,
 		dialer: dialer,
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/dbproxy"
 )
 
 const readTestDump = "20261202-002233"
@@ -623,14 +624,14 @@ func TestCatalogArtistRepository_Read_StoreUnreachable(t *testing.T) {
 	direct := openTestDB(t, clone, 2)
 	seedCatalog(t, direct, []entity.MarketedCatalogArtist{relevant(catalogArtistOf(1, "LiSA"))})
 
-	proxy := startProxy(t, clone.Port)
+	proxy := dbproxy.Start(t, clone.Port)
 	through := clone
-	through.Port = proxy.port()
+	through.Port = proxy.Port()
 	repo := rdb.NewCatalogArtistRepository(openTestDB(t, through, 2))
 	_, err := repo.Search(ctx, "LiSA")
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 
-	proxy.stop()
+	proxy.Stop()
 
 	// The first calls use the connections the stop broke; later ones fail to
 	// connect.

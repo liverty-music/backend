@@ -2,9 +2,15 @@ package usecase
 
 import (
 	"context"
+	"errors"
 
 	"github.com/liverty-music/backend/internal/entity"
 )
+
+// ErrNoFreeConnection is what a database call of an API server fails with,
+// as Unavailable, when every connection stayed in use for as long as a call
+// waits for one. The database was not asked anything.
+var ErrNoFreeConnection = errors.New("no database connection became free")
 
 // Transactor runs a check and the writes that depend on it in one database
 // transaction, one after the other with every other run that locks the same

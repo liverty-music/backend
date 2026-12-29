@@ -3,6 +3,7 @@ package rpc_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"connectrpc.com/grpchealth/v2"
 	"github.com/liverty-music/backend/internal/adapter/rpc"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -133,6 +135,31 @@ func TestHealthCheckHandler_ReadinessFollowsDatabase(t *testing.T) {
 	assert.Equal(t, grpchealth.StatusServing, check(t, ctx, h, ""),
 		"ready again once the database is reachable")
 	assert.Equal(t, int32(2), db.calls.Load())
+}
+
+func TestHealthCheckHandler_NoFreeConnectionKeepsTheResult(t *testing.T) {
+	t.Parallel()
+
+	for name, before := range map[string]struct {
+		err  error
+		want grpchealth.Status
+	}{
+		"ready before":     {want: grpchealth.StatusServing},
+		"not ready before": {err: errors.New("connection refused"), want: grpchealth.StatusNotServing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db := &stubPinger{err: before.err}
+			h, clock := newHandler(t, db)
+			require.Equal(t, before.want, check(t, context.Background(), h, ""))
+
+			db.setErr(fmt.Errorf("ping: %w", usecase.ErrNoFreeConnection))
+			clock.advance(time.Minute)
+
+			assert.Equal(t, before.want, check(t, context.Background(), h, ""))
+			assert.EqualValues(t, 2, db.calls.Load(), "a check ran and learned nothing")
+		})
+	}
 }
 
 // @spec components/infrastructure/backend/process/health-probes "Shutting down"

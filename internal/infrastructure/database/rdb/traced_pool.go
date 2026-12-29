@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/liverty-music/backend/internal/usecase"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -28,16 +31,24 @@ type TracedPool struct {
 	tracer        trace.Tracer
 	dbNamespace   string
 	serverAddress string
+	// waitLimit is how long a call waits for a connection; zero is as long as
+	// its context lets it (see [WithConnectionWaitLimit]).
+	waitLimit time.Duration
+	// held counts the connections callers of tp hold.
+	held atomic.Int32
 }
 
 // NewTracedPool creates a TracedPool wrapping the given pool.
 // dbNamespace is the database name and serverAddress is the database host.
-func NewTracedPool(pool *pgxpool.Pool, dbNamespace, serverAddress string) *TracedPool {
+func NewTracedPool(pool *pgxpool.Pool, dbNamespace, serverAddress string, opts ...PoolOption) *TracedPool {
 	tp := &TracedPool{
 		inner:         pool,
 		tracer:        otel.Tracer(tracerName),
 		dbNamespace:   dbNamespace,
 		serverAddress: serverAddress,
+	}
+	for _, opt := range opts {
+		opt(tp)
 	}
 	tp.registerPoolMetrics(pool)
 	return tp
@@ -45,7 +56,8 @@ func NewTracedPool(pool *pgxpool.Pool, dbNamespace, serverAddress string) *Trace
 
 // Raw returns the pgx pool under tp, for a library that takes one: DBOS keeps
 // its workflow state over the process's own pool. Queries made through it carry
-// no span.
+// no span and wait for a connection without the wait limit, so application
+// code does not use it.
 func (tp *TracedPool) Raw() *pgxpool.Pool {
 	return tp.inner
 }
@@ -76,7 +88,7 @@ func (tp *TracedPool) Query(ctx context.Context, sql string, args ...any) (pgx.R
 	}
 	ctx, span := tp.startSpan(ctx, sql)
 
-	rows, err := tp.inner.Query(ctx, InjectTraceparent(ctx, sql), args...)
+	rows, err := tp.query(ctx, InjectTraceparent(ctx, sql), args...)
 	if err != nil {
 		recordError(span, err)
 		span.End()
@@ -93,7 +105,7 @@ func (tp *TracedPool) QueryRow(ctx context.Context, sql string, args ...any) pgx
 	}
 	ctx, span := tp.startSpan(ctx, sql)
 
-	row := tp.inner.QueryRow(ctx, InjectTraceparent(ctx, sql), args...)
+	row := tp.queryRow(ctx, InjectTraceparent(ctx, sql), args...)
 	r := &tracedRow{Row: row, span: span}
 	runtime.SetFinalizer(r, func(r *tracedRow) { r.span.End() })
 	return r
@@ -107,7 +119,7 @@ func (tp *TracedPool) Exec(ctx context.Context, sql string, args ...any) (pgconn
 	ctx, span := tp.startSpan(ctx, sql)
 	defer span.End()
 
-	tag, err := tp.inner.Exec(ctx, InjectTraceparent(ctx, sql), args...)
+	tag, err := tp.exec(ctx, InjectTraceparent(ctx, sql), args...)
 	if err != nil {
 		recordError(span, err)
 	}
@@ -122,7 +134,7 @@ func (tp *TracedPool) Begin(ctx context.Context) (pgx.Tx, error) {
 	)
 	defer span.End()
 
-	begin := tp.inner.Begin
+	begin := func(ctx context.Context) (pgx.Tx, error) { return tp.BeginTx(ctx, pgx.TxOptions{}) }
 	if joined, _ := ctx.Value(stepTxKey{}).(bool); joined {
 		if step, ok := boundTx(ctx); ok {
 			begin = step.Begin
@@ -136,9 +148,25 @@ func (tp *TracedPool) Begin(ctx context.Context) (pgx.Tx, error) {
 	return &TracedTx{inner: tx, tracer: tp.tracer, dbNamespace: tp.dbNamespace, serverAddress: tp.serverAddress}, nil
 }
 
-// Ping delegates to the inner pool.
+// Ping asks the database for an answer. It waits for a connection without the
+// wait limit: callers ahead of it leave after at most that limit, so it gets
+// one of the next connections given back.
+//
+// # Possible errors
+//
+//   - an error wrapping [usecase.ErrNoFreeConnection]: ctx ended while every
+//     connection was in use, so the database was not asked anything.
+//   - the error of the failed connection attempt or of the ping.
 func (tp *TracedPool) Ping(ctx context.Context) error {
-	return tp.inner.Ping(ctx)
+	conn, err := tp.take(ctx)
+	if err != nil {
+		if ctx.Err() != nil && tp.allInUse() {
+			return fmt.Errorf("%w: %w", usecase.ErrNoFreeConnection, err)
+		}
+		return err
+	}
+	defer conn.Release()
+	return conn.Ping(ctx)
 }
 
 // Close delegates to the inner pool.

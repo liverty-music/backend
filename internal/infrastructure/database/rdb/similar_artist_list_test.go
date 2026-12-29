@@ -253,7 +253,7 @@ func TestSimilarArtistRepository_ListSimilar_StoreUnreachable(t *testing.T) {
 	t.Parallel()
 	repo, proxy := storeBehindProxy(t)
 
-	proxy.stop()
+	proxy.Stop()
 
 	for range 4 {
 		_, err := repo.ListSimilar(context.Background(), entity.NewArtist("Seed", similarMBID(1)), 0)
