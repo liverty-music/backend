@@ -1,6 +1,8 @@
 package rdb_test
 
 import (
+	"context"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,4 +21,29 @@ func TestToAppErr_TransactionRollbackIsUnavailable(t *testing.T) {
 			assert.NotErrorIs(t, err, apperr.ErrAborted)
 		})
 	}
+}
+
+func TestToAppErr_ContextEnd(t *testing.T) {
+	t.Parallel()
+	// The error pgx returns for a query whose context ended.
+	ended := func(cause error) error { return fmt.Errorf("timeout: %w", cause) }
+
+	t.Run("give a call whose time ended the code DeadlineExceeded", func(t *testing.T) {
+		t.Parallel()
+
+		err := rdb.ToAppErr(ended(context.DeadlineExceeded), "failed")
+
+		assert.ErrorIs(t, err, apperr.ErrDeadlineExceeded)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("leave a cancelled call to the interceptor", func(t *testing.T) {
+		t.Parallel()
+
+		err := rdb.ToAppErr(ended(context.Canceled), "failed")
+
+		assert.ErrorIs(t, err, context.Canceled)
+		var appErr *apperr.AppErr
+		assert.NotErrorAs(t, err, &appErr)
+	})
 }

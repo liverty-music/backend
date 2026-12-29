@@ -16,7 +16,9 @@ import (
 
 // toAppErr converts a database error into a structured application error.
 // It maps specific PostgreSQL error codes to appropriate apperr codes
-// (pgErrorCodes) and a failure to reach the database to Unavailable.
+// (pgErrorCodes), a failure to reach the database to Unavailable and a call
+// whose own time ended to DeadlineExceeded. errors.Is still finds the error it
+// came from.
 func toAppErr(err error, msg string, attrs ...slog.Attr) error {
 	if err == nil {
 		return nil
@@ -38,8 +40,18 @@ func toAppErr(err error, msg string, attrs ...slog.Attr) error {
 		return apperr.Wrap(err, codes.Unavailable, msg, attrs...)
 	}
 
-	// Unknown errors: preserve original error type for upstream inspection
-	// (e.g., context.Canceled). Error classification is the interceptor's responsibility.
+	// After the connection failures, so that a connection attempt that timed
+	// out stays Unavailable.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return apperr.Wrap(err, codes.DeadlineExceeded, msg, attrs...)
+	}
+
+	// Unknown errors: preserve original error type for upstream inspection.
+	// Error classification is the interceptor's responsibility. A cancelled
+	// call (context.Canceled) is one of these on purpose: the RPC interceptor
+	// answers Canceled and logs nothing when the caller left, and logs the
+	// error when the server cancelled a context of its own, which an apperr
+	// code Canceled would hide.
 	// Note: attrs are intentionally not included here — structured logging attributes
 	// are only meaningful when creating an AppErr for known error types above.
 	return fmt.Errorf("%s: %w", msg, err)
