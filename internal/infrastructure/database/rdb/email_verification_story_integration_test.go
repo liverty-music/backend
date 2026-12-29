@@ -5,18 +5,22 @@ import (
 	"testing"
 	"time"
 
+	userv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/rpc/user/v1"
+	"github.com/google/uuid"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/entity"
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/mail"
 	"github.com/liverty-music/backend/internal/usecase"
 	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
+	"github.com/liverty-music/backend/pkg/authctx"
 	"github.com/liverty-music/backend/pkg/config"
 )
 
@@ -62,4 +66,22 @@ func TestEmailVerification_StrangerAtTheMistypedAddress(t *testing.T) {
 	links := mail.NewPostmarkPasskeyRegistrationLinkSender(issuer, config.PostmarkConfig{}, logger)
 	_, err = links.SendPasskeyRegistrationLink(ctx, entity.NewID(), found)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+}
+
+// The identity provider's flag says nothing about the product's: a User signed
+// up with a token that calls the address verified has not confirmed a code.
+func TestUserCreate_AddressVerifiedAtTheIdentityProviderOnly(t *testing.T) {
+	t.Parallel()
+	// @spec components/entity/user "Address verified at the identity provider only"
+	db := newTestDB(t)
+	ctx := context.Background()
+	users := rdb.NewUserRepository(db, testAnnouncer)
+	claims := &authctx.Claims{Sub: uuid.NewString(), Email: uuid.NewString() + "@example.test", Name: "fan", EmailVerified: true}
+
+	created, err := users.Create(ctx, pb.NewUserFromCreateRequest(claims, &userv1.CreateRequest{PreferredLanguage: "ja"}))
+	require.NoError(t, err)
+
+	got, err := users.Get(ctx, created.ID)
+	require.NoError(t, err)
+	assert.False(t, got.EmailVerified)
 }
