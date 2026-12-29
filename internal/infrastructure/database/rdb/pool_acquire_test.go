@@ -174,6 +174,41 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		assert.NotErrorIs(t, err, usecase.ErrNoFreeConnection)
 	})
 
+	t.Run("say that no connection was free when one is still being made at the limit", func(t *testing.T) {
+		t.Parallel()
+		clone := testutil.NewDatabase(t)
+		proxy := dbproxy.Start(t, clone.Port)
+		through := clone
+		through.Port = proxy.Port()
+		tp, _ := tracedPool(t, through.URL("app"), 2, rdb.WithConnectionWaitLimit(time.Second))
+		t.Cleanup(proxy.Stop) // before the pool closes, which waits for the connections
+		held, err := tp.Acquire(context.Background())
+		require.NoError(t, err)
+		defer held.Release()
+		proxy.Silence() // the second connection is never ready
+
+		_, err = tp.Exec(context.Background(), `SELECT 1`)
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		assert.ErrorIs(t, err, usecase.ErrNoFreeConnection)
+	})
+
+	t.Run("let work that runs after its call was answered wait past the limit", func(t *testing.T) {
+		t.Parallel()
+		tp, _ := limitedPool(t, 1, rdb.WithConnectionWaitLimit(100*time.Millisecond))
+		release := holdAll(t, tp)
+		released := make(chan struct{})
+		timer := time.AfterFunc(500*time.Millisecond, func() { release(); close(released) })
+		defer timer.Stop()
+		ctx, cancel := context.WithTimeout(usecase.AfterResponse(context.Background()), 10*time.Second)
+		defer cancel()
+
+		_, err := tp.Exec(ctx, `SELECT 1`)
+
+		require.NoError(t, err)
+		<-released
+	})
+
 	t.Run("fail with Unavailable, not for want of a free one, when no connection can be made", func(t *testing.T) {
 		t.Parallel()
 		tp, _ := tracedPool(t, "postgres://test-user@"+unreachable.Host(t)+"/postgres?sslmode=disable", 1,

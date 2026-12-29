@@ -149,8 +149,8 @@ func (tp *TracedPool) Begin(ctx context.Context) (pgx.Tx, error) {
 }
 
 // Ping asks the database for an answer. It waits for a connection without the
-// wait limit: callers ahead of it leave after at most that limit, so it gets
-// one of the next connections given back.
+// wait limit: the calls ahead of it are served or leave within that limit, so
+// it gets one of the next connections given back.
 //
 // # Possible errors
 //

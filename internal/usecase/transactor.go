@@ -8,9 +8,27 @@ import (
 )
 
 // ErrNoFreeConnection is what a database call of an API server fails with,
-// as Unavailable, when every connection stayed in use for as long as a call
-// waits for one. The database was not asked anything.
+// as Unavailable, when it got no connection for as long as a call waits for
+// one: every connection stayed in use, or the one being made was not ready.
+// The database was not asked anything.
 var ErrNoFreeConnection = errors.New("no database connection became free")
+
+type afterResponseKey struct{}
+
+// AfterResponse returns the context of work that runs on after its call was
+// answered: it is not canceled with the call, and nobody waits for it, so it
+// waits for a database connection as long as its own time lets it instead of
+// failing with [ErrNoFreeConnection] as a call would.
+func AfterResponse(ctx context.Context) context.Context {
+	return context.WithValue(context.WithoutCancel(ctx), afterResponseKey{}, true)
+}
+
+// IsAfterResponse reports whether ctx is one [AfterResponse] returned, or a
+// context derived from it.
+func IsAfterResponse(ctx context.Context) bool {
+	after, _ := ctx.Value(afterResponseKey{}).(bool)
+	return after
+}
 
 // Transactor runs a check and the writes that depend on it in one database
 // transaction, one after the other with every other run that locks the same

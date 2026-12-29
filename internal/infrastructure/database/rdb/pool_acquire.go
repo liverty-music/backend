@@ -27,31 +27,26 @@ func WithConnectionWaitLimit(limit time.Duration) PoolOption {
 }
 
 // Acquire takes a connection from the pool, the one way every call of tp takes
-// one: within the wait limit, when tp has one.
+// one: within the wait limit, when tp has one and somebody waits for the
+// call's answer (see [usecase.AfterResponse]).
 //
 // # Possible errors
 //
-//   - Unavailable: no connection became free within the limit (the error wraps
-//     [usecase.ErrNoFreeConnection]), or none could be made within it.
+//   - Unavailable: no connection became free, or none was made, within the
+//     limit. The error wraps [usecase.ErrNoFreeConnection].
 //   - the error of ctx, or of the failed connection attempt, unchanged.
 func (tp *TracedPool) Acquire(ctx context.Context) (*Conn, error) {
-	if tp.waitLimit == 0 {
+	if tp.waitLimit == 0 || usecase.IsAfterResponse(ctx) {
 		return tp.take(ctx)
 	}
 	wait, cancel := context.WithTimeout(ctx, tp.waitLimit)
 	defer cancel()
 	conn, err := tp.take(wait)
-	switch {
-	case err == nil, ctx.Err() != nil, wait.Err() == nil:
+	if err == nil || ctx.Err() != nil || wait.Err() == nil {
 		return conn, err
-	case tp.allInUse():
-		return nil, apperr.Wrap(usecase.ErrNoFreeConnection, codes.Unavailable,
-			fmt.Sprintf("waited %s for a database connection", tp.waitLimit))
-	default:
-		// The wait was for a connection that was being made.
-		return nil, apperr.Wrap(err, codes.Unavailable,
-			fmt.Sprintf("no database connection could be made within %s", tp.waitLimit))
 	}
+	return nil, apperr.Wrap(usecase.ErrNoFreeConnection, codes.Unavailable,
+		fmt.Sprintf("waited %s for a database connection", tp.waitLimit))
 }
 
 // allInUse reports whether every connection the pool may hold is taken by a

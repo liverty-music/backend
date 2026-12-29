@@ -115,8 +115,7 @@ func (uc *followUseCase) Follow(ctx context.Context, userID string, artistID str
 	uc.logger.Info(ctx, "User followed artist", slog.String("user_id", userID), slog.String("artist_id", artistID))
 	uc.metrics.RecordFollow(ctx, "follow")
 
-	bgCtx := context.WithoutCancel(ctx)
-	go uc.resolveAndPersistOfficialSite(bgCtx, artistID)
+	go uc.resolveAndPersistOfficialSite(AfterResponse(ctx), artistID)
 
 	return nil
 }

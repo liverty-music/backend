@@ -146,7 +146,7 @@ func TestFollowUseCase_Follow_OfficialSite(t *testing.T) {
 			d := newFollowTestDeps(t)
 			answered := make(chan struct{})
 			d.followRepo.EXPECT().Follow(mock.Anything, "user-1", "artist-1").Return(nil).Once()
-			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, "artist-1").
+			d.artistRepo.EXPECT().GetOfficialSite(mock.MatchedBy(usecase.IsAfterResponse), "artist-1").
 				RunAndReturn(func(context.Context, string) (*entity.OfficialSite, error) {
 					<-answered
 					return nil, apperr.ErrNotFound
