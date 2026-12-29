@@ -41,8 +41,10 @@ func toAppErr(err error, msg string, attrs ...slog.Attr) error {
 	}
 
 	// After the connection failures, so that a connection attempt that timed
-	// out stays Unavailable.
-	if errors.Is(err, context.DeadlineExceeded) {
+	// out stays Unavailable. An error that already has a code keeps it: the
+	// pool's wait for a connection that could not be made ends with a deadline
+	// of its own and is Unavailable, not the caller's time ending.
+	if _, coded := errors.AsType[*apperr.AppErr](err); !coded && errors.Is(err, context.DeadlineExceeded) {
 		return apperr.Wrap(err, codes.DeadlineExceeded, msg, attrs...)
 	}
 

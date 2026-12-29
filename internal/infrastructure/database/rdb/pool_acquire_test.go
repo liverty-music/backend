@@ -185,9 +185,13 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		proxy.Silence()
 
 		_, err := tp.Exec(context.Background(), `SELECT 1`)
+		_, repoErr := rdb.NewArtistRepository(&rdb.Database{Pool: tp}, nil).Get(context.Background(), "019a0000-0000-7000-8000-0000000000b1")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.NotErrorIs(t, err, usecase.ErrNoFreeConnection)
+		// The wait ended, not the call's time: a repository keeps the code.
+		assert.ErrorIs(t, repoErr, apperr.ErrUnavailable)
+		assert.NotErrorIs(t, repoErr, apperr.ErrDeadlineExceeded)
 	})
 
 	t.Run("say that no connection was free when one is still being made at the limit", func(t *testing.T) {
