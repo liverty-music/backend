@@ -162,7 +162,8 @@ func isUnannouncedVenue(normalized string) bool {
 // net for anything it fails to collapse.
 //
 // It returns "" for a name that is missing: a blank or whitespace-only name,
-// and a name that only says the venue is not yet announced ("TBA",
+// a name of middle dots only (which "Same listed venue" ignores, so it would
+// name no venue), and a name that only says the venue is not yet announced ("TBA",
 // "-STAY TUNED-", "未定", "横浜某所"; see [isUnannouncedVenue]). An event with
 // such a name is skipped like one with no venue name.
 func NormalizeVenueName(name string) string {
@@ -174,7 +175,7 @@ func NormalizeVenueName(name string) string {
 	// former can itself contain a middle dot the latter would otherwise mis-strip.
 	s = venuePerformancePrefixRE.ReplaceAllString(s, "")
 	s = stripPrefectureLabels(s)
-	if isUnannouncedVenue(s) {
+	if isUnannouncedVenue(s) || venueKeyOf(s) == "" {
 		return ""
 	}
 	return s
@@ -208,7 +209,12 @@ var venueMiddleDots = strings.NewReplacer("・", "", "·", "", "•", "", "‧",
 // and "ZEPP HANEDA", give one key. No other rule makes two names the same. It
 // is "" for a venue not yet announced.
 func ListedVenueKey(listedVenueName string) string {
-	s := strings.ToLower(NormalizeVenueName(listedVenueName))
+	return venueKeyOf(NormalizeVenueName(listedVenueName))
+}
+
+// venueKeyOf is [ListedVenueKey] of an already normalized name.
+func venueKeyOf(normalized string) string {
+	s := strings.ToLower(normalized)
 	s = venueMiddleDots.Replace(s)
 	return strings.Join(strings.Fields(s), "")
 }

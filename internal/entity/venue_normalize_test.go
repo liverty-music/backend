@@ -338,6 +338,10 @@ func TestNormalizeVenueName_CJKRadicals(t *testing.T) {
 		// @spec components/entity/venue "Radical without an equivalent"
 		assert.Equal(t, "ホール\u2e80", entity.NormalizeVenueName("ホール\u2e80"))
 	})
+	t.Run("Name of middle dots only is missing", func(t *testing.T) {
+		// @spec components/entity/venue "Name of middle dots only is missing"
+		assert.Empty(t, entity.NormalizeVenueName("・ ・"))
+	})
 	t.Run("no radical of the table is left", func(t *testing.T) {
 		require.NotEmpty(t, entity.EquivalentIdeographs)
 		for radical := range entity.EquivalentIdeographs {
