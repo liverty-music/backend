@@ -9,11 +9,16 @@ import (
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/usecase"
+	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 )
 
 // resaleDrawTime is the draw the fixtures record: 12:00 the day after the
@@ -548,4 +553,40 @@ func TestResaleEntryRepository_FreeListingsParity(t *testing.T) {
 	assert.Len(t, free, accepted)
 	assert.Equal(t, len(statuses)*len(states)*len(tickets), all)
 	assert.Positive(t, accepted, "some combination is free")
+}
+
+// The draw starts nothing itself: the announcement it records reaches
+// OrderUseCase, which starts the issue of the Won entry's Order.
+//
+// @spec components/usecase/resale-entry/draw "Won entry's order issued from the announcement"
+func TestResaleDraw_WonEntryIssuedFromAnnouncement(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	repo := rdb.NewResaleEntryRepository(db, testAnnouncer)
+	f := seedResaleStock(t, db, 4, 4)
+	seedListing(t, db, f)
+	seedListing(t, db, f)
+	entry := enterResale(t, db, repo, f, 2)
+	mark := announcementMark(t, db)
+
+	outcome, err := drawAll(ctx, repo, f.ID)
+	require.NoError(t, err)
+	require.Len(t, outcome.Winners, 1)
+
+	started := map[string]any{}
+	workflows := ucmocks.NewMockWorkflows(t)
+	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowIssue, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _, id string, in any, _ ...usecase.StartOption) error {
+			started[id] = in
+			return nil
+		})
+	logger, err := logging.New()
+	require.NoError(t, err)
+	consumer := event.NewResaleEntryConsumer(usecase.NewOrderUseCase(usecase.OrderDeps{Workflows: workflows, Clock: time.Now, Logger: logger}), nil, logger)
+	for _, msg := range announcementsSince(t, db, mark, entity.SubjectResaleEntryWon) {
+		require.NoError(t, consumer.HandleStartWorkflow(ctx, msg))
+	}
+
+	assert.Equal(t, usecase.IssueRequest{ResaleEntryID: entry.ID}, started[usecase.IssueWorkflowID(entry.Order.ID)])
 }

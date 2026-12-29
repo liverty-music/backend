@@ -355,6 +355,7 @@ func TestTicketJourneyUseCase_MarkApplied(t *testing.T) {
 		},
 		{
 			// @spec components/usecase/ticket-journey/mark-applied "Announcement arrives after the draw"
+			// @spec components/usecase/ticket-journey/mark-applied "Drawn entry raises nothing"
 			name: "announcement arrives after the draw",
 			setup: func(d *ticketJourneyTestDeps) {
 				d.entries.EXPECT().Get(ctx, entity.LotteryEntryID("entry-1")).Return(entry(entity.LotteryEntryStateLost), nil).Once()

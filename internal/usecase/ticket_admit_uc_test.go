@@ -556,6 +556,7 @@ func TestTicketUseCase_Admit_Tickets(t *testing.T) {
 
 	t.Run("ticket admit failure fails with Unavailable", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/ticket/admit "Ticket.Admit fails"
 		f := newAdmitFixture(t)
 		f.expectScannerAndEvent()
 		f.expectFanKey()

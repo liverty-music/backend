@@ -208,6 +208,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
+	// @spec components/usecase/concert/search-new-concerts "The pending search cannot be recorded"
 	t.Run("fails without starting when the search cannot be recorded", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
@@ -547,6 +548,26 @@ func TestRunSearch_ChecksAgain(t *testing.T) {
 		_, err := newUseCaseWithWorkflows(t, d, d.workflows, organizers).RunSearch(context.Background(), &inlineFlow{}, in)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the step's error, which the engine retries")
+	})
+
+	// The strict mocks fail the test if the search is called or the
+	// ConcertSearch is written.
+	// @spec components/usecase/concert/search-new-concerts "Artist read fails for good"
+	t.Run("fails and leaves the search as it is when the artist cannot be read for good", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		artist := searchedArtist()
+		in := firstAttempt(artist, usecase.SearchTriggerDaily)
+		d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, artist.ID).Return(&entity.ConcertSearch{
+			ArtistID: artist.ID, SearchTime: in.SearchTime, Status: entity.ConcertSearchStatusPending,
+		}, nil).Once()
+		d.artistRepo.EXPECT().Get(mock.Anything, artist.ID).Return(nil, apperr.ErrInternal).Once()
+		f := &inlineFlow{}
+
+		_, err := d.uc.RunSearch(context.Background(), f, in)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.Empty(t, f.starts, "no further attempt")
 	})
 
 	// The strict mocks fail the test if anything is read further or written.

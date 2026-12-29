@@ -240,6 +240,7 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 
 	t.Run("deletes a deactivated organizer with a published series", func(t *testing.T) {
 		// @spec components/entity/organizer/delete "Organizer with a published Series"
+		// @spec components/entity/organizer/delete "Follows of an associated Artist"
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 
 		require.NoError(t, repo.Delete(ctx, o.organizerID))
@@ -249,6 +250,9 @@ func TestOrganizerRepository_Delete(t *testing.T) {
 
 	t.Run("deletes a refunded order with its ticket, reversed settlement and admission", func(t *testing.T) {
 		// @spec components/entity/organizer/delete "Refunded purchase"
+		// The Event's Scanner has one RejectedScan, and this purchase's
+		// Admission.
+		// @spec components/entity/organizer/delete "Scanner used at the door"
 		o := seedDeletableOrganizer(t, db, entity.OrganizerStatusDeactivated)
 		p := seedPurchase(t, db, o, entity.OrderStatusRefunded, entity.SettlementStatusReversed, true)
 

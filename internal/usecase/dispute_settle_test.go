@@ -120,13 +120,16 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 	t.Run("record an inquiry closed with no refund of any kind as won", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/dispute/settle "Inquiry closed with no refund"
+		// @spec components/usecase/dispute/settle "Contested inquiry reported won"
 		f := newDisputeFixture(t)
 		d := f.open(entity.DisputeReasonNotReceived, 10000)
 		d.Inquiry, d.Status = true, entity.DisputeStatusContested
 		f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{d}, nil).Once()
 		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
-		f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).Return(nil, nil).Once()
-		f.syncs(f.closed(entity.DisputeStatusWon, 10000), false)
+		outside := f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).Return(nil, nil).Once()
+		// The refunds are read before the sync.
+		f.disputes.EXPECT().Sync(mock.Anything, f.order.ID, "du_1").
+			Return(f.closed(entity.DisputeStatusWon, 10000), false, nil).Once().NotBefore(outside)
 		f.readable(0)
 		flow := &inlineFlow{}
 
@@ -168,6 +171,45 @@ func TestDisputeUseCase_Settle_Outcome(t *testing.T) {
 
 		assert.Empty(t, flow.started)
 	})
+
+	// 10000 yen was refunded outside the platform, 4000 of which answered
+	// another inquiry: exactly 6000 counts for the named one.
+	// @spec components/usecase/dispute/settle "Another inquiry already accepted without its own refund"
+	for _, tt := range []struct {
+		name     string
+		disputed int64
+		wantErr  error
+	}{
+		{name: "what another inquiry used is not counted again: 6000 is covered", disputed: 6000},
+		{name: "what another inquiry used is not counted again: 6001 is not covered", disputed: 6001, wantErr: apperr.ErrFailedPrecondition},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDisputeFixture(t)
+			first := &entity.Dispute{ID: "dispute-0", Inquiry: true, Status: entity.DisputeStatusAccepted, Amount: 4000, SettleTime: new(disputeNow.Add(-time.Hour))}
+			d := f.open(entity.DisputeReasonDuplicate, tt.disputed)
+			d.Inquiry, d.Status = true, entity.DisputeStatusContested
+			f.disputes.EXPECT().ListByOrder(mock.Anything, f.order.ID).Return([]*entity.Dispute{first, d}, nil).Twice()
+			f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: d.ID}).Return(nil, nil).Once()
+			f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{DisputeID: first.ID}).Return(nil, nil).Once()
+			f.orders.EXPECT().GetProviderRefund(mock.Anything, f.order.ID, entity.RefundPurpose{OutsidePlatform: true}).
+				Return(&entity.ProviderRefund{ProviderRefundID: "re_dashboard", Amount: 10000}, nil).Once()
+			if tt.wantErr == nil {
+				f.inquiryAccepted()
+			}
+			flow := &inlineFlow{}
+
+			err := f.settleRun(flow, usecase.DisputeOutcomeWon)
+
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				assert.Empty(t, flow.started)
+				return
+			}
+			require.NoError(t, err)
+			assertSettles(t, flow)
+		})
+	}
 
 	t.Run("change nothing when an accepted inquiry closes", func(t *testing.T) {
 		t.Parallel()

@@ -105,6 +105,7 @@ func TestNotificationUseCase_SendResaleSold(t *testing.T) {
 	t.Run("sold email", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/notification/send-resale-sold "Sold email"
+		// @spec components/usecase/notification/send-resale-sold "Refund card of a sold listing"
 		f := newResaleSoldFixture(t, "")
 		var sent entity.ResaleListingSoldEmail
 		f.sends(func(msg entity.ResaleListingSoldEmail) (string, error) {

@@ -508,6 +508,7 @@ func TestFollowPlanUseCase_SetTier(t *testing.T) {
 	})
 
 	// @spec components/usecase/follow-plan/set-tier "Paid, but not stored yet"
+	// @spec components/usecase/follow-plan/set-tier "Sync fails after the change"
 	t.Run("sync failure after the change still succeeds", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)

@@ -90,6 +90,27 @@ func TestIssuanceRepository_IssueResaleEntry(t *testing.T) {
 		assert.Equal(t, entityv1.ResaleListingStatus_RESALE_LISTING_STATUS_SOLD, sold[0].GetStatus())
 	})
 
+	t.Run("two allocated listings are each announced as sold", func(t *testing.T) {
+		// @spec components/entity/order/issue "Two allocated listings announced"
+		f := seedResaleStock(t, db, 4, 4)
+		first, second := seedResoldSeller(t, db, f), seedResoldSeller(t, db, f)
+		entry := enterResale(t, db, entries, f, 2)
+		require.NoError(t, entries.PersistDrawOutcome(ctx, f.ID, resaleDrawTime, entity.ResaleDrawOutcome{
+			Winners: []entity.ResaleWin{{Entry: entry, Listings: []entity.ResaleListingID{first.listing, second.listing}}},
+		}))
+		order, issued, settlement := issuanceOf(t, db, entry.Order, f.EventID)
+		mark := announcementMark(t, db)
+
+		require.NoError(t, issuance.Issue(ctx, order, issued, settlement))
+
+		for _, resold := range []resoldSeller{first, second} {
+			sold := announcedSince(t, db, mark, entity.SubjectResaleListingSold, func() *entityv1.ResaleListing { return &entityv1.ResaleListing{} },
+				func(l *entityv1.ResaleListing) bool { return l.GetId().GetValue() == string(resold.listing) })
+			require.Len(t, sold, 1)
+			assert.Equal(t, entityv1.ResaleListingStatus_RESALE_LISTING_STATUS_SOLD, sold[0].GetStatus())
+		}
+	})
+
 	t.Run("paid announcement of a won resale entry's order names the resale entry as its source", func(t *testing.T) {
 		// @spec components/entity/order/issue "Order of a won resale entry paid"
 		f := seedResaleStock(t, db, 4, 4)

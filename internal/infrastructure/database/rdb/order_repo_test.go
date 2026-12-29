@@ -420,3 +420,29 @@ func voidTickets(t *testing.T, db *rdb.Database, ids ...entity.TicketID) {
 		require.NoError(t, err)
 	}
 }
+
+// The refund lookup reads the Order's captured payment before it asks the
+// payment provider, so neither case reaches the provider.
+func TestOrderRepository_GetProviderRefund_NoPayment(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 100, 10)
+	orders := orderRepository(t, rdb.NewOrderRepository(db))
+
+	t.Run("an order with no captured payment", func(t *testing.T) {
+		// @spec components/entity/order/get-provider-refund "Order without a captured payment"
+		id := seedCheckoutOrder(t, db, f, entity.OrderStatusPending, time.Now())
+
+		_, err := orders.GetProviderRefund(ctx, id, entity.RefundPurpose{})
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+	})
+
+	t.Run("an id no order has", func(t *testing.T) {
+		// @spec components/entity/order/get-provider-refund "No Order for the refund lookup"
+		_, err := orders.GetProviderRefund(ctx, entity.OrderID(entity.NewID()), entity.RefundPurpose{})
+
+		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+}

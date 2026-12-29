@@ -51,6 +51,7 @@ func TestOrderUseCase_Issue(t *testing.T) {
 	t.Run("won entry issued", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/order/issue "Won entry issued"
+		// @spec components/usecase/order/issue "Settlement of a Won entry"
 		var issuedOrder *entity.Order
 		var issuedTickets []*entity.Ticket
 		var issuedSettlement *entity.Settlement
@@ -97,6 +98,7 @@ func TestOrderUseCase_Issue(t *testing.T) {
 		assert.Equal(t, "organizer-1", issuedSettlement.OrganizerID)
 		require.Len(t, issuedSettlement.Splits, 1)
 		assert.Equal(t, int64(15200), issuedSettlement.Splits[0].Amount)
+		assert.Equal(t, "organizer-1", issuedSettlement.Splits[0].PayeeOrganizerID)
 	})
 
 	t.Run("stopped after the charge", func(t *testing.T) {
@@ -251,6 +253,7 @@ func TestOrderUseCase_Issue(t *testing.T) {
 	t.Run("card authorization no longer chargeable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/order/issue "Card authorization no longer chargeable"
+		// @spec components/infrastructure/backend/process/durable-workflows "Card that can no longer be charged"
 		entries := wonEntryRead(t)
 		entries.EXPECT().RevertWin(mock.Anything, entity.LotteryEntryID("entry-1"), entity.LotteryEntryLostReasonCardNotCharged).Return(nil).Once()
 		cardAuthorizations := capturing16000(t)

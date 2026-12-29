@@ -258,6 +258,7 @@ func TestFirstComeStory_TwoTicketsBought(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	// @spec stories/buy-tickets-first-come "Two tickets bought"
+	// @spec stories/buy-tickets-first-come "Holding, authorizing and placing"
 	s := newFirstComeStory(t, db)
 	stock := s.stock("S席", 3000, 150)
 	s.openFirstCome()
