@@ -8,15 +8,13 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/analyticslog"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
@@ -27,19 +25,10 @@ import (
 const fallbackShutdownTimeout = 10 * time.Second
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "artist hero mirror job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "artist hero mirror", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting artist hero mirror job")
 
 	// Register shutdown before DI so partially-initialized resources are
@@ -74,9 +63,7 @@ func run(bootLogger *logging.Logger) error {
 
 	res := mirrorHeroes(ctx, app.Logger, candidates, app.HeroMirrorUC.MirrorHero)
 
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal", slog.String("cause", cause.Error()))
-	}
+	unfinished := jobrun.Unfinished(ctx, res.circuitBroken)
 
 	app.Logger.Info(ctx, "artist hero mirror job complete", analyticslog.Attrs(analyticslog.TopicJobResult,
 		slog.Int("artists_attempted", res.attempted),
@@ -88,7 +75,7 @@ func run(bootLogger *logging.Logger) error {
 		slog.Bool("circuit_broken", res.circuitBroken),
 	)...)
 
-	return nil
+	return unfinished
 }
 
 // mirrorResult counts what one run of the job did.
@@ -127,7 +114,7 @@ func mirrorHeroes(ctx context.Context, logger *logging.Logger, candidates []*ent
 
 		out, err := mirror(ctx, artist)
 		if err != nil && ctx.Err() != nil {
-			// Asked to stop: not a failure; the artist waits for the next run.
+			// Asked to stop: no failure of this artist; it waits for the next run.
 			res.attempted--
 			res.waiting++
 			continue

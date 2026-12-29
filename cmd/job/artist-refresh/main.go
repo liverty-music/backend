@@ -2,21 +2,18 @@
 // reads one thirtieth of all artists again from MusicBrainz (name and whether
 // their activity has ended), then verifies the MBID of every artist still
 // Unverified against MusicBrainz's artists of the same name. A run stopped on
-// the way (the Pod evicted) ends without an error; what it did not reach waits
+// the way (the Pod evicted) ends as a failed Job; what it did not reach waits
 // for the next run.
 package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/pkg/analyticslog"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
@@ -26,24 +23,11 @@ import (
 // app.ShutdownTimeout is unavailable.
 const fallbackShutdownTimeout = 10 * time.Second
 
-// errCircuitBroken fails the run when it stopped after consecutive failures,
-// so the Job is recorded as failed.
-var errCircuitBroken = errors.New("artist refresh stopped after consecutive failures")
-
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "artist refresh job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "artist refresh", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting artist refresh job")
 
 	// Register shutdown before DI so partially-initialized resources are
@@ -75,11 +59,7 @@ func run(bootLogger *logging.Logger) error {
 		return err
 	}
 
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal",
-			slog.String("cause", cause.Error()),
-		)
-	}
+	unfinished := jobrun.Unfinished(ctx, summary.CircuitBroken || summary.VerifyCircuitBroken)
 
 	app.Logger.Info(ctx, "artist refresh job complete", analyticslog.Attrs(analyticslog.TopicJobResult,
 		slog.Int("unverified_listed", summary.Unverified),
@@ -98,8 +78,5 @@ func run(bootLogger *logging.Logger) error {
 		slog.Bool("circuit_broken", summary.CircuitBroken),
 	)...)
 
-	if summary.CircuitBroken || summary.VerifyCircuitBroken {
-		return errCircuitBroken
-	}
-	return nil
+	return unfinished
 }

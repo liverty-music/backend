@@ -5,13 +5,11 @@ import (
 	"context"
 	"github.com/liverty-music/backend/internal/entity"
 	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/pkg/analyticslog"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
@@ -28,19 +26,10 @@ const (
 )
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "artist image sync job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "artist image sync", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting artist image sync job")
 
 	// Register shutdown before DI so partially-initialized resources are
@@ -78,11 +67,7 @@ func run(bootLogger *logging.Logger) error {
 
 	sync := syncImages(ctx, app, artists)
 
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal",
-			slog.String("cause", cause.Error()),
-		)
-	}
+	unfinished := jobrun.Unfinished(ctx, sync.circuitBroken)
 
 	app.Logger.Info(ctx, "artist image sync job complete", analyticslog.Attrs(analyticslog.TopicJobResult,
 		slog.Int("artists_attempted", sync.attempted),
@@ -91,7 +76,7 @@ func run(bootLogger *logging.Logger) error {
 		slog.Bool("circuit_broken", sync.circuitBroken),
 	)...)
 
-	return nil
+	return unfinished
 }
 
 // syncResult counts what one run of the job did.
@@ -114,7 +99,7 @@ func syncImages(ctx context.Context, app *di.ImageSyncJobApp, artists []*entity.
 
 		if err := app.ImageSyncUC.SyncArtistImage(ctx, artist.ID, artist.MBID); err != nil {
 			if ctx.Err() != nil {
-				// Asked to stop: not a failure; the next run syncs the artist.
+				// Asked to stop: no failure of this artist; the next run syncs it.
 				res.attempted--
 				break
 			}

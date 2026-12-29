@@ -7,13 +7,10 @@ package main
 
 import (
 	"context"
-	"log/slog"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/liverty-music/backend/internal/di"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
@@ -24,19 +21,10 @@ import (
 const fallbackShutdownTimeout = 10 * time.Second
 
 func main() {
-	logger := di.NewBootstrapLogger()
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "listenbrainz import job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 leaves a failed run to the next day's.
-		os.Exit(1)
-	}
+	jobrun.Main(di.NewBootstrapLogger(), "listenbrainz import", run)
 }
 
-func run(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting listenbrainz import job")
 
 	// Register shutdown before DI so partially-initialized resources are
@@ -63,14 +51,7 @@ func run(bootLogger *logging.Logger) error {
 	ctx, runSpan := telemetry.StartJobRun(ctx, "listenbrainz-import")
 	defer runSpan.End()
 
-	err = app.ImportUC.ImportSimilar(ctx)
-	// A run asked to stop stores nothing and is not a failure; the next day's
-	// run starts again.
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal", slog.String("cause", cause.Error()))
-		return nil
-	}
-	if err != nil {
+	if err := app.ImportUC.ImportSimilar(ctx); err != nil {
 		return err
 	}
 	app.Logger.Info(ctx, "listenbrainz import job complete")

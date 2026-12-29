@@ -13,8 +13,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/liverty-music/backend/internal/di"
@@ -22,6 +20,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/gcp/gemini"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/analyticslog"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
@@ -54,16 +53,11 @@ func main() {
 		logger.Error(context.Background(), "concert discovery job failed", err)
 		os.Exit(2)
 	}
-	run := runSearch
+	name, run := "concert discovery", runSearch
 	if mode == modeOfficialPageCheck {
-		run = runOfficialPageCheck
+		name, run = "official page check", runOfficialPageCheck
 	}
-	if err := run(logger); err != nil {
-		logger.Error(context.Background(), "concert discovery job failed", err)
-		// Exit non-zero so the Job is recorded as failed. The CronJob's
-		// backoffLimit: 0 keeps a systemic failure from being retried.
-		os.Exit(1)
-	}
+	jobrun.Main(logger, name, run)
 }
 
 // parseMode returns the mode the command-line arguments choose, modeSearch
@@ -103,10 +97,7 @@ func shutdownAfterRun(bootLogger *logging.Logger, timeout func() time.Duration) 
 	}
 }
 
-func runSearch(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func runSearch(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting concert discovery job")
 
 	// Register shutdown before DI so partially-initialized resources are
@@ -143,24 +134,15 @@ func runSearch(bootLogger *logging.Logger) error {
 		return app.ConcertUC.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 	})
 
-	// Go 1.26: context.Cause returns the specific OS signal if shutdown was triggered.
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal",
-			slog.String("cause", cause.Error()),
-		)
-	}
+	unfinished := jobrun.Unfinished(ctx, result.CircuitBroken)
 
 	logSummary(ctx, app.Logger, len(artists), result)
-
-	return nil
+	return unfinished
 }
 
 // runOfficialPageCheck reads the official pages of the followed artists the
 // concert search would search and logs a digest of each (see pageChecker).
-func runOfficialPageCheck(bootLogger *logging.Logger) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
+func runOfficialPageCheck(ctx context.Context, bootLogger *logging.Logger) error {
 	bootLogger.Info(ctx, "starting official page check")
 
 	var app *di.OfficialPageCheckApp
@@ -194,12 +176,10 @@ func runOfficialPageCheck(bootLogger *logging.Logger) error {
 		logger: app.Logger,
 	}
 	result := checker.run(ctx, artists)
+	unfinished := jobrun.Unfinished(ctx, false)
 
-	if cause := context.Cause(ctx); cause != nil {
-		app.Logger.Info(ctx, "job interrupted by signal", slog.String("cause", cause.Error()))
-	}
 	logPageCheckSummary(ctx, app.Logger, len(artists), result)
-	return nil
+	return unfinished
 }
 
 // searchResult is how far a run got: the artists it reached, the searches
@@ -243,7 +223,7 @@ func searchArtists(ctx context.Context, logger *logging.Logger, artists []*entit
 		)
 		err := search(itemCtx, artist)
 		if err != nil && ctx.Err() != nil {
-			// Asked to stop: not a failure; the artist is left to the next run.
+			// Asked to stop: no failure of this artist; it is left to the next run.
 			span.End()
 			result.Attempted--
 			break
