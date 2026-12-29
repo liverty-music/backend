@@ -128,10 +128,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		assert.Contains(t, body, "If you did not request this, you can ignore this email.")
 	})
 
-	// A stranger who received the code of a mistyped address asks for a
-	// recovery link for it: the address stays unverified, so there is none.
 	// @spec components/entity/user/send-passkey-registration-link "Unverified address"
-	// @spec stories/verify-email-address "Stranger at the mistyped address"
 	t.Run("fails with FailedPrecondition and sends nothing when the User's email is not verified", func(t *testing.T) {
 		t.Parallel()
 		idp := &fakeIdentityProvider{user: fanIdentity("fan@exmaple.com", true)}
