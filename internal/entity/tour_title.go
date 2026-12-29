@@ -10,7 +10,8 @@ import (
 
 // SameTourTitle reports whether two Series titles are the same tour title
 // (Series, "Same tour title"): equal once full-width and half-width forms are
-// folded to one form, Latin-script letters are put in one case, and every
+// folded to one form, CJK radicals are replaced by their ideographs (a radical
+// is a symbol, which would otherwise be removed), Latin-script letters are put in one case, and every
 // character that is neither a letter nor a number is removed.
 //
 // width.Fold turns a half-width katakana with a voicing mark ("ｶﾞ") into the
@@ -25,7 +26,7 @@ func SameTourTitle(a, b string) bool {
 // tourTitleKey returns the form in which two tour titles are compared by
 // [SameTourTitle].
 func tourTitleKey(title string) string {
-	s := norm.NFC.String(width.Fold.String(title))
+	s := replaceCJKRadicals(norm.NFC.String(width.Fold.String(title)))
 	var b strings.Builder
 	for _, r := range s {
 		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {

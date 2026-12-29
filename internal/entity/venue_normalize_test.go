@@ -5,6 +5,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNormalizeVenueName(t *testing.T) {
@@ -324,4 +325,24 @@ func TestSelectVenuePlace(t *testing.T) {
 			assert.Equal(t, tt.wantListedName, hasListedName)
 		})
 	}
+}
+
+func TestNormalizeVenueName_CJKRadicals(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Radical in a hall name", func(t *testing.T) {
+		// @spec components/entity/venue "Radical in a hall name"
+		assert.Equal(t, "福岡市\u6c11ホール 大ホール", entity.NormalizeVenueName("福岡市\u2ea0ホール 大ホール"))
+	})
+	t.Run("Radical without an equivalent", func(t *testing.T) {
+		// @spec components/entity/venue "Radical without an equivalent"
+		assert.Equal(t, "ホール\u2e80", entity.NormalizeVenueName("ホール\u2e80"))
+	})
+	t.Run("no radical of the table is left", func(t *testing.T) {
+		require.NotEmpty(t, entity.EquivalentIdeographs)
+		for radical := range entity.EquivalentIdeographs {
+			got := entity.NormalizeVenueName("ホール" + string(radical))
+			assert.NotContains(t, got, string(radical), "%U", radical)
+		}
+	})
 }
