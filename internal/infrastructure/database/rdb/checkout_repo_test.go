@@ -10,6 +10,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -486,6 +487,36 @@ func TestCheckoutRepository_Lifecycle(t *testing.T) {
 		assert.Empty(t, got.Order.CardAuthorizationID)
 
 		assert.ErrorIs(t, repo.SetCardAuthorization(ctx, entity.CheckoutID(entity.NewID()), newCardAuthorizationID(db)), apperr.ErrNotFound)
+	})
+
+	t.Run("set card authorization while the checkout expires", func(t *testing.T) {
+		// @spec components/entity/checkout/set-card-authorization "Expired checkout"
+		c := heldCheckout(t, db, repo, 1)
+		cardAuthorizationID := newCardAuthorizationID(db)
+
+		// The expiry ends the Checkout and voids its Order, and commits only
+		// once SetCardAuthorization, which still reads the Checkout as Held,
+		// waits for the Order.
+		expiry, err := db.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = expiry.Rollback(ctx) }()
+		var pid uint32
+		require.NoError(t, expiry.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+		_, err = expiry.Exec(ctx, `UPDATE checkouts SET status = 4 WHERE id = $1`, string(c.ID))
+		require.NoError(t, err)
+		_, err = expiry.Exec(ctx, `UPDATE orders SET status = 5 WHERE id = $1`, string(c.OrderID))
+		require.NoError(t, err)
+
+		set := make(chan error, 1)
+		go func() { set <- repo.SetCardAuthorization(ctx, c.ID, cardAuthorizationID) }()
+		testutil.Eventually(t, backendBlocking(t, db, pid), 5*time.Second, 20*time.Millisecond, "the card authorization waits for the expiry")
+		require.NoError(t, expiry.Commit(ctx))
+
+		assert.ErrorIs(t, <-set, apperr.ErrFailedPrecondition)
+		got, err := repo.Get(ctx, c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, entity.OrderStatusVoid, got.Order.Status)
+		assert.Empty(t, got.Order.CardAuthorizationID, "the Void order keeps no card authorization")
 	})
 
 	t.Run("commit", func(t *testing.T) {
