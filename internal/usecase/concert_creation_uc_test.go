@@ -1012,6 +1012,21 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		assert.Len(t, h.createCalls, 2, "one Concert.Create per series")
 	})
 
+	// @spec components/usecase/concert/create-from-discovered "Tour discovered with one date"
+	t.Run("a tour with one event is a TOUR series", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationUC(t, "Venue A")
+		h.slotsFree(1)
+		h.publishes(1)
+
+		require.NoError(t, h.uc.CreateFromDiscovered(ctx, tour(
+			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start},
+		)))
+
+		require.Len(t, h.createdSeries, 1)
+		assert.Equal(t, entity.SeriesTypeTour, h.createdSeries[0].Type)
+	})
+
 	oneSeries := func() entity.ConcertDiscoveredData {
 		return entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{
 			{Title: "Show", Type: entity.SeriesTypeSingle, Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start}}},

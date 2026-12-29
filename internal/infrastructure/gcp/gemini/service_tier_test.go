@@ -255,6 +255,7 @@ func TestSearch_ServiceTier(t *testing.T) {
 	}{
 		// @spec components/entity/concert/search "Lower-priced service level"
 		{name: "flex asks for the tier and waits 15 minutes", tier: gemini.ServiceTierFlex, wantInBody: true, wantTimeout: "900", wantReported: "flex"},
+		// @spec components/entity/concert/search "Standard service level configured"
 		{name: "standard sends no tier and waits 120 seconds", tier: gemini.ServiceTierStandard, wantTimeout: "120", wantReported: "standard"},
 		{name: "no tier is the standard tier", wantTimeout: "120", wantReported: "standard"},
 	}
