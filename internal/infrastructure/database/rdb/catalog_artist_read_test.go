@@ -24,7 +24,7 @@ func seedCatalog(t *testing.T, db *rdb.Database, artists []entity.MarketedCatalo
 	t.Helper()
 	truncateCatalog(t, db)
 	repo := rdb.NewCatalogArtistRepository(db)
-	_, err := repo.Sync(context.Background(), readTestDump, []entity.Market{catalogMarketJP}, artists, redirects)
+	_, err := repo.Sync(context.Background(), readTestDump, []entity.Market{catalogMarketJP}, artists, redirects, noChangeLimit)
 	require.NoError(t, err)
 	return repo
 }
@@ -325,7 +325,7 @@ func TestCatalogArtistRepository_Search(t *testing.T) {
 			relevant(catalogArtistOf(1, "LiSA")), relevant(catalogArtistOf(2, "LiSA Two")),
 			relevant(catalogArtistOf(3, "LiSA Three")), relevant(catalogArtistOf(4, "LiSA Four")), relevant(broken),
 		}
-		_, err := chunked.Sync(ctx, readTestDump, []entity.Market{catalogMarketJP}, dump, nil)
+		_, err := chunked.Sync(ctx, readTestDump, []entity.Market{catalogMarketJP}, dump, nil, noChangeLimit)
 		require.Error(t, err)
 		require.Equal(t, 4, catalogRowCount(t, db, "musicbrainz.artists"), "the first import has written artists")
 

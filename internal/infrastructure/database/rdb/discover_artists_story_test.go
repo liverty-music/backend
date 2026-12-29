@@ -665,7 +665,7 @@ func (s *discoverStory) mergeByDump(name, from, into string) {
 	survivor.MBID = into
 	_, err := rdb.NewCatalogArtistRepository(s.db).Sync(s.ctx, "20261228-002205", []entity.Market{catalogMarketJP},
 		[]entity.MarketedCatalogArtist{marketed(survivor)},
-		[]entity.CatalogRedirect{{MergedMBID: from, MBID: into}})
+		[]entity.CatalogRedirect{{MergedMBID: from, MBID: into}}, noChangeLimit)
 	require.NoError(s.t, err)
 	s.mb.names[into] = name
 	s.mb.merged[from] = into

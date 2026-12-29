@@ -33,7 +33,7 @@ func similarCatalog(t *testing.T, db *rdb.Database, n int, ended []int, merged m
 		redirects = append(redirects, entity.CatalogRedirect{MergedMBID: similarMBID(from), MBID: similarMBID(into)})
 	}
 	_, err := rdb.NewCatalogArtistRepository(db).Sync(context.Background(), "20261128-002205",
-		[]entity.Market{catalogMarketJP}, artists, redirects)
+		[]entity.Market{catalogMarketJP}, artists, redirects, noChangeLimit)
 	require.NoError(t, err)
 }
 

@@ -1,11 +1,15 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -88,8 +92,8 @@ func TestCatalogArtistImporter_Import(t *testing.T) {
 		dump := importDump("20261202-002233", 3)
 		d.source.EXPECT().ReadDump(mock.Anything, "20261202-002233").Return(dump, nil).Once()
 		var synced []entity.MarketedCatalogArtist
-		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, dump.Redirects).
-			Run(func(_ context.Context, _ string, _ []entity.Market, artists []entity.MarketedCatalogArtist, _ []entity.CatalogRedirect) {
+		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, dump.Redirects, 100_000).
+			Run(func(_ context.Context, _ string, _ []entity.Market, artists []entity.MarketedCatalogArtist, _ []entity.CatalogRedirect, _ int) {
 				synced = artists
 			}).Return(entity.CatalogSyncResult{Added: 1}, nil).Once()
 
@@ -110,8 +114,8 @@ func TestCatalogArtistImporter_Import(t *testing.T) {
 		dump := importDump("20261128-002205", 3)
 		d.source.EXPECT().ReadDump(mock.Anything, "20261128-002205").Return(dump, nil).Once()
 		var synced []entity.MarketedCatalogArtist
-		d.repo.EXPECT().Sync(mock.Anything, "20261128-002205", []entity.Market{importJapan, importKorea}, mock.Anything, dump.Redirects).
-			Run(func(_ context.Context, _ string, _ []entity.Market, artists []entity.MarketedCatalogArtist, _ []entity.CatalogRedirect) {
+		d.repo.EXPECT().Sync(mock.Anything, "20261128-002205", []entity.Market{importJapan, importKorea}, mock.Anything, dump.Redirects, 100_000).
+			Run(func(_ context.Context, _ string, _ []entity.Market, artists []entity.MarketedCatalogArtist, _ []entity.CatalogRedirect, _ int) {
 				synced = artists
 			}).Return(entity.CatalogSyncResult{Changed: 1}, nil).Once()
 
@@ -130,7 +134,7 @@ func TestCatalogArtistImporter_Import(t *testing.T) {
 		}, nil).Once()
 		dump := importDump("20261128-002205", 3)
 		d.source.EXPECT().ReadDump(mock.Anything, "20261128-002205").Return(dump, nil).Once()
-		d.repo.EXPECT().Sync(mock.Anything, "20261128-002205", []entity.Market{importJapanE}, mock.Anything, dump.Redirects).
+		d.repo.EXPECT().Sync(mock.Anything, "20261128-002205", []entity.Market{importJapanE}, mock.Anything, dump.Redirects, 100_000).
 			Return(entity.CatalogSyncResult{}, nil).Once()
 
 		require.NoError(t, uc.Import(ctx))
@@ -144,7 +148,7 @@ func TestCatalogArtistImporter_Import(t *testing.T) {
 		d.repo.EXPECT().GetAppliedDump(mock.Anything).Return(nil, nil).Once()
 		dump := importDump("20261202-002233", 3)
 		d.source.EXPECT().ReadDump(mock.Anything, "20261202-002233").Return(dump, nil).Once()
-		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, dump.Redirects).
+		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, dump.Redirects, 100_000).
 			Return(entity.CatalogSyncResult{Added: 3}, nil).Once()
 
 		require.NoError(t, uc.Import(ctx))
@@ -167,6 +171,39 @@ func TestCatalogArtistImporter_Import(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
+	// @spec components/usecase/catalog-artist/import "Dump that changes most artists"
+	t.Run("Dump that changes most artists", func(t *testing.T) {
+		t.Parallel()
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+		require.NoError(t, err)
+		d, _ := newCatalogImporter(t, importJapan)
+		uc := usecase.NewCatalogArtistImporter(d.source, d.repo, []entity.Market{importJapan}, logger)
+		d.source.EXPECT().GetPublishedDump(mock.Anything).Return("20261202-002233", nil).Once()
+		d.repo.EXPECT().GetAppliedDump(mock.Anything).Return(&entity.AppliedCatalogDump{
+			ID: "20261128-002205", Markets: []entity.Market{importJapan}, ArtistCount: 3,
+		}, nil).Once()
+		d.source.EXPECT().ReadDump(mock.Anything, "20261202-002233").Return(importDump("20261202-002233", 3), nil).Once()
+		// Sync counts the changes and leaves the copy as it was.
+		refused := apperr.New(codes.FailedPrecondition, "too many changes", slog.Int("changed", 3_000_000), slog.Int("max_changes", 100_000))
+		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, mock.Anything, 100_000).
+			Return(entity.CatalogSyncResult{}, refused).Once()
+
+		err = uc.Import(ctx)
+
+		assert.Same(t, refused, err)
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		var logged []string
+		for line := range strings.Lines(logs.String()) {
+			if strings.Contains(line, `"level":"ERROR"`) {
+				logged = append(logged, line)
+			}
+		}
+		require.Len(t, logged, 1)
+		assert.Contains(t, logged[0], "3000000")
+		assert.Contains(t, logged[0], "100000")
+	})
+
 	// @spec components/usecase/catalog-artist/import "Ordinary change"
 	t.Run("Ordinary change", func(t *testing.T) {
 		t.Parallel()
@@ -181,7 +218,7 @@ func TestCatalogArtistImporter_Import(t *testing.T) {
 			dump.Artists[i] = &entity.CatalogArtist{MBID: "x", Name: "x"}
 		}
 		d.source.EXPECT().ReadDump(mock.Anything, "20261202-002233").Return(dump, nil).Once()
-		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, dump.Redirects).
+		d.repo.EXPECT().Sync(mock.Anything, "20261202-002233", []entity.Market{importJapan}, mock.Anything, dump.Redirects, 100_000).
 			Return(entity.CatalogSyncResult{}, nil).Once()
 
 		require.NoError(t, uc.Import(ctx))
