@@ -421,6 +421,23 @@ func voidTickets(t *testing.T, db *rdb.Database, ids ...entity.TicketID) {
 	}
 }
 
+// A dispute names its order by the payment, so the database keeps one payment
+// from belonging to two orders.
+func TestOrders_OneOrderPerPayment(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	f := seedStock(t, db, entity.TicketSaleMethodFirstCome, 10, 4)
+	seedCheckoutOrder(t, db, f, entity.OrderStatusPaid, issuedTicketsTime)
+	second := seedCheckoutOrder(t, db, f, entity.OrderStatusPaid, issuedTicketsTime)
+
+	_, err := db.Pool.Exec(ctx, `
+		UPDATE orders SET provider_payment_id = (SELECT provider_payment_id FROM orders WHERE id <> $1)
+		WHERE id = $1`, string(second))
+
+	assert.ErrorContains(t, err, "uq_orders_provider_payment_id")
+}
+
 // The refund lookup reads the Order's captured payment before it asks the
 // payment provider, so neither case reaches the provider.
 func TestOrderRepository_GetProviderRefund_NoPayment(t *testing.T) {

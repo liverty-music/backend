@@ -60,15 +60,17 @@ const (
 	// Fetch back the artists of the given MBIDs, an MBID matching the artist's
 	// mbid or its listening_mbid (NULL matches nothing), once per artist in
 	// the order of the first given MBID that finds it (WITH ORDINALITY), with
-	// their mbid_candidates.
+	// their mbid_candidates. The lookup starts from the given MBIDs, so it reads
+	// the two MBID indexes instead of every artist.
 	selectArtistsByMBIDsQuery = `
 		SELECT a.id, a.name, a.mbid, a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, a.activity_ended, a.listening_mbid, a.mbid_status, a.known_names, ` + artistOrganizerColumn + `, a.mbid_candidates
-		FROM artists a
-		JOIN LATERAL (
-			SELECT min(t.ord) AS ord
-			FROM unnest($1::varchar[]) WITH ORDINALITY AS t(mbid, ord)
-			WHERE a.mbid = t.mbid OR a.listening_mbid = t.mbid
-		) m ON m.ord IS NOT NULL
+		FROM (
+			SELECT x.id, min(t.ord) AS ord
+			FROM unnest($1::text[]) WITH ORDINALITY AS t(mbid, ord)
+			JOIN artists x ON x.mbid = t.mbid OR x.listening_mbid = t.mbid
+			GROUP BY x.id
+		) m
+		JOIN artists a ON a.id = m.id
 		ORDER BY m.ord
 	`
 	listArtistsQuery = `
