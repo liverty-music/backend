@@ -63,9 +63,9 @@ func TestUnknownTokenInterceptor(t *testing.T) {
 		throttle := ratelimit.NewClientThrottle(2, 10*time.Minute, time.Now)
 		srv := newTestRPCServer(t, func() error { return errUnknownToken },
 			apperrconnect.NewErrorHandlingInterceptor(discardLogger{}),
-			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{unaryProcedure: true}, isUnknownToken),
+			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{unaryProcedure: true}, isUnknownToken, testLogger(t)),
 		)
-		opts := callOptions{forwardedFor: "203.0.113.1"}
+		opts := callOptions{address: "203.0.113.1"}
 
 		for i := range 2 {
 			_, err := srv.callUnary(t, opts)
@@ -80,10 +80,10 @@ func TestUnknownTokenInterceptor(t *testing.T) {
 		t.Parallel()
 		throttle := ratelimit.NewClientThrottle(1, 10*time.Minute, time.Now)
 		srv := newTestRPCServer(t, func() error { return apperr.New(codes.InvalidArgument, "bad") },
-			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{unaryProcedure: true}, isUnknownToken),
+			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{unaryProcedure: true}, isUnknownToken, testLogger(t)),
 		)
 
-		_, err := srv.callUnary(t, callOptions{forwardedFor: "203.0.113.1"})
+		_, err := srv.callUnary(t, callOptions{address: "203.0.113.1"})
 		require.Error(t, err)
 		assert.False(t, throttle.Blocked("203.0.113.1"))
 	})
@@ -92,10 +92,10 @@ func TestUnknownTokenInterceptor(t *testing.T) {
 		t.Parallel()
 		throttle := ratelimit.NewClientThrottle(1, 10*time.Minute, time.Now)
 		srv := newTestRPCServer(t, func() error { return errUnknownToken },
-			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{"/test.v1.TestService/Other": true}, isUnknownToken),
+			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{"/test.v1.TestService/Other": true}, isUnknownToken, testLogger(t)),
 		)
 
-		_, err := srv.callUnary(t, callOptions{forwardedFor: "203.0.113.1"})
+		_, err := srv.callUnary(t, callOptions{address: "203.0.113.1"})
 		require.Error(t, err)
 		assert.False(t, throttle.Blocked("203.0.113.1"))
 	})
@@ -105,17 +105,17 @@ func TestUnknownTokenInterceptor(t *testing.T) {
 		throttle := ratelimit.NewClientThrottle(1, 10*time.Minute, time.Now)
 		throttle.Record("203.0.113.1") // the client is already blocked
 		srv := newTestRPCServer(t, nil,
-			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{serverStreamProcedure: true}, isUnknownToken),
+			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{serverStreamProcedure: true}, isUnknownToken, testLogger(t)),
 		)
 
-		assert.NoError(t, srv.callServerStream(t, callOptions{forwardedFor: "203.0.113.1"}))
+		assert.NoError(t, srv.callServerStream(t, callOptions{address: "203.0.113.1"}))
 	})
 
-	t.Run("key a client without forwarding headers by its peer address", func(t *testing.T) {
+	t.Run("key a client without X-Client-Address by its peer address", func(t *testing.T) {
 		t.Parallel()
 		throttle := ratelimit.NewClientThrottle(1, 10*time.Minute, time.Now)
 		srv := newTestRPCServer(t, func() error { return errUnknownToken },
-			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{unaryProcedure: true}, isUnknownToken),
+			ratelimit.NewUnknownTokenInterceptor(throttle, map[string]bool{unaryProcedure: true}, isUnknownToken, testLogger(t)),
 		)
 
 		_, err := srv.callUnary(t, callOptions{})
@@ -130,8 +130,8 @@ func TestClientQuotaInterceptor(t *testing.T) {
 	t.Run("allow up to the limit of unary calls, then refuse", func(t *testing.T) {
 		t.Parallel()
 		throttle := ratelimit.NewClientThrottle(2, time.Hour, time.Now)
-		srv := newTestRPCServer(t, nil, ratelimit.NewClientQuotaInterceptor(throttle, map[string]bool{unaryProcedure: true}))
-		opts := callOptions{forwardedFor: "203.0.113.1"}
+		srv := newTestRPCServer(t, nil, ratelimit.NewClientQuotaInterceptor(throttle, map[string]bool{unaryProcedure: true}, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1"}
 
 		for i := range 2 {
 			_, err := srv.callUnary(t, opts)
@@ -140,15 +140,15 @@ func TestClientQuotaInterceptor(t *testing.T) {
 		_, err := srv.callUnary(t, opts)
 		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 
-		_, err = srv.callUnary(t, callOptions{forwardedFor: "203.0.113.2"})
+		_, err = srv.callUnary(t, callOptions{address: "203.0.113.2"})
 		assert.NoError(t, err, "other clients are unaffected")
 	})
 
 	t.Run("ignore procedures outside the list", func(t *testing.T) {
 		t.Parallel()
 		throttle := ratelimit.NewClientThrottle(1, time.Hour, time.Now)
-		srv := newTestRPCServer(t, nil, ratelimit.NewClientQuotaInterceptor(throttle, map[string]bool{"/test.v1.TestService/Other": true}))
-		opts := callOptions{forwardedFor: "203.0.113.1"}
+		srv := newTestRPCServer(t, nil, ratelimit.NewClientQuotaInterceptor(throttle, map[string]bool{"/test.v1.TestService/Other": true}, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1"}
 
 		for range 3 {
 			_, err := srv.callUnary(t, opts)
@@ -160,8 +160,8 @@ func TestClientQuotaInterceptor(t *testing.T) {
 		t.Parallel()
 		throttle := ratelimit.NewClientThrottle(1, time.Hour, time.Now)
 		srv := newTestRPCServer(t, nil, ratelimit.NewClientQuotaInterceptor(throttle,
-			map[string]bool{unaryProcedure: true, serverStreamProcedure: true}))
-		opts := callOptions{forwardedFor: "203.0.113.1"}
+			map[string]bool{unaryProcedure: true, serverStreamProcedure: true}, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1"}
 
 		for range 3 {
 			require.NoError(t, srv.callServerStream(t, opts))

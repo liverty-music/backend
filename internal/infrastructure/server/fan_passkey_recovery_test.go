@@ -39,8 +39,8 @@ func newFanPasskeyRecoveryTestServer(t *testing.T) (userv1connect.UserServiceCli
 
 	authFunc := auth.NewAuthFunc(authmocks.NewMockTokenValidator(t), auth.FanPublicProcedures())
 	interceptors := []connect.ServerInterceptor{
-		ratelimit.NewClientQuotaInterceptor(ratelimit.NewClientThrottle(10, 60*time.Minute, time.Now), auth.FanClientLimitedProcedures()),
-		ratelimit.NewClientQuotaInterceptor(ratelimit.NewClientThrottle(10, 60*time.Minute, time.Now), auth.FanEmailVerificationProcedures()),
+		ratelimit.NewClientQuotaInterceptor(ratelimit.NewClientThrottle(10, 60*time.Minute, time.Now), auth.FanClientLimitedProcedures(), logger),
+		ratelimit.NewClientQuotaInterceptor(ratelimit.NewClientThrottle(10, 60*time.Minute, time.Now), auth.FanEmailVerificationProcedures(), logger),
 	}
 	userUC := usecasemocks.NewMockUserUseCase(t)
 	handlers := []server.RPCHandlerFunc{
@@ -57,7 +57,7 @@ func newFanPasskeyRecoveryTestServer(t *testing.T) (userv1connect.UserServiceCli
 // passkeyRecoveryRequest is the context and request of a recovery request
 // without a sign-in from the client at ip.
 func passkeyRecoveryRequest(email, ip string) (context.Context, *userv1.RequestPasskeyRecoveryRequest) {
-	return withHeader(context.Background(), "X-Forwarded-For", ip),
+	return throughLoadBalancer(context.Background(), ip),
 		&userv1.RequestPasskeyRecoveryRequest{Email: &entityv1.Email{Value: email}}
 }
 
@@ -110,7 +110,7 @@ func TestFanServer_RequestPasskeyRecovery(t *testing.T) {
 // verifyEmailRequest is the context and request of an email verification
 // without a sign-in from the client at ip.
 func verifyEmailRequest(userID, code, ip string) (context.Context, *userv1.VerifyEmailRequest) {
-	return withHeader(context.Background(), "X-Forwarded-For", ip),
+	return throughLoadBalancer(context.Background(), ip),
 		&userv1.VerifyEmailRequest{UserId: &entityv1.UserId{Value: userID}, Code: &entityv1.EmailVerificationCode{Value: code}}
 }
 
@@ -160,6 +160,21 @@ func TestFanServer_VerifyEmail(t *testing.T) {
 			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 		})
 	}
+
+	// @spec components/infrastructure/backend/process/client-address "Email verifications from two addresses"
+	t.Run("does not refuse another address once one has used its 10 verifications", func(t *testing.T) {
+		t.Parallel()
+		client, userUC := newFanPasskeyRecoveryTestServer(t)
+		userUC.EXPECT().VerifyEmail(mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(11)
+
+		for i := range 10 {
+			_, err := client.VerifyEmail(verifyEmailRequest(userID, "AB12CD", "203.0.113.30"))
+			require.NoError(t, err, "attempt %d", i+1)
+		}
+		_, err := client.VerifyEmail(verifyEmailRequest(userID, "AB12CD", "203.0.113.31"))
+
+		assert.NoError(t, err)
+	})
 
 	// @spec components/usecase/user/verify-email "Eleventh attempt from one client"
 	t.Run("refuses the eleventh attempt from one client within 60 minutes, counted apart from recovery requests", func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/authn"
@@ -29,6 +30,10 @@ var (
 // subjectHeader is a test-only request header that the test server turns into
 // authn info, standing in for the authn middleware that sets it in production.
 const subjectHeader = "X-Test-Subject"
+
+// loadBalancerAddress is the address of the load balancer that every call
+// through it comes from.
+const loadBalancerAddress = "198.51.100.1"
 
 // testSubject satisfies ratelimit.SubjectProvider.
 type testSubject string
@@ -94,8 +99,13 @@ func newTestRPCServer(t *testing.T, handlerErr func() error, interceptors ...con
 	}
 }
 
-// callOptions are the request headers of one test call.
+// callOptions are the request headers of one test call. address is what the
+// load balancer writes into X-Client-Address; a call with it also carries the
+// load balancer's Via and X-Forwarded-For, whose last entry is the load
+// balancer's own address and whose first entry forwardedFor is, as a caller
+// can write it.
 type callOptions struct {
+	address      string
 	forwardedFor string
 	subject      string
 }
@@ -134,8 +144,14 @@ func (s *testRPCServer) callServerStream(t *testing.T, opts callOptions) error {
 
 // setRequestHeaders applies opts to the request headers of a call.
 func setRequestHeaders(info *connect.CallInfo, opts callOptions) {
-	if opts.forwardedFor != "" {
-		info.RequestHeader().Set("X-Forwarded-For", opts.forwardedFor)
+	if opts.address != "" {
+		info.RequestHeader().Set("X-Client-Address", opts.address)
+		info.RequestHeader().Set("Via", "1.1 google")
+		entries := []string{opts.address, loadBalancerAddress}
+		if opts.forwardedFor != "" {
+			entries = append([]string{opts.forwardedFor}, entries...)
+		}
+		info.RequestHeader().Set("X-Forwarded-For", strings.Join(entries, ","))
 	}
 	if opts.subject != "" {
 		info.RequestHeader().Set(subjectHeader, opts.subject)

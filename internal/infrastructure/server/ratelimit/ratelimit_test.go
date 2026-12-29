@@ -1,7 +1,6 @@
 package ratelimit_test
 
 import (
-	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -146,86 +145,80 @@ func TestLimiter_NewKeyGetsFullBurst(t *testing.T) {
 	assert.False(t, l.Allow("user:fresh", true))
 }
 
-// @spec components/infrastructure/fan/api/server/rate-limiting "IP extraction from X-Forwarded-For"
-func TestClientIP(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		headers http.Header
-		want    string
-	}{
-		{
-			name:    "X-Forwarded-For with single IP",
-			headers: http.Header{"X-Forwarded-For": []string{"203.0.113.50"}},
-			want:    "203.0.113.50",
-		},
-		{
-			name:    "X-Forwarded-For with multiple IPs returns rightmost (GCP LB entry)",
-			headers: http.Header{"X-Forwarded-For": []string{"203.0.113.50, 70.41.3.18, 150.172.238.178"}},
-			want:    "150.172.238.178",
-		},
-		{
-			name:    "X-Real-Ip fallback",
-			headers: http.Header{"X-Real-Ip": []string{"10.0.0.1"}},
-			want:    "10.0.0.1",
-		},
-		{
-			name:    "no headers returns empty",
-			headers: http.Header{},
-			want:    "",
-		},
-		{
-			name:    "X-Forwarded-For with spaces returns rightmost trimmed",
-			headers: http.Header{"X-Forwarded-For": []string{"  192.168.1.1 , 10.0.0.1 "}},
-			want:    "10.0.0.1",
-		},
-		{
-			name:    "X-Forwarded-For spoofed prefix ignored — rightmost is GCP LB entry",
-			headers: http.Header{"X-Forwarded-For": []string{"1.2.3.4, 5.6.7.8, 203.0.113.99"}},
-			want:    "203.0.113.99",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, ratelimit.ClientIP(tt.headers))
-		})
-	}
-}
-
-func TestClientIPFromAddr(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		addr string
-		want string
-	}{
-		{name: "host:port", addr: "192.168.1.1:8080", want: "192.168.1.1"},
-		{name: "ipv6 with port", addr: "[::1]:8080", want: "::1"},
-		{name: "no port", addr: "192.168.1.1", want: "192.168.1.1"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, ratelimit.ClientIPFromAddr(tt.addr))
-		})
-	}
-}
-
 func TestInterceptor(t *testing.T) {
 	t.Parallel()
+
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Anonymous client within rate limit"
+	t.Run("process every request of an anonymous client within the default rate and burst", func(t *testing.T) {
+		t.Parallel()
+		clock := newFakeClock()
+		l := ratelimit.NewLimiter(ratelimit.Config{AuthRPS: 100, AuthBurst: 200, AnonRPS: 30, AnonBurst: 60}, time.Hour, clock.Now)
+		defer func() { _ = l.Close() }()
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1"}
+
+		for i := range 60 {
+			_, err := srv.callUnary(t, opts)
+			require.NoError(t, err, "call %d of the burst", i+1)
+		}
+		for second := range 2 {
+			clock.Advance(time.Second)
+			for i := range 30 {
+				_, err := srv.callUnary(t, opts)
+				require.NoError(t, err, "call %d of second %d", i+1, second+1)
+			}
+		}
+	})
+
+	// @spec components/infrastructure/fan/api/server/rate-limiting "Another guest exceeds the rate limit"
+	t.Run("process every request of a second client while another is over the limit", func(t *testing.T) {
+		t.Parallel()
+		clock := newFakeClock()
+		l := newTestLimiterWithClock(clock)
+		defer func() { _ = l.Close() }()
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
+		greedy := callOptions{address: "203.0.113.1"}
+		other := callOptions{address: "203.0.113.2"}
+
+		for second := range 3 {
+			_, err := srv.callUnary(t, greedy)
+			require.NoError(t, err, "second %d", second+1)
+			_, err = srv.callUnary(t, greedy)
+			require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err), "second %d", second+1)
+
+			_, err = srv.callUnary(t, other)
+			assert.NoError(t, err, "the other client, second %d", second+1)
+			clock.Advance(time.Second)
+		}
+	})
+
+	// @spec components/infrastructure/fan/api/server/rate-limiting "IP extraction from X-Forwarded-For"
+	t.Run("count a request by X-Client-Address, whatever X-Forwarded-For holds", func(t *testing.T) {
+		t.Parallel()
+		l := newTestLimiter()
+		defer func() { _ = l.Close() }()
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
+
+		// The anon burst is 1. A first entry the caller writes does not give
+		// the same address a new bucket.
+		_, err := srv.callUnary(t, callOptions{address: "203.0.113.1", forwardedFor: "192.0.2.1"})
+		require.NoError(t, err)
+		_, err = srv.callUnary(t, callOptions{address: "203.0.113.1", forwardedFor: "192.0.2.2"})
+		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
+
+		// The load balancer's address, the last entry of both, does not put
+		// another address into that bucket.
+		_, err = srv.callUnary(t, callOptions{address: "203.0.113.2", forwardedFor: "192.0.2.1"})
+		assert.NoError(t, err)
+	})
 
 	// @spec components/infrastructure/fan/api/server/rate-limiting "Anonymous client exceeds rate limit"
 	t.Run("reject an anonymous unary call over the burst with ResourceExhausted and Retry-After", func(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
 		defer func() { _ = l.Close() }()
-		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l))
-		opts := callOptions{forwardedFor: "203.0.113.1"}
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1"}
 
 		// The anon burst is 1: the first call passes, the second is refused.
 		_, err := srv.callUnary(t, opts)
@@ -240,11 +233,11 @@ func TestInterceptor(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
 		defer func() { _ = l.Close() }()
-		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l))
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
 
-		_, err := srv.callUnary(t, callOptions{forwardedFor: "203.0.113.1"})
+		_, err := srv.callUnary(t, callOptions{address: "203.0.113.1"})
 		require.NoError(t, err)
-		_, err = srv.callUnary(t, callOptions{forwardedFor: "203.0.113.2"})
+		_, err = srv.callUnary(t, callOptions{address: "203.0.113.2"})
 		assert.NoError(t, err, "another IP has its own bucket")
 	})
 
@@ -253,8 +246,8 @@ func TestInterceptor(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
 		defer func() { _ = l.Close() }()
-		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l))
-		opts := callOptions{forwardedFor: "203.0.113.1", subject: "user-1"}
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1", subject: "user-1"}
 
 		// The auth burst is 2.
 		for i := range 2 {
@@ -265,7 +258,7 @@ func TestInterceptor(t *testing.T) {
 		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 		assert.Equal(t, "1", header.Get("Retry-After"))
 
-		_, err = srv.callUnary(t, callOptions{forwardedFor: "203.0.113.1", subject: "user-2"})
+		_, err = srv.callUnary(t, callOptions{address: "203.0.113.1", subject: "user-2"})
 		assert.NoError(t, err, "another subject has its own bucket")
 	})
 
@@ -273,8 +266,8 @@ func TestInterceptor(t *testing.T) {
 		t.Parallel()
 		l := newTestLimiter()
 		defer func() { _ = l.Close() }()
-		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l))
-		opts := callOptions{forwardedFor: "203.0.113.1"}
+		srv := newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t)))
+		opts := callOptions{address: "203.0.113.1"}
 
 		for i := range 3 {
 			require.NoError(t, srv.callServerStream(t, opts), "stream %d", i+1)
@@ -294,9 +287,9 @@ func TestInterceptor_TwoInstances(t *testing.T) {
 		burst int
 	}{
 		// @spec components/infrastructure/fan/api/server/rate-limiting "Requests spread over two instances"
-		{name: "one user", opts: callOptions{forwardedFor: "203.0.113.1", subject: "user-1"}, burst: 2},
+		{name: "one user", opts: callOptions{address: "203.0.113.1", subject: "user-1"}, burst: 2},
 		// @spec components/infrastructure/fan/api/server/rate-limiting "Anonymous requests spread over two instances"
-		{name: "one anonymous address", opts: callOptions{forwardedFor: "203.0.113.1"}, burst: 1},
+		{name: "one anonymous address", opts: callOptions{address: "203.0.113.1"}, burst: 1},
 	}
 
 	for _, tt := range tests {
@@ -306,7 +299,7 @@ func TestInterceptor_TwoInstances(t *testing.T) {
 			for range 2 {
 				l := newTestLimiter()
 				t.Cleanup(func() { _ = l.Close() })
-				instances = append(instances, newTestRPCServer(t, nil, ratelimit.NewInterceptor(l)))
+				instances = append(instances, newTestRPCServer(t, nil, ratelimit.NewInterceptor(l, testLogger(t))))
 			}
 
 			// Alternating between the instances, the caller gets a whole

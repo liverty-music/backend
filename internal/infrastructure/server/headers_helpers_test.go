@@ -18,6 +18,15 @@ func withHeader(ctx context.Context, key, value string) context.Context {
 	return ctx
 }
 
+// throughLoadBalancer returns ctx carrying a client call with the headers the
+// load balancer gives a request of the client at address: X-Client-Address,
+// Via, and an X-Forwarded-For that ends in the load balancer's own address.
+func throughLoadBalancer(ctx context.Context, address string) context.Context {
+	ctx = withHeader(ctx, "X-Client-Address", address)
+	ctx = withHeader(ctx, "Via", "1.1 google")
+	return withHeader(ctx, "X-Forwarded-For", address+",198.51.100.1")
+}
+
 // withBearer returns ctx carrying a client call with the bearer token, or ctx
 // unchanged when token is empty (a caller who is not signed in).
 func withBearer(ctx context.Context, token string) context.Context {

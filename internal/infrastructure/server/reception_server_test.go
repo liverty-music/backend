@@ -77,7 +77,7 @@ func newReceptionTestServer(t *testing.T) (*httptest.Server, *usecasemocks.MockS
 	interceptors := []connect.ServerInterceptor{
 		ratelimit.NewUnknownTokenInterceptor(throttle, public, func(err error) bool {
 			return errors.Is(err, usecase.ErrUnknownScannerLinkToken)
-		}),
+		}, logger),
 	}
 
 	scannerUC := usecasemocks.NewMockScannerUseCase(t)
@@ -221,7 +221,7 @@ func TestReceptionServer_TokenGuessing(t *testing.T) {
 			Signature: &entityv1.Signature{Value: make([]byte, 64)},
 			PublicKey: &entityv1.PublicKey{Value: testutil.NewDeviceKey(t).PublicKey(t)},
 		}
-		_, err := client.Open(withHeader(context.Background(), "X-Forwarded-For", ip), req)
+		_, err := client.Open(throughLoadBalancer(context.Background(), ip), req)
 		return err
 	}
 
@@ -239,7 +239,7 @@ func TestReceptionServer_TokenGuessing(t *testing.T) {
 		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(openFrom(t, client, "203.0.113.7")), "the 11th call fails")
 
 		// Admit from the same client is refused too, before validation or any usecase.
-		_, err := client.Admit(withHeader(context.Background(), "X-Forwarded-For", "203.0.113.7"), &scannerv1.AdmitRequest{})
+		_, err := client.Admit(throughLoadBalancer(context.Background(), "203.0.113.7"), &scannerv1.AdmitRequest{})
 		assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 
 		// Another client is not affected.
