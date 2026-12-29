@@ -63,6 +63,21 @@ func TestConcertCandidateUseCase_Approve_Collision(t *testing.T) {
 		assert.Equal(t, "event-b", result.Conflict.Existing.EventID)
 	})
 
+	t.Run("Two events at the venue", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/concert-candidate/approve "Two events at the venue"
+		d := newApprovalTestDeps(t, artist)
+		at17 := concertAt(entity.Event{ID: "event-17", SeriesID: "series-17", VenueID: "venue-1", LocalDate: aug1, StartTime: todAt(17, 0), ListedVenueName: new("Hall")}, "artist-b")
+		same := concertAt(entity.Event{ID: "event-18", SeriesID: "series-18", VenueID: "venue-1", LocalDate: aug1, StartTime: at18, ListedVenueName: new("Hall")}, "artist-c")
+		sc := approvalAt(d, "Hall", aug1, at18, []*entity.Concert{at17, same}, nil)
+		d.showsConflict("series-18")
+
+		result, err := approveWith(d, sc, usecase.ApproveResolutionUnspecified)
+		require.NoError(t, err)
+		require.NotNil(t, result.Conflict)
+		assert.Equal(t, "event-18", result.Conflict.Existing.EventID)
+	})
+
 	t.Run("Unknown start next to a known start", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert-candidate/approve "Unknown start next to a known start"
@@ -137,6 +152,7 @@ func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
 	t.Run("Admin keeps the existing event", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert-candidate/approve "Admin keeps the existing event"
+		// @spec components/usecase/concert-candidate/approve "Reason recorded for a kept event"
 		d := newApprovalTestDeps(t, artist)
 		sc := approvalAt(d, "New Name", aug1, at18, []*entity.Concert{own()}, []*entity.Concert{own()})
 		d.logsRejection()
@@ -150,6 +166,7 @@ func TestConcertCandidateUseCase_Approve_Resolutions(t *testing.T) {
 		assert.Nil(t, result.Conflict)
 		require.Len(t, d.rejections, 1)
 		assert.Equal(t, "duplicate of existing event event-a", d.rejections[0].Reason)
+		assert.Equal(t, new("reviewer-1"), d.rejections[0].ReviewedBy)
 	})
 
 	t.Run("Admin adopts the candidate's details", func(t *testing.T) {

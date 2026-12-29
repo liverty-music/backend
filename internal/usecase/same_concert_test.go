@@ -177,6 +177,7 @@ func TestDecideFoundEvent(t *testing.T) {
 		},
 		{
 			// @spec components/usecase/concert/create-from-discovered "Matinee and evening listed together"
+			// @spec components/usecase/concert/create-from-discovered "Another start time than the artist's own Event"
 			name:        "own event at another time the same search listed: publish",
 			found:       listing(found(zeppHa, at18), zeppHa, at13),
 			venueEvents: []*entity.Concert{stored("e1", venue, "13:00", zeppHa, nil, "", a)},
