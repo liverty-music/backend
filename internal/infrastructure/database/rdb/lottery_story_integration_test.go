@@ -774,6 +774,9 @@ func TestLotteryStory_DemandWithinQuantity(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	// @spec stories/win-tickets-in-a-lottery "Demand within quantity"
+	// s.enter authorizes the card, completes card authentication, confirms
+	// inside the window and requires the entry to be Entered.
+	// @spec stories/win-tickets-in-a-lottery "Entering during the window"
 	s := newLotteryStory(t, db)
 	stock := s.stock("S席", 8000, 100)
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
@@ -1217,6 +1220,8 @@ func TestLotteryStory_CardAuthenticationAbandoned(t *testing.T) {
 func TestLotteryStory_EntryFromAReferralLink(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
+	// The fan app sends the code of the link; see referral_story_integration_test.go.
+	// @spec stories/attribute-a-purchase-to-a-referral-link "Won entry from a member's link"
 	s := newLotteryStory(t, db)
 	stock := s.stock("S席", 8000, 100)
 	end := storyWindowStart.Add(3 * 24 * time.Hour)
@@ -1390,6 +1395,82 @@ func TestLotteryStory_CancelledBetweenTheDrawAndTheCharge(t *testing.T) {
 	emails := s.emailsTo(fan)
 	require.Len(t, emails, 1, "one email")
 	assert.Contains(t, emails[0].body, "公演が中止になったため", "the fan is told the concert is cancelled")
+}
+
+func TestLotteryStory_ChargedBeforeTheCancellation(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	// @spec stories/win-tickets-in-a-lottery "Charged before the cancellation"
+	s := newLotteryStory(t, db)
+	stock := s.stock("S席", 8000, 100)
+	end := storyWindowStart.Add(3 * 24 * time.Hour)
+	sale := s.createLottery("抽選", storyWindowStart, end)
+
+	s.setNow(storyWindowStart.Add(time.Hour))
+	fan := s.newFan()
+	entry := s.enter(sale, stock.ID, fan, 2)
+	ref := entry.Order.CardAuthorizationID
+
+	// -- the worker stops right after the card is charged, before the charge
+	//    is recorded, and the member cancels the Event meanwhile --
+	charged := make(chan struct{}, 1)
+	s.cards.afterCharge = func(ctx context.Context, _ string) error {
+		charged <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s.draw(end)
+	s.startFollowUps()
+	select {
+	case <-charged:
+	case <-time.After(storyWait):
+		t.Fatal("timed out waiting for the charge")
+	}
+	s.stopWorker()
+	s.cards.afterCharge = nil
+
+	require.NoError(t, s.series.Cancel(s.ctx, s.organizerID, s.seriesID, []string{s.eventID}))
+	for _, msg := range announcementsSince(t, db, s.cancelledMark, entity.SubjectEventCancelled) {
+		require.NoError(t, s.lotteryCancellation.HandleEventCancelled(context.Background(), msg))
+	}
+	s.startWorker()
+	s.awaitFollowUps()
+	s.issueWins(entry)
+
+	// -- the charge stands and the Order is Paid --
+	assert.Equal(t, entity.LotteryEntryStateWon, s.ownEntry(sale, fan, entry.ID).State, "the entry is not ended")
+	assert.Equal(t, 1, s.cards.charged(ref), "the charge is not undone")
+	order, err := s.orderRepo.GetByLotteryEntryID(s.ctx, entry.ID)
+	require.NoError(t, err)
+	require.Equal(t, entity.OrderStatusPaid, order.Status)
+
+	// -- and the admin refunds it with the Event's Paid Orders --
+	refunder := &storyRefunder{OrderRepository: s.orderRepo, refunds: map[entity.OrderID]int64{}}
+	refunds := usecase.NewOrderUseCase(usecase.OrderDeps{
+		OrderRepo:         refunder,
+		TicketRepo:        rdb.NewTicketRepository(db, testAnnouncer),
+		EventRepo:         rdb.NewEventRepository(db),
+		RefundRepo:        rdb.NewRefundRepository(db, testAnnouncer),
+		DisputeRepo:       rdb.NewDisputeRepository(db, nil),
+		SettlementRepo:    repository.NewSettlementRepository(rdb.NewSettlementRepository(db), &storyPayouts{}),
+		ResaleListingRepo: rdb.NewResaleListingRepository(db, testAnnouncer),
+		Clock:             func() time.Time { return s.now },
+		Logger:            s.logger,
+	})
+	paid, err := s.orderRepo.ListByEvent(s.ctx, s.eventID)
+	require.NoError(t, err)
+	for _, o := range paid {
+		if o.Status != entity.OrderStatusPaid {
+			continue
+		}
+		result, err := refunds.RunRefund(s.ctx, &inlineFlow{}, usecase.RefundRequest{OrderID: o.ID})
+		require.NoError(t, err)
+		require.Nil(t, result.Refusal)
+	}
+	refunded, err := s.orderRepo.Get(s.ctx, order.ID)
+	require.NoError(t, err)
+	assert.Equal(t, entity.OrderStatusRefunded, refunded.Status)
+	assert.Equal(t, int64(16000), refunder.refunds[order.ID])
 }
 
 func TestLotteryStory_EnteringAfterTheCancellation(t *testing.T) {

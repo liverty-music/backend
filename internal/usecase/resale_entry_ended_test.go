@@ -384,10 +384,16 @@ func TestOrderUseCase_StartResaleEntryWorkflow(t *testing.T) {
 
 	t.Run("won entry is issued once however often it is delivered", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/order/issue "Refund for a cancelled listing unavailable"
+		// The issue stops 24 hours after it started, when an admin is told.
 		workflows := ucmocks.NewMockWorkflows(t)
-		uc := usecase.NewOrderUseCase(usecase.OrderDeps{Workflows: workflows, Clock: time.Now, Logger: newTestLogger(t)})
+		now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
+		uc := usecase.NewOrderUseCase(usecase.OrderDeps{Workflows: workflows, Clock: fixedClock(now), Logger: newTestLogger(t)})
 		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowIssue, "issue:order-1", usecase.IssueRequest{ResaleEntryID: "entry-1"}, mock.Anything, mock.Anything).
-			Return(nil).Twice()
+			RunAndReturn(func(_ context.Context, _, _ string, _ any, opts ...usecase.StartOption) error {
+				assert.Equal(t, now.Add(24*time.Hour), usecase.NewStartOptions(opts...).Deadline)
+				return nil
+			}).Twice()
 
 		require.NoError(t, uc.StartResaleEntryWorkflow(ctx, entry(entity.ResaleEntryStateWon, 0)))
 		require.NoError(t, uc.StartResaleEntryWorkflow(ctx, entry(entity.ResaleEntryStateWon, 0)), "the same name starts nothing new")

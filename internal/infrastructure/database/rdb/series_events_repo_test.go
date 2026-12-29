@@ -304,6 +304,28 @@ func TestSeriesRepository_Update(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 
+	t.Run("set the new title and leave the Organizer and cover image", func(t *testing.T) {
+		// @spec components/entity/series/update "Series details changed"
+		f := newAuthoredFixture(t, db)
+		seriesID, _ := f.series(entity.PublishStateDraft)
+		coverID := entity.NewID()
+		f.exec(`INSERT INTO series_images (id, organizer_id) VALUES ($1, $2)`, coverID, f.orgID)
+		f.exec(`INSERT INTO series_cover_images (series_id, series_image_id) VALUES ($1, $2)`, seriesID, coverID)
+		s, events := f.edit(seriesID)
+		s.Title = "Summer Tour 2027"
+
+		require.NoError(t, f.repo.Update(f.ctx, s, events, []string{f.artistID}))
+
+		stored, _, err := f.repo.GetAuthored(f.ctx, seriesID)
+		require.NoError(t, err)
+		assert.Equal(t, "Summer Tour 2027", stored.Title)
+		require.NotNil(t, stored.OrganizerID)
+		assert.Equal(t, f.orgID, *stored.OrganizerID)
+		var storedCover string
+		require.NoError(t, db.Pool.QueryRow(f.ctx, `SELECT series_image_id FROM series_cover_images WHERE series_id = $1`, seriesID).Scan(&storedCover))
+		assert.Equal(t, coverID, storedCover)
+	})
+
 	t.Run("remove the DRAFT event that is not given", func(t *testing.T) {
 		// @spec components/entity/series/update "Draft date removed"
 		f := newAuthoredFixture(t, db)

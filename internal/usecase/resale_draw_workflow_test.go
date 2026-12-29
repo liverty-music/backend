@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -254,6 +255,31 @@ func TestResaleEntryUseCase_DrawResale(t *testing.T) {
 			usecase.DrawResaleStockWorkflowID("stock-a", reDrawAt),
 			usecase.DrawResaleStockWorkflowID("stock-m", reDrawAt),
 		}, flow.started)
+	})
+
+	// @spec components/usecase/resale-entry/draw "One stock's draw fails"
+	t.Run("a stock whose draw fails does not stop the other stock", func(t *testing.T) {
+		t.Parallel()
+		f := newDrawFixture(t)
+		f.entries.EXPECT().ListDueStocks(mock.Anything).Return([]entity.ResaleDrawStock{
+			{StockID: "stock-a", EventID: "event-1", StartTime: &start, VenueZone: reJST},
+			{StockID: "stock-s", EventID: "event-1", StartTime: &start, VenueZone: reJST},
+		}, nil)
+		flow := &inlineFlow{}
+		_, err := f.uc.DrawResale(ctx, flow, reDrawAt)
+		require.NoError(t, err)
+		require.Len(t, flow.starts, 2, "each stock is drawn on its own")
+
+		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-a"), reDrawAt).Return(nil, apperr.ErrInternal).Once()
+		e := candidate("a", 1, reDrawAt.Add(7*24*time.Hour))
+		decided := expectDraw(f, reDrawAt, true, []*entity.ResaleEntry{e}, []entity.ResaleListingID{"l1"})
+
+		_, err = f.uc.DrawStock(ctx, &inlineFlow{}, flow.starts[0].input.(usecase.ResaleStockDraw))
+		require.ErrorIs(t, err, apperr.ErrInternal)
+
+		_, err = f.uc.DrawStock(ctx, &inlineFlow{}, flow.starts[1].input.(usecase.ResaleStockDraw))
+		require.NoError(t, err)
+		assert.Len(t, decided.Winners, 1, "the second stock is still drawn")
 	})
 
 	t.Run("a minute without a draw starts nothing", func(t *testing.T) {

@@ -249,6 +249,7 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 			wantErr:   apperr.ErrInternal,
 		},
 		{
+			// @spec components/usecase/organizer/create "Organization left unrecorded by an earlier attempt"
 			name: "reuse the Organization an earlier attempt created when Create reports AlreadyExists, resolving it by name",
 			setup: func(d *organizerTestDeps, calls *[]string) {
 				// AlreadyExists from Organization.Create is not a permanent

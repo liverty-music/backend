@@ -71,6 +71,8 @@ func refundedOrder() *entity.Order {
 // TestNotification_Message_CopyTable checks each row of the message table in
 // both languages against the spec table: the title (the artist alone), the
 // whole body with its tour title, the link and the tag.
+//
+// @spec components/entity/notification "Headline and detail of each case"
 func TestNotification_Message_CopyTable(t *testing.T) {
 	t.Parallel()
 
@@ -465,6 +467,36 @@ func TestNotification_Message(t *testing.T) {
 		s.Now = time.Date(2026, 11, 20, 18, 0, 0, 0, messageTZ)
 
 		assert.NotContains(t, n.Message("en", s).Body.Detail, "apply again")
+	})
+
+	t.Run("sale start in both languages", func(t *testing.T) {
+		// @spec components/entity/notification "Sale start in both languages"
+		t.Parallel()
+		sale := messageSale(entity.TicketSaleMethodFirstCome)
+		// 10/22 23:59 in the fan's time zone, held as the instant in UTC.
+		sale.SaleStartTime = time.Date(2026, 10, 22, 14, 59, 0, 0, time.UTC)
+		s := messageSubject(entity.LoadedSubject{TicketSale: sale})
+		n := &entity.Notification{Type: entity.NotificationTypeTicketSaleAnnouncement, Subject: entity.NotificationSubject{TicketSaleID: "sale-1", EventID: "event-1"}}
+
+		assert.Equal(t, "チケット先着販売が10/22(木) 23:59スタート!!", n.Message("ja", s).Body.Headline)
+		assert.Equal(t, "First-come sale starts Oct 22 (Thu) 23:59!", n.Message("en", s).Body.Headline)
+	})
+
+	t.Run("announcement delivered twice", func(t *testing.T) {
+		// @spec components/usecase/ticket-sale/announce-discovered-sale "Announcement delivered twice"
+		// A device shows one notification per tag, so the second delivery
+		// replaces the first, whatever language each was rendered in.
+		t.Parallel()
+		s := messageSubject(entity.LoadedSubject{TicketSale: messageSale(entity.TicketSaleMethodLottery)})
+		tag := func(lang, saleID string) string {
+			n := &entity.Notification{Type: entity.NotificationTypeTicketSaleAnnouncement, Subject: entity.NotificationSubject{TicketSaleID: saleID, EventID: "event-1"}}
+			return n.Message(lang, s).Payload().Tag
+		}
+
+		assert.NotEmpty(t, tag("ja", "sale-1"))
+		assert.Equal(t, tag("ja", "sale-1"), tag("ja", "sale-1"))
+		assert.Equal(t, tag("ja", "sale-1"), tag("en", "sale-1"))
+		assert.NotEqual(t, tag("ja", "sale-1"), tag("ja", "sale-2"), "another sale's announcement stays")
 	})
 
 	t.Run("two reminder stages", func(t *testing.T) {

@@ -354,6 +354,16 @@ func TestTicketSaleDiscoveryUseCase_DiscoverForArtist(t *testing.T) {
 			wantErrMsg: "db down",
 		},
 		{
+			// @spec components/usecase/ticket-sale/discover-for-artist "Sales cannot be read"
+			name: "sales cannot be read",
+			setup: func(m *discoveryMocks) {
+				m.concerts(upcomingConcert("series-a", "Tour A", nextMonth))
+				m.tracked("series-a", true)
+				m.salesRepo.EXPECT().ListBySeries(mock.Anything, "series-a").Return(nil, apperr.ErrUnavailable).Once()
+			},
+			wantErr: apperr.ErrUnavailable,
+		},
+		{
 			// @spec components/usecase/ticket-sale/discover-for-artist "Known sale discovered again"
 			name: "Known sale discovered again",
 			setup: func(m *discoveryMocks) {

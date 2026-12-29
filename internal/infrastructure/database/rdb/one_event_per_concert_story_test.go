@@ -254,6 +254,22 @@ func TestStory_DiscoverNewConcerts(t *testing.T) {
 		assert.Equal(t, series, s.seriesCount())
 	})
 
+	// @spec stories/discover-new-concerts "Shared discovered Event"
+	t.Run("Shared discovered Event", func(t *testing.T) {
+		s := newOneEventStory(t, db)
+		first, second := s.artist("First Act"), s.artist("Second Act")
+		s.venue("Hall A")
+		s.discover(first, "Two Band Night", "Hall A", storyDate(), at18)
+
+		s.discover(second, "Two Band Night", "Hall A", storyDate(), at18)
+
+		a, b := s.byArtist(first).GetConcerts(), s.byArtist(second).GetConcerts()
+		require.Len(t, a, 1)
+		require.Len(t, b, 1)
+		assert.Equal(t, a[0].GetEvent().GetId().GetValue(), b[0].GetEvent().GetId().GetValue(), "the same Event")
+		assert.Len(t, b[0].GetArtistIds(), 2)
+	})
+
 	// @spec stories/discover-new-concerts "Start time published later"
 	t.Run("Start time published later", func(t *testing.T) {
 		s := newOneEventStory(t, db)

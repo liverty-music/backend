@@ -619,6 +619,7 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 		assert.Equal(t, "false", stub.form(t, preview, 0).Get("subscription_details[cancel_at_period_end]"))
 	})
 
+	// @spec components/entity/follow-plan/preview-subscription-change "Quote for an ended subscription"
 	t.Run("ended subscription", func(t *testing.T) {
 		t.Parallel()
 		stub := newFollowPlanStub(map[string]*stubResponse{getSub: ok(subscriptionBody("canceled", hallPrice, nil))})
@@ -627,6 +628,16 @@ func TestStripeFollowPlanSubscriptions_PreviewSubscriptionChange(t *testing.T) {
 		_, err := plans.PreviewSubscriptionChange(context.Background(), "sub_1", entity.FollowPlanTierArena, quoteTime)
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+
+	// @spec components/entity/follow-plan/preview-subscription-change "Provider unreachable during a quote"
+	t.Run("Provider unreachable", func(t *testing.T) {
+		t.Parallel()
+		plans, ctx := unreachableFollowPlans(t)
+
+		_, err := plans.PreviewSubscriptionChange(ctx, "sub_1", entity.FollowPlanTierArena, quoteTime)
+
+		assertCode(t, apperr.ErrUnavailable, err)
 	})
 }
 
@@ -1034,6 +1045,7 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		assert.Equal(t, []string{releaseSched, updateSub}, stub.writes())
 	})
 
+	// @spec components/entity/follow-plan/change-subscription "Change of an ended subscription"
 	t.Run("an ended subscription is NotFound", func(t *testing.T) {
 		t.Parallel()
 		stub := newFollowPlanStub(map[string]*stubResponse{getSub: ok(subscriptionBody("canceled", hallPrice, nil))})
@@ -1055,6 +1067,18 @@ func TestStripeFollowPlanSubscriptions_ChangeSubscription(t *testing.T) {
 		err := plans.ChangeSubscription(context.Background(), "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierArena, nil)
 
 		assertCode(t, apperr.ErrNotFound, err)
+	})
+
+	// @spec components/entity/follow-plan/change-subscription "Provider unreachable during a change"
+	t.Run("Provider unreachable", func(t *testing.T) {
+		t.Parallel()
+		plans, ctx := unreachableFollowPlans(t)
+
+		// A move to LiveHouse checks no Price, so the failure is the
+		// subscription read.
+		err := plans.ChangeSubscription(ctx, "change-1", "sub_1", entity.FollowPlanTierHall, entity.FollowPlanTierLiveHouse, nil)
+
+		assertCode(t, apperr.ErrUnavailable, err)
 	})
 }
 

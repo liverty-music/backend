@@ -260,6 +260,7 @@ func TestOrderUseCase_Refund_ReleasedSettlement(t *testing.T) {
 
 func TestOrderUseCase_Refund_MadeNotRecorded(t *testing.T) {
 	t.Parallel()
+	// @spec components/usecase/order/refund "Refund already made"
 	order := paidOrder("order-unrecorded", 10000, "pi_unrecorded", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
 	f := newRefundFixture(t)
 	f.reads(order)
@@ -314,6 +315,20 @@ func TestOrderUseCase_Refund_Disputed(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int64(5000), commit.Amount)
 	})
+}
+
+func TestOrderUseCase_Refund_NoProviderPaymentID(t *testing.T) {
+	t.Parallel()
+	// @spec components/usecase/order/refund "No provider payment ID"
+	order := paidOrder("order-no-payment", 10000, "", time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	f := newRefundFixture(t)
+	f.reads(order)
+	f.cancelledEvent(order.ID)
+	// The strict mocks fail on any refund or record.
+
+	_, err := f.uc.Refund(context.Background(), order.ID, usecase.RefundReasonCancellation)
+
+	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -252,6 +252,7 @@ func TestArtistUseCase_RunVerifyMBID(t *testing.T) {
 	})
 
 	// @spec components/usecase/artist/verify-mbid "MBID the catalog has never known"
+	// @spec components/usecase/artist/verify-mbid "Ambiguous with no recorded namesake"
 	t.Run("MBID the catalog has never known", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)

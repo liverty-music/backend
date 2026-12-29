@@ -845,6 +845,68 @@ func TestScanDueReminders_SentStagesUnreadable(t *testing.T) {
 	assert.Equal(t, 1, published)
 }
 
+// @spec components/usecase/ticket-sale/scan-due-reminders "Reminder request cannot be queued"
+func TestScanDueReminders_RequestCannotBeQueued(t *testing.T) {
+	t.Parallel()
+
+	now := reminderNow
+	sale := &entity.TicketSale{
+		ID: "sale-lot", SeriesID: "series-lot", Method: entity.TicketSaleMethodLottery,
+		SaleStartTime: now.Add(-10 * time.Minute),
+		SaleEndTime:   now.AddDate(0, 0, 10),
+		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
+	}
+	user := &entity.User{ID: "fan-1", PreferredLanguage: "en", TimeZone: noonZone(now)}
+
+	d := newScanDeps(t, now, sale)
+	d.audience(sale, user, "event-1", nil)
+	d.pub.EXPECT().Start(mock.Anything, usecase.WorkflowDeliverReminder, mock.Anything, mock.Anything, mock.Anything).
+		Return(apperr.ErrUnavailable).Once()
+
+	published, err := d.uc.ScanDueReminders(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, published, "the request is skipped")
+
+	// Nothing marked the reminder sent, so a later run requests it again.
+	d.ticketSaleRepo.EXPECT().
+		ListWithPendingMilestones(mock.Anything, now, scanLookahead, usecase.ReminderScanLookbackMargin).
+		Return([]*entity.TicketSale{sale}, nil).Once()
+	d.audience(sale, user, "event-1", nil)
+	d.expectReminder("fan-1", "sale-lot", entity.ReminderStageApplyOpen, "event-1")
+
+	published, err = d.uc.ScanDueReminders(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, published)
+}
+
+// @spec components/usecase/ticket-sale/scan-due-reminders "Reminder audience profile unreadable"
+func TestScanDueReminders_ProfileUnreadable(t *testing.T) {
+	t.Parallel()
+
+	now := reminderNow
+	sale := &entity.TicketSale{
+		ID: "sale-lot", SeriesID: "series-lot", Method: entity.TicketSaleMethodLottery,
+		SaleStartTime: now.Add(-10 * time.Minute),
+		SaleEndTime:   now.AddDate(0, 0, 10),
+		FindTime:      new(now.AddDate(0, 0, -3)),
+		SeriesWide:    true,
+	}
+	readable := &entity.User{ID: "fan-2", PreferredLanguage: "en", TimeZone: noonZone(now)}
+
+	d := newScanDeps(t, now, sale)
+	d.journeyRepo.EXPECT().ListUserIDsTrackingSeries(mock.Anything, "series-lot").
+		Return([]*entity.SeriesTracker{{UserID: "fan-1", EventID: "event-1"}, {UserID: "fan-2", EventID: "event-1"}}, nil).Once()
+	d.userRepo.EXPECT().Get(mock.Anything, "fan-1").Return(nil, apperr.ErrUnavailable).Once()
+	d.recipient(sale, readable, nil)
+	// A start for fan-1 would fail the strict mock.
+	d.expectReminder("fan-2", "sale-lot", entity.ReminderStageApplyOpen, "event-1")
+
+	published, err := d.uc.ScanDueReminders(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, published)
+}
+
 // A scan that is asked to stop ends at the call it interrupts, which is no
 // failure.
 func TestScanDueReminders_AskedToStop(t *testing.T) {

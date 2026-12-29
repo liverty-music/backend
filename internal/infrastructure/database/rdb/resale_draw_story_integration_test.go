@@ -212,6 +212,7 @@ func TestResaleDrawStory_OneOfTwoTicketsResold(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	// @spec stories/resell-a-ticket "One of two tickets resold"
+	// @spec stories/resell-a-ticket "A listing drawn to an applying fan"
 	// @spec stories/resell-a-ticket "Payout after a resale"
 	// @spec components/usecase/order/issue "Won resale entry"
 	s := newResaleStory(t, db)

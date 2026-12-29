@@ -12,10 +12,12 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/analytics/posthog"
+	ucmocks "github.com/liverty-music/backend/internal/usecase/mocks"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genai"
 )
@@ -689,6 +691,27 @@ func TestTicketSaleSearcher_ReportsDiscardedSale(t *testing.T) {
 	assert.Equal(t, posthog.LLMRequest{ArtistID: "artist-1", OfficialSiteURL: "https://kinggnu.jp/", SeriesIDs: []string{spTourA, spTourB}}, g.Request)
 	assert.Equal(t, posthog.LLMUsage{PromptTokens: 50, ToolUseTokens: 300}, g.Usage)
 	assert.Empty(t, g.ErrorKind)
+}
+
+// @spec components/entity/ticket-sale/search-published-sales "Usage report fails"
+func TestTicketSaleSearcher_UsageReportFails(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeGemini{resp: jsonResponse(t,
+		phase(spTourA, "抽選", salesMethodLottery, "2026-11-01T12:00", "2026-11-10T23:59"),
+		phase(spTourB, "一般発売", salesMethodFirstCome, "2026-11-20T10:00", "2026-11-22T23:59"),
+	)}
+	s := newTestTicketSaleSearcher(t, f, nil)
+	client := ucmocks.NewMockAnalyticsClient(t)
+	client.EXPECT().Capture(mock.Anything, mock.Anything).Return(apperr.New(codes.Unavailable, "posthog down")).Once()
+	logger, err := logging.New()
+	require.NoError(t, err)
+	s.config.Reporter = posthog.NewGenerationReporter(client, logger)
+
+	got, err := s.SearchPublishedSales(context.Background(), spInput())
+
+	require.NoError(t, err)
+	assert.Len(t, got, 2)
 }
 
 // The request rejected as invalid and the request sent after it are both

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -248,4 +250,49 @@ func newConcertMessages(
 		messages[req.UserID] = f.push(t, req)
 	}
 	return messages
+}
+
+// Each follower's notification is a run of its own, which NotifyNewConcerts
+// starts and does not wait for.
+//
+// @spec components/usecase/notification/notify-new-concerts "One follower's delivery fails"
+func TestNotifyNewConcerts_OneFollowersDeliveryFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newSubjectFixture(t)
+	f.artists.EXPECT().Get(mock.Anything, "artist-1").Return(&entity.Artist{ID: "artist-1", Name: "Vaundy"}, nil).Maybe()
+	f.concertsReadable(renderedConcert("event-1"))
+	var followers []*entity.Follower
+	for _, id := range []string{"user-1", "user-2", "user-3"} {
+		fan := renderedFan(id, "ja")
+		f.fanReadable(fan)
+		followers = append(followers, &entity.Follower{ArtistID: "artist-1", User: fan, Hype: entity.HypeAway})
+	}
+	f.follows.EXPECT().ListFollowers(mock.Anything, "artist-1").Return(followers, nil).Once()
+
+	require.NoError(t, f.uc.NotifyNewConcerts(ctx, usecase.ConcertCreatedData{ArtistID: "artist-1", ConcertIDs: []string{"event-1"}}))
+	requests := f.startedRequests(t)
+	require.Len(t, requests, 3)
+
+	// The second follower's Notification cannot be recorded.
+	f.notifs.EXPECT().Create(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, n *entity.Notification) error {
+		if n.UserID == "user-2" {
+			return apperr.New(codes.Internal, "not recorded")
+		}
+		n.ID = "notif-" + n.UserID
+		return nil
+	}).Times(3)
+	for _, id := range []string{"user-1", "user-3"} {
+		f.browsers(id, "https://push/"+id)
+		f.sendAccepted("https://push/" + id)
+	}
+
+	for _, req := range requests {
+		_, err := f.deliver(ctx, req)
+		if req.UserID == "user-2" {
+			assert.ErrorIs(t, err, apperr.ErrInternal)
+			continue
+		}
+		assert.NoError(t, err, req.UserID)
+	}
 }

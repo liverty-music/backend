@@ -162,6 +162,8 @@ type stubUserV2 struct {
 	createInviteErr error
 	// createInviteReq captures the last CreateInviteCode request for assertions.
 	createInviteReq *userv2pb.CreateInviteCodeRequest
+	// inviteCalls counts the CreateInviteCode calls.
+	inviteCalls int
 }
 
 func (s *stubUserV2) AddHumanUser(_ context.Context, req *userv2pb.AddHumanUserRequest, _ ...grpc.CallOption) (*userv2pb.AddHumanUserResponse, error) {
@@ -205,6 +207,7 @@ func (s *stubOrgV2) ListOrganizations(_ context.Context, req *orgv2pb.ListOrgani
 
 func (s *stubUserV2) CreateInviteCode(_ context.Context, req *userv2pb.CreateInviteCodeRequest, _ ...grpc.CallOption) (*userv2pb.CreateInviteCodeResponse, error) {
 	s.createInviteReq = req
+	s.inviteCalls++
 	return &userv2pb.CreateInviteCodeResponse{}, s.createInviteErr
 }
 
@@ -288,6 +291,13 @@ func TestOrganizationRepository_Provision(t *testing.T) {
 			// @spec components/infrastructure/organizer/web/global/hosted-login "A provisioned Organization has the passkey-primary policy"
 			// @spec components/infrastructure/organizer/web/global/hosted-login "The policy renders a usable login and returns the member to the console"
 			// @spec stories/sign-in-as-organizer "Invited owner lands on the console after accepting the invite"
+			// @spec components/entity/organization/provision "Sign-in of a new Organization"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Credential setup finished"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Self-service on the hosted login"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Organizer with a workspace IdP"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Unknown email typed"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Lifetimes of an Organization's login policy"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Domain discovery of a provisioned Organization"
 			name: "happy path: completes every step on the given Organization and names the owner identity <email> (<short name>)",
 			stub: &stubMgmt{},
 			userV2: &stubUserV2{
@@ -334,6 +344,7 @@ func TestOrganizationRepository_Provision(t *testing.T) {
 		},
 		{
 			// @spec components/entity/organization/provision "Repeated call"
+			// @spec components/infrastructure/organizer/web/global/hosted-login "Lifetimes of an Organization's login policy"
 			// @spec components/infrastructure/organizer/web/global/hosted-login "A provisioned Organization has the passkey-primary policy"
 			name: "true retry: the owner identity already exists in the Organization and is reused; duplicate steps are swallowed",
 			stub: &stubMgmt{
@@ -650,6 +661,11 @@ func TestOrganizationRepository_GetByName(t *testing.T) {
 	}
 }
 
+// The identity provider composes, brands and sends the email and serves the
+// page it links to; what provisioning decides is that it is asked to send one,
+// with a link that carries the invite code to that page.
+//
+// @spec stories/bootstrap-owner-credentials-on-first-sign-in "Provisioning sends the invitation"
 func TestOrganizationRepository_Provision_sendsStandardVerifyInvite(t *testing.T) {
 	t.Parallel()
 
@@ -666,6 +682,7 @@ func TestOrganizationRepository_Provision_sendsStandardVerifyInvite(t *testing.T
 	// placeholders. The code therefore rides on the IdP surface, never in a
 	// console URL.
 	require.NotNil(t, userV2.createInviteReq)
+	assert.Equal(t, 1, userV2.inviteCalls, "one invitation email")
 	assert.Equal(t, "owner-user-1", userV2.createInviteReq.GetUserId())
 	send := userV2.createInviteReq.GetSendCode()
 	require.NotNil(t, send, "invite must be SendCode (Zitadel-sent email), not ReturnCode")
@@ -905,6 +922,7 @@ type loginPolicyDefaults interface {
 	GetAllowUsernamePassword() bool
 	GetAllowRegister() bool
 	GetAllowExternalIdp() bool
+	GetAllowDomainDiscovery() bool
 	GetIgnoreUnknownUsernames() bool
 	GetDisableLoginWithEmail() bool
 	GetHidePasswordReset() bool
@@ -927,6 +945,7 @@ func assertLoginPolicyDefaults(t *testing.T, req loginPolicyDefaults) {
 	assert.True(t, req.GetAllowUsernamePassword(), "local authentication must stay enabled for passkeys")
 	assert.False(t, req.GetAllowRegister(), "no open self-registration")
 	assert.True(t, req.GetAllowExternalIdp(), "federation must be permitted")
+	assert.False(t, req.GetAllowDomainDiscovery(), "email-domain discovery is off")
 	assert.False(t, req.GetIgnoreUnknownUsernames(), "an unknown email is reported, or a passkey sign-in typed by email fails")
 	assert.False(t, req.GetDisableLoginWithEmail(), "people sign in by typing their email")
 	assert.True(t, req.GetHidePasswordReset(), "owner identities must not be offered a password reset")

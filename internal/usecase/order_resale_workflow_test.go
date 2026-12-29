@@ -507,13 +507,21 @@ func TestOrderUseCase_IssueResaleEntry(t *testing.T) {
 
 	t.Run("listing cancelled: refund unavailable keeps the entry won", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/order/issue "Refund for a cancelled listing unavailable"
+		// Every refund fails with Unavailable until the 24-hour deadline the
+		// starter sets (StartResaleEntryWorkflow); the runtime then stops the
+		// run and reports it for an admin.
 		f := newResaleIssueFixtureOf(t, beforeShow, 1)
 		f.cardAuthorizations.EXPECT().Capture(mock.Anything, "ca-1").Return(nil).Once()
 		f.expectIssue(listingCancelled)
 		f.orders.EXPECT().GetProviderChargeID(mock.Anything, "pi_1").Return("ch_1", nil)
-		f.orders.EXPECT().CreateRefund(mock.Anything, mock.Anything).Return("", unavailable).Once()
+		f.orders.EXPECT().CreateRefund(mock.Anything, mock.Anything).Return("", unavailable).Twice()
+		flow := newReplayFlow()
+		in := usecase.IssueRequest{ResaleEntryID: "entry-1"}
 
-		_, err := issueResale(f)
+		_, err := f.uc.Issue(context.Background(), flow, in)
+		require.ErrorIs(t, err, apperr.ErrUnavailable)
+		_, err = f.uc.Issue(context.Background(), flow, in)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the refund is tried again and an admin is told at the deadline")
 		f.entries.AssertNotCalled(t, "RevertWin", mock.Anything, mock.Anything, mock.Anything)

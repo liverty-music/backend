@@ -80,6 +80,7 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 
 	// @spec components/entity/user/send-passkey-registration-link "The email carries the Email id"
 	// @spec components/entity/user/send-passkey-registration-link "Verified address"
+	// @spec components/entity/user/send-passkey-registration-link "Email explains the request"
 	t.Run("sends one email with a registration link to the verified address", func(t *testing.T) {
 		t.Parallel()
 		idp := &fakeIdentityProvider{user: fanIdentity("fan@example.com", true)}

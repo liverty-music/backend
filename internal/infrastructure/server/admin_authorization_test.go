@@ -185,10 +185,10 @@ func TestAdminServer_Authorization(t *testing.T) {
 }
 
 // TestArtistService_AdminAuthorizationScenarios covers each scenario of the
-// components/adapter/admin/api/rpc/artist "Every artist call on the admin
-// console needs the admin role" requirement against the real admin server
-// wiring (authn middleware + RequireRoleInterceptor), including the two
-// browsing/write shapes ("Guest browses" via ListTop, "Guest creates" via
+// components/adapter/admin/api/rpc/artist requirements "Every artist call on
+// the admin console needs the admin role" and "Browsing artists on the admin
+// console needs a sign-in too" against the real admin server wiring (authn
+// middleware + RequireRoleInterceptor), including the two browsing/write shapes ("Guest browses" via ListTop, "Guest creates" via
 // Create) that must both fail with Unauthenticated even though ListTop is
 // also served, unauthenticated, on the fan boundary.
 func TestArtistService_AdminAuthorizationScenarios(t *testing.T) {

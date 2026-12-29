@@ -18,6 +18,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
+	"github.com/liverty-music/backend/internal/testutil/unreachable"
 )
 
 // apiStub is a minimal Stripe API: it answers each "METHOD /path" with its
@@ -370,6 +371,18 @@ func TestStripeOrderPayments_FindRefund(t *testing.T) {
 		require.NotNil(t, both)
 		assert.Equal(t, int64(10000), both.Amount, "refunds made in parts count together")
 		assert.Equal(t, "re_second", both.ProviderRefundID)
+	})
+
+	// @spec components/entity/order/get-provider-refund "Provider unreachable for the refund lookup"
+	t.Run("the payment provider cannot be reached", func(t *testing.T) {
+		t.Parallel()
+		orders := payment.NewStripeOrderPaymentsForTest("sk_test_stub", unreachable.URL(t), mustLogger(t))
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		_, err := orders.FindRefund(ctx, "pi_1", entity.RefundPurpose{})
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
 
 	t.Run("a failed refund does not count", func(t *testing.T) {

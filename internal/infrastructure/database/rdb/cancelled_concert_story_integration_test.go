@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -95,6 +96,8 @@ func (noStoryMetrics) RecordDeliveryOutcome(context.Context, string, string) {}
 // fans, the worker running the notice workflows, and the consumer of the
 // cancellation and refund announcements.
 type cancelledConcertStory struct {
+	// noNotice are the Orders for which no notice and so no push is expected.
+	noNotice map[entity.OrderID]bool
 	// db is the database of the test.
 	db          *rdb.Database
 	t           *testing.T
@@ -254,6 +257,9 @@ func (s *cancelledConcertStory) deliver(subject string, handle func(context.Cont
 	}
 	for _, o := range s.orders {
 		require.NoError(s.t, s.client.Await(s.ctx, prefix+string(o), storyWait, nil), "%s%s", prefix, o)
+		if s.noNotice[o] {
+			continue
+		}
 		require.NoError(s.t, s.client.Await(s.ctx, "deliver:"+string(push)+":"+string(o), storyWait, nil), "push of %s", o)
 	}
 }
@@ -387,6 +393,48 @@ func TestCancelledConcertStory_CancelledAndRefunded(t *testing.T) {
 	for i := range s.fans {
 		assert.Len(t, s.emailsTo(i), 2, "fan %d gets each notice once", i)
 	}
+}
+
+// resell records every Ticket of the fan i as sold through official resale:
+// the listings Sold, the Tickets Voided and the Settlement given up.
+func (s *cancelledConcertStory) resell(i int) {
+	s.t.Helper()
+	exec := func(query string, args ...any) {
+		s.t.Helper()
+		_, err := s.db.Pool.Exec(s.ctx, query, args...)
+		require.NoError(s.t, err)
+	}
+	order := string(s.orders[i])
+	rows, err := s.db.Pool.Query(s.ctx, `SELECT id::text FROM tickets WHERE order_id = $1`, order)
+	require.NoError(s.t, err)
+	tickets, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(s.t, err)
+	for _, ticketID := range tickets {
+		exec(`INSERT INTO resale_listings (id, ticket_id, user_id, ticket_stock_id, price, status, create_time, sell_time)
+			SELECT $2, t.id, t.user_id, o.ticket_stock_id, 3000, $3, $4, $4
+			FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = $1`,
+			ticketID, entity.NewID(), int16(entity.ResaleListingStatusSold), issuedTicketsTime)
+	}
+	exec(`UPDATE tickets SET status = $2 WHERE order_id = $1`, order, int16(entity.TicketStatusVoided))
+	exec(`UPDATE settlements SET status = $2 WHERE order_id = $1`, order, int16(entity.SettlementStatusReversed))
+}
+
+func TestCancelledConcertStory_EveryTicketResold(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	// @spec stories/remove-a-cancelled-concert "Every Ticket of the Order resold"
+	s := newCancelledConcertStory(t, db)
+	s.resell(0)
+	s.noNotice = map[entity.OrderID]bool{s.orders[0]: true}
+
+	s.cancel()
+	s.refundAll()
+
+	assert.Empty(t, s.emailsTo(0), "neither the cancellation nor the refund email")
+	assert.Zero(t, s.notifications(0, entity.NotificationTypeConcertCancelled))
+	assert.Zero(t, s.notifications(0, entity.NotificationTypeOrderRefunded))
+	assert.NotContains(t, s.refunder.refunds, s.orders[0], "nothing of the Order is refunded")
+	assert.Len(t, s.emailsTo(1), 2, "the fan who kept their Tickets gets both")
 }
 
 func TestCancelledConcertStory_DeletedRightAfterTheRefunds(t *testing.T) {

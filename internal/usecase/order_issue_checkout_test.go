@@ -35,6 +35,9 @@ type checkoutOrderFixture struct {
 
 	mu    sync.Mutex
 	order *entity.Order
+
+	// organizerErr, when set, fails Event.GetOrganizerID.
+	organizerErr error
 }
 
 // newCheckoutOrderFixture builds the fixture of fan-1's authorized Checkout
@@ -63,6 +66,14 @@ func newCheckoutOrderFixture(t *testing.T, now time.Time, req ...entity.Verifica
 			return &o, nil
 		}).Maybe()
 	f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-1"), mock.Anything).Return(coStock(150, 0, 2), nil).Maybe()
+	owners := ucmocks.NewMockEventOrganizerRepository(t)
+	owners.EXPECT().GetOrganizerID(mock.Anything, mock.Anything).RunAndReturn(
+		func(context.Context, string) (string, error) {
+			if f.organizerErr != nil {
+				return "", f.organizerErr
+			}
+			return "org-1", nil
+		}).Maybe()
 	sale := coSale()
 	if len(req) > 0 {
 		sale.VerificationRequirement = req[0]
@@ -72,7 +83,7 @@ func newCheckoutOrderFixture(t *testing.T, now time.Time, req ...entity.Verifica
 	f.uc = usecase.NewOrderUseCase(usecase.OrderDeps{
 		IssuanceRepo:             f.issuance,
 		OrderRepo:                f.orders,
-		EventOrganizerRepo:       eventOrganizer(t, "org-1"),
+		EventOrganizerRepo:       owners,
 		OrganizerRepo:            f.organizers,
 		IdentityVerificationRepo: f.identityVerifications,
 		CheckoutRepo:             f.checkouts,
@@ -147,6 +158,7 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 	t.Run("checkout issued", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/order/issue "Checkout issued"
+		// @spec components/usecase/order/issue "Tickets and Settlement of a Checkout"
 		// @spec components/usecase/order/issue "No requirement on a first-come sale"
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
@@ -281,6 +293,8 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 
 	t.Run("order already paid", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/order/issue "Checkout already paid"
+		// The strict mocks fail on any commit, charge or issue.
 		f := newCheckoutOrderFixture(t, commitAt)
 		f.order.Status = entity.OrderStatusPaid
 		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
@@ -312,6 +326,19 @@ func TestOrderUseCase_IssueCheckout(t *testing.T) {
 		for _, tk := range *tickets {
 			assert.Equal(t, "iv-1", tk.IdentityVerificationID, "bound whatever the IdentityVerification's status")
 		}
+	})
+
+	t.Run("organizer unresolved", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/order/issue "Organizer of a Checkout unresolved"
+		f := newCheckoutOrderFixture(t, commitAt)
+		f.organizerErr = apperr.New(codes.NotFound, "event's series has no organizer")
+		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(authorizedCheckout(), nil).Once()
+
+		// The strict mocks fail on a commit or a charge.
+		_, err := issueCheckout(f.uc)
+
+		assert.ErrorIs(t, err, apperr.ErrNotFound)
 	})
 
 	t.Run("no identity verification", func(t *testing.T) {
@@ -459,9 +486,12 @@ func TestOrderUseCase_Place(t *testing.T) {
 
 	t.Run("amount differs", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/order/place "Card authorization amount differs"
+		// The strict mocks fail on a workflow start or a commit, so the
+		// Checkout stays Held.
 		f := newCheckoutOrderFixture(t, placeAt)
 		placeable(f)
-		f.authorizesAs(&entity.CardAuthorization{ID: "pi_1", Amount: 9000, CardBrand: "visa", Status: entity.CardAuthorizationStatusAuthorized})
+		f.authorizesAs(&entity.CardAuthorization{ID: "pi_1", Amount: 3000, CardBrand: "visa", Status: entity.CardAuthorizationStatusAuthorized})
 
 		_, err := place(f, placeAt)
 
