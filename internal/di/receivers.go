@@ -148,7 +148,7 @@ func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 		// The receivers' UserUseCase starts the workflows that send the
 		// verification and passkey change emails; it never deletes users.
 		user: usecase.NewUserUseCase(b.userRepo, b.areaRepo, usecase.DeletionBlockerReads{}, b.workflows, nil, nil, nil,
-			usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(b.db), time.Now, logger),
+			usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(b.db), time.Now, logger),
 	}, nil
 }
 
@@ -241,6 +241,7 @@ type receiverHandlers struct {
 	ticketSaleAnnouncement *event.TicketSaleAnnouncementConsumer
 	followSearch           *event.FollowSearchConsumer
 	passkey                *event.PasskeyConsumer
+	emailChange            *event.EmailChangeConsumer
 	orderPaid              *event.OrderPaidConsumer
 	lotteryEntryEntered    *event.LotteryEntryEnteredConsumer
 	resaleListingRefunded  *event.ResaleListingRefundedConsumer
@@ -269,6 +270,7 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 	h.ticketSaleAnnouncement = event.NewTicketSaleAnnouncementConsumer(uc.ticketSaleAnnounce, logger)
 	h.followSearch = event.NewFollowSearchConsumer(uc.concert, logger)
 	h.passkey = event.NewPasskeyConsumer(uc.user, logger)
+	h.emailChange = event.NewEmailChangeConsumer(uc.user, logger)
 	h.orderPaid = event.NewOrderPaidConsumer(notificationUC, uc.ticketJourney, b.ticketStockRepo, logger)
 	h.lotteryEntryEntered = event.NewLotteryEntryEnteredConsumer(uc.ticketJourney, b.ticketStockRepo, logger)
 	h.resaleListingRefunded = event.NewResaleListingRefundedConsumer(notificationUC, logger)
@@ -341,11 +343,15 @@ func (h *receiverHandlers) receivers(images *event.SeriesImageReceiver) []usecas
 		{Name: "track-follow-created", Subjects: on(entity.SubjectFollowCreated), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowCreated)},
 		{Name: "track-follow-removed", Subjects: on(entity.SubjectFollowRemoved), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowRemoved)},
 		{Name: "track-follow-hype-changed", Subjects: on(entity.SubjectFollowHypeChanged), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowHypeChanged)},
-		{Name: "verify-user-email", Subjects: on(entity.SubjectUserCreated), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.user.Handle)},
+		// No subjects: a new User is sent no email at sign-up. The row goes in
+		// the release after the one that emptied it.
+		{Name: "verify-user-email", Subjects: on(), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.user.Handle)},
 		{Name: "track-user-created", Subjects: on(entity.SubjectUserCreated), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleUserCreated)},
 		{Name: "track-user-signed-in", Subjects: on(entity.SubjectUserSignedIn), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleUserSignedIn)},
 		{Name: "notify-passkey-added", Subjects: on(entity.SubjectPasskeyAdded), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.passkey.HandlePasskeyAdded)},
 		{Name: "notify-passkey-removed", Subjects: on(entity.SubjectPasskeyRemoved), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.passkey.HandlePasskeyRemoved)},
+		{Name: "apply-email-change", Subjects: on(entity.SubjectUserEmailChanged), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.emailChange.HandleApply)},
+		{Name: "notify-email-change", Subjects: on(entity.SubjectUserEmailChanged), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.emailChange.HandleNotify)},
 		{Name: "track-push-subscription-subscribed", Subjects: on(entity.SubjectPushSubscriptionSubscribed), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandlePushSubscriptionSubscribed)},
 		{Name: "track-push-subscription-unsubscribed", Subjects: on(entity.SubjectPushSubscriptionUnsubscribed), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandlePushSubscriptionUnsubscribed)},
 		{Name: "notify-ticket-sale-discovered", Subjects: on(entity.SubjectTicketSaleDiscovered), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.ticketSaleAnnouncement.Handle)},

@@ -55,7 +55,8 @@ type CheckoutUseCase interface {
 	// # Possible errors
 	//
 	//  - PermissionDenied: the Checkout does not exist or is another fan's.
-	//  - FailedPrecondition: the Checkout is not holding.
+	//  - FailedPrecondition: the Checkout is not holding, or the fan's email is
+	//    not verified.
 	//  - InvalidArgument: the full name or phone number is missing or breaks
 	//    the User's personal details rule.
 	//  - Unavailable: card payments cannot be reached.
@@ -315,6 +316,13 @@ func (uc *checkoutUseCase) AuthorizeCard(ctx context.Context, userID entity.User
 		return "", err
 	}
 
+	fan, err := uc.userRepo.Get(ctx, string(userID))
+	if err != nil {
+		return "", err
+	}
+	if err := fan.CheckEmailVerified(); err != nil {
+		return "", err
+	}
 	if _, err := uc.userRepo.UpdatePersonalDetails(ctx, string(userID), &fullName, &phoneNumber); err != nil {
 		return "", err
 	}

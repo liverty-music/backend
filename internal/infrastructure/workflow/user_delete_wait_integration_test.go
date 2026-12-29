@@ -89,7 +89,7 @@ func newWaitingDeletion(t *testing.T) *waitingDeletion {
 	}
 	identities := &failingIdentities{}
 	followPlans := usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(workerDB), Subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t)}
-	worker := usecase.NewUserUseCase(users, nil, blockerReads(workerDB), nil, nil, nil, identities, usecase.PasskeyMailers{}, followPlans, nil, time.Now, logger)
+	worker := usecase.NewUserUseCase(users, nil, blockerReads(workerDB), nil, nil, nil, identities, usecase.PasskeyMailers{}, followPlans, usecase.EmailChangePorts{}, nil, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		workflow.Register(rt, usecase.WorkflowDeleteUser, worker.RunDeleteUser)
 		workflow.Register(rt, usecase.WorkflowForgetRemovedIdentity, worker.RunForgetRemovedIdentity)
@@ -100,7 +100,7 @@ func newWaitingDeletion(t *testing.T) *waitingDeletion {
 		start: func(then func()) usecase.UserUseCase {
 			client := afterStart{Workflows: workflow.NewProcessClient(apiDB), then: then}
 			return usecase.NewUserUseCase(rdb.NewUserRepository(apiDB, announcer), nil, blockerReads(apiDB), client,
-				nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, nil, time.Now, logger)
+				nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, nil, time.Now, logger)
 		},
 	}
 }

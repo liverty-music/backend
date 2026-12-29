@@ -45,10 +45,12 @@ func HasToFinish(ctx context.Context) bool {
 // The lock is the first one of the transaction, so fn may lock other rows in
 // the documented order (a TicketStock, its Checkouts, entries and Orders, then
 // the Event). fn runs its queries one at a time and must not call another
-// service: the lock and the connection are held until it returns. Only
-// [FollowPlanUseCase] calls one, the payment provider, so that two Subscribes of
-// a fan cannot start two subscriptions. A value read before the lock is stale
-// inside fn; read it again.
+// service: the lock and the connection are held until it returns. Two call the
+// payment provider under the User's lock: [FollowPlanUseCase], so that two
+// Subscribes of a fan cannot start two subscriptions, and both it and
+// [UserUseCase.RunApplyEmailChange] while they give the customer record the
+// User's email, so that an earlier read cannot overwrite a later change. A value
+// read before the lock is stale inside fn; read it again.
 //
 // There is one method for each kind of record, not one that takes the kind, so
 // that the code of a process shows which records it locks and its database role

@@ -42,6 +42,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -81,6 +82,9 @@ type BaseConfig struct {
 // database identity as the code its workflows take over.
 type WorkerConfig struct {
 	BaseConfig
+
+	// EmailVerification holds the key of the email verification codes.
+	EmailVerification EmailVerificationConfig `envconfig:""`
 
 	// VAPID signs the Web Push messages of the deliver-notification workflow.
 	VAPID VAPIDConfig `envconfig:""`
@@ -160,10 +164,14 @@ func (c *WorkerConfig) Validate() error {
 	if err := c.StripeFollowPlan.Validate(c.StripeSecretKey); err != nil {
 		return err
 	}
+	if _, err := c.EmailVerification.Key(); err != nil {
+		return err
+	}
 	if c.IsLocal() {
 		return nil
 	}
 	return requireSet(
+		envVar{"EMAIL_VERIFICATION_CODE_KEY", c.EmailVerification.CodeKey},
 		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
 		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},
 		envVar{"GCP_PROJECT_ID", c.GCP.ProjectID},
@@ -184,6 +192,9 @@ func (c *WorkerConfig) Validate() error {
 // ServerConfig is the configuration for the API server workload.
 type ServerConfig struct {
 	BaseConfig
+
+	// EmailVerification holds the key of the email verification codes.
+	EmailVerification EmailVerificationConfig `envconfig:""`
 
 	// Workload names the API deployment this process runs as: fan, admin,
 	// organizer or reception. Every deployment runs the same binary, so this,
@@ -310,6 +321,34 @@ type AccountEmailConfig struct {
 	// Postmark sends the emails. When its server token is empty a no-op
 	// sender is used that fails with Unavailable.
 	Postmark PostmarkConfig `envconfig:""`
+}
+
+// EmailVerificationConfig holds the secret key the 6-digit codes of
+// EmailVerifications follow from. The fan API compares codes with it and the
+// workflow worker emails them, so both hold the same key.
+type EmailVerificationConfig struct {
+	// CodeKey is the standard base64 encoding of 32 random bytes. Required
+	// outside local on the fan workload and the workflow worker.
+	CodeKey string `envconfig:"EMAIL_VERIFICATION_CODE_KEY"`
+}
+
+// emailVerificationCodeKeyLen is the length of the decoded key.
+const emailVerificationCodeKeyLen = 32
+
+// Key decodes CodeKey; nil when it is unset (local development).
+func (c EmailVerificationConfig) Key() ([]byte, error) {
+	if c.CodeKey == "" {
+		return nil, nil
+	}
+	key, err := base64.StdEncoding.DecodeString(c.CodeKey)
+	if err != nil {
+		// The decoder's error quotes its position, never the key.
+		return nil, fmt.Errorf("invalid EMAIL_VERIFICATION_CODE_KEY: %w", err)
+	}
+	if len(key) != emailVerificationCodeKeyLen {
+		return nil, fmt.Errorf("invalid EMAIL_VERIFICATION_CODE_KEY: it must encode %d bytes, not %d", emailVerificationCodeKeyLen, len(key))
+	}
+	return key, nil
 }
 
 // PostmarkConfig holds the Postmark transactional email settings. The server
@@ -1262,6 +1301,10 @@ func (c *ServerConfig) Validate() error {
 		return err
 	}
 
+	if _, err := c.EmailVerification.Key(); err != nil {
+		return err
+	}
+
 	if c.Workload != "" && !slices.Contains(apiWorkloads, c.Workload) {
 		return fmt.Errorf("invalid API_WORKLOAD: %q (allowed: %s)", c.Workload, strings.Join(apiWorkloads, ", "))
 	}
@@ -1413,6 +1456,7 @@ func (c *ServerConfig) ownWorkloadSettings() []envVar {
 		}
 	case WorkloadFan:
 		return []envVar{
+			{"EMAIL_VERIFICATION_CODE_KEY", c.EmailVerification.CodeKey},
 			{"FAN_OIDC_CLIENT_ID", c.FanClientID},
 			{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
 			{"ZITADEL_PRODUCT_PROJECT_ID", keys.ProductProjectID},

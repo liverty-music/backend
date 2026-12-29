@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/di"
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -52,8 +53,22 @@ func TestReceivers_CoverEveryEvent(t *testing.T) {
 		}
 	}
 	assert.Equal(t, eventSubjects(t), slices.Sorted(maps.Keys(bySubject)))
-	assert.Len(t, bySubject, 32)
-	assert.Len(t, receivers, 40)
+	assert.Len(t, bySubject, 33)
+	assert.Len(t, receivers, 42)
+}
+
+// A new User is sent no email: the code that confirms their address is sent
+// when the fan app asks for it.
+// @spec components/usecase/user/create "New user without an email"
+func TestReceivers_NoEmailForANewUser(t *testing.T) {
+	t.Parallel()
+	var names []string
+	for _, r := range di.Receivers() {
+		if slices.Contains(r.Subjects, entity.SubjectUserCreated) {
+			names = append(names, r.Name)
+		}
+	}
+	assert.Equal(t, []string{"track-user-created"}, names)
 }
 
 // A receiver that calls a service with a limit waits on that service's queue,

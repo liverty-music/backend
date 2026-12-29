@@ -38,6 +38,7 @@ type resaleEntryFixture struct {
 	eventState           *usecasemocks.MockEventPublishStatePort
 	identityVerification *entitymocks.MockIdentityVerificationRepository
 	users                *entitymocks.MockUserRepository
+	fan                  *entity.User
 	cardAuthorizations   *entitymocks.MockCardAuthorizationRepository
 	workflows            *usecasemocks.MockWorkflows
 	uc                   usecase.ResaleEntryUseCase
@@ -57,6 +58,10 @@ func newResaleEntryFixture(t *testing.T) *resaleEntryFixture {
 		cardAuthorizations:   entitymocks.NewMockCardAuthorizationRepository(t),
 		workflows:            usecasemocks.NewMockWorkflows(t),
 	}
+	// The signed-in fan, whose email is verified unless a test says otherwise.
+	f.fan = &entity.User{ID: "fan-1", Email: "fan@example.com", EmailVerified: true}
+	f.users.EXPECT().Get(mock.Anything, "fan-1").
+		RunAndReturn(func(context.Context, string) (*entity.User, error) { return f.fan, nil }).Maybe()
 	f.uc = usecase.NewResaleEntryUseCase(usecase.ResaleEntryDeps{
 		EntryRepo:                f.entries,
 		StockRepo:                f.stocks,
@@ -111,6 +116,24 @@ func TestResaleEntryUseCase_AuthorizeCard(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, int64(10000), got.Amount)
+	})
+
+	t.Run("email not verified", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/resale-entry/authorize-card "Email not verified"
+		f := newResaleEntryFixture(t)
+		f.fan.EmailVerified = false
+		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-s"), reNow).Return(soldOutStock("stock-s", reSeatS, true), nil)
+		f.events.EXPECT().Get(mock.Anything, "event-1").Return(resaleEvent(), nil)
+		f.eventState.EXPECT().IsEventPublished(mock.Anything, "event-1").Return(true, nil)
+		f.orders.EXPECT().GetHeldForEvent(mock.Anything, entity.UserID("fan-1"), "event-1", (*entity.OrderID)(nil), reNow).Return(entity.HeldTickets{}, nil)
+		f.sales.EXPECT().ListByEvent(mock.Anything, "event-1").Return([]*entity.TicketSale{{ID: "sale-1"}}, nil)
+
+		// The strict mocks fail the test on a change of the User or a card
+		// authorization.
+		_, err := f.uc.AuthorizeCard(ctx, "stock-s", "fan-1", 2, "山田 太郎", "+819012345678", nil)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("not sold out", func(t *testing.T) {

@@ -37,7 +37,7 @@ func TestUserLock_NameAndPhoneNumberUpdatedAtOnce(t *testing.T) {
 	require.NoError(t, err)
 	repo := rdb.NewUserRepository(db, testAnnouncer)
 	uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil,
-		usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(db), time.Now, logger)
+		usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(db), time.Now, logger)
 
 	for range userLockRounds {
 		id, providerUserID := seedFanOfProvider(t, db)

@@ -38,7 +38,7 @@ func newUserPasskeyTestDeps(t *testing.T) *userPasskeyTestDeps {
 	}
 	d.email.acceptsAny()
 	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, d.workflows, nil, nil, nil,
-		usecase.PasskeyMailers{RegistrationLinks: d.links, ChangeEmails: d.changeEmails, Email: d.email.uc}, usecase.FollowPlanEnding{}, nil, time.Now, newTestLogger(t))
+		usecase.PasskeyMailers{RegistrationLinks: d.links, ChangeEmails: d.changeEmails, Email: d.email.uc}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, nil, time.Now, newTestLogger(t))
 	usecase.RunPasskeyRecoverySynchronously(d.uc)
 	return d
 }
@@ -166,7 +166,7 @@ func TestUserUseCase_SendPasskeyRecoveryLinkEmail(t *testing.T) {
 	})
 
 	// @spec components/usecase/user/send-passkey-recovery-link "Unverified address"
-	t.Run("finishes without failing when the identity's address is not verified", func(t *testing.T) {
+	t.Run("finishes without failing when the User's email is not verified", func(t *testing.T) {
 		t.Parallel()
 		d := newUserPasskeyTestDeps(t)
 		d.repo.EXPECT().Get(mock.Anything, "user-1").Return(passkeyFan, nil).Once()

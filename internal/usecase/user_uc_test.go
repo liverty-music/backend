@@ -105,7 +105,7 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		Orders:         d.orderRepo,
 		Now:            func() time.Time { return userTestNow },
 	}, d.workflows, d.emailVerifier, d.emailCodes, d.identityRemover, usecase.PasskeyMailers{Email: d.email.uc},
-		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, runsAnyLock(t), time.Now, newTestLogger(t))
+		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -116,7 +116,7 @@ func newUserTestDepsNoVerifier(t *testing.T) *userTestDeps {
 	d := &userTestDeps{
 		repo: mocks.NewMockUserRepository(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -125,6 +125,9 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 	ctx := context.Background()
 
+	// Create calls no mail sender and starts no workflow, and no receiver of
+	// USER.created sends an email (see di.TestReceivers_NoEmailForANewUser).
+	// @spec components/usecase/user/create "New user without an email"
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
@@ -243,7 +246,7 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 	})
 
-	// @spec components/usecase/user/create "Announcing fails"
+	// @spec components/usecase/user/create "New user cannot be announced"
 	t.Run("error - the new User cannot be announced", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
@@ -279,7 +282,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 	// User.Create stored nothing, so it announced nothing and no
 	// verification email is started.
-	// @spec components/usecase/user/create "User already existed"
 	// @spec components/usecase/user/create "Same identity again"
 	t.Run("idempotent — duplicate provider_user_id returns existing user", func(t *testing.T) {
 		t.Parallel()
@@ -824,7 +826,7 @@ func newUserTestDepsWithWorkflows(t *testing.T) (*userTestDeps, *ucmocks.MockWor
 		repo:          mocks.NewMockUserRepository(t),
 		emailVerifier: mocks.NewMockEmailVerifier(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
 	return d, workflows
 }
 
@@ -864,7 +866,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		t.Parallel()
 		workflows := ucmocks.NewMockWorkflows(t)
 		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
+		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
 
 		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
@@ -959,7 +961,7 @@ func TestUserUseCase_ResendEmailVerification(t *testing.T) {
 		w := ucmocks.NewMockWorkflows(t)
 		starts := captureStarts(w)
 		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
+		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
 		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
 			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Twice()
 
@@ -1607,7 +1609,6 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 	ctx := context.Background()
 	user := &entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}
 
-	// @spec components/usecase/user/create "New user"
 	t.Run("sends the verification email to the new User", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
@@ -1619,7 +1620,6 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	// @spec components/usecase/user/create "Sending keeps failing"
 	t.Run("gives up after the first try and 3 retries, a minute apart at least", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
@@ -1634,7 +1634,6 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute)
 	})
 
-	// @spec components/usecase/user/create "A send with an unknown outcome"
 	t.Run("sends on a retry after a temporary failure", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
@@ -1649,7 +1648,6 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		assert.Equal(t, 2, f.tries)
 		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute, "the later send starts a minute or more after")
 	})
-	// @spec components/usecase/user/create "Verification not configured"
 	t.Run("sends nothing when email verification is not configured", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDepsNoVerifier(t)
@@ -1675,7 +1673,7 @@ func TestUserUseCase_RunSendVerification(t *testing.T) {
 		t.Parallel()
 		w := ucmocks.NewMockWorkflows(t)
 		starts := captureStarts(w)
-		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, runsAnyLock(t), time.Now, newTestLogger(t))
+		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
 
 		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))
 		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))

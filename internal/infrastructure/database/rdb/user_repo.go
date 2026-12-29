@@ -21,7 +21,7 @@ type UserRepository struct {
 }
 
 const (
-	userColumns = `u.id, u.provider_user_id, u.email, u.name, u.preferred_language, u.time_zone, u.full_name, u.phone_number, u.last_login_time`
+	userColumns = `u.id, u.provider_user_id, u.email, u.email_verified, u.name, u.preferred_language, u.time_zone, u.full_name, u.phone_number, u.last_login_time`
 
 	// homeColumns are the user's home Area and, from the Area, its country
 	// and reference point; homeJoin reaches them.
@@ -178,7 +178,7 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (*entity.User, error
 	var homeLat, homeLng sql.NullFloat64
 
 	err := scanner.Scan(
-		&user.ID, &user.ProviderUserID, &user.Email, &user.Name,
+		&user.ID, &user.ProviderUserID, &user.Email, &user.EmailVerified, &user.Name,
 		&user.PreferredLanguage, &timeZone,
 		&fullName, &phoneNumber, &lastLoginAt,
 		&homeArea, &homeCountry, &homeLat, &homeLng,

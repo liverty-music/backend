@@ -37,13 +37,13 @@ type EmailVerificationCodes interface {
 // PasskeyRegistrationLinkIssuer issues an identity's passkey registration link
 // at the identity provider.
 type PasskeyRegistrationLinkIssuer interface {
-	// IssuePasskeyRegistrationLink returns the identity's verified email
-	// address and a one-time passkey registration link.
+	// IssuePasskeyRegistrationLink returns the identity's email address and a
+	// one-time passkey registration link. The caller sends the link only to the
+	// User's verified email; the address returned here says nothing about it.
 	//
 	// # Possible errors
 	//
 	//   - NotFound: the identity does not exist.
-	//   - FailedPrecondition: its address is not verified; nothing is issued.
 	//   - Internal: any other failure.
 	IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (address, link string, err error)
 }
@@ -74,14 +74,15 @@ type PasskeyRegistrationCodes interface {
 
 // IdentityUserUseCase changes a fan's identity at the identity provider for
 // the identity service's UserService. The identity service holds the
-// identity-provider credentials. IssuePasskeyRegistrationLink issues a link
-// only for a verified address ([entity.IdentityEmail.CheckPasskeyRecovery]);
-// every other method passes the call to one identity-provider port and
-// returns its result and error code unchanged.
+// identity-provider credentials. IssuePasskeyRegistrationLink reads the
+// identity's organization and issues a link; every other method passes the
+// call to one identity-provider port and returns its result and error code
+// unchanged.
 type IdentityUserUseCase interface {
 	EmailVerificationCodes
 	PasskeyRegistrationLinkIssuer
 	entity.IdentityRemover
+	entity.IdentityEmailSetter
 }
 
 // IdentityOrganizationUseCase creates, provisions and removes Organizers'
@@ -149,12 +150,13 @@ type identityUserUseCase struct {
 	emailCodes      EmailVerificationCodes
 	passkeyLinks    PasskeyRegistrationCodes
 	identityRemover entity.IdentityRemover
+	identityEmails  entity.IdentityEmailSetter
 }
 
 // NewIdentityUserUseCase returns an IdentityUserUseCase over the
 // identity-provider ports.
-func NewIdentityUserUseCase(emailCodes EmailVerificationCodes, passkeyLinks PasskeyRegistrationCodes, identityRemover entity.IdentityRemover) IdentityUserUseCase {
-	return &identityUserUseCase{emailCodes: emailCodes, passkeyLinks: passkeyLinks, identityRemover: identityRemover}
+func NewIdentityUserUseCase(emailCodes EmailVerificationCodes, passkeyLinks PasskeyRegistrationCodes, identityRemover entity.IdentityRemover, identityEmails entity.IdentityEmailSetter) IdentityUserUseCase {
+	return &identityUserUseCase{emailCodes: emailCodes, passkeyLinks: passkeyLinks, identityRemover: identityRemover, identityEmails: identityEmails}
 }
 
 // IssueEmailVerificationCode passes the call to the EmailVerificationCodes.
@@ -167,24 +169,25 @@ func (uc *identityUserUseCase) VerifyEmail(ctx context.Context, providerUserID, 
 	return uc.emailCodes.VerifyEmail(ctx, providerUserID, code)
 }
 
-// IssuePasskeyRegistrationLink reads the identity's email address and, when
-// it is verified, issues a passkey registration link for it and returns the
-// address and the link. An identity whose address is not verified fails with
-// FailedPrecondition and gets no code.
+// IssuePasskeyRegistrationLink reads the identity's email address and
+// organization, issues a passkey registration link for it and returns the
+// address and the link. Whether the User may get one is the caller's to check:
+// the identity provider's verified flag says nothing about the product's.
 func (uc *identityUserUseCase) IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (string, string, error) {
 	email, err := uc.passkeyLinks.GetIdentityEmail(ctx, providerUserID)
 	if err != nil {
 		return "", "", err
-	}
-	if err := email.CheckPasskeyRecovery(); err != nil {
-		return "", "", apperr.Wrap(err, codes.FailedPrecondition, "passkey registration link not issued",
-			slog.String("provider_user_id", providerUserID))
 	}
 	link, err := uc.passkeyLinks.CreatePasskeyRegistrationLink(ctx, providerUserID, email.Organization)
 	if err != nil {
 		return "", "", err
 	}
 	return email.Address, link, nil
+}
+
+// SetIdentityEmail passes the call to the IdentityEmailSetter.
+func (uc *identityUserUseCase) SetIdentityEmail(ctx context.Context, providerUserID, email string) error {
+	return uc.identityEmails.SetIdentityEmail(ctx, providerUserID, email)
 }
 
 // DeleteIdentity passes the call to the IdentityRemover.

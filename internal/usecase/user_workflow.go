@@ -121,18 +121,20 @@ type emailRecipient struct {
 	ProviderUserID string `json:"provider_user_id"`
 	// Email is the User's email address.
 	Email string `json:"email"`
+	// EmailVerified is whether the User confirmed it.
+	EmailVerified bool `json:"email_verified,omitempty"`
 	// Language is the User's preferred language.
 	Language string `json:"language,omitempty"`
 }
 
 // recipientOf keeps what the senders need of the User.
 func recipientOf(u *entity.User) emailRecipient {
-	return emailRecipient{UserID: u.ID, ProviderUserID: u.ProviderUserID, Email: u.Email, Language: u.PreferredLanguage}
+	return emailRecipient{UserID: u.ID, ProviderUserID: u.ProviderUserID, Email: u.Email, EmailVerified: u.EmailVerified, Language: u.PreferredLanguage}
 }
 
 // user returns the User as the senders read it.
 func (r emailRecipient) user() *entity.User {
-	return &entity.User{ID: r.UserID, ProviderUserID: r.ProviderUserID, Email: r.Email, PreferredLanguage: r.Language}
+	return &entity.User{ID: r.UserID, ProviderUserID: r.ProviderUserID, Email: r.Email, EmailVerified: r.EmailVerified, PreferredLanguage: r.Language}
 }
 
 // userEmail is one email of an account workflow.
@@ -221,8 +223,8 @@ func (uc *userUseCase) reissueEmailVerification(ctx context.Context, f Flow, use
 }
 
 // sendPasskeyRecoveryLink sends the registration link of a recovery request.
-// An identity that no longer exists, or whose address is not verified, is sent
-// nothing.
+// Nothing is sent to an identity that no longer exists or to a User whose email
+// is not verified.
 func (uc *userUseCase) sendPasskeyRecoveryLink(ctx context.Context, f Flow, userID string) error {
 	attrs := slog.String("user_id", userID)
 	if uc.passkeyMailers.RegistrationLinks == nil {
@@ -238,7 +240,7 @@ func (uc *userUseCase) sendPasskeyRecoveryLink(ctx context.Context, f Flow, user
 		uc.logger.Info(ctx, "passkey recovery link not sent: the identity no longer exists", attrs)
 		return nil
 	case errors.Is(err, apperr.ErrFailedPrecondition):
-		uc.logger.Info(ctx, "passkey recovery link not sent: the identity's address is not verified", attrs)
+		uc.logger.Info(ctx, "passkey recovery link not sent: the email is not verified", attrs)
 		return nil
 	case err != nil:
 		return fmt.Errorf("send passkey registration link to user %q: %w", userID, err)

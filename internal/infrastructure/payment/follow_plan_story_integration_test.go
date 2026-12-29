@@ -305,6 +305,12 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 		`INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, 'E2E fan', 'fan@example.com', $2, 'ja')`,
 		f.userID, "e2e-"+f.userID)
 	require.NoError(t, err)
+	// A fan verifies their email before paying.
+	verifications := rdb.NewEmailVerificationRepository(db, announcer)
+	v, err := verifications.Create(ctx, f.userID, "fan@example.com")
+	require.NoError(t, err)
+	_, err = verifications.Confirm(ctx, v.ID)
+	require.NoError(t, err)
 	return f
 }
 

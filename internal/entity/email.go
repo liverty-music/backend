@@ -30,6 +30,17 @@ const (
 	EmailKindPasskeyChange EmailKind = "passkey_change"
 	// EmailKindSignInLinks carries an address's Organizer sign-in links.
 	EmailKindSignInLinks EmailKind = "sign_in_links"
+	// EmailKindEmailVerificationCode carries the code of an EmailVerification.
+	EmailKindEmailVerificationCode EmailKind = "email_verification_code"
+	// EmailKindEmailAddressTaken tells the owner of an address that somebody
+	// tried to use it for another account.
+	EmailKindEmailAddressTaken EmailKind = "email_address_taken"
+	// EmailKindEmailChangeRequested tells the old address that a change of the
+	// account's email was requested.
+	EmailKindEmailChangeRequested EmailKind = "email_change_requested"
+	// EmailKindEmailChangeDone tells the old address that the account's email
+	// was changed.
+	EmailKindEmailChangeDone EmailKind = "email_change_done"
 )
 
 // Valid reports whether k is one of the kinds above.
@@ -38,7 +49,8 @@ func (k EmailKind) Valid() bool {
 	case EmailKindOrderConfirmation, EmailKindOrderCancellation, EmailKindOrderRefund,
 		EmailKindLotteryLoss, EmailKindResaleEntryEnded, EmailKindResaleSold,
 		EmailKindUserVerification, EmailKindPasskeyRegistrationLink, EmailKindPasskeyChange,
-		EmailKindSignInLinks:
+		EmailKindSignInLinks, EmailKindEmailVerificationCode, EmailKindEmailAddressTaken,
+		EmailKindEmailChangeRequested, EmailKindEmailChangeDone:
 		return true
 	}
 	return false

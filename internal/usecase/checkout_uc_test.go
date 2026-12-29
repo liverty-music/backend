@@ -24,6 +24,7 @@ type checkoutFixture struct {
 	entries               *entitymocks.MockLotteryEntryRepository
 	orders                *entitymocks.MockOrderRepository
 	users                 *entitymocks.MockUserRepository
+	fan                   *entity.User
 	identityVerifications *entitymocks.MockIdentityVerificationRepository
 	events                *ucmocks.MockEventPublishStatePort
 	eventRepo             *entitymocks.MockEventRepository
@@ -47,6 +48,10 @@ func newCheckoutFixture(t *testing.T, now time.Time) *checkoutFixture {
 		auth:                  entitymocks.NewMockCardAuthorizationRepository(t),
 		workflows:             ucmocks.NewMockWorkflows(t),
 	}
+	// The signed-in fan, whose email is verified unless a test says otherwise.
+	f.fan = &entity.User{ID: "fan-1", Email: "fan@example.com", EmailVerified: true}
+	f.users.EXPECT().Get(mock.Anything, "fan-1").
+		RunAndReturn(func(context.Context, string) (*entity.User, error) { return f.fan, nil }).Maybe()
 	f.uc = usecase.NewCheckoutUseCase(usecase.CheckoutDeps{
 		CheckoutRepo:             f.checkouts,
 		SaleRepo:                 f.sales,
@@ -589,6 +594,21 @@ func TestCheckoutUseCase_Authorize(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, "secret_1", secret)
+	})
+
+	t.Run("email not verified", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/checkout/authorize-card "Email not verified"
+		f := newCheckoutFixture(t, start.Add(3*time.Minute))
+		f.fan.EmailVerified = false
+		f.checkouts.EXPECT().Get(mock.Anything, entity.CheckoutID("checkout-1")).Return(fanCheckout(start), nil)
+		f.stocks.EXPECT().Get(mock.Anything, entity.TicketStockID("stock-1"), mock.Anything).Return(coStock(150, 0, 2), nil)
+
+		// The strict mocks fail the test on a change of the User, the Checkout
+		// or a card authorization: the hold continues.
+		_, err := f.uc.AuthorizeCard(context.Background(), "fan-1", "checkout-1", name, phone)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("card declined, fan retries", func(t *testing.T) {

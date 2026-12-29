@@ -83,6 +83,13 @@ func (f *fakeIdentityService) IssuePasskeyRegistrationLink(_ context.Context, re
 	}, nil
 }
 
+func (f *fakeIdentityService) SetIdentityEmail(_ context.Context, req *backenduserv1.SetIdentityEmailRequest) (*backenduserv1.SetIdentityEmailResponse, error) {
+	if err := f.record("SetIdentityEmail", req.GetProviderUserId().GetValue()+" "+req.GetEmail().GetValue()); err != nil {
+		return nil, err
+	}
+	return &backenduserv1.SetIdentityEmailResponse{}, nil
+}
+
 func (f *fakeIdentityService) DeleteIdentity(_ context.Context, req *backenduserv1.DeleteIdentityRequest) (*backenduserv1.DeleteIdentityResponse, error) {
 	if err := f.record("DeleteIdentity", req.GetProviderUserId().GetValue()); err != nil {
 		return nil, err
@@ -161,6 +168,7 @@ func TestUserClient(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, c.DeleteIdentity(ctx, "u4"))
 		require.NoError(t, c.VerifyEmail(ctx, "u5", "ABC123"))
+		require.NoError(t, c.SetIdentityEmail(ctx, "u6", "new@example.com"))
 
 		assert.Equal(t, []string{"fan@example.com", "SEND01"}, []string{sentTo, sentCode})
 		assert.Equal(t, []string{"fan@example.com", "RESEND"}, []string{resentTo, resentCode})
@@ -172,6 +180,7 @@ func TestUserClient(t *testing.T) {
 			"IssuePasskeyRegistrationLink u3",
 			"DeleteIdentity u4",
 			"VerifyEmail u5 ABC123",
+			"SetIdentityEmail u6 new@example.com",
 		}, f.recorded())
 	})
 
@@ -199,6 +208,7 @@ func TestUserClient(t *testing.T) {
 			_, _, err = c.IssuePasskeyRegistrationLink(ctx, "u1")
 			assert.ErrorIs(t, err, tc.want)
 			assert.ErrorIs(t, c.DeleteIdentity(ctx, "u1"), tc.want)
+			assert.ErrorIs(t, c.SetIdentityEmail(ctx, "u1", "new@example.com"), tc.want)
 			assert.ErrorIs(t, c.VerifyEmail(ctx, "u1", "ABC123"), tc.want)
 		})
 	}
@@ -298,7 +308,7 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 		users := mocks.NewMockUserRepository(t)
 		users.EXPECT().Get(mock.Anything, fan.ID).Return(fan, nil).Once()
 		client := identity.NewUserClient(startIdentityService(t, f))
-		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, client, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, nil, time.Now, logger)
+		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, client, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, nil, time.Now, logger)
 
 		require.NoError(t, uc.VerifyEmail(ctx, fan.ID, "ABC123"))
 
@@ -353,7 +363,7 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{
 			Tickets: tickets, ResaleListings: listings, LotteryEntries: entries, ResaleEntries: resaleEntries, Checkouts: checkouts, Now: time.Now,
 		}, nil, nil, nil, client, usecase.PasskeyMailers{},
-			usecase.FollowPlanEnding{Plans: plans, Subscriptions: mocks.NewMockFollowPlanSubscriptions(t)}, nil, time.Now, logger)
+			usecase.FollowPlanEnding{Plans: plans, Subscriptions: mocks.NewMockFollowPlanSubscriptions(t)}, usecase.EmailChangePorts{}, nil, time.Now, logger)
 
 		_, err := uc.RunDeleteUser(ctx, inlineSteps{}, usecase.UserDeletion{UserID: fan.ID, ProviderUserID: fan.ProviderUserID})
 		require.NoError(t, err)

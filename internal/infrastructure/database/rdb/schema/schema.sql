@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
     full_name TEXT,
     phone_number TEXT,
     last_login_time TIMESTAMPTZ,
+    email_verified BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT chk_users_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_users_full_name_len CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 200),
     CONSTRAINT chk_users_phone_number_e164 CHECK (phone_number IS NULL OR phone_number ~ '^\+[1-9][0-9]{1,14}$'),
@@ -32,6 +33,28 @@ COMMENT ON COLUMN users.preferred_language IS 'User preferred language code (e.g
 COMMENT ON COLUMN users.time_zone IS 'User time zone (IANA time zone database)';
 COMMENT ON COLUMN users.full_name IS '本人確認 full name (1-200 characters) shown on the face of the user''s tickets; NULL until the user first gives it';
 COMMENT ON COLUMN users.phone_number IS '本人確認 phone number in E.164 form shown on the face of the user''s tickets; NULL until the user first gives it';
+COMMENT ON COLUMN users.email_verified IS 'Whether the user confirmed email with the code of an EmailVerification. The payment gates and passkey recovery read it.';
+
+-- EmailVerifications: the confirmation of an email address a user has in
+-- progress. The code is not stored: it follows from the id and a secret key.
+CREATE TABLE IF NOT EXISTS email_verifications (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    attempts SMALLINT NOT NULL,
+    create_time TIMESTAMPTZ NOT NULL,
+    CONSTRAINT uq_email_verifications_user_id UNIQUE (user_id),
+    CONSTRAINT chk_email_verifications_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
+    CONSTRAINT chk_email_verifications_email_len CHECK (char_length(email) <= 165),
+    CONSTRAINT chk_email_verifications_attempts CHECK (attempts BETWEEN 0 AND 5)
+);
+
+COMMENT ON TABLE email_verifications IS 'The one confirmation of an email address each user has in progress; a new one replaces it and confirming removes it.';
+COMMENT ON COLUMN email_verifications.id IS 'UUIDv7; the code emailed to the address follows from it and a secret key.';
+COMMENT ON COLUMN email_verifications.user_id IS 'The user who confirms the address';
+COMMENT ON COLUMN email_verifications.email IS 'The address the code is sent to: the user''s own or one they want to change to (at most 165 characters)';
+COMMENT ON COLUMN email_verifications.attempts IS 'How many codes were tried against it (0 to 5)';
+COMMENT ON COLUMN email_verifications.create_time IS 'When the user asked for it; the code works for 1 hour from it';
 
 -- Identities of removed users
 CREATE TABLE IF NOT EXISTS deleted_user_identities (
@@ -565,7 +588,7 @@ CREATE TABLE IF NOT EXISTS emails (
 
 COMMENT ON TABLE emails IS 'Email log: one record per email the product decided to send, with its kind. The address, subject and body are not kept; the mail service holds the sent message and is asked for it by this id (metadata email_id).';
 COMMENT ON COLUMN emails.id IS 'Unique email identifier (UUIDv7, application-generated). Sent to the mail service as the email_id metadata of the message, so a send that ran again can find the message it already sent.';
-COMMENT ON COLUMN emails.kind IS 'Which email it is: order_confirmation, order_cancellation, order_refund, lottery_loss, resale_entry_ended, resale_sold, user_verification, passkey_registration_link, passkey_change, sign_in_links';
+COMMENT ON COLUMN emails.kind IS 'Which email it is: order_confirmation, order_cancellation, order_refund, lottery_loss, resale_entry_ended, resale_sold, user_verification, passkey_registration_link, passkey_change, sign_in_links, email_verification_code, email_address_taken, email_change_requested, email_change_done';
 COMMENT ON COLUMN emails.create_time IS 'Timestamp when the send was decided and the record created';
 
 -- Concert candidates (approval queue)

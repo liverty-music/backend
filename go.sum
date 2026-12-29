@@ -10,8 +10,12 @@ buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.12-20261111181020-2b
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.12-20261111181020-2b3683116fcf.2/go.mod h1:v7IaNcBKy5G3G8gpG2m92P0R3HK2qtMGclWzf+1Aut4=
 buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261228130255-9f46a48df2eb.1 h1:SgKQNoJlijqLkp2h+7KTECQGfFUpuftcfvicZY9T5zg=
 buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261228130255-9f46a48df2eb.1/go.mod h1:srGJNK/2jIo2r9CUVLuj68w38wYnL/LYp8JxFoIPR18=
+buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261229103217-565ad3b5629b.1 h1:VbgTpErYb8tc9HjQqm2oy95iuSXAj4o7Q326csK6lfE=
+buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261229103217-565ad3b5629b.1/go.mod h1:pJlBAKsXXZyK9c+F5BnBLK5ZzvKk5romvO1ivD9BzFk=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261228130255-9f46a48df2eb.2 h1:/44VBlaqKVjaNz5oUm54U9o9GJaPz+w/hBjxiGkDqOI=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261228130255-9f46a48df2eb.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
+buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261229103217-565ad3b5629b.2 h1:ytjWuT2UrsxKLkJ4KKQ+myA4lTDPy2f53Vxtda7r8F0=
+buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261229103217-565ad3b5629b.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2 h1:9xw8g8Q6zHLC7CO/jtpl2UK0kQticxIG+mI6N86f2/M=
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2/go.mod h1:+0bw+k8FY5MU3tojFh33HeA5xMfGWjAUQpr+maW5Z3o=
 buf.build/gen/go/pocketsign/apis/connectrpc/go/v2 v2.0.1-20261013105838-b6e033b1b614.1 h1:7hWTtO316Hov+CM/N4j3/OCE9xDUrwKoLOpY1y+uZjo=

@@ -99,7 +99,7 @@ Each backend process signs in as a database user of its own and holds only what 
 Two rules decide where a check and the write that depends on it run (OpenSpec change `close-check-write-gaps`):
 
 1. **No other service is written to**: a `Lock...` method of `usecase.Transactor` (`LockSeries`, `LockUser`, ...) locks one record and runs `fn` in one transaction; every repository call `fn` makes with its ctx joins it. Whatever another service has to answer (a venue lookup, the music catalog) is asked before the lock, and `fn` reads and checks again, because a value read before the lock is stale. Log that something was stored after the method returned. There is one method for each kind of record, never one that takes the kind: a process is granted the locks of the methods its code calls.
-2. **Another service is written to** (a charge, a refund, a release): a workflow, with the call and the transaction in separate steps (next section). The one exception is `FollowPlanUseCase.Subscribe`, which calls Stripe under the User lock because its answer is a payment secret that no step may record.
+2. **Another service is written to** (a charge, a refund, a release): a workflow, with the call and the transaction in separate steps (next section). Stripe is called under the User lock all the same in two cases: `FollowPlanUseCase.Subscribe` starts the subscription there, because its answer is a payment secret that no step may record, and `Subscribe` and `UserUseCase.RunApplyEmailChange` give the Stripe Customer the User's email (`SetCustomerEmail`) there, so that an address read before a change is never written after it.
 
 | Lock | Taken by every change of |
 |---|---|

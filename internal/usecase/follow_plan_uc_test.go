@@ -123,9 +123,14 @@ func (d *followPlanTestDeps) lockRuns(userID string) {
 		RunAndReturn(func(ctx context.Context, _ entity.UserID, fn func(context.Context) error) error { return fn(ctx) })
 }
 
+// verifiedFan makes user-1 a fan whose email is verified.
+func (d *followPlanTestDeps) verifiedFan() {
+	d.users.EXPECT().Get(mock.Anything, "user-1").
+		Return(&entity.User{ID: "user-1", Email: "fan@example.com", EmailVerified: true}, nil)
+}
+
 // fanEmailSet expects the fan's address to be set on the customer, n times.
 func (d *followPlanTestDeps) fanEmailSet(customerID string, n int) {
-	d.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", Email: "fan@example.com"}, nil).Times(n)
 	d.subscriptions.EXPECT().SetCustomerEmail(mock.Anything, customerID, "fan@example.com").Return(nil).Times(n)
 }
 
@@ -223,7 +228,9 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		// TestServerConfig_SellsPaidFollowPlans in pkg/config.
 		// @spec components/usecase/follow-plan/subscribe "Production in live mode"
 		// @spec components/usecase/follow-plan/subscribe "Another environment in test mode"
+		// @spec components/usecase/follow-plan/subscribe "Email verified"
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).Return(started, nil)
 		d.lockRuns("user-1")
@@ -254,6 +261,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Paying again after ending a plan"
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		d.lockRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
 		plan.ProviderCustomerID = new("cus_1")
@@ -272,6 +280,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Already paying"
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(paidPlan("user-1", entity.FollowPlanTierHall, "sub_1"), nil)
 
@@ -284,6 +293,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Provider unreachable"
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).
@@ -299,6 +309,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		// @spec components/usecase/follow-plan/subscribe "Customer id not stored"
 		// SetCustomerEmail is not expected: a call would fail the test.
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		d.lockRuns("user-1")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(nil, apperr.ErrNotFound)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, (*string)(nil)).Return(started, nil)
@@ -313,12 +324,12 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/follow-plan/subscribe "Email address not set"
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		d.lockRuns("user-1")
 		plan := entity.NewFollowPlan("user-1")
 		plan.ProviderCustomerID = new("cus_new")
 		d.plans.EXPECT().GetByUserID(ctx, "user-1").Return(plan, nil)
 		d.subscriptions.EXPECT().StartSubscription(ctx, "user-1", entity.FollowPlanTierHall, new("cus_new")).Return(started, nil)
-		d.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", Email: "fan@example.com"}, nil)
 		d.subscriptions.EXPECT().SetCustomerEmail(mock.Anything, "cus_new", "fan@example.com").
 			Return(apperr.New(codes.Unavailable, "stripe down")).Once()
 		d.subscriptions.EXPECT().SetCustomerEmail(mock.Anything, "cus_new", "fan@example.com").Return(nil).Once()
@@ -340,13 +351,14 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		// holding the fan's lock, so the second one reads the customer the
 		// first stored.
 		d := newFollowPlanTestDeps(t)
+		d.verifiedFan()
 		var inLock atomic.Bool
 		d.transactor.EXPECT().LockUser(mock.Anything, entity.UserID("user-1"), mock.Anything).
 			RunAndReturn(func(ctx context.Context, _ entity.UserID, fn func(context.Context) error) error {
 				inLock.Store(true)
 				defer inLock.Store(false)
 				return fn(ctx)
-			}).Times(2)
+			}).Times(4)
 		var stored *entity.FollowPlan
 		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").RunAndReturn(func(context.Context, string) (*entity.FollowPlan, error) {
 			require.True(t, inLock.Load(), "the plan is read under the lock")
@@ -369,6 +381,19 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 
 		require.NoError(t, err1)
 		require.NoError(t, err2)
+	})
+
+	t.Run("email not verified", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow-plan/subscribe "Email not verified"
+		// No plan is read, no lock taken and nothing sent to the payment
+		// provider: the strict mocks would fail the test.
+		d := newFollowPlanTestDeps(t)
+		d.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", Email: "fan@example.com"}, nil)
+
+		_, err := d.uc.Subscribe(ctx, "user-1", entity.FollowPlanTierHall)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("free tier", func(t *testing.T) {

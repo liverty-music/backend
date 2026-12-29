@@ -43,6 +43,11 @@ const (
 	// The login-event webhook records only user-initiated logins (Zitadel
 	// session.user.checked); a silent token refresh never reaches it.
 	SubjectUserSignedIn = "USER.signed_in"
+	// SubjectUserEmailChanged announces a User's email as changed
+	// (User.EmailChanged): EmailVerification.Confirm, when the confirmed address
+	// differs from the User's earlier one. It carries the User as it was before
+	// the change: its id, the previous email and whether that one was verified.
+	SubjectUserEmailChanged = "USER.email_changed"
 	// SubjectPasskeyAdded announces a Passkey as added (Passkey.Added):
 	// Passkey.Create, carrying the stored Passkey.
 	SubjectPasskeyAdded = "PASSKEY.added"

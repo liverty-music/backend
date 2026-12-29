@@ -1,4 +1,4 @@
-h1:ECFjv/yaxy8drBKZ07TSKvNYXQKOIqhydv24+MyIij4=
+h1:zv1l9vbYQzgDRc+aTRDoQmwrGUzOkO+sv3tv0Q6Xej8=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -210,3 +210,4 @@ h1:ECFjv/yaxy8drBKZ07TSKvNYXQKOIqhydv24+MyIij4=
 20261228132259_drop_artists_known_names_index.sql h1:WoJpK1TAFY9MXpHBtCfaJE8A351Ly+h9WLvG9WRvcss=
 20261228132300_grant_list_similar.sql h1:K0FlTKN3M6yCq0s7gWuFfdNme01y0jcd41aw7HHWnF8=
 20261229042503_merge_same_hall_venues.sql h1:OAVWGAammQP61JnqK2/+rqHc6vbnL/ViaXzujKyjjXA=
+20261229144224_add_email_verification.sql h1:1QXNP+k1nhzWZztDQlhVoV+cvyON9y7ycarnH1emPfE=

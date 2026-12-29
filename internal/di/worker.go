@@ -413,6 +413,14 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	if err != nil {
 		return err
 	}
+	emailChangeNotices, err := newEmailChangeNoticeSender(&cfg.AccountEmailConfig, japanTime, logger)
+	if err != nil {
+		return err
+	}
+	codeKey, err := cfg.EmailVerification.Key()
+	if err != nil {
+		return err
+	}
 	deletionReads := usecase.DeletionBlockerReads{
 		Tickets:        rdb.NewTicketRepository(db, announcer),
 		Events:         rdb.NewEventRepository(db),
@@ -429,7 +437,15 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
 			ChangeEmails:      changeEmails,
 			Email:             newEmailUseCase(db, cfg.Postmark, logger),
-		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlans}, rdb.NewTransactor(db), time.Now, logger)
+		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlans}, usecase.EmailChangePorts{
+			Notices:    emailChangeNotices,
+			Identities: newIdentityEmailSetter(&cfg.AccountEmailConfig),
+			Plans:      rdb.NewFollowPlanRepository(db),
+			Customers:  followPlans,
+		}, rdb.NewTransactor(db), time.Now, logger)
+	workflow.Register(rt, usecase.WorkflowNotifyEmailChange, users.RunNotifyEmailChange)
+	workflow.Register(rt, usecase.WorkflowApplyEmailChange, users.RunApplyEmailChange)
+	registerEmailVerificationWorkflows(rt, cfg, codeKey, db, announcer, logger)
 	workflow.Register(rt, usecase.WorkflowReissueEmailVerification, users.RunReissueEmailVerification)
 	workflow.Register(rt, usecase.WorkflowSendPasskeyRecoveryLink, users.RunSendPasskeyRecoveryLink)
 	workflow.Register(rt, usecase.WorkflowNotifyPasskeyChange, users.RunNotifyPasskeyChange)
@@ -445,6 +461,17 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	workflow.Register(rt, usecase.WorkflowRecordPasskeyChange, passkeys.RunRecordChange)
 
 	return registerOrganizerWorkflows(ctx, rt, cfg, db, announcer, logger)
+}
+
+// registerEmailVerificationWorkflows registers the workflow that emails the
+// code of an EmailVerification the fan API asked for.
+func registerEmailVerificationWorkflows(rt *workflow.Runtime, cfg *config.WorkerConfig, codeKey entity.EmailVerificationCodeKey,
+	db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) {
+	verifications := rdb.NewEmailVerificationRepository(db, announcer)
+	emailVerifications := usecase.NewEmailVerificationUseCase(rdb.NewUserRepository(db, announcer), verifications, codeKey,
+		newEmailVerificationMailer(verifications, codeKey, &cfg.AccountEmailConfig, logger), newEmailUseCase(db, cfg.Postmark, logger),
+		nil, rdb.NewTransactor(db), time.Now, logger)
+	workflow.Register(rt, usecase.WorkflowSendEmailVerification, emailVerifications.RunSend)
 }
 
 // registerOrganizerWorkflows registers the workflows of an Organizer.

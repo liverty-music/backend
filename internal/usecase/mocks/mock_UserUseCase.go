@@ -680,6 +680,78 @@ func (_c *MockUserUseCase_ResolveCaller_Call) RunAndReturn(run func(ctx context.
 	return _c
 }
 
+// RunApplyEmailChange provides a mock function for the type MockUserUseCase
+func (_mock *MockUserUseCase) RunApplyEmailChange(ctx context.Context, f usecase.Flow, in usecase.UserRequest) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunApplyEmailChange")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.UserRequest) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.UserRequest) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.UserRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockUserUseCase_RunApplyEmailChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunApplyEmailChange'
+type MockUserUseCase_RunApplyEmailChange_Call struct {
+	*mock.Call
+}
+
+// RunApplyEmailChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.UserRequest
+func (_e *MockUserUseCase_Expecter) RunApplyEmailChange(ctx any, f any, in any) *MockUserUseCase_RunApplyEmailChange_Call {
+	return &MockUserUseCase_RunApplyEmailChange_Call{Call: _e.mock.On("RunApplyEmailChange", ctx, f, in)}
+}
+
+func (_c *MockUserUseCase_RunApplyEmailChange_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.UserRequest)) *MockUserUseCase_RunApplyEmailChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.UserRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.UserRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockUserUseCase_RunApplyEmailChange_Call) Return(val struct{}, err error) *MockUserUseCase_RunApplyEmailChange_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockUserUseCase_RunApplyEmailChange_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.UserRequest) (struct{}, error)) *MockUserUseCase_RunApplyEmailChange_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunDeleteUser provides a mock function for the type MockUserUseCase
 func (_mock *MockUserUseCase) RunDeleteUser(ctx context.Context, f usecase.Flow, in usecase.UserDeletion) (struct{}, error) {
 	ret := _mock.Called(ctx, f, in)
@@ -820,6 +892,78 @@ func (_c *MockUserUseCase_RunForgetRemovedIdentity_Call) Return(val struct{}, er
 }
 
 func (_c *MockUserUseCase_RunForgetRemovedIdentity_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, providerUserID string) (struct{}, error)) *MockUserUseCase_RunForgetRemovedIdentity_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunNotifyEmailChange provides a mock function for the type MockUserUseCase
+func (_mock *MockUserUseCase) RunNotifyEmailChange(ctx context.Context, f usecase.Flow, in usecase.EmailChangeNotice) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunNotifyEmailChange")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.EmailChangeNotice) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.EmailChangeNotice) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.EmailChangeNotice) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockUserUseCase_RunNotifyEmailChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunNotifyEmailChange'
+type MockUserUseCase_RunNotifyEmailChange_Call struct {
+	*mock.Call
+}
+
+// RunNotifyEmailChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.EmailChangeNotice
+func (_e *MockUserUseCase_Expecter) RunNotifyEmailChange(ctx any, f any, in any) *MockUserUseCase_RunNotifyEmailChange_Call {
+	return &MockUserUseCase_RunNotifyEmailChange_Call{Call: _e.mock.On("RunNotifyEmailChange", ctx, f, in)}
+}
+
+func (_c *MockUserUseCase_RunNotifyEmailChange_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.EmailChangeNotice)) *MockUserUseCase_RunNotifyEmailChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.EmailChangeNotice
+		if args[2] != nil {
+			arg2 = args[2].(usecase.EmailChangeNotice)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockUserUseCase_RunNotifyEmailChange_Call) Return(val struct{}, err error) *MockUserUseCase_RunNotifyEmailChange_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockUserUseCase_RunNotifyEmailChange_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.EmailChangeNotice) (struct{}, error)) *MockUserUseCase_RunNotifyEmailChange_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1256,6 +1400,132 @@ func (_c *MockUserUseCase_SetPreferredLanguage_Call) Return(user *entity.User, e
 }
 
 func (_c *MockUserUseCase_SetPreferredLanguage_Call) RunAndReturn(run func(ctx context.Context, id string, lang string) (*entity.User, error)) *MockUserUseCase_SetPreferredLanguage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StartApplyEmailChange provides a mock function for the type MockUserUseCase
+func (_mock *MockUserUseCase) StartApplyEmailChange(ctx context.Context, announcementID string, userID string) error {
+	ret := _mock.Called(ctx, announcementID, userID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StartApplyEmailChange")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = returnFunc(ctx, announcementID, userID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockUserUseCase_StartApplyEmailChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartApplyEmailChange'
+type MockUserUseCase_StartApplyEmailChange_Call struct {
+	*mock.Call
+}
+
+// StartApplyEmailChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - announcementID string
+//   - userID string
+func (_e *MockUserUseCase_Expecter) StartApplyEmailChange(ctx any, announcementID any, userID any) *MockUserUseCase_StartApplyEmailChange_Call {
+	return &MockUserUseCase_StartApplyEmailChange_Call{Call: _e.mock.On("StartApplyEmailChange", ctx, announcementID, userID)}
+}
+
+func (_c *MockUserUseCase_StartApplyEmailChange_Call) Run(run func(ctx context.Context, announcementID string, userID string)) *MockUserUseCase_StartApplyEmailChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockUserUseCase_StartApplyEmailChange_Call) Return(err error) *MockUserUseCase_StartApplyEmailChange_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockUserUseCase_StartApplyEmailChange_Call) RunAndReturn(run func(ctx context.Context, announcementID string, userID string) error) *MockUserUseCase_StartApplyEmailChange_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StartNotifyEmailChange provides a mock function for the type MockUserUseCase
+func (_mock *MockUserUseCase) StartNotifyEmailChange(ctx context.Context, announcementID string, notice usecase.EmailChangeNotice) error {
+	ret := _mock.Called(ctx, announcementID, notice)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StartNotifyEmailChange")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, usecase.EmailChangeNotice) error); ok {
+		r0 = returnFunc(ctx, announcementID, notice)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockUserUseCase_StartNotifyEmailChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartNotifyEmailChange'
+type MockUserUseCase_StartNotifyEmailChange_Call struct {
+	*mock.Call
+}
+
+// StartNotifyEmailChange is a helper method to define mock.On call
+//   - ctx context.Context
+//   - announcementID string
+//   - notice usecase.EmailChangeNotice
+func (_e *MockUserUseCase_Expecter) StartNotifyEmailChange(ctx any, announcementID any, notice any) *MockUserUseCase_StartNotifyEmailChange_Call {
+	return &MockUserUseCase_StartNotifyEmailChange_Call{Call: _e.mock.On("StartNotifyEmailChange", ctx, announcementID, notice)}
+}
+
+func (_c *MockUserUseCase_StartNotifyEmailChange_Call) Run(run func(ctx context.Context, announcementID string, notice usecase.EmailChangeNotice)) *MockUserUseCase_StartNotifyEmailChange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 usecase.EmailChangeNotice
+		if args[2] != nil {
+			arg2 = args[2].(usecase.EmailChangeNotice)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockUserUseCase_StartNotifyEmailChange_Call) Return(err error) *MockUserUseCase_StartNotifyEmailChange_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockUserUseCase_StartNotifyEmailChange_Call) RunAndReturn(run func(ctx context.Context, announcementID string, notice usecase.EmailChangeNotice) error) *MockUserUseCase_StartNotifyEmailChange_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -25,14 +25,15 @@ var (
 	_ mail.EmailVerificationCodeIssuer   = (*UserClient)(nil)
 	_ entity.EmailCodeVerifier           = (*UserClient)(nil)
 	_ entity.IdentityRemover             = (*UserClient)(nil)
+	_ entity.IdentityEmailSetter         = (*UserClient)(nil)
 	_ mail.PasskeyRegistrationLinkIssuer = (*UserClient)(nil)
 	_ entity.OrganizationRepository      = (*OrganizationClient)(nil)
 )
 
 // UserClient changes a fan's identity through the identity service's
 // UserService. The workflow worker uses it for verification codes, passkey
-// registration links and identity removal, and the fan API to verify an email
-// address with a code.
+// registration links, sign-in name changes and identity removal, and the fan
+// API to verify an email address with a code.
 type UserClient struct {
 	client backenduserv1connect.UserServiceClient
 }
@@ -87,6 +88,18 @@ func (c *UserClient) IssuePasskeyRegistrationLink(ctx context.Context, providerU
 		return "", "", backendrpc.ToAppErr(err, "issue passkey registration link", slog.String("provider_user_id", providerUserID))
 	}
 	return resp.GetEmail().GetValue(), resp.GetLink().GetValue(), nil
+}
+
+// SetIdentityEmail implements [entity.IdentityEmailSetter].
+func (c *UserClient) SetIdentityEmail(ctx context.Context, providerUserID, email string) error {
+	_, err := c.client.SetIdentityEmail(ctx, &backenduserv1.SetIdentityEmailRequest{
+		ProviderUserId: userIDOf(providerUserID),
+		Email:          &entityv1.Email{Value: email},
+	})
+	if err != nil {
+		return backendrpc.ToAppErr(err, "set identity email", slog.String("provider_user_id", providerUserID))
+	}
+	return nil
 }
 
 // DeleteIdentity implements [entity.IdentityRemover].

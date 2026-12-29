@@ -39,7 +39,7 @@ type FollowPlanUseCase interface {
 	//   - InvalidArgument: tier is not Hall or Arena.
 	//   - FailedPrecondition: paid tiers are not on sale, the fan already pays
 	//     for Hall or Arena, or paid and the payment provider's notice has not
-	//     arrived yet.
+	//     arrived yet, or the fan's email is not verified.
 	//   - each step's own code (Unavailable when the payment provider cannot
 	//     be reached; NotFound when the fan does not exist).
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
@@ -303,12 +303,21 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	if !uc.sellsPaid {
 		return "", apperr.New(codes.FailedPrecondition, "paid follow plans are not on sale", attrs...)
 	}
+	// The payment provider writes to the fan's email about payments. A
+	// verified email stays verified, so no lock is needed for this check.
+	fan, err := uc.users.Get(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if err := fan.CheckEmailVerified(); err != nil {
+		return "", err
+	}
 	// The whole call runs under the fan's lock, so a second Subscribe of the
 	// fan (a repeated tap) starts with the customer the first one stored, and
 	// the payment provider, which sees that customer's subscriptions, refuses
 	// a second payment.
 	var started *entity.StartedFollowPlanSubscription
-	err := uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
+	err = uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 		plan, _, err := uc.storedOrNew(ctx, userID)
 		if err != nil {
 			return err
@@ -331,12 +340,16 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	}
 	// Only now is the customer id stored for certain. An address on a customer
 	// that no FollowPlan names would stay at the payment provider after the
-	// fan's account is deleted.
-	fan, err := uc.users.Get(ctx, userID)
-	if err != nil {
-		return "", err
-	}
-	if err := uc.subscriptions.SetCustomerEmail(ctx, started.ProviderCustomerID, fan.Email); err != nil {
+	// fan's account is deleted. The fan's lock keeps a concurrent change of the
+	// email (UserUseCase.RunApplyEmailChange) from being overwritten with the
+	// address read before it.
+	if err := uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
+		current, err := uc.users.Get(ctx, userID)
+		if err != nil {
+			return err
+		}
+		return uc.subscriptions.SetCustomerEmail(ctx, started.ProviderCustomerID, current.Email)
+	}); err != nil {
 		return "", err
 	}
 	uc.logger.Info(ctx, "follow plan subscription started", append(attrs,

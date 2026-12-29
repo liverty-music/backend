@@ -71,8 +71,9 @@ type LotteryEntryUseCase interface {
 	//    stock's event, its window is not open, the stock's event is not
 	//    PUBLISHED (a 中止 (cancelled) concert), the count is above the event's
 	//    per-account limit, the fan has no Active IdentityVerification when
-	//    the sale requires one, the application does not fit the event, or the
-	//    fan already has an entry in the sale for the stock's event.
+	//    the sale requires one, the application does not fit the event, the
+	//    fan already has an entry in the sale for the stock's event, or the
+	//    fan's email is not verified.
 	//  - Unavailable: card payments cannot be reached.
 	AuthorizeCard(ctx context.Context, saleID entity.TicketSaleID, stockID entity.TicketStockID, userID entity.UserID, count int, fullName, phoneNumber string, code *entity.ReferralCode) (*entity.CardAuthorization, error)
 
@@ -262,6 +263,13 @@ func (uc *lotteryEntryUseCase) AuthorizeCard(ctx context.Context, saleID entity.
 		return nil, err
 	}
 	if err := uc.checkMayEnter(ctx, sale, stock, event, userID, count, now); err != nil {
+		return nil, err
+	}
+	fan, err := uc.userRepo.Get(ctx, string(userID))
+	if err != nil {
+		return nil, err
+	}
+	if err := fan.CheckEmailVerified(); err != nil {
 		return nil, err
 	}
 	if _, err := uc.userRepo.UpdatePersonalDetails(ctx, string(userID), &fullName, &phoneNumber); err != nil {

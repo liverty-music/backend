@@ -66,8 +66,8 @@ func (h *BackendUserHandler) VerifyEmail(ctx context.Context, req *backenduserv1
 	return &backenduserv1.VerifyEmailResponse{}, nil
 }
 
-// IssuePasskeyRegistrationLink returns the identity's verified email address
-// and a passkey registration link. The link is a credential and is never
+// IssuePasskeyRegistrationLink returns the identity's email address and a
+// passkey registration link. The link is a credential and is never
 // logged.
 func (h *BackendUserHandler) IssuePasskeyRegistrationLink(ctx context.Context, req *backenduserv1.IssuePasskeyRegistrationLinkRequest) (*backenduserv1.IssuePasskeyRegistrationLinkResponse, error) {
 	address, link, err := h.identityUC.IssuePasskeyRegistrationLink(ctx, req.GetProviderUserId().GetValue())
@@ -78,6 +78,15 @@ func (h *BackendUserHandler) IssuePasskeyRegistrationLink(ctx context.Context, r
 		Email: &entityv1.Email{Value: address},
 		Link:  &entityv1.Url{Value: link},
 	}, nil
+}
+
+// SetIdentityEmail gives the identity the address, as its email and as its
+// sign-in name, verified. The identity provider sends no email.
+func (h *BackendUserHandler) SetIdentityEmail(ctx context.Context, req *backenduserv1.SetIdentityEmailRequest) (*backenduserv1.SetIdentityEmailResponse, error) {
+	if err := h.identityUC.SetIdentityEmail(ctx, req.GetProviderUserId().GetValue(), req.GetEmail().GetValue()); err != nil {
+		return nil, err
+	}
+	return &backenduserv1.SetIdentityEmailResponse{}, nil
 }
 
 // DeleteIdentity removes the identity. An identity already gone counts as

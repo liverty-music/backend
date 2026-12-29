@@ -33,6 +33,7 @@ func TestCallersRequireIdentityServiceURLOutsideLocal(t *testing.T) {
 		"VAPID_PUBLIC_KEY":                  "vapid-pub",
 		"VAPID_PRIVATE_KEY":                 "vapid-priv",
 		"POSTMARK_REPLY_TO_ADDRESS":         "support@liverty-music.app",
+		"EMAIL_VERIFICATION_CODE_KEY":       "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
 	}
 
 	t.Run("the workflow worker", func(t *testing.T) {

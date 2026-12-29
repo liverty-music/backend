@@ -75,13 +75,17 @@ func TestInitializeIdentityApp_StartsWithoutDatabaseWhileIdentityProviderIsUnrea
 
 // identityListener serves the identity service's handlers over mocked
 // identity-provider clients behind the given caller's allowlist.
-func identityListener(t *testing.T, allowed []string, ev *ucmocks.MockEmailVerificationCodes, ir *mocks.MockIdentityRemover, orgs *ucmocks.MockIdentityOrganizations) *httptest.Server {
+func identityListener(t *testing.T, allowed []string, ev *ucmocks.MockEmailVerificationCodes, ir *mocks.MockIdentityRemover, orgs *ucmocks.MockIdentityOrganizations, ie ...*mocks.MockIdentityEmailSetter) *httptest.Server {
 	t.Helper()
+	emails := mocks.NewMockIdentityEmailSetter(t) // no expectation: a call fails the test
+	if len(ie) == 1 {
+		emails = ie[0]
+	}
 	logger, err := logging.New()
 	require.NoError(t, err)
 	srv := server.NewBackendServer(server.BackendServerSettings{HandlerTimeout: 5 * time.Second}, logger, allowed,
 		func(s *connect.Server) {
-			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(ev, nil, ir)))
+			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(ev, nil, ir, emails)))
 		},
 		func(s *connect.Server) {
 			backendorganizationv1connect.RegisterOrganizationServiceHandler(s, rpc.NewBackendOrganizationHandler(usecase.NewIdentityOrganizationUseCase(orgs)))
@@ -197,6 +201,31 @@ func TestIdentityListeners(t *testing.T) {
 		_, err := client.SendEmailVerification(context.Background(), &backenduserv1.SendEmailVerificationRequest{ProviderUserId: userID})
 
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	})
+
+	// @spec components/infrastructure/backend/process/identity-provider-credentials "Fan confirms an email address"
+	t.Run("the workflow worker listener serves SetIdentityEmail", func(t *testing.T) {
+		t.Parallel()
+		ie := mocks.NewMockIdentityEmailSetter(t)
+		ie.EXPECT().SetIdentityEmail(mock.Anything, "zitadel-user-1", "new@example.com").Return(nil).Once()
+		ts := identityListener(t, di.WorkflowWorkerProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t), ie)
+		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
+
+		_, err := client.SetIdentityEmail(context.Background(), &backenduserv1.SetIdentityEmailRequest{ProviderUserId: userID, Email: &entityv1.Email{Value: "new@example.com"}})
+
+		assert.NoError(t, err)
+	})
+
+	t.Run("the fan API and admin console API listeners refuse SetIdentityEmail and change nothing", func(t *testing.T) {
+		t.Parallel()
+		for _, allowed := range [][]string{di.FanAPIProcedures, di.AdminConsoleAPIProcedures} {
+			ts := identityListener(t, allowed, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
+			client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
+
+			_, err := client.SetIdentityEmail(context.Background(), &backenduserv1.SetIdentityEmailRequest{ProviderUserId: userID, Email: &entityv1.Email{Value: "new@example.com"}})
+
+			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+		}
 	})
 
 	// Only the workflow that deletes an Organizer removes its Organization.
