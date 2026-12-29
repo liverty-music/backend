@@ -119,6 +119,19 @@ func TestBackendUserHandler(t *testing.T) {
 		}
 	})
 
+	t.Run("SetIdentityEmail passes the address and keeps the error code", func(t *testing.T) {
+		t.Parallel()
+		uc := ucmocks.NewMockIdentityUserUseCase(t)
+		uc.EXPECT().SetIdentityEmail(mock.Anything, "zitadel-user-1", "new@example.com").Return(nil).Once()
+		uc.EXPECT().SetIdentityEmail(mock.Anything, "zitadel-user-1", "taken@example.com").Return(apperr.New(codes.AlreadyExists, "taken")).Once()
+		h := rpc.NewBackendUserHandler(uc)
+
+		_, err := h.SetIdentityEmail(ctx, &backenduserv1.SetIdentityEmailRequest{ProviderUserId: backendUserID, Email: &entityv1.Email{Value: "new@example.com"}})
+		assert.NoError(t, err)
+		_, err = h.SetIdentityEmail(ctx, &backenduserv1.SetIdentityEmailRequest{ProviderUserId: backendUserID, Email: &entityv1.Email{Value: "taken@example.com"}})
+		assert.ErrorIs(t, err, apperr.ErrAlreadyExists)
+	})
+
 	t.Run("DeleteIdentity removes the identity", func(t *testing.T) {
 		t.Parallel()
 		ir := ucmocks.NewMockIdentityUserUseCase(t)

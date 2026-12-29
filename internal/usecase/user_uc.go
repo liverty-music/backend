@@ -262,10 +262,46 @@ type UserUseCase interface {
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunReissueEmailVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
 
+	// StartNotifyEmailChange starts the notify-email-change workflow for a
+	// done change of the announcement announcementID, named after it, so an
+	// announcement delivered twice is emailed once.
+	//
+	// # Possible errors
+	//
+	//  - Unavailable: the workflow could not be started.
+	StartNotifyEmailChange(ctx context.Context, announcementID string, notice EmailChangeNotice) error
+
+	// RunNotifyEmailChange is the notify-email-change workflow: it tells the
+	// old address of a change of the account's email through [SendEmail]; a
+	// User that no longer exists is sent nothing.
+	RunNotifyEmailChange(ctx context.Context, f Flow, in EmailChangeNotice) (struct{}, error)
+
+	// StartApplyEmailChange starts the apply-email-change workflow for the
+	// User.EmailChanged announcement announcementID, one at a time for each
+	// User.
+	//
+	// # Possible errors
+	//
+	//  - Unavailable: the workflow could not be started.
+	StartApplyEmailChange(ctx context.Context, announcementID, userID string) error
+
+	// RunApplyEmailChange is the apply-email-change workflow: it gives the
+	// User's current email to their identity, as its sign-in name, and then to
+	// the payment provider's customer record of their FollowPlan. A User or
+	// identity that no longer exists finishes it. A step that fails with
+	// Unavailable is tried again until the workflow's deadline.
+	//
+	// # Possible errors
+	//
+	//  - AlreadyExists: an identity without a User has the sign-in name; the
+	//    customer record has the new email all the same.
+	//  - The error of the failed step.
+	RunApplyEmailChange(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
+
 	// RunSendPasskeyRecoveryLink is the send-passkey-recovery-link workflow
 	// RequestPasskeyRecovery starts: it sends the passkey registration link
 	// through [SendEmail]. A User that no longer exists, an identity that no
-	// longer exists and an identity whose address is not verified are logged
+	// longer exists and a User whose email is not verified are logged
 	// and finish without sending.
 	//
 	// # Possible errors
@@ -369,6 +405,7 @@ type userUseCase struct {
 	emailCodes      entity.EmailCodeVerifier
 	identityRemover entity.IdentityRemover
 	passkeyMailers  PasskeyMailers
+	emailChanges    EmailChangePorts
 	transactor      Transactor
 	clock           Clock
 	logger          *logging.Logger
@@ -413,6 +450,7 @@ func NewUserUseCase(
 	identityRemover entity.IdentityRemover,
 	passkeyMailers PasskeyMailers,
 	followPlans FollowPlanEnding,
+	emailChanges EmailChangePorts,
 	transactor Transactor,
 	clock Clock,
 	logger *logging.Logger,
@@ -427,6 +465,7 @@ func NewUserUseCase(
 		emailCodes:             emailCodes,
 		identityRemover:        identityRemover,
 		passkeyMailers:         passkeyMailers,
+		emailChanges:           emailChanges,
 		transactor:             transactor,
 		clock:                  clock,
 		logger:                 logger,

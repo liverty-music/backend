@@ -18,14 +18,12 @@ const passkeyRegistrationLinkTag = "passkey-registration-link"
 
 // PasskeyRegistrationLinkIssuer issues an identity's passkey registration
 // link at the identity provider. Implemented by the identity service's client
-// (identity.UserClient); the identity service issues a link only for a
-// verified address.
+// (identity.UserClient).
 type PasskeyRegistrationLinkIssuer interface {
-	// IssuePasskeyRegistrationLink returns the identity's verified email
-	// address and a link that registers a passkey for it without a sign-in.
-	// It fails with NotFound when the identity does not exist,
-	// FailedPrecondition when its address is not verified (nothing is
-	// issued) and the identity or mail service's code otherwise.
+	// IssuePasskeyRegistrationLink returns the identity's email address and a
+	// link that registers a passkey for it without a sign-in. It fails with
+	// NotFound when the identity does not exist and the identity or mail
+	// service's code otherwise.
 	IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (address, link string, err error)
 }
 
@@ -55,16 +53,19 @@ func newPostmarkPasskeyRegistrationLinkSender(links PasskeyRegistrationLinkIssue
 }
 
 // SendPasskeyRegistrationLink implements [entity.PasskeyRegistrationLinkSender].
-// The email goes to the address the identity has verified, which the
-// identity provider reports, not to the address stored on the User.
+// The email goes to the User's verified email; a User whose email is not
+// verified is issued no link.
 func (s *PostmarkPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx context.Context, emailID string, user *entity.User) (string, error) {
 	attrs := slog.String("user_id", user.ID)
-	address, link, err := s.links.IssuePasskeyRegistrationLink(ctx, user.ProviderUserID)
+	if !user.EmailVerified {
+		return "", apperr.New(codes.FailedPrecondition, "passkey registration link not sent: the email is not verified", attrs)
+	}
+	_, link, err := s.links.IssuePasskeyRegistrationLink(ctx, user.ProviderUserID)
 	if err != nil {
 		return "", err
 	}
 	subject, body := passkeyRegistrationLinkEmail(user.EmailLanguage(), link)
-	return s.post(ctx, emailID, address, subject, body, passkeyRegistrationLinkTag,
+	return s.post(ctx, emailID, user.Email, subject, body, passkeyRegistrationLinkTag,
 		map[string]string{"user_id": user.ID}, attrs)
 }
 

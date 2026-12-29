@@ -152,6 +152,22 @@ func TestUserHandler_Get(t *testing.T) {
 		assert.Equal(t, testCallerUserID, resp.GetUser().GetId().GetValue())
 	})
 
+	// @spec components/adapter/fan/api/rpc/user "Email not verified"
+	t.Run("say whether the User's email is verified", func(t *testing.T) {
+		t.Parallel()
+		for _, verified := range []bool{false, true} {
+			h, userUC := newUserHandler(t)
+			u := callerUser()
+			u.EmailVerified = verified
+			userUC.EXPECT().ResolveCaller(mock.Anything, testCallerExtID).Return(u, nil).Once()
+
+			resp, err := h.Get(authedCtx(testCallerExtID), &userv1.GetRequest{})
+
+			require.NoError(t, err)
+			assert.Equal(t, verified, resp.GetUser().GetEmailVerified())
+		}
+	})
+
 	// @spec components/adapter/fan/api/rpc/user "Caller reads their profile"
 	t.Run("return the caller's home and preferred language", func(t *testing.T) {
 		t.Parallel()

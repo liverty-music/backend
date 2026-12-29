@@ -3,6 +3,7 @@ package entity
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"time"
 	"unicode/utf8"
@@ -134,6 +135,11 @@ type User struct {
 	ProviderUserID string
 	// Email is the user's email address, at most 165 characters.
 	Email string
+	// EmailVerified is whether the User confirmed Email with the code of an
+	// EmailVerification (EmailVerification.Confirm). It stays true until Email
+	// changes; what the identity provider says about the address does not
+	// count. The payment gates and passkey recovery read it.
+	EmailVerified bool
 	// Name is the user's display name.
 	Name string
 	// PreferredLanguage is the user's preferred ISO 639-1 two-letter language code
@@ -427,19 +433,70 @@ type IdentityEmail struct {
 	Organization string
 }
 
-// CheckPasskeyRecovery reports whether a passkey registration link may be
-// issued for the identity: only an identity with a verified address gets one,
-// so the link reaches only a mailbox the identity has proven to own.
+// CheckEmailVerified checks that the User may pay: emails about a payment go
+// to the User's email, so it must be verified.
 //
 // # Possible errors
 //
-//   - FailedPrecondition: the identity has no address, or its address is not
-//     verified.
-func (e IdentityEmail) CheckPasskeyRecovery() error {
-	if e.Address == "" || !e.Verified {
-		return apperr.New(codes.FailedPrecondition, "identity's email address is not verified")
+//   - FailedPrecondition: the email is not verified.
+func (u *User) CheckEmailVerified() error {
+	if !u.EmailVerified {
+		return apperr.New(codes.FailedPrecondition, "the email is not verified: verify it before paying",
+			slog.String("user_id", u.ID))
 	}
 	return nil
+}
+
+// EmailChange is what an email about a change of a User's email tells.
+type EmailChange string
+
+const (
+	// EmailChangeRequested means a change of the address was asked for.
+	EmailChangeRequested EmailChange = "requested"
+	// EmailChangeDone means the account's email is now another address.
+	EmailChangeDone EmailChange = "done"
+)
+
+// IsValid reports whether c is one of the changes above.
+func (c EmailChange) IsValid() bool {
+	return c == EmailChangeRequested || c == EmailChangeDone
+}
+
+// EmailChangeNoticeSender emails a User's old address that a change of the
+// account's email was requested or done (User.SendEmailChangeNotice).
+type EmailChangeNoticeSender interface {
+	// SendEmailChangeNotice sends one email to oldEmail, in the User's
+	// preferred language (Japanese when none), saying which of the two
+	// happened and when, in Japan time, with the support address and to remove
+	// unknown passkeys for a reader who did not ask for it. It never names the
+	// new address. The email carries emailID, the id of its [Email], as the
+	// email_id metadata of the message, and it returns the id the mail service
+	// gave the message, empty when the mail service was not asked.
+	//
+	// # Possible errors
+	//
+	//   - Unavailable: the mail service cannot be reached.
+	//   - Internal: any other failure to send.
+	SendEmailChangeNotice(ctx context.Context, emailID string, user *User, oldEmail string, change EmailChange, at time.Time) (messageID string, err error)
+}
+
+// IdentityEmailSetter gives a User's identity at the identity provider the
+// User's email, as its address and as its sign-in name
+// (User.SetIdentityEmail).
+type IdentityEmailSetter interface {
+	// SetIdentityEmail sets the email and the sign-in name of the identity
+	// providerUserID to email, together or not at all, and marks the address
+	// verified there, so the identity provider asks for no confirmation and
+	// sends no email. The identity's passkeys stay registered. Setting the same
+	// address again succeeds.
+	//
+	// # Possible errors
+	//
+	//   - NotFound: no identity has the provider user ID.
+	//   - AlreadyExists: another identity has the sign-in name; nothing changes.
+	//   - Unavailable: the identity provider cannot be reached.
+	//   - Internal: any other failure.
+	SetIdentityEmail(ctx context.Context, providerUserID, email string) error
 }
 
 // PasskeyRegistrationLinkSender sends a User's verified email address a link
@@ -447,15 +504,15 @@ func (e IdentityEmail) CheckPasskeyRecovery() error {
 // the link is opened (User.SendPasskeyRegistrationLink). The link stops
 // working 1 hour after it is sent and once a registration has been started
 // with it; the identity's existing passkeys stay registered. A link is issued
-// only for a verified address ([IdentityEmail.CheckPasskeyRecovery]).
+// only for a User whose email is verified, so it reaches only a mailbox the
+// User has proven to own.
 type PasskeyRegistrationLinkSender interface {
 	// SendPasskeyRegistrationLink sends one email, in the user's preferred
-	// language (Japanese when none), to the address the user's identity has
-	// verified.
+	// language (Japanese when none), to the user's verified email.
 	//
 	// # Possible errors
 	//
-	//  - FailedPrecondition: the identity's address is not verified; nothing
+	//  - FailedPrecondition: the user's email is not verified; nothing
 	//    is sent.
 	//  - NotFound: the user's identity no longer exists.
 	//  - Unavailable: the identity provider cannot be reached or the email cannot

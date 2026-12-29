@@ -47,7 +47,7 @@ type ResaleEntryUseCase interface {
 	//    not published (as for a 中止 concert), the count is above the event's
 	//    per-account limit, the application does not fit the event, or a sale
 	//    of the event requires verification and the fan holds no Active
-	//    IdentityVerification.
+	//    IdentityVerification, or the fan's email is not verified.
 	//  - Unavailable: card payments cannot be reached.
 	AuthorizeCard(ctx context.Context, stockID entity.TicketStockID, userID entity.UserID, count int, fullName, phoneNumber string, code *entity.ReferralCode) (*entity.CardAuthorization, error)
 
@@ -258,7 +258,7 @@ func (uc *resaleEntryUseCase) AuthorizeCard(ctx context.Context, stockID entity.
 	if err := uc.checkVerification(ctx, stock.EventID, userID); err != nil {
 		return nil, err
 	}
-	if _, err := uc.userRepo.UpdatePersonalDetails(ctx, string(userID), &fullName, &phoneNumber); err != nil {
+	if err := uc.keepBuyerDetails(ctx, userID, fullName, phoneNumber); err != nil {
 		return nil, err
 	}
 	return uc.cardAuthorizations.Create(ctx, entity.CardAuthorizationPurchase{
@@ -269,6 +269,20 @@ func (uc *resaleEntryUseCase) AuthorizeCard(ctx context.Context, stockID entity.
 		TicketCount:   count,
 		ReferralCode:  code,
 	}, stock.SeatType.AmountFor(count))
+}
+
+// keepBuyerDetails records the fan's name and phone number. A fan whose email
+// is not verified cannot pay, so nothing of them is stored.
+func (uc *resaleEntryUseCase) keepBuyerDetails(ctx context.Context, userID entity.UserID, fullName, phoneNumber string) error {
+	fan, err := uc.userRepo.Get(ctx, string(userID))
+	if err != nil {
+		return err
+	}
+	if err := fan.CheckEmailVerified(); err != nil {
+		return err
+	}
+	_, err = uc.userRepo.UpdatePersonalDetails(ctx, string(userID), &fullName, &phoneNumber)
+	return err
 }
 
 // checkVerification fails with FailedPrecondition when any sale of the event

@@ -68,15 +68,15 @@ func newPasskeyLinkSender(t *testing.T, idp *fakeIdentityProvider, stub *stubPos
 	require.NoError(t, err)
 	codes, err := infrazitadel.NewPasskeyRegistrationLinkIssuerWithClient(idp, "https://auth.liverty-music.app", logger)
 	require.NoError(t, err)
-	// The identity service's usecase decides whether a link is issued.
-	issuer := usecase.NewIdentityUserUseCase(nil, codes, nil)
+	// The identity service's usecase issues the link.
+	issuer := usecase.NewIdentityUserUseCase(nil, codes, nil, nil)
 	return mail.NewPostmarkPasskeyRegistrationLinkSenderForTest(issuer, srv.URL, "server-token", logger)
 }
 
 func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *testing.T) {
 	t.Parallel()
 
-	fan := &entity.User{ID: "user-1", ProviderUserID: "zitadel-fan-1", Email: "fan@example.com", PreferredLanguage: "ja"}
+	fan := &entity.User{ID: "user-1", ProviderUserID: "zitadel-fan-1", Email: "fan@example.com", EmailVerified: true, PreferredLanguage: "ja"}
 
 	// @spec components/entity/user/send-passkey-registration-link "The email carries the Email id"
 	// @spec components/entity/user/send-passkey-registration-link "Verified address"
@@ -108,9 +108,11 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 		assert.Equal(t, 1, idp.issued)
 	})
 
-	t.Run("sends to the address the identity verified and in English for an English-speaking fan", func(t *testing.T) {
+	t.Run("sends to the User's verified email, in English for an English-speaking fan", func(t *testing.T) {
 		t.Parallel()
-		idp := &fakeIdentityProvider{user: fanIdentity("Fan@Example.com", true)}
+		// The identity still has the old address, not marked verified: what the
+		// identity provider says does not count.
+		idp := &fakeIdentityProvider{user: fanIdentity("old@example.com", false)}
 		stub := &stubPostmark{status: http.StatusOK}
 		english := *fan
 		english.PreferredLanguage = "en"
@@ -119,20 +121,25 @@ func TestPostmarkPasskeyRegistrationLinkSender_SendPasskeyRegistrationLink(t *te
 
 		require.NoError(t, err)
 		require.Len(t, stub.sent, 1)
-		assert.Equal(t, "Fan@Example.com", stub.sent[0]["To"])
+		assert.Equal(t, "fan@example.com", stub.sent[0]["To"])
 		assert.Equal(t, "[Liverty Music] Register a new passkey", stub.sent[0]["Subject"])
 		body, _ := stub.sent[0]["TextBody"].(string)
 		assert.Contains(t, body, "1 hour")
 		assert.Contains(t, body, "If you did not request this, you can ignore this email.")
 	})
 
+	// A stranger who received the code of a mistyped address asks for a
+	// recovery link for it: the address stays unverified, so there is none.
 	// @spec components/entity/user/send-passkey-registration-link "Unverified address"
-	t.Run("fails with FailedPrecondition and sends nothing when the address is not verified", func(t *testing.T) {
+	// @spec stories/verify-email-address "Stranger at the mistyped address"
+	t.Run("fails with FailedPrecondition and sends nothing when the User's email is not verified", func(t *testing.T) {
 		t.Parallel()
-		idp := &fakeIdentityProvider{user: fanIdentity("fan@example.com", false)}
+		idp := &fakeIdentityProvider{user: fanIdentity("fan@exmaple.com", true)}
 		stub := &stubPostmark{status: http.StatusOK}
+		mistyped := *fan
+		mistyped.Email, mistyped.EmailVerified = "fan@exmaple.com", false
 
-		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", fan))
+		err := errOf(newPasskeyLinkSender(t, idp, stub).SendPasskeyRegistrationLink(context.Background(), "email-1", &mistyped))
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.Empty(t, stub.sent)

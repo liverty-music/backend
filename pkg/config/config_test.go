@@ -845,6 +845,9 @@ func TestValidateOrigin(t *testing.T) {
 	}
 }
 
+// testCodeKey is the base64 of 32 bytes, as EMAIL_VERIFICATION_CODE_KEY holds.
+const testCodeKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 // validNonLocalServerConfig returns a development ServerConfig for the given
 // workload that carries every setting required outside local.
 func validNonLocalServerConfig(workload string) *ServerConfig {
@@ -906,6 +909,7 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 	case WorkloadFan:
 		cfg.IdentityServiceURL = "http://identity:9102"
 		cfg.FanClientID = "fan-client"
+		cfg.EmailVerification.CodeKey = testCodeKey
 		cfg.SignInCheck.ProductProjectID = "product-project"
 		cfg.SignInCheck.FanAPIKeyPath = "/secrets/fan-api.json"
 	case WorkloadOrganizer:
@@ -980,6 +984,17 @@ func TestServerConfig_Validate_RequiresWorkloadSettingsOutsideLocal(t *testing.T
 			name:    "reject a fan workload without the identity service",
 			mutate:  func(c *ServerConfig) { c.IdentityServiceURL = "" },
 			wantErr: "IDENTITY_SERVICE_URL",
+		},
+		{
+			// @spec components/infrastructure/backend/process/durable-workflows "Key missing in the fan API"
+			name:    "reject a fan workload without the key of the email verification codes",
+			mutate:  func(c *ServerConfig) { c.EmailVerification.CodeKey = "" },
+			wantErr: "required outside local but not set: EMAIL_VERIFICATION_CODE_KEY",
+		},
+		{
+			name:    "reject a key that is not 32 bytes",
+			mutate:  func(c *ServerConfig) { c.EmailVerification.CodeKey = "c2hvcnQ=" },
+			wantErr: "invalid EMAIL_VERIFICATION_CODE_KEY: it must encode 32 bytes, not 5",
 		},
 		{
 			name:    "reject a fan workload without the fan app's client id",
@@ -1170,6 +1185,7 @@ func TestServerConfig_WorkloadDuties(t *testing.T) {
 // keys of fanart.tv and PostHog, the buckets of the series images and the
 // server that decodes them.
 func setReceiverSettings(cfg *WorkerConfig) {
+	cfg.EmailVerification.CodeKey = testCodeKey
 	cfg.FanartTVAPIKey = "fanart-key"
 	cfg.PostHog.ProjectAPIKey = "phc_x"
 	cfg.SeriesImageServiceURL = "http://series-image-processor:9101"
@@ -1207,7 +1223,7 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 		"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID")
 	cfg.StripeFollowPlan = validFollowPlanConfig()
 	// @spec components/infrastructure/backend/process/durable-workflows "Verification key missing in production"
-	assert.EqualError(t, cfg.Validate(), "required outside local but not set: FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: EMAIL_VERIFICATION_CODE_KEY, FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
 		"SERIES_IMAGE_SERVICE_URL, STORAGE_BUCKET, STORAGE_INTERNAL_BUCKET, POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
 
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"

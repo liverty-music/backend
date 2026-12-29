@@ -81,6 +81,20 @@ func seedUser(t *testing.T, db *rdb.Database, name, email, providerUserID string
 	return id
 }
 
+// verifyEmail makes the user's email verified, as the user confirming it with
+// its code does. A fan must have verified their email to pay.
+func verifyEmail(t *testing.T, db *rdb.Database, userID string) {
+	t.Helper()
+	ctx := context.Background()
+	repo := rdb.NewEmailVerificationRepository(db, testAnnouncer)
+	user, err := rdb.NewUserRepository(db, testAnnouncer).Get(ctx, userID)
+	require.NoError(t, err)
+	v, err := repo.Create(ctx, userID, user.Email)
+	require.NoError(t, err)
+	_, err = repo.Confirm(ctx, v.ID)
+	require.NoError(t, err)
+}
+
 // seedArtist inserts a minimal artist record and returns its ID.
 func seedArtist(t *testing.T, db *rdb.Database, name, mbid string) string {
 	t.Helper()

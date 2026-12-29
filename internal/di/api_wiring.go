@@ -25,6 +25,7 @@ import (
 	catalogartistconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/catalog_artist/v1/catalog_artistv1connect"
 	checkoutconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/checkout/v1/checkoutv1connect"
 	concertconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/concert/v1/concertv1connect"
+	emailverificationconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/email_verification/v1/email_verificationv1connect"
 	followconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/follow/v1/followv1connect"
 	followplanconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/follow_plan/v1/follow_planv1connect"
 	identityverificationconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/identity_verification/v1/identity_verificationv1connect"
@@ -177,9 +178,11 @@ type apiWiring struct {
 	logger *logging.Logger
 	apiRepos
 
-	userUC    usecase.UserUseCase
-	passkeyUC usecase.PasskeyUseCase
-	concertUC usecase.ConcertUseCase
+	userUC usecase.UserUseCase
+	// emailVerificationUC confirms the caller's email addresses.
+	emailVerificationUC usecase.EmailVerificationUseCase
+	passkeyUC           usecase.PasskeyUseCase
+	concertUC           usecase.ConcertUseCase
 	// concertCandidateUC is built from the concrete concert usecase.
 	concertCandidateUC usecase.ConcertCandidateUseCase
 	// followPlanSubscriptions are the payment provider side of FollowPlan.
@@ -263,7 +266,15 @@ func (w *apiWiring) buildCatalogue() error {
 		Checkouts:      w.checkoutRepo,
 		Orders:         w.orderRepo,
 		Now:            time.Now,
-	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, rdb.NewTransactor(w.db), time.Now, logger)
+	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(w.db), time.Now, logger)
+	codeKey, err := cfg.EmailVerification.Key()
+	if err != nil {
+		return err
+	}
+	// The API stores and confirms EmailVerifications; the workflow worker
+	// sends their emails.
+	w.emailVerificationUC = usecase.NewEmailVerificationUseCase(w.userRepo, rdb.NewEmailVerificationRepository(db, newAnnouncer()), codeKey,
+		nil, nil, w.workflows, rdb.NewTransactor(w.db), time.Now, logger)
 	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newAnnouncer()), w.userRepo, w.workflows, time.Now, logger)
 
 	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), time.Now, logger)
@@ -688,6 +699,9 @@ func (w *apiWiring) fanHandlers() []server.RPCHandlerFunc {
 	return append([]server.RPCHandlerFunc{
 		func(s *connect.Server) {
 			userconnect.RegisterUserServiceHandler(s, rpc.NewUserHandler(w.userUC, w.jwtValidator.NewFreshSignInVerifier(cfg.FanClientID, time.Now), logger))
+		},
+		func(s *connect.Server) {
+			emailverificationconnect.RegisterEmailVerificationServiceHandler(s, rpc.NewEmailVerificationHandler(w.userUC, w.emailVerificationUC, w.jwtValidator.NewFreshSignInVerifier(cfg.FanClientID, time.Now)))
 		},
 		func(s *connect.Server) {
 			artistconnect.RegisterArtistServiceHandler(s, rpc.NewArtistHandler(w.artistUC, w.artistHeroURLBuilder, logger))

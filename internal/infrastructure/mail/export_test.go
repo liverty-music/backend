@@ -3,6 +3,7 @@ package mail
 import (
 	"time"
 
+	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-logging/logging"
 )
@@ -61,4 +62,16 @@ func NewPostmarkResaleEntryEndedSenderForTest(apiURL, serverToken string, logger
 // NewPostmarkEmailFinderForTest points the finder at a stub Postmark search.
 func NewPostmarkEmailFinderForTest(searchURL, serverToken string, logger *logging.Logger) *PostmarkEmailFinder {
 	return newPostmarkEmailFinder(searchURL, testConfig(serverToken), logger)
+}
+
+// NewPostmarkEmailVerificationMailerForTest points the mailer at a stub
+// Postmark API.
+func NewPostmarkEmailVerificationMailerForTest(verifications entity.EmailVerificationRepository, key entity.EmailVerificationCodeKey, apiURL, serverToken string, now func() time.Time, logger *logging.Logger) *PostmarkEmailVerificationMailer {
+	return newPostmarkEmailVerificationMailer(verifications, key, apiURL, testConfig(serverToken), now, logger)
+}
+
+// NewPostmarkEmailChangeNoticeSenderForTest points the sender at a stub
+// Postmark API.
+func NewPostmarkEmailChangeNoticeSenderForTest(fanWebBaseURL string, japanTime *time.Location, apiURL, serverToken string, logger *logging.Logger) *PostmarkEmailChangeNoticeSender {
+	return newPostmarkEmailChangeNoticeSender(fanWebBaseURL, japanTime, apiURL, testConfig(serverToken), logger)
 }

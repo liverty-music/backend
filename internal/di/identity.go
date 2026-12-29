@@ -50,6 +50,7 @@ var WorkflowWorkerProcedures = []string{
 	backenduserv1connect.UserServiceSendEmailVerificationProcedure,
 	backenduserv1connect.UserServiceResendEmailVerificationProcedure,
 	backenduserv1connect.UserServiceIssuePasskeyRegistrationLinkProcedure,
+	backenduserv1connect.UserServiceSetIdentityEmailProcedure,
 	backenduserv1connect.UserServiceDeleteIdentityProcedure,
 	backendorganizationv1connect.OrganizationServiceGetProcedure,
 	backendorganizationv1connect.OrganizationServiceDeleteProcedure,
@@ -85,6 +86,10 @@ func identityHandlers(ctx context.Context, cfg *config.IdentityConfig, logger *l
 	if err != nil {
 		return nil, fmt.Errorf("create zitadel identity remover: %w", err)
 	}
+	identityEmails, err := infrazitadel.NewIdentityEmailSetter(ctx, signIn, cfg.ZitadelMachineKeyForBackendAppPath, logger)
+	if err != nil {
+		return nil, fmt.Errorf("create zitadel identity email setter: %w", err)
+	}
 	passkeyLinks, err := infrazitadel.NewPasskeyRegistrationLinkIssuer(ctx, signIn, cfg.ZitadelMachineKeyForFanPasskeyRecoveryPath, logger)
 	if err != nil {
 		return nil, fmt.Errorf("create zitadel passkey registration link issuer: %w", err)
@@ -99,7 +104,7 @@ func identityHandlers(ctx context.Context, cfg *config.IdentityConfig, logger *l
 	// set is refused with PermissionDenied instead of looking unimplemented.
 	return []server.RPCHandlerFunc{
 		func(s *connect.Server) {
-			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(emailVerifier, passkeyLinks, identityRemover)))
+			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(emailVerifier, passkeyLinks, identityRemover, identityEmails)))
 		},
 		func(s *connect.Server) {
 			backendorganizationv1connect.RegisterOrganizationServiceHandler(s, rpc.NewBackendOrganizationHandler(usecase.NewIdentityOrganizationUseCase(organizations)))

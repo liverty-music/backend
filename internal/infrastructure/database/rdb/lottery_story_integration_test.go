@@ -468,10 +468,13 @@ func (s *lotteryStory) createLottery(name string, start, end time.Time) entity.T
 	return sale.ID
 }
 
-// newFan signs a new fan up.
+// newFan signs a new fan up and verifies their email, as a fan does before
+// paying.
 func (s *lotteryStory) newFan() entity.UserID {
 	s.t.Helper()
-	return entity.UserID(seedUser(s.t, s.db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
+	userID := seedUser(s.t, s.db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	verifyEmail(s.t, s.db, userID)
+	return entity.UserID(userID)
 }
 
 // emailsTo returns the emails sent to the fan's address.

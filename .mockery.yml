@@ -28,13 +28,17 @@ packages:
       ConcertSearcher: {}
       DisputeRepository: {}
       EmailCodeVerifier: {}
+      EmailChangeNoticeSender: {}
       EmailFinder: {}
       EmailRepository: {}
+      EmailVerificationMailer: {}
+      EmailVerificationRepository: {}
       EmailVerifier: {}
       EventRepository: {}
       FollowPlanRepository: {}
       FollowPlanSubscriptions: {}
       FollowRepository: {}
+      IdentityEmailSetter: {}
       IdentityRemover: {}
       IdentityVerificationRepository: {}
       IssuanceRepository: {}
@@ -116,9 +120,11 @@ packages:
       ConcertCandidateUseCase: {}
       ConcertCreationUseCase: {}
       ConcertMetrics: {}
-      ConcertsByIDsReader: {}
       ConcertUseCase: {}
+      ConcertsByIDsReader: {}
+      DisputeStarter: {}
       EmailVerificationCodes: {}
+      EmailVerificationUseCase: {}
       EventOrganizerRepository: {}
       EventPublishStatePort: {}
       EventStartTimeRepository: {}
@@ -137,7 +143,6 @@ packages:
       LotteryEntryUseCase: {}
       NotificationUseCase: {}
       OfficialSiteUseCase: {}
-      DisputeStarter: {}
       OrderUseCase: {}
       OrganizerMetrics: {}
       OrganizerUseCase: {}

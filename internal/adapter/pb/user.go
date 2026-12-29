@@ -30,6 +30,7 @@ func FromUser(user *entity.User) *proto.User {
 		ProviderUserId: &proto.User_ProviderUserId{
 			Value: user.ProviderUserID,
 		},
+		EmailVerified:     user.EmailVerified,
 		Name:              user.Name,
 		PreferredLanguage: user.PreferredLanguage,
 	}

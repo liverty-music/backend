@@ -31,7 +31,9 @@ func TestIdentityUserUseCase(t *testing.T) {
 			Return(&entity.IdentityEmail{Address: "fan@example.com", Verified: true, Organization: "org-1"}, nil).Once()
 		links.EXPECT().CreatePasskeyRegistrationLink(ctx, "sub-1", "org-1").Return("https://link", nil).Once()
 		remover.EXPECT().DeleteIdentity(ctx, "sub-1").Return(nil).Once()
-		uc := usecase.NewIdentityUserUseCase(codesPort, links, remover)
+		emails := entitymocks.NewMockIdentityEmailSetter(t)
+		emails.EXPECT().SetIdentityEmail(ctx, "sub-1", "new@example.com").Return(nil).Once()
+		uc := usecase.NewIdentityUserUseCase(codesPort, links, remover, emails)
 
 		address, code, err := uc.IssueEmailVerificationCode(ctx, "sub-1")
 		require.NoError(t, err)
@@ -43,6 +45,7 @@ func TestIdentityUserUseCase(t *testing.T) {
 		assert.Equal(t, "fan@example.com", linkAddress)
 		assert.Equal(t, "https://link", link)
 		assert.NoError(t, uc.DeleteIdentity(ctx, "sub-1"))
+		assert.NoError(t, uc.SetIdentityEmail(ctx, "sub-1", "new@example.com"))
 	})
 
 	t.Run("keeps the port's error code", func(t *testing.T) {
@@ -54,9 +57,13 @@ func TestIdentityUserUseCase(t *testing.T) {
 		codesPort.EXPECT().VerifyEmail(ctx, "sub-1", "bad").Return(apperr.New(codes.InvalidArgument, "bad code")).Once()
 		links.EXPECT().GetIdentityEmail(ctx, "sub-1").Return(nil, apperr.New(codes.NotFound, "gone")).Once()
 		remover.EXPECT().DeleteIdentity(ctx, "sub-1").Return(apperr.New(codes.Internal, "failed")).Once()
-		uc := usecase.NewIdentityUserUseCase(codesPort, links, remover)
+		emails := entitymocks.NewMockIdentityEmailSetter(t)
+		emails.EXPECT().SetIdentityEmail(ctx, "sub-1", "new@example.com").Return(apperr.New(codes.AlreadyExists, "taken")).Once()
+		uc := usecase.NewIdentityUserUseCase(codesPort, links, remover, emails)
 
-		_, _, err := uc.IssueEmailVerificationCode(ctx, "sub-1")
+		var err error
+		assert.ErrorIs(t, uc.SetIdentityEmail(ctx, "sub-1", "new@example.com"), apperr.ErrAlreadyExists)
+		_, _, err = uc.IssueEmailVerificationCode(ctx, "sub-1")
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.ErrorIs(t, uc.VerifyEmail(ctx, "sub-1", "bad"), apperr.ErrInvalidArgument)
 		_, _, err = uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
@@ -64,21 +71,21 @@ func TestIdentityUserUseCase(t *testing.T) {
 		assert.ErrorIs(t, uc.DeleteIdentity(ctx, "sub-1"), apperr.ErrInternal)
 	})
 
-	t.Run("issues no passkey registration link for an address that is not verified", func(t *testing.T) {
+	// The identity provider's verified flag says nothing about the product's:
+	// the worker sends a link only to a User's verified email.
+	t.Run("issues a passkey registration link whatever the identity provider says about the address", func(t *testing.T) {
 		t.Parallel()
-		for _, email := range []*entity.IdentityEmail{
-			{Address: "fan@example.com", Verified: false, Organization: "org-1"},
-			{Address: "", Verified: true, Organization: "org-1"},
-		} {
-			links := ucmocks.NewMockPasskeyRegistrationCodes(t)
-			links.EXPECT().GetIdentityEmail(ctx, "sub-1").Return(email, nil).Once()
-			uc := usecase.NewIdentityUserUseCase(ucmocks.NewMockEmailVerificationCodes(t), links, entitymocks.NewMockIdentityRemover(t))
+		links := ucmocks.NewMockPasskeyRegistrationCodes(t)
+		links.EXPECT().GetIdentityEmail(ctx, "sub-1").
+			Return(&entity.IdentityEmail{Address: "fan@example.com", Verified: false, Organization: "org-1"}, nil).Once()
+		links.EXPECT().CreatePasskeyRegistrationLink(ctx, "sub-1", "org-1").Return("https://login.example/link", nil).Once()
+		uc := usecase.NewIdentityUserUseCase(ucmocks.NewMockEmailVerificationCodes(t), links, entitymocks.NewMockIdentityRemover(t), entitymocks.NewMockIdentityEmailSetter(t))
 
-			_, _, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
+		address, link, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
 
-			assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-			links.AssertNotCalled(t, "CreatePasskeyRegistrationLink", mock.Anything, mock.Anything, mock.Anything)
-		}
+		require.NoError(t, err)
+		assert.Equal(t, "fan@example.com", address)
+		assert.Equal(t, "https://login.example/link", link)
 	})
 }
 

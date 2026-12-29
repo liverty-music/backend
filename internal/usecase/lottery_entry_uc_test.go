@@ -31,6 +31,7 @@ type lotteryFixture struct {
 	events               *entitymocks.MockEventRepository
 	identityVerification *entitymocks.MockIdentityVerificationRepository
 	users                *entitymocks.MockUserRepository
+	fan                  *entity.User
 	cardAuthorizations   *entitymocks.MockCardAuthorizationRepository
 	eventState           *ucmocks.MockEventPublishStatePort
 	workflows            *ucmocks.MockWorkflows
@@ -61,6 +62,10 @@ func newLotteryFixture(t *testing.T, now time.Time, seed uint64) *lotteryFixture
 	}
 	f.eventState.EXPECT().IsEventPublished(mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, eventID string) (bool, error) { return !f.cancelled[eventID], nil }).Maybe()
+	// The signed-in fan, whose email is verified unless a test says otherwise.
+	f.fan = &entity.User{ID: "fan-1", Email: "fan@example.com", EmailVerified: true}
+	f.users.EXPECT().Get(mock.Anything, "fan-1").
+		RunAndReturn(func(context.Context, string) (*entity.User, error) { return f.fan, nil }).Maybe()
 	f.uc = usecase.NewLotteryEntryUseCaseWithRand(usecase.LotteryEntryDeps{
 		SaleRepo:                 f.sales,
 		StockRepo:                f.stocks,
@@ -184,6 +189,22 @@ func TestLotteryEntryUseCase_AuthorizeCard(t *testing.T) {
 		assert.Equal(t, "pi_1", got.ID)
 		assert.Equal(t, "pi_1_secret", got.Secret)
 		f.entries.AssertNotCalled(t, "Create", mock.Anything, mock.Anything)
+	})
+
+	t.Run("email not verified", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/lottery-entry/authorize-card "Email not verified"
+		f := newLotteryFixture(t, duringWindow, 1)
+		f.fan.EmailVerified = false
+		f.readsSaleAndStock(lotterySale(entity.VerificationRequirementNone), leStock(100, 0))
+		f.holds(entity.HeldTickets{})
+		f.hasEntries()
+
+		// The strict mocks fail the test on a change of the User or a card
+		// authorization.
+		_, err := f.uc.AuthorizeCard(ctx, "sale-l", "stock-1", "fan-1", 2, name, phone, nil)
+
+		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 	})
 
 	t.Run("count changed before card authentication", func(t *testing.T) {
