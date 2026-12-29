@@ -136,9 +136,8 @@ func (v *JWTValidator) WithAcceptedIssuers(issuers []string) *JWTValidator {
 }
 
 // optionalProfileClaims returns the name claim (optional, empty when absent)
-// and the email_verified claim of the token's private claims. The Zitadel
-// Action sets email_verified; it is false when the claim is absent
-// (fail-closed).
+// and the email_verified claim of the token's private claims; email_verified is
+// false when the claim is absent (fail-closed).
 func optionalProfileClaims(token jwt.Token) (name string, emailVerified bool) {
 	if nameVal, ok := token.Field("name"); ok {
 		if nameStr, ok := nameVal.(string); ok {

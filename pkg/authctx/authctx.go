@@ -16,9 +16,10 @@ type Claims struct {
 	Email string
 	// Name is the user's display name.
 	Name string
-	// EmailVerified indicates whether the user's email address has been verified.
-	// This is extracted from the email_verified private claim set by a Zitadel Action.
-	// Defaults to false when the claim is absent (fail-closed).
+	// EmailVerified is the token's email_verified private claim, false when
+	// absent. The pre-access-token webhook appends only email, so it says
+	// nothing about the User: whether a User's email is verified is
+	// entity.User.EmailVerified.
 	EmailVerified bool
 	// Roles is the list of Zitadel project role names the caller holds.
 	// Populated from both the global claim
