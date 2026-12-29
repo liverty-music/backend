@@ -174,6 +174,22 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		assert.NotErrorIs(t, err, usecase.ErrNoFreeConnection)
 	})
 
+	t.Run("say that no connection could be made when none is held and none is made in time", func(t *testing.T) {
+		t.Parallel()
+		clone := testutil.NewDatabase(t)
+		proxy := dbproxy.Start(t, clone.Port)
+		through := clone
+		through.Port = proxy.Port()
+		tp, _ := tracedPool(t, through.URL("app"), 2, rdb.WithConnectionWaitLimit(time.Second))
+		t.Cleanup(proxy.Stop) // before the pool closes, which waits for the connections
+		proxy.Silence()
+
+		_, err := tp.Exec(context.Background(), `SELECT 1`)
+
+		assert.ErrorIs(t, err, apperr.ErrUnavailable)
+		assert.NotErrorIs(t, err, usecase.ErrNoFreeConnection)
+	})
+
 	t.Run("say that no connection was free when one is still being made at the limit", func(t *testing.T) {
 		t.Parallel()
 		clone := testutil.NewDatabase(t)

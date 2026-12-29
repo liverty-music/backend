@@ -9,8 +9,8 @@ import (
 
 // ErrNoFreeConnection is what a database call of an API server fails with,
 // as Unavailable, when it got no connection for as long as a call waits for
-// one: every connection stayed in use, or the one being made was not ready.
-// The database was not asked anything.
+// one while other calls held theirs: the server is busy. The database was not
+// asked anything.
 var ErrNoFreeConnection = errors.New("no database connection became free")
 
 type afterResponseKey struct{}

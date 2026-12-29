@@ -115,7 +115,10 @@ func (uc *followUseCase) Follow(ctx context.Context, userID string, artistID str
 	uc.logger.Info(ctx, "User followed artist", slog.String("user_id", userID), slog.String("artist_id", artistID))
 	uc.metrics.RecordFollow(ctx, "follow")
 
-	go uc.resolveAndPersistOfficialSite(AfterResponse(ctx), artistID)
+	// It waits for a database connection only as long as a call does, so that
+	// these lookups never queue up ahead of calls on a busy server: the
+	// official site refresh job picks up an artist one of them misses.
+	go uc.resolveAndPersistOfficialSite(context.WithoutCancel(ctx), artistID)
 
 	return nil
 }
