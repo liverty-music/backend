@@ -80,7 +80,9 @@ func codeRequest(code string) *emailverificationv1.ConfirmRequest {
 
 func TestFanServer_EmailVerification(t *testing.T) {
 	t.Parallel()
-	signedIn := withBearer(context.Background(), verificationFanToken)
+	// A client context per call: connect writes into it, so parallel subtests
+	// must not share one.
+	signedIn := func() context.Context { return withBearer(context.Background(), verificationFanToken) }
 	createTime := time.Date(2026, 12, 29, 3, 0, 0, 0, time.UTC)
 	stored := &entity.EmailVerification{ID: "ev-1", UserID: "user-1", Email: "fan@example.com", Attempts: 2, CreateTime: createTime}
 	newAddress := func(address, idToken string) *emailverificationv1.CreateRequest {
@@ -108,7 +110,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		s := newEmailVerificationServer(t)
 		s.users.EXPECT().ResolveCaller(mock.Anything, "identity-1").Return(nil, apperr.New(codes.NotFound, "no user"))
 
-		_, err := s.client.Get(signedIn, &emailverificationv1.GetRequest{})
+		_, err := s.client.Get(signedIn(), &emailverificationv1.GetRequest{})
 
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	})
@@ -121,7 +123,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		s.signedInFan()
 		s.verifications.EXPECT().Create(mock.Anything, "user-1", (*string)(nil)).Return(stored, nil)
 
-		resp, err := s.client.Create(signedIn, &emailverificationv1.CreateRequest{})
+		resp, err := s.client.Create(signedIn(), &emailverificationv1.CreateRequest{})
 
 		require.NoError(t, err)
 		assert.Equal(t, "fan@example.com", resp.GetEmailVerification().GetEmail().GetValue())
@@ -136,7 +138,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		s.freshSignIn.EXPECT().VerifyFreshSignIn(mock.Anything, "id-token", "identity-1").Return(nil)
 		s.verifications.EXPECT().Create(mock.Anything, "user-1", new("new@example.com")).Return(stored, nil)
 
-		_, err := s.client.Create(signedIn, newAddress("new@example.com", "id-token"))
+		_, err := s.client.Create(signedIn(), newAddress("new@example.com", "id-token"))
 
 		assert.NoError(t, err)
 	})
@@ -149,7 +151,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		s.freshSignIn.EXPECT().VerifyFreshSignIn(mock.Anything, "id-token", "identity-1").
 			Return(apperr.New(codes.PermissionDenied, "the sign-in is too old"))
 
-		_, err := s.client.Create(signedIn, newAddress("new@example.com", "id-token"))
+		_, err := s.client.Create(signedIn(), newAddress("new@example.com", "id-token"))
 
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err), "nothing is sent")
 	})
@@ -166,7 +168,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 			t.Parallel()
 			s := newEmailVerificationServer(t)
 
-			_, err := s.client.Create(signedIn, req)
+			_, err := s.client.Create(signedIn(), req)
 
 			assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 		})
@@ -179,7 +181,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		s.signedInFan()
 		s.verifications.EXPECT().Get(mock.Anything, "user-1").Return(nil, apperr.New(codes.NotFound, "none"))
 
-		_, err := s.client.Get(signedIn, &emailverificationv1.GetRequest{})
+		_, err := s.client.Get(signedIn(), &emailverificationv1.GetRequest{})
 
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	})
@@ -192,7 +194,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		s.verifications.EXPECT().Confirm(mock.Anything, "user-1", "012345").
 			Return(&entity.User{ID: "user-1", ProviderUserID: "identity-1", Email: "fan@example.com", EmailVerified: true}, nil)
 
-		resp, err := s.client.Confirm(signedIn, codeRequest("012345"))
+		resp, err := s.client.Confirm(signedIn(), codeRequest("012345"))
 
 		require.NoError(t, err)
 		assert.True(t, resp.GetUser().GetEmailVerified())
@@ -204,7 +206,7 @@ func TestFanServer_EmailVerification(t *testing.T) {
 		t.Parallel()
 		s := newEmailVerificationServer(t)
 
-		_, err := s.client.Confirm(signedIn, codeRequest("12345"))
+		_, err := s.client.Confirm(signedIn(), codeRequest("12345"))
 
 		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 	})
