@@ -570,6 +570,25 @@ func TestRunSearch_ChecksAgain(t *testing.T) {
 		assert.Empty(t, f.starts, "no further attempt")
 	})
 
+	// The strict mocks fail the test if the search is called or the
+	// ConcertSearch is written.
+	// @spec components/usecase/concert/search-new-concerts "Representation check fails for good"
+	t.Run("fails and leaves the search as it is when the representation check fails for good", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		artist := searchedArtist()
+		in := firstAttempt(artist, usecase.SearchTriggerDaily)
+		organizers := mocks.NewMockOrganizerRepository(t)
+		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(false, apperr.ErrInternal).Once()
+		expectCheck(d, artist, in)
+		f := &inlineFlow{}
+
+		_, err := newUseCaseWithWorkflows(t, d, d.workflows, organizers).RunSearch(context.Background(), f, in)
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.Empty(t, f.starts, "no further attempt")
+	})
+
 	// The strict mocks fail the test if anything is read further or written.
 	// @spec components/usecase/concert/search-new-concerts "Search replaced"
 	t.Run("changes nothing when a later search replaced this one", func(t *testing.T) {
