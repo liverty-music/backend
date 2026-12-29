@@ -28,7 +28,7 @@ func WithConnectionWaitLimit(limit time.Duration) PoolOption {
 
 // Acquire takes a connection from the pool, the one way every call of tp takes
 // one: within the wait limit, when tp has one and somebody waits for the
-// call's answer (see [usecase.AfterResponse]).
+// call's answer (see [usecase.MustFinish]).
 //
 // # Possible errors
 //
@@ -37,7 +37,7 @@ func WithConnectionWaitLimit(limit time.Duration) PoolOption {
 //     the failed wait when none did: then no connection could be made.
 //   - the error of ctx, or of the failed connection attempt, unchanged.
 func (tp *TracedPool) Acquire(ctx context.Context) (*Conn, error) {
-	if tp.waitLimit == 0 || usecase.IsAfterResponse(ctx) {
+	if tp.waitLimit == 0 || usecase.HasToFinish(ctx) {
 		return tp.take(ctx)
 	}
 	wait, cancel := context.WithTimeout(ctx, tp.waitLimit)

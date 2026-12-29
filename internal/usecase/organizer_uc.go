@@ -399,9 +399,10 @@ func (uc *organizerUseCase) completeProvisioning(ctx context.Context, org *entit
 // Organization when the Organizer was deactivated while it was provisioned: the
 // deactivation could not reach the ones Provision created after it, and no
 // later sweep revisits a deactivated Organizer. It does so even when the
-// caller has gone away. It fails with identitiesLeftOnError only.
+// caller has gone away or the server is busy. It fails with
+// identitiesLeftOnError only.
 func (uc *organizerUseCase) turnOffIfDeactivated(ctx context.Context, org *entity.Organizer) error {
-	ctx = context.WithoutCancel(ctx)
+	ctx = MustFinish(ctx)
 	current, err := uc.organizerRepo.Get(ctx, org.ID)
 	if errors.Is(err, apperr.ErrNotFound) {
 		return nil

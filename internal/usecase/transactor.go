@@ -13,21 +13,22 @@ import (
 // asked anything.
 var ErrNoFreeConnection = errors.New("no database connection became free")
 
-type afterResponseKey struct{}
+type mustFinishKey struct{}
 
-// AfterResponse returns the context of work that runs on after its call was
-// answered: it is not canceled with the call, and nobody waits for it, so it
-// waits for a database connection as long as its own time lets it instead of
-// failing with [ErrNoFreeConnection] as a call would.
-func AfterResponse(ctx context.Context) context.Context {
-	return context.WithValue(context.WithoutCancel(ctx), afterResponseKey{}, true)
+// MustFinish returns the context of work that has to finish whether or not its
+// caller is still there: it is not canceled with the call, and it waits for a
+// database connection as long as its own time lets it instead of failing with
+// [ErrNoFreeConnection] as a call would. Work that may be given up is detached
+// with [context.WithoutCancel] alone.
+func MustFinish(ctx context.Context) context.Context {
+	return context.WithValue(context.WithoutCancel(ctx), mustFinishKey{}, true)
 }
 
-// IsAfterResponse reports whether ctx is one [AfterResponse] returned, or a
+// HasToFinish reports whether ctx is one [MustFinish] returned, or a
 // context derived from it.
-func IsAfterResponse(ctx context.Context) bool {
-	after, _ := ctx.Value(afterResponseKey{}).(bool)
-	return after
+func HasToFinish(ctx context.Context) bool {
+	must, _ := ctx.Value(mustFinishKey{}).(bool)
+	return must
 }
 
 // Transactor runs a check and the writes that depend on it in one database

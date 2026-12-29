@@ -209,14 +209,15 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		assert.ErrorIs(t, err, usecase.ErrNoFreeConnection)
 	})
 
-	t.Run("let work that runs after its call was answered wait past the limit", func(t *testing.T) {
+	// @spec components/infrastructure/backend/process/request-time-limits "Work that has to finish"
+	t.Run("let work that has to finish wait past the limit", func(t *testing.T) {
 		t.Parallel()
 		tp, _ := limitedPool(t, 1, rdb.WithConnectionWaitLimit(100*time.Millisecond))
 		release := holdAll(t, tp)
 		released := make(chan struct{})
 		timer := time.AfterFunc(500*time.Millisecond, func() { release(); close(released) })
 		defer timer.Stop()
-		ctx, cancel := context.WithTimeout(usecase.AfterResponse(context.Background()), 10*time.Second)
+		ctx, cancel := context.WithTimeout(usecase.MustFinish(context.Background()), 10*time.Second)
 		defer cancel()
 
 		_, err := tp.Exec(ctx, `SELECT 1`)

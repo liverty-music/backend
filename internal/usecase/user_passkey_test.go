@@ -55,7 +55,7 @@ func TestUserUseCase_RequestPasskeyRecovery(t *testing.T) {
 		d := newUserPasskeyTestDeps(t)
 		// The call is answered before this work runs, so it waits for a database
 		// connection as long as it takes rather than as long as a call does.
-		afterResponse := mock.MatchedBy(usecase.IsAfterResponse)
+		afterResponse := mock.MatchedBy(usecase.HasToFinish)
 		d.repo.EXPECT().GetByEmail(afterResponse, "fan@example.com").Return(passkeyFan, nil).Once()
 		d.workflows.EXPECT().Start(afterResponse, usecase.WorkflowSendPasskeyRecoveryLink, mock.Anything,
 			usecase.UserRequest{UserID: "user-1"}, mock.Anything).Return(nil).Once()
