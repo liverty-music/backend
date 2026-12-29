@@ -31,28 +31,41 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newBusyServer builds a fan Connect server as di.InitializeApp does, over a
-// pool of 2 connections with the API's wait of 3s, whose concert list spends
-// 0.2s on a connection: it can answer 10 calls a second.
+// newBusyServer builds a fan Connect server over a pool of 2 connections whose
+// concert list spends 0.2s on a connection: it can answer 10 calls a second.
 func newBusyServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	db := newAPIPool(t, testutil.NewDatabase(t).URL("app"), 2)
+	return newFanServer(t, db, func(ctx context.Context, _ string) ([]*entity.Concert, error) {
+		_, err := db.Exec(ctx, `SELECT pg_sleep(0.2)`)
+		return nil, err
+	})
+}
+
+// newAPIPool returns a pool of maxConns connections to url with the API's wait
+// of 3s for one.
+func newAPIPool(t *testing.T, url string, maxConns int32) *rdb.TracedPool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(url)
+	require.NoError(t, err)
+	cfg.MaxConns = maxConns
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return rdb.NewTracedPool(pool, "test-db", "localhost", rdb.WithConnectionWaitLimit(3*time.Second))
+}
+
+// newFanServer builds a fan Connect server as di.InitializeApp does, over db,
+// whose concert list runs listByArtist.
+func newFanServer(t *testing.T, db *rdb.TracedPool,
+	listByArtist func(context.Context, string) ([]*entity.Concert, error),
+) *httptest.Server {
 	t.Helper()
 	logger, err := logging.New(logging.WithLevel(12))
 	require.NoError(t, err)
 
-	cfg, err := pgxpool.ParseConfig(testutil.NewDatabase(t).URL("app"))
-	require.NoError(t, err)
-	cfg.MaxConns = 2
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	db := rdb.NewTracedPool(pool, "test-db", "localhost", rdb.WithConnectionWaitLimit(3*time.Second))
-
 	concertUC := usecasemocks.NewMockConcertUseCase(t)
-	concertUC.EXPECT().ListByArtist(mock.Anything, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ string) ([]*entity.Concert, error) {
-			_, err := db.Exec(ctx, `SELECT pg_sleep(0.2)`)
-			return nil, err
-		})
+	concertUC.EXPECT().ListByArtist(mock.Anything, mock.Anything).RunAndReturn(listByArtist)
 
 	health := rpc.NewHealthCheckHandler(db, logger)
 	serverCfg := config.ServerSettings{

@@ -35,13 +35,25 @@ func tracedPool(t *testing.T, url string, maxConns int32, opts ...rdb.PoolOption
 	return rdb.NewTracedPool(pool, "test-db", "localhost", opts...), pool
 }
 
+// setupContext is for the calls that set a test up: they wait for a connection
+// past a pool's wait limit, which a slow machine can reach while it is still
+// making one, before the test has begun.
+func setupContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := usecase.MustFinish(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 // holdAll takes every connection of tp, as that many calls do, and returns the
-// function that gives them back.
+// function that gives them back. It is a test's setup, so it takes them without
+// tp's wait limit (see [setupContext]).
 func holdAll(t *testing.T, tp *rdb.TracedPool) (release func()) {
 	t.Helper()
+	ctx := setupContext(t)
 	var conns []*rdb.Conn
 	for range tp.Raw().Config().MaxConns {
-		conn, err := tp.Acquire(context.Background())
+		conn, err := tp.Acquire(ctx)
 		require.NoError(t, err)
 		conns = append(conns, conn)
 	}
@@ -185,9 +197,13 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		proxy.Silence()
 
 		_, err := tp.Exec(context.Background(), `SELECT 1`)
+		_, repoErr := rdb.NewArtistRepository(&rdb.Database{Pool: tp}, nil).Get(context.Background(), "019a0000-0000-7000-8000-0000000000b1")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.NotErrorIs(t, err, usecase.ErrNoFreeConnection)
+		// The wait ended, not the call's time: a repository keeps the code.
+		assert.ErrorIs(t, repoErr, apperr.ErrUnavailable)
+		assert.NotErrorIs(t, repoErr, apperr.ErrDeadlineExceeded)
 	})
 
 	t.Run("say that no connection was free when one is still being made at the limit", func(t *testing.T) {
@@ -198,7 +214,7 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		through.Port = proxy.Port()
 		tp, _ := tracedPool(t, through.URL("app"), 2, rdb.WithConnectionWaitLimit(time.Second))
 		t.Cleanup(proxy.Stop) // before the pool closes, which waits for the connections
-		held, err := tp.Acquire(context.Background())
+		held, err := tp.Acquire(setupContext(t))
 		require.NoError(t, err)
 		defer held.Release()
 		proxy.Silence() // the second connection is never ready
@@ -242,7 +258,9 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 // A connection goes back to the pool however its work ends.
 func TestTracedPool_ReleasesItsConnections(t *testing.T) {
 	t.Parallel()
-	tp, pool := limitedPool(t, 2, rdb.WithConnectionWaitLimit(time.Second))
+	// A limit no machine reaches: the test is about giving connections back, not
+	// about the wait.
+	tp, pool := limitedPool(t, 2, rdb.WithConnectionWaitLimit(time.Minute))
 	ctx := context.Background()
 	const three = `SELECT generate_series(1, 3)`
 
