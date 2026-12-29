@@ -9,8 +9,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
 	"github.com/liverty-music/backend/internal/di"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/liverty-music/backend/pkg/shutdown"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"

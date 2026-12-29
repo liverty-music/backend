@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/liverty-music/backend/cmd/job/internal/jobrun"
+	"github.com/liverty-music/backend/pkg/jobrun"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
