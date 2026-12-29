@@ -71,6 +71,13 @@ func TestSameTourTitle(t *testing.T) {
 			want: false,
 		},
 		{
+			// @spec components/entity/series "CJK radical in one title"
+			name: "CJK radical in one title",
+			a:    "\u2fb3楽の\u2f49",
+			b:    "音楽の月",
+			want: true,
+		},
+		{
 			// @spec components/entity/series "Different year"
 			name: "Different year",
 			a:    "ARENA TOUR 2026",

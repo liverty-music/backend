@@ -211,16 +211,18 @@ type VenueRepository interface {
 	GetByPlaceID(ctx context.Context, placeID string) (*Venue, error)
 
 	// GetByListedName retrieves the venue in the admin area whose listed venue
-	// name, or one of whose other listed venue names, is exactly the given one,
-	// preferring the venue whose own listed name it is. Both are required.
+	// name, or one of whose other listed venue names, names the same venue
+	// ([SameListedVenue]), preferring the venue whose own listed name does
+	// ([SelectByListedName]). Both are required.
 	// This is used for a DB-first lookup to avoid redundant Google Places API
 	// calls when the same venue has been resolved in a previous discovery
 	// batch.
 	//
 	// # Possible errors
 	//
-	//  - InvalidArgument: If the name or the admin area is empty.
-	//  - NotFound: If no venue with that listed name and admin area combination exists.
+	//  - InvalidArgument: If the admin area is empty or the name is missing
+	//    (it has no [ListedVenueKey]).
+	//  - NotFound: If no venue of the admin area is listed under that name.
 	GetByListedName(ctx context.Context, listedVenueName, adminArea string) (*Venue, error)
 
 	// SetCoordinates replaces a venue's coordinates and their fetch time with

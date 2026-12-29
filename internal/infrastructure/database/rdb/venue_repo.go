@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -41,15 +40,16 @@ const (
 		WHERE id = $1
 		  AND google_place_id IS NULL
 	`
-	getVenueQuery             = `SELECT ` + venueColumns + ` FROM venues WHERE id = $1`
-	getVenueByPlaceIDQuery    = `SELECT ` + venueColumns + ` FROM venues WHERE google_place_id = $1`
-	getVenueByListedNameQuery = `
-		SELECT ` + venueColumns + `
-		FROM venues
-		WHERE admin_area = $2 AND (listed_venue_name = $1 OR $1 = ANY (other_listed_venue_names))
-		ORDER BY (listed_venue_name = $1) DESC NULLS LAST, id
-		LIMIT 1
-	`
+	getVenueQuery          = `SELECT ` + venueColumns + ` FROM venues WHERE id = $1`
+	getVenueByPlaceIDQuery = `SELECT ` + venueColumns + ` FROM venues WHERE google_place_id = $1`
+	// listAreaVenuesQuery reads the venues GetByListedName picks among, the
+	// oldest first: names are compared in Go (entity.SelectByListedName), so
+	// that "Same listed venue" exists once.
+	listAreaVenuesQuery = `SELECT ` + venueColumns + ` FROM venues WHERE admin_area = $1 ORDER BY id`
+	// lockVenueAreaQuery takes the admin area's transaction-scoped advisory
+	// lock: no unique index holds "Same listed venue", so the Creates of one
+	// area run one after another.
+	lockVenueAreaQuery       = `SELECT pg_advisory_xact_lock(hashtextextended('venue-admin-area:' || $1, 0))`
 	setVenueCoordinatesQuery = `
 		UPDATE venues SET latitude = $2, longitude = $3, coordinates_fetch_time = $4 WHERE id = $1
 	`
@@ -91,79 +91,129 @@ func (r *VenueRepository) CheckNew(ctx context.Context, venue *entity.Venue) err
 }
 
 // Create inserts a new venue and returns the id of the surviving row. It is an
-// idempotent get-or-create: it first looks for a row holding the venue's place
-// id or listed name (findExisting), since the unique index covers only the own
-// listed name, not the other listed venue names. The insert uses ON CONFLICT DO
-// NOTHING, so a lost race or a violation on either partial-unique index resolves
-// to the existing row instead of erroring.
+// idempotent get-or-create: under the lock of the venue's admin area it looks
+// for a venue holding the place id or listed under the same name
+// (findExisting) and inserts only when there is none, so that two Creates of
+// one hall under two spellings store one venue. The insert uses ON CONFLICT DO
+// NOTHING, so a place id stored at the same time under another admin area's
+// lock resolves to the existing row instead of erroring.
+//
+// A listed venue name that is missing (it has no entity.ListedVenueKey) is
+// stored as none.
 func (r *VenueRepository) Create(ctx context.Context, venue *entity.Venue) (string, error) {
 	if err := r.CheckNew(ctx, venue); err != nil {
 		return "", err
 	}
-	if id, err := r.findExisting(ctx, venue); err != nil || id != "" {
-		return id, err
+	listed := venue.ListedVenueName
+	if listed != nil && entity.ListedVenueKey(*listed) == "" {
+		listed = nil
 	}
 	var lat, lng *float64
 	if venue.Coordinates != nil {
 		lat = &venue.Coordinates.Latitude
 		lng = &venue.Coordinates.Longitude
 	}
+	attrs := []slog.Attr{slog.String("venue_id", venue.ID), slog.String("name", venue.Name)}
 
-	var id string
-	err := r.db.Pool.QueryRow(ctx, insertVenueQuery, venue.ID, venue.Name, venue.AdminArea, venue.TimeZone,
-		venue.GooglePlaceID, lat, lng, venue.CoordinatesFetchTime, venue.ListedVenueName).Scan(&id)
-	if err == nil {
-		r.db.logger.Info(ctx, "venue created",
-			slog.String("entityType", "venue"),
-			slog.String("venueID", id),
-			slog.String("name", venue.Name),
-		)
-		return id, nil
+	tx, err := r.db.Pool.Begin(ctx)
+	if err != nil {
+		return "", toAppErr(err, "failed to begin venue creation", attrs...)
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", toAppErr(err, "failed to create venue", slog.String("venue_id", venue.ID), slog.String("name", venue.Name))
+	// Rollback is a no-op after a successful Commit.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, lockVenueAreaQuery, *venue.AdminArea); err != nil {
+		return "", toAppErr(err, "failed to lock the venue's admin area", attrs...)
 	}
-
-	// ON CONFLICT suppressed the insert — another row already holds this venue's
-	// identity on one of the partial-unique indexes. Re-SELECT the survivor.
-	r.db.logger.Warn(ctx, "venue create suppressed by conflict — resolving existing row",
-		slog.String("entityType", "venue"),
-		slog.String("venueID", venue.ID),
-		slog.String("name", venue.Name),
-	)
-
-	if id, err := r.findExisting(ctx, venue); err != nil || id != "" {
+	if id, err := findExisting(ctx, tx, venue.GooglePlaceID, listed, *venue.AdminArea); err != nil || id != "" {
 		return id, err
 	}
 
-	// The insert was suppressed but neither key found a surviving row — should be
-	// unreachable, but surface it rather than returning an empty id.
-	return "", apperr.New(codes.Internal, "venue create suppressed by conflict but no surviving row found")
+	var id string
+	err = tx.QueryRow(ctx, insertVenueQuery, venue.ID, venue.Name, venue.AdminArea, venue.TimeZone,
+		venue.GooglePlaceID, lat, lng, venue.CoordinatesFetchTime, listed).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// ON CONFLICT suppressed the insert: a Create of another admin area
+		// stored the place id meanwhile.
+		r.db.logger.Warn(ctx, "venue create suppressed by conflict — resolving existing row",
+			slog.String("entityType", "venue"),
+			slog.String("venueID", venue.ID),
+			slog.String("name", venue.Name),
+		)
+		if id, err := findExisting(ctx, tx, venue.GooglePlaceID, listed, *venue.AdminArea); err != nil || id != "" {
+			return id, err
+		}
+		// Unreachable unless the surviving row is gone again; surfaced rather
+		// than returning an empty id.
+		return "", apperr.New(codes.Internal, "venue create suppressed by conflict but no surviving row found")
+	}
+	if err != nil {
+		return "", toAppErr(err, "failed to create venue", attrs...)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", toAppErr(err, "failed to commit venue creation", attrs...)
+	}
+	r.db.logger.Info(ctx, "venue created",
+		slog.String("entityType", "venue"),
+		slog.String("venueID", id),
+		slog.String("name", venue.Name),
+	)
+	return id, nil
 }
 
-// findExisting returns the id of the venue that already is venue: the one
-// holding its place id (the more canonical identity), else the one its listed
-// name and admin area find. It returns "" when there is none.
-func (r *VenueRepository) findExisting(ctx context.Context, venue *entity.Venue) (string, error) {
-	if venue.GooglePlaceID != nil {
-		existing, err := r.GetByPlaceID(ctx, *venue.GooglePlaceID)
+// findExisting returns the id of the venue that already is the one to create:
+// the one holding the place id (the more canonical identity), else the one
+// listed under the same name in the admin area. It returns "" when there is
+// stored as none.
+func findExisting(ctx context.Context, q venueQuerier, placeID, listedVenueName *string, adminArea string) (string, error) {
+	if placeID != nil {
+		existing, err := scanVenue(q.QueryRow(ctx, getVenueByPlaceIDQuery, *placeID))
 		if err == nil {
 			return existing.ID, nil
 		}
-		if !errors.Is(err, apperr.ErrNotFound) {
-			return "", fmt.Errorf("find venue by place ID: %w", err)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return "", toAppErr(err, "failed to find venue by place ID", slog.String("place_id", *placeID))
 		}
 	}
-	if venue.ListedVenueName != nil && *venue.ListedVenueName != "" {
-		existing, err := r.GetByListedName(ctx, *venue.ListedVenueName, *venue.AdminArea)
-		if err == nil {
-			return existing.ID, nil
+	if listedVenueName != nil {
+		existing, err := selectByListedName(ctx, q, *listedVenueName, adminArea)
+		if err != nil {
+			return "", err
 		}
-		if !errors.Is(err, apperr.ErrNotFound) {
-			return "", fmt.Errorf("find venue by listed name: %w", err)
+		if existing != nil {
+			return existing.ID, nil
 		}
 	}
 	return "", nil
+}
+
+// venueQuerier is the pool or a transaction.
+type venueQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// selectByListedName returns the venue of the admin area listed under the
+// name, or nil when there is none.
+func selectByListedName(ctx context.Context, q venueQuerier, listedVenueName, adminArea string) (*entity.Venue, error) {
+	attrs := []slog.Attr{slog.String("listed_venue_name", listedVenueName), slog.String("admin_area", adminArea)}
+	rows, err := q.Query(ctx, listAreaVenuesQuery, adminArea)
+	if err != nil {
+		return nil, toAppErr(err, "failed to list the venues of the admin area", attrs...)
+	}
+	defer rows.Close()
+	var venues []*entity.Venue
+	for rows.Next() {
+		v, err := scanVenue(rows)
+		if err != nil {
+			return nil, toAppErr(err, "failed to scan a venue of the admin area", attrs...)
+		}
+		venues = append(venues, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, toAppErr(err, "failed to list the venues of the admin area", attrs...)
+	}
+	return entity.SelectByListedName(listedVenueName, venues), nil
 }
 
 // BackfillPlaceID sets google_place_id on a venue that currently has none. It is
@@ -324,15 +374,19 @@ func (r *VenueRepository) GetByPlaceID(ctx context.Context, placeID string) (*en
 	return v, nil
 }
 
-// GetByListedName implements entity.VenueRepository: the venue in the admin
-// area whose own or other listed venue name is exactly the given one.
+// GetByListedName implements entity.VenueRepository: the venue of the admin
+// area whose own or other listed venue name names the same venue as the given
+// one.
 func (r *VenueRepository) GetByListedName(ctx context.Context, listedVenueName, adminArea string) (*entity.Venue, error) {
-	if listedVenueName == "" || adminArea == "" {
+	if adminArea == "" || entity.ListedVenueKey(listedVenueName) == "" {
 		return nil, apperr.New(codes.InvalidArgument, "a listed venue name and an admin area are required")
 	}
-	v, err := scanVenue(r.db.Pool.QueryRow(ctx, getVenueByListedNameQuery, listedVenueName, adminArea))
+	v, err := selectByListedName(ctx, r.db.Pool, listedVenueName, adminArea)
 	if err != nil {
-		return nil, toAppErr(err, "failed to get venue by listed name", slog.String("listed_venue_name", listedVenueName))
+		return nil, err
+	}
+	if v == nil {
+		return nil, apperr.New(codes.NotFound, "no venue of the admin area is listed under the name")
 	}
 	return v, nil
 }

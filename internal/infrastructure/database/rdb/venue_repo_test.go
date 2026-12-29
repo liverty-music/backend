@@ -182,10 +182,25 @@ func TestVenueRepository_GetByListedName(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, budokan.ID, got.ID)
 	})
-	t.Run("Different case misses", func(t *testing.T) {
-		// @spec components/entity/venue/get-by-listed-name "Different case misses"
-		_, err := repo.GetByListedName(ctx, "zepp haneda", "JP-13")
+	t.Run("Another letter case matches", func(t *testing.T) {
+		// @spec components/entity/venue/get-by-listed-name "Another letter case matches"
+		shell := &entity.Venue{ID: uuid.NewV7().String(), Name: "BLUE SHELL", AdminArea: new("DE-NW"), TimeZone: new("Europe/Berlin"), ListedVenueName: new("BLUE SHELL")}
+		_, err := repo.Create(ctx, shell)
+		require.NoError(t, err)
+
+		got, err := repo.GetByListedName(ctx, "Blue Shell", "DE-NW")
+		require.NoError(t, err)
+		assert.Equal(t, shell.ID, got.ID)
+	})
+	t.Run("Another venue misses", func(t *testing.T) {
+		// @spec components/entity/venue/get-by-listed-name "Another venue misses"
+		_, err := repo.GetByListedName(ctx, "Zepp DiverCity", "JP-13")
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+	t.Run("Name that names no venue", func(t *testing.T) {
+		// @spec components/entity/venue/get-by-listed-name "Name that names no venue"
+		_, err := repo.GetByListedName(ctx, "TBA", "JP-13")
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 	})
 	t.Run("Other admin area misses", func(t *testing.T) {
 		// @spec components/entity/venue/get-by-listed-name "Other admin area misses"
@@ -207,11 +222,12 @@ func TestVenueRepository_GetByListedName(t *testing.T) {
 		_, err = repo.GetByListedName(ctx, "クロコくんホール(旧日本ガイシホール)", "JP-13")
 		assert.ErrorIs(t, err, apperr.ErrNotFound, "another name counts only in its Venue's admin area")
 	})
-	t.Run("the Venue whose own listed name it is comes first", func(t *testing.T) {
+	t.Run("Own name wins", func(t *testing.T) {
+		// @spec components/entity/venue/get-by-listed-name "Own name wins"
 		other := &entity.Venue{ID: uuid.NewV7().String(), Name: "Old Hall", AdminArea: new("JP-14"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("Old Hall")}
 		_, err := repo.Create(ctx, other)
 		require.NoError(t, err)
-		own := &entity.Venue{ID: uuid.NewV7().String(), Name: "Own Hall", AdminArea: new("JP-14"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("Own Hall")}
+		own := &entity.Venue{ID: uuid.NewV7().String(), Name: "Own Hall", AdminArea: new("JP-14"), TimeZone: new("Asia/Tokyo"), ListedVenueName: new("OWN HALL")}
 		_, err = repo.Create(ctx, own)
 		require.NoError(t, err)
 		setOtherListedVenueNames(t, db, other.ID, "Own Hall")
@@ -597,6 +613,64 @@ func TestVenueRepository_ReplacePlace(t *testing.T) {
 		assertVenuePlace(t, repo, a, new("P1-held"), a.Coordinates, a.CoordinatesFetchTime)
 		assertVenuePlace(t, repo, b, new("P2-held"), b.Coordinates, b.CoordinatesFetchTime)
 	})
+}
+
+// @spec components/entity/venue/create "Concurrent create under two spellings"
+func TestVenueRepository_Create_ConcurrentSpellings(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	repo := rdb.NewVenueRepository(db)
+	ctx := context.Background()
+
+	for round := range 20 {
+		names := [2]string{"BLUE SHELL " + strconv.Itoa(round), "Blue Shell " + strconv.Itoa(round)}
+		var ids [2]string
+		var errs [2]error
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := range 2 {
+			wg.Go(func() {
+				<-start
+				ids[i], errs[i] = repo.Create(ctx, &entity.Venue{
+					ID: uuid.NewV7().String(), Name: names[i], AdminArea: new("DE-NW"), TimeZone: new("Europe/Berlin"), ListedVenueName: &names[i],
+				})
+			})
+		}
+		close(start)
+		wg.Wait()
+
+		require.NoError(t, errs[0])
+		require.NoError(t, errs[1])
+		assert.Equal(t, ids[0], ids[1], "both return the id of the one Venue")
+		var n int
+		require.NoError(t, db.Pool.QueryRow(ctx, `SELECT count(*) FROM venues WHERE lower(listed_venue_name) = lower($1)`, names[0]).Scan(&n))
+		assert.Equal(t, 1, n)
+	}
+}
+
+func TestVenueRepository_Create_UnannouncedListedName(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	repo := rdb.NewVenueRepository(db)
+	ctx := context.Background()
+
+	// "・" survives the normalization and has no ListedVenueKey.
+	for _, listed := range []string{"TBA", "・"} {
+		var ids []string
+		for range 2 {
+			id, err := repo.Create(ctx, &entity.Venue{ID: uuid.NewV7().String(), Name: "Somewhere", AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: &listed})
+			require.NoError(t, err, listed)
+			ids = append(ids, id)
+		}
+
+		assert.NotEqual(t, ids[0], ids[1], "a missing listed name identifies no Venue: %q", listed)
+		got, err := repo.Get(ctx, ids[0])
+		require.NoError(t, err)
+		assert.Nil(t, got.ListedVenueName, listed)
+
+		_, err = repo.GetByListedName(ctx, listed, "JP-13")
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument, listed)
+	}
 }
 
 // setOtherListedVenueNames gives a stored venue other listed venue names, as
