@@ -1,8 +1,6 @@
 package di_test
 
 import (
-	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -11,17 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	adminuserconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/admin/user/v1/userv1connect"
-	userconnect "buf.build/gen/go/liverty-music/schema/connectrpc/go/v2/liverty_music/rpc/user/v1/userv1connect"
-	"connectrpc.com/connect/v2"
-	"github.com/liverty-music/backend/internal/adapter/rpc"
 	"github.com/liverty-music/backend/internal/di"
 	"github.com/liverty-music/backend/internal/infrastructure/identity"
-	"github.com/liverty-music/backend/internal/infrastructure/mail"
 	infrazitadel "github.com/liverty-music/backend/internal/infrastructure/zitadel"
-	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -45,89 +36,6 @@ func writeMachineKey(t *testing.T) string {
 	path := filepath.Join(t.TempDir(), "key.json")
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 	return path
-}
-
-// The organizer and reception workloads run without the identity service: DI
-// must build no identity-provider client, say so in the startup log, and
-// still register the fan handlers (and the unrouted in-process admin one) on a
-// UserUseCase without it.
-func TestProvideIdentityClients_None(t *testing.T) {
-	t.Parallel()
-	buf := &bytes.Buffer{}
-	logger, err := di.ProvideLogger(config.LoggingConfig{Format: "json"}, logging.WithWriter(buf))
-	require.NoError(t, err)
-
-	emailCodes := di.ProvideIdentityClients(context.Background(),
-		&config.ServerConfig{Environment: "production", Workload: config.WorkloadOrganizer}, logger)
-
-	assert.Nil(t, emailCodes)
-	entries := parseJSONLines(t, buf)
-	require.Len(t, entries, 1)
-	assert.Equal(t, "identity-provider clients built", entries[0]["msg"])
-	assert.Equal(t, "none", entries[0]["clients"])
-
-	userUC := usecase.NewUserUseCase(nil, nil, usecase.DeletionBlockerReads{}, nil, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, nil, time.Now, logger)
-	server := connect.NewServer()
-	assert.NotPanics(t, func() {
-		userconnect.RegisterUserServiceHandler(server, rpc.NewUserHandler(userUC, nil, logger))
-		adminuserconnect.RegisterUserServiceHandler(server, rpc.NewAdminUserHandler(userUC, logger))
-	})
-}
-
-func TestProvideIdentityClients(t *testing.T) {
-	t.Parallel()
-	logger, err := logging.New()
-	require.NoError(t, err)
-
-	tests := []struct {
-		name string
-		cfg  *config.ServerConfig
-		want bool
-	}{
-		{
-			name: "admin verifies no email",
-			cfg:  &config.ServerConfig{Environment: "production", Workload: config.WorkloadAdmin, IdentityServiceURL: "http://identity:9101"},
-		},
-		{
-			name: "fan verifies emails",
-			cfg:  &config.ServerConfig{Environment: "production", Workload: config.WorkloadFan, IdentityServiceURL: "http://identity:9102"},
-			want: true,
-		},
-		{
-			name: "local with the identity service verifies emails",
-			cfg:  &config.ServerConfig{Environment: "local", IdentityServiceURL: "http://localhost:9101"},
-			want: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			emailCodes := di.ProvideIdentityClients(context.Background(), tt.cfg, logger)
-			assert.Equal(t, tt.want, emailCodes != nil)
-		})
-	}
-}
-
-func TestNewEmailVerifier(t *testing.T) {
-	t.Parallel()
-	logger, err := logging.New()
-	require.NoError(t, err)
-
-	got, err := di.NewEmailVerifier(&config.AccountEmailConfig{
-		IdentityServiceURL: "http://identity:9100",
-		ZitadelDomain:      "https://auth.liverty-music.app",
-		Postmark:           config.PostmarkConfig{ServerToken: "token"},
-	}, logger)
-	require.NoError(t, err)
-	assert.IsType(t, &mail.PostmarkEmailVerificationSender{}, got, "the identity service URL and Postmark select the Postmark sender")
-
-	got, err = di.NewEmailVerifier(&config.AccountEmailConfig{IdentityServiceURL: "http://identity:9100"}, logger)
-	require.NoError(t, err)
-	assert.IsType(t, &mail.NoopEmailVerificationSender{}, got, "without Postmark every send fails")
-
-	got, err = di.NewEmailVerifier(&config.AccountEmailConfig{}, logger)
-	require.NoError(t, err)
-	assert.Nil(t, got, "without the identity service there is no verifier")
 }
 
 func TestProvideOrganizationRepository(t *testing.T) {

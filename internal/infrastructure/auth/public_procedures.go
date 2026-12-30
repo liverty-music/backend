@@ -13,15 +13,13 @@ import (
 // FanPublicProcedures returns the consumer (fan) Connect procedures that are
 // accessible without authentication: read-only endpoints that return publicly
 // available data (artist charts, concert schedules, public concert pages) and
-// are called during onboarding or by guests, UserService.RequestPasskeyRecovery,
-// which serves people who cannot sign in and is limited per client
-// ([FanClientLimitedProcedures]), and UserService.VerifyEmail, which serves
-// whoever holds a verification link and has its own per-client limit
-// ([FanEmailVerificationProcedures]). ArtistService.ChooseNamesake, which a
-// guest calls when following an Ambiguous artist, writes only by registering
-// one of that artist's recorded namesakes, once per MBID. Other write
-// endpoints remain fully authenticated. The admin server never uses this
-// allowlist.
+// are called during onboarding or by guests, and
+// UserService.RequestPasskeyRecovery, which serves people who cannot sign in
+// and is limited per client ([FanClientLimitedProcedures]).
+// ArtistService.ChooseNamesake, which a guest calls when following an
+// Ambiguous artist, writes only by registering one of that artist's recorded
+// namesakes, once per MBID. Other write endpoints remain fully authenticated.
+// The admin server never uses this allowlist.
 func FanPublicProcedures() map[string]bool {
 	return map[string]bool{
 		"/" + artistconnect.ArtistServiceName + "/ListTop":             true,
@@ -36,7 +34,6 @@ func FanPublicProcedures() map[string]bool {
 		"/" + concertconnect.ConcertServiceName + "/ListBySeries":      true,
 		ticketsaleconnect.TicketSaleServiceListByEventProcedure:        true,
 		userconnect.UserServiceRequestPasskeyRecoveryProcedure:         true,
-		userconnect.UserServiceVerifyEmailProcedure:                    true,
 	}
 }
 
@@ -46,16 +43,6 @@ func FanPublicProcedures() map[string]bool {
 func FanClientLimitedProcedures() map[string]bool {
 	return map[string]bool{
 		userconnect.UserServiceRequestPasskeyRecoveryProcedure: true,
-	}
-}
-
-// FanEmailVerificationProcedures returns the fan Connect procedures counted
-// by the per-client email verification limit: UserService.VerifyEmail, which
-// anyone holding a verification link can call without a sign-in. Its attempts
-// are counted apart from [FanClientLimitedProcedures].
-func FanEmailVerificationProcedures() map[string]bool {
-	return map[string]bool{
-		userconnect.UserServiceVerifyEmailProcedure: true,
 	}
 }
 

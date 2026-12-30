@@ -907,7 +907,6 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 		cfg.SignInCheck.AdminConsoleProjectID = "admin-console-project"
 		cfg.SignInCheck.AdminConsoleAPIKeyPath = "/secrets/admin-console-api.json"
 	case WorkloadFan:
-		cfg.IdentityServiceURL = "http://identity:9102"
 		cfg.FanClientID = "fan-client"
 		cfg.EmailVerification.CodeKey = testCodeKey
 		cfg.SignInCheck.ProductProjectID = "product-project"
@@ -979,11 +978,6 @@ func TestServerConfig_Validate_RequiresWorkloadSettingsOutsideLocal(t *testing.T
 				c.IdentityServiceURL = ""
 			},
 			wantErr: "IDENTITY_SERVICE_URL, ORGANIZER_CONSOLE_PROJECT_ID",
-		},
-		{
-			name:    "reject a fan workload without the identity service",
-			mutate:  func(c *ServerConfig) { c.IdentityServiceURL = "" },
-			wantErr: "IDENTITY_SERVICE_URL",
 		},
 		{
 			// @spec components/infrastructure/backend/process/durable-workflows "Key missing in the fan API"
@@ -1245,7 +1239,7 @@ func validIdentityConfig() *IdentityConfig {
 		ZitadelMachineKeyForFanPasskeyRecoveryPath:   "/secrets/fan-passkey-recovery.json",
 		ZitadelMachineKeyForOrganizerProvisionerPath: "/secrets/organizer-provisioner.json",
 		OrganizerConsoleProjectID:                    "organizer-console-project",
-		Listeners:                                    IdentityListeners{HealthPort: 8080, WorkflowWorkerPort: 9100, AdminConsoleAPIPort: 9101, FanAPIPort: 9102},
+		Listeners:                                    IdentityListeners{HealthPort: 8080, WorkflowWorkerPort: 9100, AdminConsoleAPIPort: 9101},
 	}
 }
 

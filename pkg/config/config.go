@@ -220,12 +220,11 @@ type ServerConfig struct {
 	// VAPID configuration for Web Push notifications
 	VAPID VAPIDConfig `envconfig:""`
 
-	// IdentityServiceURL is the identity service's listener for this
-	// workload (h2c): on the admin workload http://identity:9101, for
-	// Organization provisioning; on the fan workload http://identity:9102,
-	// for email verification. No API workload holds an identity-provider
-	// credential. Required outside local on the admin and fan workloads; unset
-	// elsewhere.
+	// IdentityServiceURL is the identity service's listener for the admin
+	// workload (h2c, http://identity:9101), for Organization provisioning. No
+	// other API workload calls the identity service, and none holds an
+	// identity-provider credential. Required outside local on the admin
+	// workload.
 	IdentityServiceURL string `envconfig:"IDENTITY_SERVICE_URL"`
 
 	// FanClientID is the fan app's client id at the sign-in service: the
@@ -304,18 +303,19 @@ type JobConfig struct {
 
 // AccountEmailConfig is what a workload needs to email a fan about their
 // account: the issuer the fan web origin of the links derives from, the
-// identity service that issues the codes and links, and Postmark.
+// identity service that issues passkey registration links and changes
+// identities, and Postmark.
 type AccountEmailConfig struct {
 	// ZitadelDomain is the Zitadel instance URL for API calls.
 	// Same value as OIDC_ISSUER_URL used by the API server.
 	ZitadelDomain string `envconfig:"OIDC_ISSUER_URL"`
 
 	// IdentityServiceURL is the identity service's listener for the other
-	// backend workloads (e.g. http://identity:9100, h2c). Verification emails
-	// and passkey registration links go through it; the caller holds no
-	// identity-provider credential. Required outside local; unset in local
-	// development, verification emails are skipped with a warning and no
-	// passkey registration link can be sent.
+	// backend workloads (e.g. http://identity:9100, h2c). Passkey
+	// registration links, sign-in name changes and identity removals go
+	// through it; the caller holds no identity-provider credential. Required
+	// outside local; unset in local development, no passkey registration link
+	// can be sent.
 	IdentityServiceURL string `envconfig:"IDENTITY_SERVICE_URL"`
 
 	// Postmark sends the emails. When its server token is empty a no-op
@@ -1028,9 +1028,6 @@ type IdentityListeners struct {
 	// AdminConsoleAPIPort serves the admin console API's procedures.
 	AdminConsoleAPIPort int `envconfig:"IDENTITY_ADMIN_CONSOLE_API_PORT" default:"9101"`
 
-	// FanAPIPort serves the fan API's procedures.
-	FanAPIPort int `envconfig:"IDENTITY_FAN_API_PORT" default:"9102"`
-
 	// HandlerTimeout bounds one request.
 	HandlerTimeout time.Duration `envconfig:"SERVER_HANDLER_TIMEOUT" default:"30s"`
 }
@@ -1042,12 +1039,12 @@ func (c *IdentityConfig) Validate() error {
 	if err := validateEnvironmentAndLogging(c.Environment, c.Logging); err != nil {
 		return err
 	}
-	ports := []int{c.Listeners.HealthPort, c.Listeners.WorkflowWorkerPort, c.Listeners.AdminConsoleAPIPort, c.Listeners.FanAPIPort}
+	ports := []int{c.Listeners.HealthPort, c.Listeners.WorkflowWorkerPort, c.Listeners.AdminConsoleAPIPort}
 	seen := make(map[int]bool, len(ports))
 	for _, p := range ports {
 		if p <= 0 || p > 65535 || seen[p] {
-			return fmt.Errorf("identity ports (health %d, workflow worker %d, admin console API %d, fan API %d) must be valid and distinct",
-				c.Listeners.HealthPort, c.Listeners.WorkflowWorkerPort, c.Listeners.AdminConsoleAPIPort, c.Listeners.FanAPIPort)
+			return fmt.Errorf("identity ports (health %d, workflow worker %d, admin console API %d) must be valid and distinct",
+				c.Listeners.HealthPort, c.Listeners.WorkflowWorkerPort, c.Listeners.AdminConsoleAPIPort)
 		}
 		seen[p] = true
 	}
@@ -1458,7 +1455,6 @@ func (c *ServerConfig) ownWorkloadSettings() []envVar {
 		return []envVar{
 			{"EMAIL_VERIFICATION_CODE_KEY", c.EmailVerification.CodeKey},
 			{"FAN_OIDC_CLIENT_ID", c.FanClientID},
-			{"IDENTITY_SERVICE_URL", c.IdentityServiceURL},
 			{"ZITADEL_PRODUCT_PROJECT_ID", keys.ProductProjectID},
 			{"ZITADEL_INTROSPECTION_KEY_FOR_FAN_API_PATH", keys.FanAPIKeyPath},
 		}
@@ -1503,17 +1499,6 @@ func (c *ServerConfig) ProvisionsOrganizers() bool {
 		return c.IdentityServiceURL != ""
 	}
 	return c.Workload == WorkloadAdmin
-}
-
-// VerifiesEmails reports whether this process confirms email addresses
-// through the identity service: outside local only the fan workload, whose
-// IDENTITY_SERVICE_URL is the fan API's listener; local whenever the identity
-// service's URL is set.
-func (c *ServerConfig) VerifiesEmails() bool {
-	if c.IsLocal() {
-		return c.IdentityServiceURL != ""
-	}
-	return c.Workload == WorkloadFan && c.IdentityServiceURL != ""
 }
 
 // Validate validates JobConfig including base checks.

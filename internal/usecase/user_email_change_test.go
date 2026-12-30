@@ -40,7 +40,7 @@ func newEmailChangeDeps(t *testing.T) *emailChangeDeps {
 		emails:     newEmailDeps(t),
 		workflows:  ucmocks.NewMockWorkflows(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.users, nil, usecase.DeletionBlockerReads{}, d.workflows, nil, nil, nil,
+	d.uc = usecase.NewUserUseCase(d.users, nil, usecase.DeletionBlockerReads{}, d.workflows, nil,
 		usecase.PasskeyMailers{Email: d.emails.uc}, usecase.FollowPlanEnding{},
 		usecase.EmailChangePorts{Notices: d.notices, Identities: d.identities, Plans: d.plans, Customers: d.customers},
 		runsAnyLock(t), time.Now, newTestLogger(t))

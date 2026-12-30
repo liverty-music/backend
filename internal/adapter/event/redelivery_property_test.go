@@ -11,7 +11,6 @@ import (
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
 	"github.com/pannpers/go-apperr/apperr"
-	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
@@ -26,8 +25,7 @@ import (
 // The properties in this file: for a generated announcement and any state its
 // records are already in, delivering the announcement several times leaves
 // the same state as delivering it once, and no delivery returns an error,
-// which would be tried again and in the end need an admin. Before #684 a
-// redelivered USER.created whose address had been verified since failed.
+// which would be tried again and in the end need an admin.
 
 // workflowRun runs the workflow started under id with input.
 type workflowRun func(ctx context.Context, workflow, id string, input any) error
@@ -100,129 +98,6 @@ func (inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
 func genID(rt *rapid.T, label string) string {
 	b := rapid.SliceOfN(rapid.Byte(), 16, 16).Draw(rt, label)
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// userPrior is the state of the announced User when an announcement arrives.
-type userPrior int
-
-const (
-	userDeleted userPrior = iota
-	userUnverified
-	userVerified
-)
-
-// userState is what the send-verification path reads and changes.
-type userState struct {
-	Exists    bool
-	Verified  bool
-	Emails    int
-	Workflows map[string]bool
-}
-
-// userScenario is one generated run of the USER.created receiver.
-type userScenario struct {
-	userID, announcementID string
-	prior                  userPrior
-	// failedSends is how many sends fail before one succeeds; 4 or more
-	// exhausts the workflow's tries.
-	failedSends int
-	// verifyAfter is the delivery after which the fan verifies the address,
-	// or -1 when the fan does not.
-	verifyAfter int
-}
-
-// runUserCreated delivers sc's announcement deliveries times through the
-// real UserUseCase and returns the final state. It fails rt when a delivery
-// returns an error.
-func runUserCreated(t *testing.T, rt *rapid.T, sc userScenario, deliveries int) userState {
-	var mu sync.Mutex
-	state := userState{Exists: sc.prior != userDeleted, Verified: sc.prior == userVerified}
-	failsLeft := sc.failedSends
-
-	users := entitymocks.NewMockUserRepository(t)
-	users.EXPECT().Get(mock.Anything, sc.userID).RunAndReturn(func(context.Context, string) (*entity.User, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if !state.Exists {
-			return nil, apperr.New(codes.NotFound, "user not found")
-		}
-		return &entity.User{ID: sc.userID, Email: "fan@example.com"}, nil
-	}).Maybe()
-	// The verifier keeps the contract of entity.EmailVerifier: an address
-	// already verified is FailedPrecondition and sends nothing.
-	verifier := entitymocks.NewMockEmailVerifier(t)
-	verifier.EXPECT().SendVerification(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(func(context.Context, string, *entity.User) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if state.Verified {
-			return "", apperr.New(codes.FailedPrecondition, "email already verified")
-		}
-		if failsLeft > 0 {
-			failsLeft--
-			return "", apperr.New(codes.Unavailable, "verification email cannot be sent")
-		}
-		state.Emails++
-		return "msg-1", nil
-	}).Maybe()
-	// Every email is new to the mail service: the property is about how often
-	// the verifier sends, not about the Email store.
-	emails := entitymocks.NewMockEmailRepository(t)
-	emails.EXPECT().Create(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, kind entity.EmailKind) (*entity.Email, error) {
-		return &entity.Email{ID: entity.NewID(), Kind: kind}, nil
-	}).Maybe()
-	finder := entitymocks.NewMockEmailFinder(t)
-	finder.EXPECT().Find(mock.Anything, mock.Anything).Return("", false, nil).Maybe()
-
-	workflows := &onceWorkflows{started: map[string]bool{}}
-	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, verifier, nil, nil, usecase.PasskeyMailers{Email: usecase.NewEmailUseCase(emails, finder)}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, nil, nil, newTestLogger(t))
-	workflows.run = func(ctx context.Context, workflow, _ string, input any) error {
-		require.Equal(rt, usecase.WorkflowSendVerification, workflow)
-		// A run that fails is reported for an admin; the announcement that
-		// started it is handled all the same.
-		_, _ = uc.RunSendVerification(ctx, inlineFlow{}, input.(usecase.UserRequest))
-		return nil
-	}
-	consumer := event.NewUserConsumer(uc, newTestLogger(t))
-
-	for i := range deliveries {
-		msg := makeAnnouncementMsg(t, sc.announcementID, "", &entityv1.User{Id: &entityv1.UserId{Value: sc.userID}})
-		require.NoError(rt, consumer.Handle(context.Background(), msg), "delivery %d", i+1)
-		if i == sc.verifyAfter && state.Exists {
-			mu.Lock()
-			state.Verified = true
-			mu.Unlock()
-		}
-	}
-	state.Workflows = workflows.startedIDs()
-	return state
-}
-
-// TestUserConsumer_RedeliveryIsIdempotent checks the property of this file
-// for USER.created, whatever the User's state: deleted, not verified, or
-// verified before the announcement or between its deliveries.
-func TestUserConsumer_RedeliveryIsIdempotent(t *testing.T) {
-	t.Parallel()
-
-	// @spec components/infrastructure/backend/process/event-delivery "Delivered twice"
-	rapid.Check(t, func(rt *rapid.T) {
-		deliveries := rapid.IntRange(2, 4).Draw(rt, "deliveries")
-		sc := userScenario{
-			userID:         genID(rt, "userID"),
-			announcementID: genID(rt, "announcementID"),
-			prior:          userPrior(rapid.IntRange(int(userDeleted), int(userVerified)).Draw(rt, "prior")),
-			failedSends:    rapid.IntRange(0, 5).Draw(rt, "failedSends"),
-			verifyAfter:    rapid.IntRange(-1, deliveries-1).Draw(rt, "verifyAfter"),
-		}
-		once := sc
-		if once.verifyAfter > 0 {
-			once.verifyAfter = 0
-		}
-
-		want := runUserCreated(t, rt, once, 1)
-		got := runUserCreated(t, rt, sc, deliveries)
-
-		require.Equal(rt, want, got)
-	})
 }
 
 // orderPaidHandler is one of two receivers of ORDER.paid.

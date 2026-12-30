@@ -36,8 +36,8 @@ type IdentityEmailSetter struct {
 }
 
 // NewIdentityEmailSetter creates an IdentityEmailSetter that authenticates to
-// the Zitadel API using a machine user's private key JWT, like
-// NewEmailVerifier. Construction makes no network request.
+// the Zitadel API using a machine user's private key JWT. Construction makes
+// no network request.
 func NewIdentityEmailSetter(ctx context.Context, r route.Route, keyPath string, logger *logging.Logger, opts ...zitadelconn.Option) (*IdentityEmailSetter, error) {
 	conn, err := dial(ctx, r, keyPath, opts...)
 	if err != nil {

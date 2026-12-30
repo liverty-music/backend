@@ -591,7 +591,7 @@ CREATE TABLE IF NOT EXISTS emails (
 
 COMMENT ON TABLE emails IS 'Email log: one record per email the product decided to send, with its kind. The address, subject and body are not kept; the mail service holds the sent message and is asked for it by this id (metadata email_id).';
 COMMENT ON COLUMN emails.id IS 'Unique email identifier (UUIDv7, application-generated). Sent to the mail service as the email_id metadata of the message, so a send that ran again can find the message it already sent.';
-COMMENT ON COLUMN emails.kind IS 'Which email it is: order_confirmation, order_cancellation, order_refund, lottery_loss, resale_entry_ended, resale_sold, user_verification, passkey_registration_link, passkey_change, sign_in_links, email_verification_code, email_address_taken, email_change_requested, email_change_done';
+COMMENT ON COLUMN emails.kind IS 'Which email it is: order_confirmation, order_cancellation, order_refund, lottery_loss, resale_entry_ended, resale_sold, passkey_registration_link, passkey_change, sign_in_links, email_verification_code, email_address_taken, email_change_requested, email_change_done; user_verification on rows from before the product issued its own codes';
 COMMENT ON COLUMN emails.create_time IS 'Timestamp when the send was decided and the record created';
 
 -- Concert candidates (approval queue)

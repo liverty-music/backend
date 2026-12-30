@@ -55,13 +55,6 @@ const (
 	// passkeyRecoveryClientWindow is the window over which
 	// RequestPasskeyRecovery calls are counted per client.
 	passkeyRecoveryClientWindow = 60 * time.Minute
-	// verifyEmailClientLimit is how many UserService.VerifyEmail calls a client
-	// may make within verifyEmailClientWindow before further calls are refused
-	// with ResourceExhausted.
-	verifyEmailClientLimit = 10
-	// verifyEmailClientWindow is the window over which VerifyEmail calls are
-	// counted per client.
-	verifyEmailClientWindow = 60 * time.Minute
 )
 
 // newSignInLinkSender returns the sender of the organizer sign-in link email:
@@ -88,22 +81,6 @@ func newEmailUseCase(db *rdb.Database, postmark config.PostmarkConfig, logger *l
 		finder = mail.NewPostmarkEmailFinder(postmark, logger)
 	}
 	return usecase.NewEmailUseCase(rdb.NewEmailRepository(db), finder)
-}
-
-// provideIdentityClients builds the identity-service client this workload
-// uses: the email code verifier on the fan workload, nil elsewhere. No API
-// server removes identities (the workflow worker does), and the API builds no
-// email sender: the worker sends verification emails. It logs which clients
-// were built so their absence is visible.
-func provideIdentityClients(ctx context.Context, cfg *config.ServerConfig, logger *logging.Logger) entity.EmailCodeVerifier {
-	var emailCodes entity.EmailCodeVerifier
-	built := "none"
-	if cfg.VerifiesEmails() {
-		emailCodes = identity.NewUserClient(cfg.IdentityServiceURL)
-		built = "email_code_verifier"
-	}
-	logger.Info(ctx, "identity-provider clients built", slog.String("clients", built))
-	return emailCodes
 }
 
 // provideOrganizationRepository returns the Organization repository. On the

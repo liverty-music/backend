@@ -64,8 +64,9 @@ func TestInitializeIdentityApp_StartsWithoutDatabaseWhileIdentityProviderIsUnrea
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	_, err = client.SendEmailVerification(ctx, &backenduserv1.SendEmailVerificationRequest{
+	_, err = client.SetIdentityEmail(ctx, &backenduserv1.SetIdentityEmailRequest{
 		ProviderUserId: &entityv1.User_ProviderUserId{Value: "zitadel-user-1"},
+		Email:          &entityv1.Email{Value: "new@example.com"},
 	})
 
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(err), "a request fails with Unavailable: %v", err)
@@ -75,7 +76,7 @@ func TestInitializeIdentityApp_StartsWithoutDatabaseWhileIdentityProviderIsUnrea
 
 // identityListener serves the identity service's handlers over mocked
 // identity-provider clients behind the given caller's allowlist.
-func identityListener(t *testing.T, allowed []string, ev *ucmocks.MockEmailVerificationCodes, ir *mocks.MockIdentityRemover, orgs *ucmocks.MockIdentityOrganizations, ie ...*mocks.MockIdentityEmailSetter) *httptest.Server {
+func identityListener(t *testing.T, allowed []string, ir *mocks.MockIdentityRemover, orgs *ucmocks.MockIdentityOrganizations, ie ...*mocks.MockIdentityEmailSetter) *httptest.Server {
 	t.Helper()
 	emails := mocks.NewMockIdentityEmailSetter(t) // no expectation: a call fails the test
 	if len(ie) == 1 {
@@ -85,7 +86,7 @@ func identityListener(t *testing.T, allowed []string, ev *ucmocks.MockEmailVerif
 	require.NoError(t, err)
 	srv := server.NewBackendServer(server.BackendServerSettings{HandlerTimeout: 5 * time.Second}, logger, allowed,
 		func(s *connect.Server) {
-			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(ev, nil, ir, emails)))
+			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(nil, ir, emails)))
 		},
 		func(s *connect.Server) {
 			backendorganizationv1connect.RegisterOrganizationServiceHandler(s, rpc.NewBackendOrganizationHandler(usecase.NewIdentityOrganizationUseCase(orgs)))
@@ -101,17 +102,15 @@ func TestIdentityListeners(t *testing.T) {
 	userID := &entityv1.User_ProviderUserId{Value: "zitadel-user-1"}
 
 	// @spec components/infrastructure/backend/process/identity-provider-credentials "Operation outside the caller's set"
-	t.Run("the fan API and admin console API listeners refuse DeleteIdentity and remove nothing", func(t *testing.T) {
+	t.Run("the admin console API listener refuses DeleteIdentity and removes nothing", func(t *testing.T) {
 		t.Parallel()
-		for _, allowed := range [][]string{di.FanAPIProcedures, di.AdminConsoleAPIProcedures} {
-			ir := mocks.NewMockIdentityRemover(t) // no expectation: a call fails the test
-			ts := identityListener(t, allowed, ucmocks.NewMockEmailVerificationCodes(t), ir, ucmocks.NewMockIdentityOrganizations(t))
-			client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
+		ir := mocks.NewMockIdentityRemover(t) // no expectation: a call fails the test
+		ts := identityListener(t, di.AdminConsoleAPIProcedures, ir, ucmocks.NewMockIdentityOrganizations(t))
+		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 
-			_, err := client.DeleteIdentity(context.Background(), &backenduserv1.DeleteIdentityRequest{ProviderUserId: userID})
+		_, err := client.DeleteIdentity(context.Background(), &backenduserv1.DeleteIdentityRequest{ProviderUserId: userID})
 
-			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-		}
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	})
 
 	// @spec components/infrastructure/backend/process/identity-provider-credentials "Admin deletes an Organizer"
@@ -119,7 +118,7 @@ func TestIdentityListeners(t *testing.T) {
 		t.Parallel()
 		orgs := ucmocks.NewMockIdentityOrganizations(t)
 		orgs.EXPECT().Delete(mock.Anything, "org-1").Return(nil).Once()
-		ts := identityListener(t, di.WorkflowWorkerProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), orgs)
+		ts := identityListener(t, di.WorkflowWorkerProcedures, mocks.NewMockIdentityRemover(t), orgs)
 		client := backendorganizationv1connect.NewOrganizationServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 		id := &entityv1.Organizer_ProviderOrganizerId{Value: "org-1"}
 
@@ -132,83 +131,12 @@ func TestIdentityListeners(t *testing.T) {
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	})
 
-	t.Run("the workflow worker listener serves ResendEmailVerification", func(t *testing.T) {
-		t.Parallel()
-		ev := ucmocks.NewMockEmailVerificationCodes(t)
-		ev.EXPECT().IssueEmailVerificationCode(mock.Anything, "zitadel-user-1").Return("fan@example.com", "ABC123", nil).Once()
-		ts := identityListener(t, di.WorkflowWorkerProcedures, ev, mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
-		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
-
-		resp, err := client.ResendEmailVerification(context.Background(), &backenduserv1.ResendEmailVerificationRequest{ProviderUserId: userID})
-
-		require.NoError(t, err)
-		assert.Equal(t, "fan@example.com", resp.GetEmail().GetValue())
-		assert.Equal(t, "ABC123", resp.GetCode().GetValue())
-	})
-
-	// @spec components/infrastructure/backend/process/identity-provider-credentials "Fan API asks for another operation"
-	t.Run("the fan API listener refuses SendEmailVerification and every Organization procedure and changes nothing", func(t *testing.T) {
-		t.Parallel()
-		ev := ucmocks.NewMockEmailVerificationCodes(t) // no expectation: a call fails the test
-		orgs := ucmocks.NewMockIdentityOrganizations(t)
-		ts := identityListener(t, di.FanAPIProcedures, ev, mocks.NewMockIdentityRemover(t), orgs)
-		transport := connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL))
-
-		_, err := backenduserv1connect.NewUserServiceClient(transport).
-			SendEmailVerification(context.Background(), &backenduserv1.SendEmailVerificationRequest{ProviderUserId: userID})
-		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-
-		_, err = backendorganizationv1connect.NewOrganizationServiceClient(transport).
-			Delete(context.Background(), &backendorganizationv1.DeleteRequest{
-				ProviderOrganizerId: &entityv1.Organizer_ProviderOrganizerId{Value: "org-1"},
-			})
-		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	})
-
-	t.Run("the fan API listener serves VerifyEmail", func(t *testing.T) {
-		t.Parallel()
-		ev := ucmocks.NewMockEmailVerificationCodes(t)
-		ev.EXPECT().VerifyEmail(mock.Anything, "zitadel-user-1", "ABC123").Return(nil).Once()
-		ts := identityListener(t, di.FanAPIProcedures, ev, mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
-		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
-
-		_, err := client.VerifyEmail(context.Background(), &backenduserv1.VerifyEmailRequest{
-			ProviderUserId: userID,
-			Code:           &entityv1.EmailVerificationCode{Value: "ABC123"},
-		})
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("the workflow worker listener refuses VerifyEmail", func(t *testing.T) {
-		t.Parallel()
-		ts := identityListener(t, di.WorkflowWorkerProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
-		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
-
-		_, err := client.VerifyEmail(context.Background(), &backenduserv1.VerifyEmailRequest{
-			ProviderUserId: userID,
-			Code:           &entityv1.EmailVerificationCode{Value: "ABC123"},
-		})
-
-		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	})
-
-	t.Run("the admin console API listener refuses SendEmailVerification", func(t *testing.T) {
-		t.Parallel()
-		ts := identityListener(t, di.AdminConsoleAPIProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
-		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
-
-		_, err := client.SendEmailVerification(context.Background(), &backenduserv1.SendEmailVerificationRequest{ProviderUserId: userID})
-
-		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	})
-
 	// @spec components/infrastructure/backend/process/identity-provider-credentials "Fan confirms an email address"
 	t.Run("the workflow worker listener serves SetIdentityEmail", func(t *testing.T) {
 		t.Parallel()
 		ie := mocks.NewMockIdentityEmailSetter(t)
 		ie.EXPECT().SetIdentityEmail(mock.Anything, "zitadel-user-1", "new@example.com").Return(nil).Once()
-		ts := identityListener(t, di.WorkflowWorkerProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t), ie)
+		ts := identityListener(t, di.WorkflowWorkerProcedures, mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t), ie)
 		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 
 		_, err := client.SetIdentityEmail(context.Background(), &backenduserv1.SetIdentityEmailRequest{ProviderUserId: userID, Email: &entityv1.Email{Value: "new@example.com"}})
@@ -216,16 +144,14 @@ func TestIdentityListeners(t *testing.T) {
 		assert.NoError(t, err)
 	})
 
-	t.Run("the fan API and admin console API listeners refuse SetIdentityEmail and change nothing", func(t *testing.T) {
+	t.Run("the admin console API listener refuses SetIdentityEmail and changes nothing", func(t *testing.T) {
 		t.Parallel()
-		for _, allowed := range [][]string{di.FanAPIProcedures, di.AdminConsoleAPIProcedures} {
-			ts := identityListener(t, allowed, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
-			client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
+		ts := identityListener(t, di.AdminConsoleAPIProcedures, mocks.NewMockIdentityRemover(t), ucmocks.NewMockIdentityOrganizations(t))
+		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 
-			_, err := client.SetIdentityEmail(context.Background(), &backenduserv1.SetIdentityEmailRequest{ProviderUserId: userID, Email: &entityv1.Email{Value: "new@example.com"}})
+		_, err := client.SetIdentityEmail(context.Background(), &backenduserv1.SetIdentityEmailRequest{ProviderUserId: userID, Email: &entityv1.Email{Value: "new@example.com"}})
 
-			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-		}
+		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	})
 
 	// Only the workflow that deletes an Organizer removes its Organization.
@@ -233,7 +159,7 @@ func TestIdentityListeners(t *testing.T) {
 	t.Run("the admin console API listener refuses the Organization removal and removes nothing", func(t *testing.T) {
 		t.Parallel()
 		orgs := ucmocks.NewMockIdentityOrganizations(t) // no expectation: a call fails the test
-		ts := identityListener(t, di.AdminConsoleAPIProcedures, ucmocks.NewMockEmailVerificationCodes(t), mocks.NewMockIdentityRemover(t), orgs)
+		ts := identityListener(t, di.AdminConsoleAPIProcedures, mocks.NewMockIdentityRemover(t), orgs)
 		client := backendorganizationv1connect.NewOrganizationServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 
 		_, err := client.Delete(context.Background(), &backendorganizationv1.DeleteRequest{
@@ -249,7 +175,7 @@ func TestIdentityListeners(t *testing.T) {
 		t.Parallel()
 		ir := mocks.NewMockIdentityRemover(t)
 		ir.EXPECT().DeleteIdentity(mock.Anything, "zitadel-user-1").Return(nil).Once()
-		ts := identityListener(t, di.WorkflowWorkerProcedures, ucmocks.NewMockEmailVerificationCodes(t), ir, ucmocks.NewMockIdentityOrganizations(t))
+		ts := identityListener(t, di.WorkflowWorkerProcedures, ir, ucmocks.NewMockIdentityOrganizations(t))
 		client := backenduserv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 
 		_, err := client.DeleteIdentity(context.Background(), &backenduserv1.DeleteIdentityRequest{ProviderUserId: userID})

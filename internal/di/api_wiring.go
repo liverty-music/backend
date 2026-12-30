@@ -255,7 +255,6 @@ func (w *apiWiring) buildCatalogue() error {
 
 	// Infrastructure - email verification (fan workload) through the identity
 	// service; nil elsewhere and in local dev without the identity service.
-	emailCodes := provideIdentityClients(ctx, cfg, logger)
 
 	w.userUC = usecase.NewUserUseCase(w.userRepo, w.areaRepo, usecase.DeletionBlockerReads{
 		Tickets:        w.ticketRepo,
@@ -266,7 +265,7 @@ func (w *apiWiring) buildCatalogue() error {
 		Checkouts:      w.checkoutRepo,
 		Orders:         w.orderRepo,
 		Now:            time.Now,
-	}, w.workflows, nil, emailCodes, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(w.db), time.Now, logger)
+	}, w.workflows, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(w.db), time.Now, logger)
 	codeKey, err := cfg.EmailVerification.Key()
 	if err != nil {
 		return err
@@ -790,19 +789,13 @@ func (w *apiWiring) consumerServer() *server.ConnectServer {
 		{Pattern: sitemap.Pattern, Handler: sitemap.NewHandler(w.concertUC, cfg.FanWebBaseURL, logger)},
 	}
 
-	// The fan server's public writes are limited per client, each on its own
-	// count: UserService.RequestPasskeyRecovery passkeyRecoveryClientLimit
-	// times per passkeyRecoveryClientWindow, and UserService.VerifyEmail
-	// verifyEmailClientLimit times per verifyEmailClientWindow.
+	// The fan server's public write, UserService.RequestPasskeyRecovery, is
+	// limited per client: passkeyRecoveryClientLimit times per
+	// passkeyRecoveryClientWindow.
 	fanInterceptors := []connect.ServerInterceptor{
 		ratelimit.NewClientQuotaInterceptor(
 			ratelimit.NewClientThrottle(passkeyRecoveryClientLimit, passkeyRecoveryClientWindow, time.Now),
 			auth.FanClientLimitedProcedures(),
-			logger,
-		),
-		ratelimit.NewClientQuotaInterceptor(
-			ratelimit.NewClientThrottle(verifyEmailClientLimit, verifyEmailClientWindow, time.Now),
-			auth.FanEmailVerificationProcedures(),
 			logger,
 		),
 	}

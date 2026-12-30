@@ -146,8 +146,8 @@ func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 		ticketSaleAnnounce: usecase.NewTicketSaleAnnouncementUseCase(b.userRepo, b.ticketJourneyRepo, rdb.NewTicketSaleRepository(b.db, newAnnouncer()), b.workflows, logger),
 		ticketSaleDiscover: discoveryUC,
 		// The receivers' UserUseCase starts the workflows that send the
-		// verification and passkey change emails; it never deletes users.
-		user: usecase.NewUserUseCase(b.userRepo, b.areaRepo, usecase.DeletionBlockerReads{}, b.workflows, nil, nil, nil,
+		// passkey change and email change emails; it never deletes users.
+		user: usecase.NewUserUseCase(b.userRepo, b.areaRepo, usecase.DeletionBlockerReads{}, b.workflows, nil,
 			usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(b.db), time.Now, logger),
 	}, nil
 }
@@ -237,7 +237,6 @@ type receiverHandlers struct {
 	notification           *event.NotificationConsumer
 	artistRefresh          *event.ArtistRefreshConsumer
 	artistImage            *event.ArtistImageConsumer
-	user                   *event.UserConsumer
 	ticketSaleAnnouncement *event.TicketSaleAnnouncementConsumer
 	followSearch           *event.FollowSearchConsumer
 	passkey                *event.PasskeyConsumer
@@ -266,7 +265,6 @@ func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 	h.notification = event.NewNotificationConsumer(uc.notification, logger)
 	h.artistRefresh = event.NewArtistRefreshConsumer(uc.artist, logger)
 	h.artistImage = event.NewArtistImageConsumer(uc.artistImageSync, logger)
-	h.user = event.NewUserConsumer(uc.user, logger)
 	h.ticketSaleAnnouncement = event.NewTicketSaleAnnouncementConsumer(uc.ticketSaleAnnounce, logger)
 	h.followSearch = event.NewFollowSearchConsumer(uc.concert, logger)
 	h.passkey = event.NewPasskeyConsumer(uc.user, logger)
@@ -343,9 +341,6 @@ func (h *receiverHandlers) receivers(images *event.SeriesImageReceiver) []usecas
 		{Name: "track-follow-created", Subjects: on(entity.SubjectFollowCreated), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowCreated)},
 		{Name: "track-follow-removed", Subjects: on(entity.SubjectFollowRemoved), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowRemoved)},
 		{Name: "track-follow-hype-changed", Subjects: on(entity.SubjectFollowHypeChanged), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowHypeChanged)},
-		// No subjects: a new User is sent no email at sign-up. The row goes in
-		// the release after the one that emptied it.
-		{Name: "verify-user-email", Subjects: on(), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.user.Handle)},
 		{Name: "track-user-created", Subjects: on(entity.SubjectUserCreated), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleUserCreated)},
 		{Name: "track-user-signed-in", Subjects: on(entity.SubjectUserSignedIn), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleUserSignedIn)},
 		{Name: "notify-passkey-added", Subjects: on(entity.SubjectPasskeyAdded), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.passkey.HandlePasskeyAdded)},

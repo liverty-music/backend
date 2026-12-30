@@ -407,61 +407,6 @@ type UserRepository interface {
 	UpdatePersonalDetails(ctx context.Context, id string, fullName, phoneNumber *string) (*User, error)
 }
 
-// EmailVerifier sends a User's verification email (User.SendVerification and
-// User.ResendVerification). The email is written in the User's preferred
-// language (Japanese when none), is sent in the name of Liverty Music and
-// links to the fan web's email verification screen with the User's id and a
-// fresh code, valid for 1 hour.
-type EmailVerifier interface {
-	// SendVerification sends the verification email at sign-up.
-	//
-	// The email carries emailID, the id of its [Email], as the email_id
-	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
-	// adds none. It returns the id the mail service gave the message, empty
-	// when the mail service was not asked (an address it never delivers to).
-	//
-	// # Possible errors
-	//
-	//  - FailedPrecondition: the User's email is already verified; nothing is
-	//    sent.
-	//  - Unavailable: the identity provider cannot be reached or the email cannot
-	//    be handed to the mail service.
-	//  - Internal: any other failure to issue or send.
-	SendVerification(ctx context.Context, emailID string, user *User) (messageID string, err error)
-
-	// ResendVerification sends a verification email with a fresh code, even
-	// when no earlier code was issued. Earlier codes stop working.
-	//
-	// The email carries emailID, the id of its [Email], as the email_id
-	// metadata of the message, so [EmailFinder.Find] reports it; an empty one
-	// adds none. It returns the id the mail service gave the message, empty
-	// when the mail service was not asked (an address it never delivers to).
-	//
-	// # Possible errors
-	//
-	//  - FailedPrecondition: the User's email is already verified; nothing is
-	//    sent.
-	//  - Unavailable: the identity provider cannot be reached or the email cannot
-	//    be handed to the mail service.
-	//  - Internal: any other failure to issue or send.
-	ResendVerification(ctx context.Context, emailID string, user *User) (messageID string, err error)
-}
-
-// EmailCodeVerifier confirms a User's email address at the identity provider
-// with the code from the User's verification email (User.VerifyEmail).
-type EmailCodeVerifier interface {
-	// VerifyEmail marks the address of the identity providerUserID verified
-	// when code is the latest one issued for it and is less than 1 hour old.
-	//
-	// # Possible errors
-	//
-	//  - InvalidArgument: the code is wrong, older than 1 hour or already
-	//    used; nothing changes.
-	//  - NotFound: no identity has the provider user ID.
-	//  - Unavailable: the identity provider cannot be reached.
-	VerifyEmail(ctx context.Context, providerUserID, code string) error
-}
-
 // IdentityRemover removes a User's sign-in identity at the identity provider.
 // Implementations call the Zitadel API.
 type IdentityRemover interface {

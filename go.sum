@@ -14,12 +14,16 @@ buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261229103217-565
 buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261229103217-565ad3b5629b.1/go.mod h1:pJlBAKsXXZyK9c+F5BnBLK5ZzvKk5romvO1ivD9BzFk=
 buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261230053233-3e11f90fa692.1 h1:Ly9nPj/VKrQwQ6FzFB2m6ZkxB/nrxL1lG8YZdjH2zpM=
 buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261230053233-3e11f90fa692.1/go.mod h1:/wDIVngtfvJ+prJRPp9iLjLeQN6dxATdvY0+1UDxQ1I=
+buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261230124023-b93193673d9e.1 h1:wR9uJAP2NMNe4kY1RAaP4y5zy5YjdRaMHo42Mk5bcuA=
+buf.build/gen/go/liverty-music/schema/connectrpc/go/v2 v2.2.0-20261230124023-b93193673d9e.1/go.mod h1:vw/aERSyEXJqZGiu9bGPNwSAd3x41NxrgS7XkG2dF3E=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261228130255-9f46a48df2eb.2 h1:/44VBlaqKVjaNz5oUm54U9o9GJaPz+w/hBjxiGkDqOI=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261228130255-9f46a48df2eb.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261229103217-565ad3b5629b.2 h1:ytjWuT2UrsxKLkJ4KKQ+myA4lTDPy2f53Vxtda7r8F0=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261229103217-565ad3b5629b.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261230053233-3e11f90fa692.2 h1:o4Z3nhvrLAG5y1oN/JzkCU7m18tvzgfbm6EML4BRpDE=
 buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261230053233-3e11f90fa692.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
+buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261230124023-b93193673d9e.2 h1:0PiBFQtt7NKquTG/gI2kipc1/x4KSII5EoAuyBlF+bU=
+buf.build/gen/go/liverty-music/schema/protocolbuffers/go v1.36.12-20261230124023-b93193673d9e.2/go.mod h1:Pdh/8/WS9MvkutM6Q9UqRdJ10uQ8WdMPHyL2LoqW59o=
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2 h1:9xw8g8Q6zHLC7CO/jtpl2UK0kQticxIG+mI6N86f2/M=
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2/go.mod h1:+0bw+k8FY5MU3tojFh33HeA5xMfGWjAUQpr+maW5Z3o=
 buf.build/gen/go/pocketsign/apis/connectrpc/go/v2 v2.0.1-20261013105838-b6e033b1b614.1 h1:7hWTtO316Hov+CM/N4j3/OCE9xDUrwKoLOpY1y+uZjo=

@@ -44,8 +44,7 @@ type PasskeyRegistrationLinkIssuer struct {
 }
 
 // NewPasskeyRegistrationLinkIssuer creates an issuer that authenticates to
-// the Zitadel API with the machine key at keyPath, like NewEmailVerifier.
-// Construction makes no network request.
+// the Zitadel API with the machine key at keyPath. Construction makes no network request.
 func NewPasskeyRegistrationLinkIssuer(ctx context.Context, r route.Route, keyPath string, logger *logging.Logger, opts ...zitadelconn.Option) (*PasskeyRegistrationLinkIssuer, error) {
 	conn, err := dial(ctx, r, keyPath, opts...)
 	if err != nil {

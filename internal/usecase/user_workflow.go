@@ -12,10 +12,6 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 )
 
-// WorkflowReissueEmailVerification is the registered name of
-// UserUseCase.RunReissueEmailVerification.
-const WorkflowReissueEmailVerification = "reissue-email-verification"
-
 // WorkflowSendPasskeyRecoveryLink is the registered name of
 // UserUseCase.RunSendPasskeyRecoveryLink.
 const WorkflowSendPasskeyRecoveryLink = "send-passkey-recovery-link"
@@ -48,15 +44,6 @@ func requestWorkflowID(workflow, requestID string) string {
 	return workflow + ":" + requestID
 }
 
-// RunReissueEmailVerification is the reissue-email-verification workflow: it
-// sends a fresh verification code through [SendEmail].
-func (uc *userUseCase) RunReissueEmailVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, sendThroughEmailPatch); err != nil {
-		return struct{}{}, err
-	}
-	return struct{}{}, uc.reissueEmailVerification(ctx, f, in.UserID)
-}
-
 // RunSendPasskeyRecoveryLink is the send-passkey-recovery-link workflow: it
 // sends the registration link through [SendEmail].
 func (uc *userUseCase) RunSendPasskeyRecoveryLink(ctx context.Context, f Flow, in UserRequest) (struct{}, error) {
@@ -82,33 +69,6 @@ func (uc *userUseCase) RunNotifyPasskeyChange(ctx context.Context, f Flow, in Pa
 		return struct{}{}, err
 	}
 	return struct{}{}, uc.notifyPasskeyChange(ctx, f, in)
-}
-
-// WorkflowSendVerification is the registered name of
-// UserUseCase.RunSendVerification.
-const WorkflowSendVerification = "send-verification"
-
-// sendVerificationAttempts is how many times RunSendVerification tries to
-// send the verification email: the first try and 3 retries.
-const sendVerificationAttempts = 4
-
-// StartSendVerification implements [UserUseCase].
-func (uc *userUseCase) StartSendVerification(ctx context.Context, announcementID, userID string) error {
-	if err := uc.workflows.Start(ctx, WorkflowSendVerification,
-		requestWorkflowID(WorkflowSendVerification, announcementID), UserRequest{UserID: userID}, WithTimeout(messageTimeout)); err != nil {
-		return apperr.Wrap(err, codes.Unavailable, "start the verification email", slog.String("user_id", userID))
-	}
-	return nil
-}
-
-// RunSendVerification implements [UserUseCase]. A send that fails with
-// Unavailable or DeadlineExceeded is tried again, a minute later at first, and
-// given up after the last try; any other failure ends the run at once.
-func (uc *userUseCase) RunSendVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, sendThroughEmailPatch); err != nil {
-		return struct{}{}, err
-	}
-	return struct{}{}, uc.sendVerificationEmail(ctx, f, in.UserID)
 }
 
 // emailRecipient is what the create step of a User's email records: the
@@ -173,52 +133,6 @@ func (uc *userUseCase) sendUserEmail(ctx context.Context, f Flow, e userEmail) e
 			return e.send(ctx, emailID, r.user())
 		},
 	})
-	return err
-}
-
-// sendVerificationEmail sends the verification email of the User userID. A
-// User that no longer exists, an address already verified, or email
-// verification that is not configured in this process finishes without
-// sending. The send is tried at most sendVerificationAttempts times, and a
-// send that fails after the last is reported for an admin.
-func (uc *userUseCase) sendVerificationEmail(ctx context.Context, f Flow, userID string) error {
-	attrs := slog.String("user_id", userID)
-	if uc.emailVerifier == nil {
-		uc.logger.Warn(ctx, "email verifier not configured, skipping verification", attrs)
-		return nil
-	}
-	err := uc.sendUserEmail(ctx, f, userEmail{
-		kind: entity.EmailKindUserVerification, userID: userID, maxTries: sendVerificationAttempts,
-		gone: "user deleted since sign-up, skipping verification",
-		send: uc.emailVerifier.SendVerification,
-	})
-	if errors.Is(err, apperr.ErrFailedPrecondition) {
-		uc.logger.Info(ctx, "email already verified, skipping verification", attrs)
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("send the verification email of user %q: %w", userID, err)
-	}
-	return nil
-}
-
-// reissueEmailVerification sends a fresh verification code for a resend
-// request, as sendVerificationEmail does, until the workflow's deadline.
-func (uc *userUseCase) reissueEmailVerification(ctx context.Context, f Flow, userID string) error {
-	attrs := slog.String("user_id", userID)
-	if uc.emailVerifier == nil {
-		uc.logger.Warn(ctx, "email verifier not configured, skipping verification resend", attrs)
-		return nil
-	}
-	err := uc.sendUserEmail(ctx, f, userEmail{
-		kind: entity.EmailKindUserVerification, userID: userID,
-		gone: "user deleted since the resend request, skipping verification resend",
-		send: uc.emailVerifier.ResendVerification,
-	})
-	if errors.Is(err, apperr.ErrFailedPrecondition) {
-		uc.logger.Info(ctx, "email already verified, skipping verification resend", attrs)
-		return nil
-	}
 	return err
 }
 

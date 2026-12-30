@@ -36,7 +36,7 @@ func TestUserLock_NameAndPhoneNumberUpdatedAtOnce(t *testing.T) {
 	logger, err := logging.New()
 	require.NoError(t, err)
 	repo := rdb.NewUserRepository(db, testAnnouncer)
-	uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil,
+	uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, nil, nil,
 		usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(db), time.Now, logger)
 
 	for range userLockRounds {

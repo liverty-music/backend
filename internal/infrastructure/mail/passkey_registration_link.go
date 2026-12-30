@@ -20,11 +20,11 @@ const passkeyRegistrationLinkTag = "passkey-registration-link"
 // link at the identity provider. Implemented by the identity service's client
 // (identity.UserClient).
 type PasskeyRegistrationLinkIssuer interface {
-	// IssuePasskeyRegistrationLink returns the identity's email address and a
-	// link that registers a passkey for it without a sign-in. It fails with
-	// NotFound when the identity does not exist and the identity or mail
-	// service's code otherwise.
-	IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (address, link string, err error)
+	// IssuePasskeyRegistrationLink returns a link that registers a passkey
+	// for the identity without a sign-in. It fails with NotFound when the
+	// identity does not exist and the identity or mail service's code
+	// otherwise.
+	IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (link string, err error)
 }
 
 // PostmarkPasskeyRegistrationLinkSender implements
@@ -60,7 +60,7 @@ func (s *PostmarkPasskeyRegistrationLinkSender) SendPasskeyRegistrationLink(ctx 
 	if !user.EmailVerified {
 		return "", apperr.New(codes.FailedPrecondition, "passkey registration link not sent: the email is not verified", attrs)
 	}
-	_, link, err := s.links.IssuePasskeyRegistrationLink(ctx, user.ProviderUserID)
+	link, err := s.links.IssuePasskeyRegistrationLink(ctx, user.ProviderUserID)
 	if err != nil {
 		return "", err
 	}

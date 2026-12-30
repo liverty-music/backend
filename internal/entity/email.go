@@ -22,8 +22,6 @@ const (
 	EmailKindResaleEntryEnded EmailKind = "resale_entry_ended"
 	// EmailKindResaleSold tells a user that their resale listing sold.
 	EmailKindResaleSold EmailKind = "resale_sold"
-	// EmailKindUserVerification carries a User's email verification code.
-	EmailKindUserVerification EmailKind = "user_verification"
 	// EmailKindPasskeyRegistrationLink carries a User's passkey registration link.
 	EmailKindPasskeyRegistrationLink EmailKind = "passkey_registration_link"
 	// EmailKindPasskeyChange tells a User that a passkey was added to or removed from their account.
@@ -48,7 +46,7 @@ func (k EmailKind) Valid() bool {
 	switch k {
 	case EmailKindOrderConfirmation, EmailKindOrderCancellation, EmailKindOrderRefund,
 		EmailKindLotteryLoss, EmailKindResaleEntryEnded, EmailKindResaleSold,
-		EmailKindUserVerification, EmailKindPasskeyRegistrationLink, EmailKindPasskeyChange,
+		EmailKindPasskeyRegistrationLink, EmailKindPasskeyChange,
 		EmailKindSignInLinks, EmailKindEmailVerificationCode, EmailKindEmailAddressTaken,
 		EmailKindEmailChangeRequested, EmailKindEmailChangeDone:
 		return true

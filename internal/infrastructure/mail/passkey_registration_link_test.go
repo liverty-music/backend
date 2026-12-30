@@ -69,7 +69,7 @@ func newPasskeyLinkSender(t *testing.T, idp *fakeIdentityProvider, stub *stubPos
 	codes, err := infrazitadel.NewPasskeyRegistrationLinkIssuerWithClient(idp, "https://auth.liverty-music.app", logger)
 	require.NoError(t, err)
 	// The identity service's usecase issues the link.
-	issuer := usecase.NewIdentityUserUseCase(nil, codes, nil, nil)
+	issuer := usecase.NewIdentityUserUseCase(codes, nil, nil)
 	return mail.NewPostmarkPasskeyRegistrationLinkSenderForTest(issuer, srv.URL, "server-token", logger)
 }
 
