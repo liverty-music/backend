@@ -56,7 +56,7 @@ A migration that waits longer for a lock fails, changes nothing, and the operato
 
 A file with `-- atlas:txmode none` (needed for `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY`) has no such line: a concurrent build waits for every open transaction of the table, but no call queues behind it. It follows another rule: **no `IF NOT EXISTS` after `CREATE INDEX CONCURRENTLY`.** A build that is cut leaves an index that the database cannot use (`pg_index.indisvalid` is false). With `IF NOT EXISTS` the next try finds the name taken, goes on, drops the index that was to be replaced and reports success (reproduced on 2026-12-30). Without it, the next try stops there with `relation "<name>" already exists`, and the old index stays.
 
-- **To repair a build that was cut**, sign in as `postgres` (break-glass login in the cloud-provisioning runbook `cloud-sql-access.md`), check that `indisvalid` of the named index is false, and run `DROP INDEX CONCURRENTLY <name>;`. The operator's next try builds the index again.
+- **To repair a build that was cut**, sign in as `postgres` (break-glass login in the cloud-provisioning runbook `cloud-sql-access.md`) and run `DROP INDEX CONCURRENTLY app.<name>;` (`dbos.<name>` for an index of DBOS; that login has no `search_path`). The operator's next try builds the index again. Do the same when `indisvalid` is true: PostgreSQL finished the build, but Atlas lost the connection before it could record it.
 - **A change that locks a table with traffic** (`ALTER TABLE`) goes in a file of its own, with a transaction, because nothing limits its wait in a file without one.
 
 `TestMigrations_LockLimitAndIndexBuilds` rejects a file that breaks one of the two rules.
