@@ -14,18 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newTestUser(providerUserID, email, name string) *entity.NewUser {
+func newTestUser(providerUserID, email string) *entity.NewUser {
 	return &entity.NewUser{
 		ProviderUserID:    providerUserID,
 		Email:             email,
-		Name:              name,
 		PreferredLanguage: "ja",
 		TimeZone:          "Asia/Tokyo",
 	}
 }
 
-func newTestUserWithHome(providerUserID, email, name string) *entity.NewUser {
-	u := newTestUser(providerUserID, email, name)
+func newTestUserWithHome(providerUserID, email string) *entity.NewUser {
+	u := newTestUser(providerUserID, email)
 	u.Home = &entity.Home{
 		CountryCode: "JP",
 		Level1:      "JP-13",
@@ -53,7 +52,7 @@ func TestUserRepository_Create(t *testing.T) {
 			name:  "creates a user successfully",
 			setup: func() { cleanTables(t, db) },
 			args: args{
-				params: newTestUser("ext-001", "alice@example.com", "Alice"),
+				params: newTestUser("ext-001", "alice@example.com"),
 			},
 			wantErr: nil,
 		},
@@ -61,7 +60,7 @@ func TestUserRepository_Create(t *testing.T) {
 			name:  "creates a user with home",
 			setup: func() { cleanTables(t, db) },
 			args: args{
-				params: newTestUserWithHome("ext-home-1", "withhome@example.com", "WithHome"),
+				params: newTestUserWithHome("ext-home-1", "withhome@example.com"),
 			},
 			wantErr: nil,
 		},
@@ -77,11 +76,11 @@ func TestUserRepository_Create(t *testing.T) {
 			name: "duplicate email returns already exists",
 			setup: func() {
 				cleanTables(t, db)
-				_, err := repo.Create(ctx, newTestUser("ext-dup-1", "dup@example.com", "First"))
+				_, err := repo.Create(ctx, newTestUser("ext-dup-1", "dup@example.com"))
 				require.NoError(t, err)
 			},
 			args: args{
-				params: newTestUser("ext-dup-2", "dup@example.com", "Second"),
+				params: newTestUser("ext-dup-2", "dup@example.com"),
 			},
 			wantErr: apperr.ErrAlreadyExists,
 		},
@@ -101,7 +100,7 @@ func TestUserRepository_Create(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotEmpty(t, got.ID)
 			assert.Equal(t, tt.args.params.Email, got.Email)
-			assert.Equal(t, tt.args.params.Name, got.Name)
+			assert.Equal(t, tt.args.params.DisplayName, got.DisplayName)
 			assert.Equal(t, tt.args.params.ProviderUserID, got.ProviderUserID)
 			// Create returns the in-memory entity built from params, so
 			// PreferredLanguage MUST round-trip through entity.CreateUser.
@@ -144,20 +143,20 @@ func TestUserRepository_Create_TakenIdentityOrEmail(t *testing.T) {
 		{
 			// @spec components/entity/user/create "Same provider user ID"
 			name:   "same provider user ID",
-			stored: newTestUser("ext-taken-1", "first@example.com", "First"),
-			params: newTestUser("ext-taken-1", "second@example.com", "Second"),
+			stored: newTestUser("ext-taken-1", "first@example.com"),
+			params: newTestUser("ext-taken-1", "second@example.com"),
 		},
 		{
 			// @spec components/entity/user/create "Same email"
 			name:   "same email",
-			stored: newTestUser("ext-taken-2", "fan@example.com", "First"),
-			params: newTestUser("ext-taken-3", "fan@example.com", "Second"),
+			stored: newTestUser("ext-taken-2", "fan@example.com"),
+			params: newTestUser("ext-taken-3", "fan@example.com"),
 		},
 		{
 			// @spec components/entity/user/create "Same email in another letter case"
 			name:   "same email in another letter case",
-			stored: newTestUser("ext-taken-4", "fan@example.com", "First"),
-			params: newTestUser("ext-taken-5", "Fan@Example.com", "Second"),
+			stored: newTestUser("ext-taken-4", "fan@example.com"),
+			params: newTestUser("ext-taken-5", "Fan@Example.com"),
 		},
 	}
 	for _, tt := range tests {
@@ -180,7 +179,7 @@ func TestUserRepository_Create_TakenIdentityOrEmail(t *testing.T) {
 	t.Run("the email is stored in its own letter case", func(t *testing.T) {
 		cleanTables(t, db)
 
-		created, err := repo.Create(ctx, newTestUser("ext-taken-6", "Fan@Example.com", "Fan"))
+		created, err := repo.Create(ctx, newTestUser("ext-taken-6", "Fan@Example.com"))
 		require.NoError(t, err)
 
 		stored, err := repo.Get(ctx, created.ID)
@@ -206,7 +205,7 @@ func TestUserRepository_Get(t *testing.T) {
 			name: "retrieves existing user",
 			setup: func() string {
 				cleanTables(t, db)
-				user, err := repo.Create(ctx, newTestUser("ext-get-1", "get@example.com", "GetUser"))
+				user, err := repo.Create(ctx, newTestUser("ext-get-1", "get@example.com"))
 				require.NoError(t, err)
 				return user.ID
 			},
@@ -216,7 +215,7 @@ func TestUserRepository_Get(t *testing.T) {
 			name: "retrieves user with home",
 			setup: func() string {
 				cleanTables(t, db)
-				user, err := repo.Create(ctx, newTestUserWithHome("ext-get-home", "gethome@example.com", "GetHome"))
+				user, err := repo.Create(ctx, newTestUserWithHome("ext-get-home", "gethome@example.com"))
 				require.NoError(t, err)
 				return user.ID
 			},
@@ -285,9 +284,9 @@ func TestUserRepository_GetByProviderUserID(t *testing.T) {
 			name: "retrieves user by provider user ID",
 			setup: func() string {
 				cleanTables(t, db)
-				_, err := repo.Create(ctx, newTestUser("ext-by-ext-1", "byext@example.com", "ByExt"))
+				_, err := repo.Create(ctx, newTestUser("ext-by-ext-1", "byext@example.com"))
 				require.NoError(t, err)
-				_, err = repo.Create(ctx, newTestUserWithHome("ext-by-ext-2", "byext2@example.com", "ByExt2"))
+				_, err = repo.Create(ctx, newTestUserWithHome("ext-by-ext-2", "byext2@example.com"))
 				require.NoError(t, err)
 				return "ext-by-ext-1"
 			},
@@ -297,9 +296,9 @@ func TestUserRepository_GetByProviderUserID(t *testing.T) {
 			name: "retrieves user with its home by provider user ID",
 			setup: func() string {
 				cleanTables(t, db)
-				_, err := repo.Create(ctx, newTestUser("ext-by-ext-3", "byext3@example.com", "ByExt3"))
+				_, err := repo.Create(ctx, newTestUser("ext-by-ext-3", "byext3@example.com"))
 				require.NoError(t, err)
-				_, err = repo.Create(ctx, newTestUserWithHome("ext-by-ext-4", "byext4@example.com", "ByExt4"))
+				_, err = repo.Create(ctx, newTestUserWithHome("ext-by-ext-4", "byext4@example.com"))
 				require.NoError(t, err)
 				return "ext-by-ext-4"
 			},
@@ -320,7 +319,7 @@ func TestUserRepository_GetByProviderUserID(t *testing.T) {
 			name: "non-existent provider user ID returns not found",
 			setup: func() string {
 				cleanTables(t, db)
-				_, err := repo.Create(ctx, newTestUser("ext-by-ext-5", "byext5@example.com", "ByExt5"))
+				_, err := repo.Create(ctx, newTestUser("ext-by-ext-5", "byext5@example.com"))
 				require.NoError(t, err)
 				return "non-existent-ext-id"
 			},
@@ -359,7 +358,7 @@ func TestUserRepository_GetByEmail(t *testing.T) {
 	// @spec components/entity/user/get-by-email "Registered address"
 	t.Run("returns the user whose email is the address", func(t *testing.T) {
 		cleanTables(t, db)
-		created, err := repo.Create(ctx, newTestUser("ext-by-email-1", "fan@example.com", "Fan"))
+		created, err := repo.Create(ctx, newTestUser("ext-by-email-1", "fan@example.com"))
 		require.NoError(t, err)
 
 		got, err := repo.GetByEmail(ctx, "fan@example.com")
@@ -372,7 +371,7 @@ func TestUserRepository_GetByEmail(t *testing.T) {
 	// @spec components/entity/user/get-by-email "Different letter case"
 	t.Run("returns the user when the address differs only in letter case", func(t *testing.T) {
 		cleanTables(t, db)
-		created, err := repo.Create(ctx, newTestUser("ext-by-email-2", "fan@example.com", "Fan"))
+		created, err := repo.Create(ctx, newTestUser("ext-by-email-2", "fan@example.com"))
 		require.NoError(t, err)
 
 		got, err := repo.GetByEmail(ctx, "Fan@Example.com")
@@ -385,7 +384,7 @@ func TestUserRepository_GetByEmail(t *testing.T) {
 	// @spec components/entity/user/get-by-email "Unregistered address"
 	t.Run("fails with NotFound when no user has the address", func(t *testing.T) {
 		cleanTables(t, db)
-		_, err := repo.Create(ctx, newTestUser("ext-by-email-3", "fan@example.com", "Fan"))
+		_, err := repo.Create(ctx, newTestUser("ext-by-email-3", "fan@example.com"))
 		require.NoError(t, err)
 
 		_, err = repo.GetByEmail(ctx, "nobody@example.com")
@@ -410,7 +409,7 @@ func TestUserRepository_Delete(t *testing.T) {
 	t.Run("existing user", func(t *testing.T) {
 		// @spec components/entity/user/delete "Existing user"
 		cleanTables(t, db)
-		user, err := repo.Create(ctx, newTestUser("ext-del-1", "del@example.com", "Delete"))
+		user, err := repo.Create(ctx, newTestUser("ext-del-1", "del@example.com"))
 		require.NoError(t, err)
 		artistID := seedArtist(t, db, "del-artist", entity.NewID())
 		_, err = db.Pool.Exec(ctx, `INSERT INTO followed_artists (user_id, artist_id) VALUES ($1, $2)`, user.ID, artistID)
@@ -429,9 +428,9 @@ func TestUserRepository_Delete(t *testing.T) {
 	t.Run("home goes with the user", func(t *testing.T) {
 		// @spec components/entity/user/delete "Home goes with the user"
 		cleanTables(t, db)
-		deleted, err := repo.Create(ctx, newTestUser("ext-del-h1", "delh1@example.com", "DelH1"))
+		deleted, err := repo.Create(ctx, newTestUser("ext-del-h1", "delh1@example.com"))
 		require.NoError(t, err)
-		other, err := repo.Create(ctx, newTestUser("ext-del-h2", "delh2@example.com", "DelH2"))
+		other, err := repo.Create(ctx, newTestUser("ext-del-h2", "delh2@example.com"))
 		require.NoError(t, err)
 		for _, id := range []string{deleted.ID, other.ID} {
 			_, err = repo.UpdateHome(ctx, id, &entity.Home{CountryCode: "JP", Level1: "JP-40"})
@@ -449,7 +448,7 @@ func TestUserRepository_Delete(t *testing.T) {
 	t.Run("purchases outlive the user", func(t *testing.T) {
 		// @spec components/entity/user/delete "Purchases outlive the user"
 		cleanTables(t, db)
-		user, err := repo.Create(ctx, newTestUser("ext-del-2", "del2@example.com", "Delete"))
+		user, err := repo.Create(ctx, newTestUser("ext-del-2", "del2@example.com"))
 		require.NoError(t, err)
 		ticketID := seedIssuedTickets(t, db, seedAdmissionEvent(t, db), user.ID, 1)[0]
 
@@ -463,7 +462,7 @@ func TestUserRepository_Delete(t *testing.T) {
 	t.Run("reminder records go with the user", func(t *testing.T) {
 		// @spec components/entity/user/delete "Reminder records go with the user"
 		cleanTables(t, db)
-		user, err := repo.Create(ctx, newTestUser("ext-del-3", "del3@example.com", "Delete"))
+		user, err := repo.Create(ctx, newTestUser("ext-del-3", "del3@example.com"))
 		require.NoError(t, err)
 		saleID := seedDiscoveredSale(t, db)
 		require.NoError(t, rdb.NewTicketSaleReminderRepository(db).RecordSent(ctx, user.ID, saleID, entity.ReminderStageApplyOpen))
@@ -507,7 +506,7 @@ func TestUserRepository_CreateHome(t *testing.T) {
 
 	t.Run("Japanese prefecture", func(t *testing.T) {
 		// @spec components/entity/user/create "Japanese prefecture"
-		user, err := repo.Create(ctx, newTestUserWithHome("ext-ch-1", "ch1@example.com", "CH1"))
+		user, err := repo.Create(ctx, newTestUserWithHome("ext-ch-1", "ch1@example.com"))
 		require.NoError(t, err)
 		assert.Equal(t, &entity.Home{CountryCode: "JP", Level1: "JP-13", ReferencePoint: areaPoint(t, db, "JP-13")}, user.Home)
 
@@ -521,7 +520,7 @@ func TestUserRepository_CreateHome(t *testing.T) {
 		// @spec components/entity/user "Area without a reference point"
 		_, err := db.Pool.Exec(ctx, `INSERT INTO areas (code, kind, country_code, name_en) VALUES ('XA', 'country', 'XA', 'Nowhere')`)
 		require.NoError(t, err)
-		params := newTestUser("ext-ch-2", "ch2@example.com", "CH2")
+		params := newTestUser("ext-ch-2", "ch2@example.com")
 		params.Home = &entity.Home{CountryCode: "XA", Level1: "XA"}
 
 		user, err := repo.Create(ctx, params)
@@ -530,7 +529,7 @@ func TestUserRepository_CreateHome(t *testing.T) {
 	})
 	t.Run("Prefecture with a reference point", func(t *testing.T) {
 		// @spec components/entity/user "Prefecture with a reference point"
-		params := newTestUser("ext-ch-4", "ch4@example.com", "CH4")
+		params := newTestUser("ext-ch-4", "ch4@example.com")
 		params.Home = &entity.Home{CountryCode: "JP", Level1: "JP-40"}
 
 		user, err := repo.Create(ctx, params)
@@ -541,7 +540,7 @@ func TestUserRepository_CreateHome(t *testing.T) {
 	})
 	t.Run("Level 1 that is no first-level Area", func(t *testing.T) {
 		// @spec components/entity/user/create "Level 1 that is no first-level Area"
-		params := newTestUser("ext-ch-3", "ch3@example.com", "CH3")
+		params := newTestUser("ext-ch-3", "ch3@example.com")
 		params.Home = &entity.Home{CountryCode: "FR", Level1: "FR-33"}
 
 		_, err := repo.Create(ctx, params)
@@ -559,7 +558,7 @@ func TestUserRepository_UpdateHome(t *testing.T) {
 
 	t.Run("First home", func(t *testing.T) {
 		// @spec components/entity/user/update-home "First home"
-		user, err := repo.Create(ctx, newTestUser("ext-uh-1", "uh1@example.com", "UH1"))
+		user, err := repo.Create(ctx, newTestUser("ext-uh-1", "uh1@example.com"))
 		require.NoError(t, err)
 		assert.Nil(t, user.Home)
 
@@ -570,7 +569,7 @@ func TestUserRepository_UpdateHome(t *testing.T) {
 	})
 	t.Run("Changing the home", func(t *testing.T) {
 		// @spec components/entity/user/update-home "Changing the home"
-		user, err := repo.Create(ctx, newTestUserWithHome("ext-uh-2", "uh2@example.com", "UH2"))
+		user, err := repo.Create(ctx, newTestUserWithHome("ext-uh-2", "uh2@example.com"))
 		require.NoError(t, err)
 
 		updated, err := repo.UpdateHome(ctx, user.ID, &entity.Home{CountryCode: "KR", Level1: "KR-11"})
@@ -583,7 +582,7 @@ func TestUserRepository_UpdateHome(t *testing.T) {
 	})
 	t.Run("Level 1 that is no first-level Area", func(t *testing.T) {
 		// @spec components/entity/user/update-home "Level 1 that is no first-level Area"
-		user, err := repo.Create(ctx, newTestUserWithHome("ext-uh-3", "uh3@example.com", "UH3"))
+		user, err := repo.Create(ctx, newTestUserWithHome("ext-uh-3", "uh3@example.com"))
 		require.NoError(t, err)
 
 		_, err = repo.UpdateHome(ctx, user.ID, &entity.Home{CountryCode: "JP", Level1: "JP-99"})
@@ -595,7 +594,7 @@ func TestUserRepository_UpdateHome(t *testing.T) {
 	})
 	t.Run("Area's reference point changed", func(t *testing.T) {
 		// @spec components/entity/user "Area's reference point changed"
-		user, err := repo.Create(ctx, newTestUser("ext-uh-4", "uh4@example.com", "UH4"))
+		user, err := repo.Create(ctx, newTestUser("ext-uh-4", "uh4@example.com"))
 		require.NoError(t, err)
 		_, err = repo.UpdateHome(ctx, user.ID, &entity.Home{CountryCode: "KR", Level1: "KR-11"})
 		require.NoError(t, err)
@@ -625,7 +624,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 	t.Run("Create persists preferred_language", func(t *testing.T) {
 		cleanTables(t, db)
 
-		params := newTestUser("ext-lang-1", "lang1@example.com", "Lang1")
+		params := newTestUser("ext-lang-1", "lang1@example.com")
 		params.PreferredLanguage = "ja"
 
 		user, err := repo.Create(ctx, params)
@@ -641,7 +640,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 	t.Run("Create with empty preferred_language returns InvalidArgument and stores nothing", func(t *testing.T) {
 		cleanTables(t, db)
 
-		params := newTestUser("ext-lang-2", "lang2@example.com", "Lang2")
+		params := newTestUser("ext-lang-2", "lang2@example.com")
 		params.PreferredLanguage = ""
 
 		_, err := repo.Create(ctx, params)
@@ -655,7 +654,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 		cleanTables(t, db)
 
 		// First Create: persists "ja".
-		first := newTestUser("ext-lang-3", "lang3@example.com", "Lang3")
+		first := newTestUser("ext-lang-3", "lang3@example.com")
 		first.PreferredLanguage = "ja"
 		created, err := repo.Create(ctx, first)
 		require.NoError(t, err)
@@ -664,7 +663,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 		// Second Create: duplicate provider_user_id returns AlreadyExists at repo layer.
 		// The use case handles idempotency; at the repo level we just confirm the
 		// existing row's preferred_language is still "ja" after the conflict.
-		second := newTestUser("ext-lang-3", "lang3@example.com", "Lang3")
+		second := newTestUser("ext-lang-3", "lang3@example.com")
 		second.PreferredLanguage = "en"
 		_, err = repo.Create(ctx, second)
 		require.Error(t, err)
@@ -679,7 +678,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 	t.Run("UpdatePreferredLanguage round-trips and persists", func(t *testing.T) {
 		cleanTables(t, db)
 
-		user, err := repo.Create(ctx, newTestUser("ext-lang-4", "lang4@example.com", "Lang4"))
+		user, err := repo.Create(ctx, newTestUser("ext-lang-4", "lang4@example.com"))
 		require.NoError(t, err)
 		// newTestUser sets PreferredLanguage = "ja"; confirm initial value.
 		assert.Equal(t, "ja", user.PreferredLanguage)
@@ -715,7 +714,7 @@ func TestUserRepository_PreferredLanguage(t *testing.T) {
 		// rather than write NULL (which would falsely re-arm the
 		// hydration-backfill loop).
 		cleanTables(t, db)
-		user, err := repo.Create(ctx, newTestUser("ext-lang-5", "lang5@example.com", "Lang5"))
+		user, err := repo.Create(ctx, newTestUser("ext-lang-5", "lang5@example.com"))
 		require.NoError(t, err)
 
 		_, err = repo.UpdatePreferredLanguage(ctx, user.ID, "")
@@ -750,12 +749,10 @@ func TestUserRepository_ScanNULLColumns(t *testing.T) {
 	const (
 		providerUserID = "ext-null-scan"
 		email          = "null-scan@example.com"
-		name           = "NullScan"
 	)
 	created, err := repo.Create(ctx, &entity.NewUser{
 		ProviderUserID:    providerUserID,
 		Email:             email,
-		Name:              name,
 		PreferredLanguage: "ja",
 		TimeZone:          "",
 	})
@@ -821,7 +818,7 @@ func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 
 	t.Run("first details", func(t *testing.T) {
 		// @spec components/entity/user/update-personal-details "First details"
-		id := seedUser(t, db, "details", entity.NewID()+"@example.com", entity.NewID())
+		id := seedUser(t, db, entity.NewID()+"@example.com", entity.NewID())
 		before, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		require.Nil(t, before.FullName)
@@ -832,7 +829,7 @@ func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 		assert.Equal(t, new("山田 花子"), updated.FullName)
 		assert.Equal(t, new("+819012345678"), updated.PhoneNumber)
 		assert.Equal(t, before.Email, updated.Email, "other attributes are unchanged")
-		assert.Equal(t, before.Name, updated.Name)
+		assert.Equal(t, before.DisplayName, updated.DisplayName)
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, updated, got)
@@ -844,7 +841,7 @@ func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 
 	t.Run("correction", func(t *testing.T) {
 		// @spec components/entity/user/update-personal-details "Correction"
-		id := seedUser(t, db, "details-fix", entity.NewID()+"@example.com", entity.NewID())
+		id := seedUser(t, db, entity.NewID()+"@example.com", entity.NewID())
 		_, err := repo.UpdatePersonalDetails(ctx, id, new("山田 花子"), new("+819012345678"))
 		require.NoError(t, err)
 		eventID := seedAdmissionEvent(t, db)
@@ -869,7 +866,7 @@ func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 
 	t.Run("invalid phone number", func(t *testing.T) {
 		// @spec components/entity/user/update-personal-details "Invalid phone number"
-		id := seedUser(t, db, "details-bad", entity.NewID()+"@example.com", entity.NewID())
+		id := seedUser(t, db, entity.NewID()+"@example.com", entity.NewID())
 		_, err := repo.UpdatePersonalDetails(ctx, id, new("山田 花子"), new("+819012345678"))
 		require.NoError(t, err)
 
@@ -889,7 +886,7 @@ func TestUserRepository_UpdatePersonalDetails(t *testing.T) {
 	})
 
 	t.Run("a value not given is stored as absent", func(t *testing.T) {
-		id := seedUser(t, db, "details-clear", entity.NewID()+"@example.com", entity.NewID())
+		id := seedUser(t, db, entity.NewID()+"@example.com", entity.NewID())
 		_, err := repo.UpdatePersonalDetails(ctx, id, new("山田 花子"), new("+819012345678"))
 		require.NoError(t, err)
 

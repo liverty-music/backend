@@ -19,7 +19,7 @@ func TestCreateUser(t *testing.T) {
 		params := &entity.NewUser{
 			ProviderUserID:    "ext-123",
 			Email:             "test@example.com",
-			Name:              "Test User",
+			DisplayName:       new("りん"),
 			PreferredLanguage: "en",
 			TimeZone:          "America/New_York",
 		}
@@ -29,7 +29,7 @@ func TestCreateUser(t *testing.T) {
 		assert.NotEmpty(t, got.ID)
 		assert.Equal(t, params.ProviderUserID, got.ProviderUserID)
 		assert.Equal(t, params.Email, got.Email)
-		assert.Equal(t, params.Name, got.Name)
+		assert.Equal(t, params.DisplayName, got.DisplayName)
 		assert.Equal(t, params.PreferredLanguage, got.PreferredLanguage)
 		assert.Equal(t, params.TimeZone, got.TimeZone)
 	})
@@ -40,7 +40,6 @@ func TestCreateUser(t *testing.T) {
 		params := &entity.NewUser{
 			ProviderUserID: "ext-456",
 			Email:          "a@example.com",
-			Name:           "User A",
 		}
 
 		first := entity.CreateUser(params)

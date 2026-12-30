@@ -228,7 +228,7 @@ func TestAdminServer_UserGetByEmail(t *testing.T) {
 	t.Parallel()
 
 	const fanEmail = "fan@example.com"
-	fan := &entity.User{ID: deleteUserID, Email: fanEmail, Name: "Fan", ProviderUserID: "zitadel-fan-1"}
+	fan := &entity.User{ID: deleteUserID, Email: fanEmail, ProviderUserID: "zitadel-fan-1", DisplayName: new("りん")}
 	tests := []struct {
 		name         string
 		token        string
@@ -311,7 +311,7 @@ func TestAdminServer_UserGetByEmail(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, deleteUserID, resp.GetUser().GetId().GetValue())
 			assert.Equal(t, fanEmail, resp.GetUser().GetEmail().GetValue())
-			assert.Equal(t, "Fan", resp.GetUser().GetName())
+			assert.Equal(t, "りん", resp.GetUser().GetDisplayName().GetValue())
 			require.Len(t, resp.GetBlockers(), len(tt.wantBlockers))
 			for i, want := range tt.wantBlockers {
 				assert.Equal(t, want.GetKind(), resp.GetBlockers()[i].GetKind())

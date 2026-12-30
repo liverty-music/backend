@@ -69,7 +69,7 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 	// confirms the entry.
 	enter := func() entity.LotteryEntryID {
 		t.Helper()
-		userID := entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
+		userID := entity.UserID(seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
 		verifyEmail(t, db, string(userID))
 		authorization, err := uc.AuthorizeCard(ctx, f.SaleID, f.ID, userID, 1, "Test Fan", "+819012345678", nil)
 		require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestLotteryPipeline_Integration(t *testing.T) {
 		entryIDs = append(entryIDs, enter())
 	}
 	// A 4th fan authorizes but never completes card authentication.
-	abandonedFan := entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
+	abandonedFan := entity.UserID(seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
 	verifyEmail(t, db, string(abandonedFan))
 	abandoned, err := uc.AuthorizeCard(ctx, f.SaleID, f.ID, abandonedFan, 1, "Test Fan", "+819012345678", nil)
 	require.NoError(t, err)

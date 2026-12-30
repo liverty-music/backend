@@ -393,7 +393,7 @@ func (e *disputeE2E) purchase(t *testing.T, paymentMethod string, who attendance
 		_, err := e.db.Exec(ctx, query, args...)
 		require.NoError(t, err, query)
 	}
-	exec(`INSERT INTO users (id, provider_user_id, name, email, preferred_language) VALUES ($1, $2, 'Test Fan', $3, 'ja')`,
+	exec(`INSERT INTO users (id, provider_user_id, email, preferred_language) VALUES ($1, $2, $3, 'ja')`,
 		userID, "e2e-"+userID, "fan-"+userID+"@example.com")
 	exec(`INSERT INTO organizers (id, name, owner_email, status, short_name) VALUES ($1, 'E2E Organizer', 'owner@example.com', $2, $3)`,
 		organizerID, int16(entity.OrganizerStatusActive), "e2e-"+organizerID[len(organizerID)-12:])

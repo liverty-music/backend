@@ -322,7 +322,7 @@ func TestArtistRepository_ListStaleOrMissingFanart(t *testing.T) {
 	// @spec components/entity/artist/list-stale-or-missing-fanart "Never-checked and stale artists"
 	t.Run("Never-checked and stale artists", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-fanart-stale@example.com", "ext-fan-fanart-stale")
+		userID := seedUser(t, db, "fan-fanart-stale@example.com", "ext-fan-fanart-stale")
 		staleID := seedArtist(t, db, "Stale", "50000000-0000-0000-0000-00000000aa01")
 		neverID := seedArtist(t, db, "Never", "50000000-0000-0000-0000-00000000aa02")
 		followArtist(t, db, userID, staleID)
@@ -366,7 +366,7 @@ func TestArtistRepository_ListStaleOrMissingFanart(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "Popular", "50000000-0000-0000-0000-00000000dd01")
 		for i := range 3 {
-			userID := seedUser(t, db, fmt.Sprintf("Fan %d", i), fmt.Sprintf("fan-fanart-%d@example.com", i), fmt.Sprintf("ext-fan-fanart-%d", i))
+			userID := seedUser(t, db, fmt.Sprintf("fan-fanart-%d@example.com", i), fmt.Sprintf("ext-fan-fanart-%d", i))
 			followArtist(t, db, userID, artistID)
 		}
 		require.NoError(t, repo.UpdateFanart(ctx, artistID, artistMBID(t, db, artistID), fanart, daysAgo(8)))
@@ -380,7 +380,7 @@ func TestArtistRepository_ListStaleOrMissingFanart(t *testing.T) {
 	// @spec components/entity/artist/list-stale-or-missing-fanart "Recently checked artist without images"
 	t.Run("Recently checked artist without images", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-fanart-recent@example.com", "ext-fan-fanart-recent")
+		userID := seedUser(t, db, "fan-fanart-recent@example.com", "ext-fan-fanart-recent")
 		artistID := seedArtist(t, db, "No Images", "50000000-0000-0000-0000-00000000ee01")
 		followArtist(t, db, userID, artistID)
 		require.NoError(t, repo.UpdateFanart(ctx, artistID, artistMBID(t, db, artistID), nil, daysAgo(2)))
@@ -410,7 +410,7 @@ func TestArtistRepository_ListStaleOrMissingFanart(t *testing.T) {
 	// @spec components/entity/artist/list-stale-or-missing-fanart "Nothing due"
 	t.Run("Nothing due", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-fanart-none@example.com", "ext-fan-fanart-none")
+		userID := seedUser(t, db, "fan-fanart-none@example.com", "ext-fan-fanart-none")
 		followedID := seedArtist(t, db, "Fresh Followed", "50000000-0000-0000-0000-00000000ff01")
 		unfollowedID := seedArtist(t, db, "Old Unfollowed", "50000000-0000-0000-0000-00000000ff02")
 		followArtist(t, db, userID, followedID)
@@ -911,7 +911,7 @@ func TestArtistRepository_ListRefreshDue(t *testing.T) {
 	t.Run("Every artist in one slot", func(t *testing.T) {
 		cleanTables(t, db)
 		seeded := seedArtists(t, 300)
-		userID := seedUser(t, db, "Fan", "fan-refresh-due@example.com", "ext-fan-refresh-due")
+		userID := seedUser(t, db, "fan-refresh-due@example.com", "ext-fan-refresh-due")
 		followArtist(t, db, userID, seeded[0])
 
 		var listed []string
@@ -986,7 +986,7 @@ func TestArtistRepository_FanartDueParity(t *testing.T) {
 			cleanTables(t, db)
 			artistID := seedArtist(t, db, name, fmt.Sprintf("60000000-0000-0000-0000-%012d", len(name)*2+map[bool]int{false: 0, true: 1}[followed]))
 			if followed {
-				userID := seedUser(t, db, "Fan", "fan-parity@example.com", "ext-fan-parity")
+				userID := seedUser(t, db, "fan-parity@example.com", "ext-fan-parity")
 				followArtist(t, db, userID, artistID)
 			}
 			if sync != nil {

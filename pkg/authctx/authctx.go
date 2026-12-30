@@ -14,8 +14,6 @@ type Claims struct {
 	Sub string
 	// Email is the user's email address.
 	Email string
-	// Name is the user's display name.
-	Name string
 	// EmailVerified is the token's email_verified private claim, false when
 	// absent. The pre-access-token webhook appends it from the identity
 	// provider's state. Only UserService.Create reads it, for a new User;

@@ -19,7 +19,7 @@ import (
 // newFan seeds a user and returns its id; n keeps emails unique per test.
 func newFan(t *testing.T, db *rdb.Database, n string) entity.UserID {
 	t.Helper()
-	return entity.UserID(seedUser(t, db, "fan-"+n, "fan-"+n+"@example.com", "ext-fan-"+n))
+	return entity.UserID(seedUser(t, db, "fan-"+n+"@example.com", "ext-fan-"+n))
 }
 
 // fanCounter makes fan names unique across the tests of the package.

@@ -472,7 +472,7 @@ func (s *lotteryStory) createLottery(name string, start, end time.Time) entity.T
 // paying.
 func (s *lotteryStory) newFan() entity.UserID {
 	s.t.Helper()
-	userID := seedUser(s.t, s.db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	userID := seedUser(s.t, s.db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 	verifyEmail(s.t, s.db, userID)
 	return entity.UserID(userID)
 }

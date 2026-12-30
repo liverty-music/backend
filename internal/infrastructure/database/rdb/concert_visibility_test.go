@@ -109,7 +109,7 @@ func (f *visibilityFixture) firstPartySeries(visibility entity.SeriesVisibility)
 
 func (f *visibilityFixture) follower(artistIDs ...string) string {
 	f.t.Helper()
-	userID := seedUser(f.t, f.db, "Fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	userID := seedUser(f.t, f.db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 	for _, a := range artistIDs {
 		f.exec(`INSERT INTO followed_artists (user_id, artist_id) VALUES ($1, $2)`, userID, a)
 	}

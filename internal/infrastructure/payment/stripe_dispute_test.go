@@ -184,7 +184,7 @@ func TestStripeDisputes_SubmitEvidence(t *testing.T) {
 	evidence := &entity.DisputeEvidence{
 		Order:     &entity.Order{ID: "order-1", Amount: 10000, TicketCount: 1, PayTime: new(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC))},
 		EventName: "Liverty Live", EventLocalDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), VenueName: "Zepp",
-		Account:     &entity.DisputeEvidenceAccount{Name: "Fan", Email: "fan@example.com"},
+		Account:     &entity.DisputeEvidenceAccount{FullName: new("山田 花子"), Email: "fan@example.com"},
 		Tickets:     []entity.DisputeEvidenceTicket{{ID: "ticket-1", AdmitTime: new(time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)), ScannerName: "entrance scanner 1"}},
 		RefundTerms: "No returns except cancellation.",
 		Refunds:     []entity.DisputeEvidenceRefund{{Resale: true, Amount: 4500, Time: time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)}},
@@ -225,6 +225,8 @@ func TestStripeDisputes_SubmitEvidence(t *testing.T) {
 			assert.Equal(t, "true", form.Get("submit"))
 			assert.Empty(t, form.Get("evidence[refund_policy]"), "no file is sent")
 			assert.Equal(t, "fan@example.com", form.Get("evidence[customer_email_address]"))
+			// @spec components/entity/dispute/submit-evidence "User with both names"
+			assert.Equal(t, "山田 花子", form.Get("evidence[customer_name]"))
 			assert.Equal(t, "2026-11-20", form.Get("evidence[service_date]"))
 			assert.Contains(t, form.Get("evidence[product_description]"), "Zepp")
 			assert.Contains(t, form.Get("evidence[access_activity_log]"), "ticket-1 was admitted")
@@ -239,6 +241,24 @@ func TestStripeDisputes_SubmitEvidence(t *testing.T) {
 			assert.Less(t, characters, 150000)
 		})
 	}
+
+	t.Run("a user without a full name is named by email address only", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/entity/dispute/submit-evidence "User without a full name"
+		stub := newAPIStub()
+		stub.on("GET /v1/disputes/du_1", http.StatusOK, disputeBody("needs_response", "product_not_received", 1_791_000_000))
+		stub.on("POST /v1/disputes/du_1", http.StatusOK, disputeBody("under_review", "product_not_received", 0))
+		disputes := payment.NewStripeDisputesForTest("sk_test_stub", stub.serve(t), mustLogger(t))
+		nameless := *evidence
+		nameless.Account = &entity.DisputeEvidenceAccount{Email: "fan@example.com"}
+
+		require.NoError(t, disputes.SubmitEvidence(ctx, "du_1", false, &nameless))
+
+		sent := stub.sent("POST /v1/disputes/du_1")
+		require.Len(t, sent, 1)
+		assert.Equal(t, "fan@example.com", sent[0].form.Get("evidence[customer_email_address]"))
+		assert.False(t, sent[0].form.Has("evidence[customer_name]"))
+	})
 
 	t.Run("a refused submission is a failed precondition", func(t *testing.T) {
 		t.Parallel()

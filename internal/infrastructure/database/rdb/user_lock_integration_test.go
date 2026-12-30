@@ -25,7 +25,7 @@ const userLockRounds = 15
 func seedFanOfProvider(t *testing.T, db *rdb.Database) (userID, providerUserID string) {
 	t.Helper()
 	tag := guuid.NewString()
-	return seedUser(t, db, "Fan "+tag, tag+"@example.com", "ext-"+tag), "ext-" + tag
+	return seedUser(t, db, tag+"@example.com", "ext-"+tag), "ext-" + tag
 }
 
 func TestUserLock_NameAndPhoneNumberUpdatedAtOnce(t *testing.T) {

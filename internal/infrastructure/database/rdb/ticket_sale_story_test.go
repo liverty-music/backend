@@ -157,7 +157,7 @@ func (s *storySearcher) SearchPublishedSales(_ context.Context, in *entity.Publi
 func storyFan(t *testing.T, db *rdb.Database, name, lang, tz string) string {
 	t.Helper()
 	ctx := context.Background()
-	id := seedUser(t, db, name, name+"@test.com", "ext-"+name)
+	id := seedUser(t, db, name+"@test.com", "ext-"+name)
 	_, err := db.Pool.Exec(ctx, `UPDATE users SET preferred_language = $2, time_zone = $3 WHERE id = $1`, id, lang, tz)
 	require.NoError(t, err)
 	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer).Create(ctx, &entity.PushSubscription{
@@ -169,7 +169,7 @@ func storyFan(t *testing.T, db *rdb.Database, name, lang, tz string) string {
 // storyFanWithoutBrowser seeds a user who never allowed push notifications.
 func storyFanWithoutBrowser(t *testing.T, db *rdb.Database, name, lang, tz string) string {
 	t.Helper()
-	id := seedUser(t, db, name, name+"@test.com", "ext-"+name)
+	id := seedUser(t, db, name+"@test.com", "ext-"+name)
 	_, err := db.Pool.Exec(context.Background(), `UPDATE users SET preferred_language = $2, time_zone = $3 WHERE id = $1`, id, lang, tz)
 	require.NoError(t, err)
 	return id

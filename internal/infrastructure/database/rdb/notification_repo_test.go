@@ -40,7 +40,7 @@ func TestNotificationRepository_Create(t *testing.T) {
 	// @spec components/entity/notification/create "Notification recorded"
 	t.Run("Notification recorded", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-create-user", "notif-create@example.com", "ext-notif-create-01")
+		userID := seedUser(t, db, "notif-create@example.com", "ext-notif-create-01")
 		n := newTestNotification(userID)
 
 		require.NoError(t, repo.Create(ctx, n))
@@ -56,7 +56,7 @@ func TestNotificationRepository_Create(t *testing.T) {
 	// @spec components/entity/notification/create "Two notifications"
 	t.Run("Two notifications", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-two-user", "notif-two@example.com", "ext-notif-two-01")
+		userID := seedUser(t, db, "notif-two@example.com", "ext-notif-two-01")
 		first := newTestNotification(userID)
 		second := &entity.Notification{UserID: userID, Type: first.Type, Subject: first.Subject}
 
@@ -81,7 +81,7 @@ func TestNotificationRepository_Create(t *testing.T) {
 	// @spec components/entity/notification/create "Subject missing a record"
 	t.Run("Subject missing a record", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-invalid-user", "notif-invalid@example.com", "ext-notif-invalid-01")
+		userID := seedUser(t, db, "notif-invalid@example.com", "ext-notif-invalid-01")
 
 		err := repo.Create(ctx, &entity.Notification{UserID: userID, Type: entity.NotificationTypeLotteryLoss})
 
@@ -99,7 +99,7 @@ func TestNotificationRepository_Get(t *testing.T) {
 	// @spec components/entity/notification/get "Existing notification"
 	t.Run("Existing notification", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-get-user", "notif-get@example.com", "ext-notif-get-01")
+		userID := seedUser(t, db, "notif-get@example.com", "ext-notif-get-01")
 		subject := entity.NotificationSubject{
 			TicketSaleID: entity.NewID(),
 			Stage:        entity.ReminderStageApplyClose24H,
@@ -139,8 +139,8 @@ func TestNotificationRepository_MarkRead(t *testing.T) {
 	repo := rdb.NewNotificationRepository(db)
 	ctx := context.Background()
 
-	userID := seedUser(t, db, "notif-read-user", "notif-read@example.com", "ext-notif-read-01")
-	otherID := seedUser(t, db, "notif-read-other", "notif-read-other@example.com", "ext-notif-read-other-01")
+	userID := seedUser(t, db, "notif-read@example.com", "ext-notif-read-01")
+	otherID := seedUser(t, db, "notif-read-other@example.com", "ext-notif-read-other-01")
 	n := newTestNotification(userID)
 	require.NoError(t, repo.Create(ctx, n))
 
@@ -176,7 +176,7 @@ func TestNotificationRepository_ListByUser(t *testing.T) {
 	// @spec components/entity/notification/list-by-user "More than the limit"
 	t.Run("More than the limit", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-limit-user", "notif-limit@example.com", "ext-notif-limit-01")
+		userID := seedUser(t, db, "notif-limit@example.com", "ext-notif-limit-01")
 		// Each Create runs in its own transaction, so each gets a later create_time.
 		newestFirst := make([]string, 60)
 		for i := range newestFirst {
@@ -198,8 +198,8 @@ func TestNotificationRepository_ListByUser(t *testing.T) {
 	// @spec components/entity/notification/list-by-user "Another fan's notifications"
 	t.Run("Another fan's notifications", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-list-user", "notif-list@example.com", "ext-notif-list-01")
-		otherID := seedUser(t, db, "notif-list-other", "notif-list-other@example.com", "ext-notif-list-other-01")
+		userID := seedUser(t, db, "notif-list@example.com", "ext-notif-list-01")
+		otherID := seedUser(t, db, "notif-list-other@example.com", "ext-notif-list-other-01")
 		own := newTestNotification(userID)
 		require.NoError(t, repo.Create(ctx, own))
 		require.NoError(t, repo.Create(ctx, newTestNotification(otherID)))
@@ -216,7 +216,7 @@ func TestNotificationRepository_ListByUser(t *testing.T) {
 	// @spec components/entity/notification/list-by-user "No notification"
 	t.Run("No notification", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "notif-empty-user", "notif-empty@example.com", "ext-notif-empty-01")
+		userID := seedUser(t, db, "notif-empty@example.com", "ext-notif-empty-01")
 
 		got, err := repo.ListByUser(ctx, userID, 50)
 

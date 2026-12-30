@@ -100,7 +100,6 @@ func TestFromUser(t *testing.T) {
 				ID:                "u-1",
 				Email:             "test@example.com",
 				ProviderUserID:    "ext-1",
-				Name:              "Taro",
 				PreferredLanguage: "ja",
 			},
 			wantPreferredLanguage: "ja",
@@ -111,7 +110,6 @@ func TestFromUser(t *testing.T) {
 				ID:                "u-2",
 				Email:             "legacy@example.com",
 				ProviderUserID:    "ext-2",
-				Name:              "Legacy User",
 				PreferredLanguage: "",
 			},
 			wantPreferredLanguage: "",
@@ -132,7 +130,6 @@ func TestFromUser(t *testing.T) {
 			assert.Equal(t, tt.user.ID, pb.GetId().GetValue())
 			assert.Equal(t, tt.user.Email, pb.GetEmail().GetValue())
 			assert.Equal(t, tt.user.ProviderUserID, pb.GetProviderUserId().GetValue())
-			assert.Equal(t, tt.user.Name, pb.GetName())
 			assert.Equal(t, tt.wantPreferredLanguage, pb.GetPreferredLanguage())
 		})
 	}
@@ -163,6 +160,15 @@ func TestUserToProto_ProfileFields(t *testing.T) {
 		assert.Nil(t, pb.GetHome())
 		assert.Nil(t, pb.GetFullName())
 		assert.Nil(t, pb.GetPhoneNumber())
+		assert.False(t, pb.HasDisplayName())
+	})
+
+	t.Run("display name on another device", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/adapter/fan/api/rpc/user "Display name on another device"
+		pb := pb.FromUser(&entity.User{ID: "u-1", DisplayName: new("りん")})
+
+		assert.Equal(t, "りん", pb.GetDisplayName().GetValue())
 	})
 
 	t.Run("returning fan", func(t *testing.T) {
@@ -200,7 +206,6 @@ func TestNewUserFromCreateRequest(t *testing.T) {
 			claims: &authctx.Claims{
 				Sub:   "ext-123",
 				Email: "user@example.com",
-				Name:  "Hana",
 			},
 			req: func() *userv1.CreateRequest {
 				r := &userv1.CreateRequest{}
@@ -214,7 +219,6 @@ func TestNewUserFromCreateRequest(t *testing.T) {
 			claims: &authctx.Claims{
 				Sub:   "ext-456",
 				Email: "empty@example.com",
-				Name:  "Empty",
 			},
 			req:      &userv1.CreateRequest{},
 			wantLang: "",
@@ -234,7 +238,7 @@ func TestNewUserFromCreateRequest(t *testing.T) {
 			require.NotNil(t, got)
 			assert.Equal(t, tt.claims.Sub, got.ProviderUserID)
 			assert.Equal(t, tt.claims.Email, got.Email)
-			assert.Equal(t, tt.claims.Name, got.Name)
+			assert.Nil(t, got.DisplayName)
 			assert.Equal(t, tt.wantLang, got.PreferredLanguage)
 		})
 	}

@@ -215,8 +215,8 @@ func disputeEvidenceParams(e *entity.DisputeEvidence) *stripe.DisputeUpdateEvide
 	}
 	if a := e.Account; a != nil {
 		out.CustomerEmailAddress = stripe.String(a.Email)
-		if a.Name != "" {
-			out.CustomerName = stripe.String(a.Name)
+		if a.FullName != nil {
+			out.CustomerName = stripe.String(*a.FullName)
 		}
 	}
 

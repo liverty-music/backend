@@ -53,7 +53,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	// @spec components/entity/artist/list-stale-official-site "Never-checked and stale artists"
 	t.Run("Never-checked and stale artists", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-stale@example.com", "ext-fan-stale")
+		userID := seedUser(t, db, "fan-stale@example.com", "ext-fan-stale")
 		staleID := seedArtist(t, db, "Stale", "51000000-0000-0000-0000-00000000aa01")
 		neverID := seedArtist(t, db, "Never", "51000000-0000-0000-0000-00000000aa02")
 		followArtist(t, db, userID, staleID)
@@ -73,7 +73,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	// @spec components/entity/artist/list-stale-official-site "Recently checked artist"
 	t.Run("Recently checked artist", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-recent@example.com", "ext-fan-recent")
+		userID := seedUser(t, db, "fan-recent@example.com", "ext-fan-recent")
 		artistID := seedArtist(t, db, "Recent", "52000000-0000-0000-0000-00000000aa01")
 		followArtist(t, db, userID, artistID)
 		require.NoError(t, repo.MarkOfficialSiteChecked(ctx, artistID, time.Now().Add(-2*24*time.Hour)))
@@ -87,7 +87,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	// @spec components/entity/artist/list-stale-official-site "Followed artist without an official site"
 	t.Run("Followed artist without an official site", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-nosite@example.com", "ext-fan-nosite")
+		userID := seedUser(t, db, "fan-nosite@example.com", "ext-fan-nosite")
 		withSiteID := seedArtist(t, db, "With Site", "53000000-0000-0000-0000-00000000aa01")
 		noSiteID := seedArtist(t, db, "No Site", "53000000-0000-0000-0000-00000000aa02")
 		followArtist(t, db, userID, withSiteID)
@@ -103,8 +103,8 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	// @spec components/entity/artist/list-stale-official-site "Artist nobody follows"
 	t.Run("Artist nobody follows", func(t *testing.T) {
 		cleanTables(t, db)
-		user1 := seedUser(t, db, "Fan 1", "fan-1@example.com", "ext-fan-1")
-		user2 := seedUser(t, db, "Fan 2", "fan-2@example.com", "ext-fan-2")
+		user1 := seedUser(t, db, "fan-1@example.com", "ext-fan-1")
+		user2 := seedUser(t, db, "fan-2@example.com", "ext-fan-2")
 		followedID := seedArtist(t, db, "Followed Twice", "54000000-0000-0000-0000-00000000aa01")
 		seedArtist(t, db, "Unfollowed", "54000000-0000-0000-0000-00000000aa02")
 		followArtist(t, db, user1, followedID)
@@ -120,7 +120,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	// @spec components/entity/artist/list-stale-official-site "More due artists than the limit"
 	t.Run("More due artists than the limit", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-limit@example.com", "ext-fan-limit")
+		userID := seedUser(t, db, "fan-limit@example.com", "ext-fan-limit")
 		for i := range 30 {
 			artistID := seedArtist(t, db, fmt.Sprintf("Due %02d", i), fmt.Sprintf("55000000-0000-0000-0000-0000000000%02d", i))
 			followArtist(t, db, userID, artistID)
@@ -135,7 +135,7 @@ func TestArtistRepository_ListStaleOfficialSite(t *testing.T) {
 	// @spec components/entity/artist/list-stale-official-site "Nothing due"
 	t.Run("Nothing due", func(t *testing.T) {
 		cleanTables(t, db)
-		userID := seedUser(t, db, "Fan", "fan-none@example.com", "ext-fan-none")
+		userID := seedUser(t, db, "fan-none@example.com", "ext-fan-none")
 		artistID := seedArtist(t, db, "Fresh", "56000000-0000-0000-0000-00000000aa01")
 		followArtist(t, db, userID, artistID)
 		require.NoError(t, repo.MarkOfficialSiteChecked(ctx, artistID, time.Now()))

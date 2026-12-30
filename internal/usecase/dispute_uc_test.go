@@ -474,8 +474,9 @@ func (f *disputeFixture) submitted() **entity.DisputeEvidence {
 	return &got
 }
 
+// account is a User with both names: only the full name is evidence.
 func (f *disputeFixture) account() {
-	f.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", Name: "Fan", Email: "fan@example.com"}, nil).Once()
+	f.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", FullName: new("山田 花子"), DisplayName: new("りん"), Email: "fan@example.com"}, nil).Once()
 }
 
 func TestDisputeUseCase_SubmitEvidence_CheckedAgain(t *testing.T) {
@@ -626,6 +627,7 @@ func TestDisputeUseCase_SubmitEvidence_Contest(t *testing.T) {
 		assert.Equal(t, "Liverty Live", e.EventName)
 		assert.Equal(t, "Zepp", e.VenueName)
 		assert.Equal(t, "fan@example.com", e.Account.Email)
+		assert.Equal(t, new("山田 花子"), e.Account.FullName)
 		assert.Contains(t, e.RefundTerms, "公演が中止になった場合を除き")
 	})
 

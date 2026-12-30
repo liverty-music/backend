@@ -51,7 +51,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 		// @spec components/entity/ticket/admit "First admission"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 
@@ -77,7 +77,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 		// @spec components/entity/ticket/admit "Second admission"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 
@@ -97,7 +97,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 		// @spec components/entity/ticket/admit "Concurrent admissions"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner1 := seedScanner(t, db, eventID)
 		scanner2 := seedScanner(t, db, eventID)
@@ -145,7 +145,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 		// @spec components/entity/ticket/admit "Voided ticket"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 		_, err := db.Pool.Exec(ctx, `UPDATE tickets SET status = 2 WHERE id = $1`, string(ticket))
@@ -172,7 +172,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 	t.Run("scanner revoked before the admission", func(t *testing.T) {
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 		_, err := scanners.Revoke(ctx, scanner.ID, nov20(18, 30))
@@ -191,7 +191,7 @@ func TestTicketRepository_Admit(t *testing.T) {
 		// @spec components/entity/admission "Ticket voided after entry"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 		_, err := repo.Admit(ctx, ticket, scanner.ID, nov20(18, 32))
@@ -223,7 +223,7 @@ func TestWalletPublicKeyRepository(t *testing.T) {
 
 	newUser := func(t *testing.T) entity.UserID {
 		t.Helper()
-		return entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
+		return entity.UserID(seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
 	}
 
 	t.Run("first device", func(t *testing.T) {
@@ -624,7 +624,7 @@ func TestAdmissionRepository_GetByTicket(t *testing.T) {
 		// @spec components/entity/admission/get-by-ticket "Admitted ticket"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 		_, err := tickets.Admit(ctx, ticket, scanner.ID, nov20(18, 32))
@@ -640,7 +640,7 @@ func TestAdmissionRepository_GetByTicket(t *testing.T) {
 		// @spec components/entity/admission/get-by-ticket "Ticket not admitted"
 		cleanTables(t, db)
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		ticket := seedIssuedTickets(t, db, eventID, fan, 1)[0]
 		scanner := seedScanner(t, db, eventID)
 		require.NoError(t, rdb.NewRejectedScanRepository(db).Append(ctx, []*entity.RejectedScan{

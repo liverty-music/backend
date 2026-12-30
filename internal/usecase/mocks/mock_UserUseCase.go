@@ -1256,6 +1256,80 @@ func (_c *MockUserUseCase_RunSendVerification_Call) RunAndReturn(run func(ctx co
 	return _c
 }
 
+// SetDisplayName provides a mock function for the type MockUserUseCase
+func (_mock *MockUserUseCase) SetDisplayName(ctx context.Context, id string, displayName *string) (*entity.User, error) {
+	ret := _mock.Called(ctx, id, displayName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetDisplayName")
+	}
+
+	var r0 *entity.User
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *string) (*entity.User, error)); ok {
+		return returnFunc(ctx, id, displayName)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *string) *entity.User); ok {
+		r0 = returnFunc(ctx, id, displayName)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*entity.User)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, *string) error); ok {
+		r1 = returnFunc(ctx, id, displayName)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockUserUseCase_SetDisplayName_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetDisplayName'
+type MockUserUseCase_SetDisplayName_Call struct {
+	*mock.Call
+}
+
+// SetDisplayName is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - displayName *string
+func (_e *MockUserUseCase_Expecter) SetDisplayName(ctx any, id any, displayName any) *MockUserUseCase_SetDisplayName_Call {
+	return &MockUserUseCase_SetDisplayName_Call{Call: _e.mock.On("SetDisplayName", ctx, id, displayName)}
+}
+
+func (_c *MockUserUseCase_SetDisplayName_Call) Run(run func(ctx context.Context, id string, displayName *string)) *MockUserUseCase_SetDisplayName_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 *string
+		if args[2] != nil {
+			arg2 = args[2].(*string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockUserUseCase_SetDisplayName_Call) Return(user *entity.User, err error) *MockUserUseCase_SetDisplayName_Call {
+	_c.Call.Return(user, err)
+	return _c
+}
+
+func (_c *MockUserUseCase_SetDisplayName_Call) RunAndReturn(run func(ctx context.Context, id string, displayName *string) (*entity.User, error)) *MockUserUseCase_SetDisplayName_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetHome provides a mock function for the type MockUserUseCase
 func (_mock *MockUserUseCase) SetHome(ctx context.Context, id string, home *entity.Home) (*entity.User, error) {
 	ret := _mock.Called(ctx, id, home)

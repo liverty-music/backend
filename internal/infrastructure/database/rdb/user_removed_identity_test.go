@@ -17,7 +17,7 @@ func TestUserRepository_RemovedIdentity(t *testing.T) {
 	db := newTestDB(t)
 	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
-	user, err := repo.Create(ctx, newTestUser("ext-removed", "removed@example.com", "Removed"))
+	user, err := repo.Create(ctx, newTestUser("ext-removed", "removed@example.com"))
 	require.NoError(t, err)
 	require.NoError(t, repo.Delete(ctx, user.ID))
 
@@ -26,7 +26,7 @@ func TestUserRepository_RemovedIdentity(t *testing.T) {
 	t.Run("the identity of a removed user gets no new user", func(t *testing.T) {
 		announced := countAnnouncements(t, db)
 
-		_, err := repo.Create(ctx, newTestUser("ext-removed", "other@example.com", "Again"))
+		_, err := repo.Create(ctx, newTestUser("ext-removed", "other@example.com"))
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM users WHERE provider_user_id = $1`, "ext-removed"))
@@ -34,7 +34,7 @@ func TestUserRepository_RemovedIdentity(t *testing.T) {
 	})
 
 	t.Run("a user stored for a recorded identity by older code can still be removed", func(t *testing.T) {
-		recorded, err := repo.Create(ctx, newTestUser("ext-recorded", "recorded@example.com", "Recorded"))
+		recorded, err := repo.Create(ctx, newTestUser("ext-recorded", "recorded@example.com"))
 		require.NoError(t, err)
 		_, err = db.Pool.Exec(ctx, `INSERT INTO deleted_user_identities (provider_user_id) VALUES ($1)`, "ext-recorded")
 		require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestUserRepository_RemovedIdentity(t *testing.T) {
 
 	// @spec components/entity/user/create "Same email with a new identity"
 	t.Run("the email of a removed user is free for another identity", func(t *testing.T) {
-		_, err := repo.Create(ctx, newTestUser("ext-removed-new", "removed@example.com", "New"))
+		_, err := repo.Create(ctx, newTestUser("ext-removed-new", "removed@example.com"))
 
 		assert.NoError(t, err)
 	})
@@ -61,7 +61,7 @@ func TestUserRepository_CreateWhileTheUserIsRemoved(t *testing.T) {
 	db := newTestDB(t)
 	repo := rdb.NewUserRepository(db, testAnnouncer)
 	ctx := context.Background()
-	user, err := repo.Create(ctx, newTestUser("ext-racing", "racing@example.com", "Racing"))
+	user, err := repo.Create(ctx, newTestUser("ext-racing", "racing@example.com"))
 	require.NoError(t, err)
 	created := make(chan error, 1)
 
@@ -70,7 +70,7 @@ func TestUserRepository_CreateWhileTheUserIsRemoved(t *testing.T) {
 			return err
 		}
 		go func() {
-			_, err := repo.Create(ctx, newTestUser("ext-racing", "racing-2@example.com", "Again"))
+			_, err := repo.Create(ctx, newTestUser("ext-racing", "racing-2@example.com"))
 			created <- err
 		}()
 		testutil.Eventually(t, func() bool {
@@ -100,14 +100,14 @@ func TestUserRepository_ForgetRemovedIdentity(t *testing.T) {
 
 	// @spec components/entity/user/forget-removed-identity "Recorded identity"
 	t.Run("no record of a recorded identity remains", func(t *testing.T) {
-		user, err := repo.Create(ctx, newTestUser("ext-forgotten", "forgotten@example.com", "Forgotten"))
+		user, err := repo.Create(ctx, newTestUser("ext-forgotten", "forgotten@example.com"))
 		require.NoError(t, err)
 		require.NoError(t, repo.Delete(ctx, user.ID))
 
 		require.NoError(t, repo.ForgetRemovedIdentity(ctx, "ext-forgotten"))
 
 		assert.False(t, rowExists(t, db, `SELECT 1 FROM deleted_user_identities WHERE provider_user_id = $1`, "ext-forgotten"))
-		_, err = repo.Create(ctx, newTestUser("ext-forgotten", "forgotten-again@example.com", "Again"))
+		_, err = repo.Create(ctx, newTestUser("ext-forgotten", "forgotten-again@example.com"))
 		assert.NoError(t, err, "Create no longer refuses the identity")
 	})
 

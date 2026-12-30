@@ -75,13 +75,13 @@ func databaseOf(t *testing.T, db *rdb.Database) testutil.TestDatabase {
 }
 
 // seedUser inserts a minimal user record and returns its ID.
-func seedUser(t *testing.T, db *rdb.Database, name, email, providerUserID string) string {
+func seedUser(t *testing.T, db *rdb.Database, email, providerUserID string) string {
 	t.Helper()
 	ctx := context.Background()
 	id := uuid.NewV7().String()
 	_, err := db.Pool.Exec(ctx,
-		`INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, $4, 'ja')`,
-		id, name, email, providerUserID,
+		`INSERT INTO users (id, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, 'ja')`,
+		id, email, providerUserID,
 	)
 	require.NoError(t, err)
 	return id

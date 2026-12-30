@@ -31,7 +31,7 @@ type UserUseCase interface {
 	// Idempotent behavior: when the underlying repository reports a unique
 	// violation and a user already exists for the supplied provider_user_id, the
 	// existing entity is returned with no error and no UserCreated event is
-	// published. The existing row's email, name, and home fields are NOT
+	// published. The existing row's email, display name and home are NOT
 	// overwritten — the duplicate call is a read, not an upsert.
 	//
 	// A unique violation on email by a different provider_user_id is NOT
@@ -39,7 +39,7 @@ type UserUseCase interface {
 	//
 	// # Possible errors
 	//
-	//  - InvalidArgument: If email or name is invalid, or home is malformed.
+	//  - InvalidArgument: If email or display name is invalid, or home is malformed.
 	//  - AlreadyExists: If the email is already claimed by a different identity.
 	//  - FailedPrecondition: If the account of this identity was removed.
 	Create(ctx context.Context, params *entity.NewUser) (*entity.User, error)
@@ -64,6 +64,15 @@ type UserUseCase interface {
 	//
 	//  - NotFound: If the user does not exist.
 	SetPreferredLanguage(ctx context.Context, id, lang string) (*entity.User, error)
+
+	// SetDisplayName sets or changes the user's display name, or removes it
+	// when displayName is nil, and returns the updated user.
+	//
+	// # Possible errors
+	//
+	//  - InvalidArgument: If the display name breaks the display name rule.
+	//  - NotFound: If the user does not exist.
+	SetDisplayName(ctx context.Context, id string, displayName *string) (*entity.User, error)
 
 	// SetHome sets or changes the user's home area.
 	//
@@ -482,6 +491,9 @@ func (uc *userUseCase) Create(ctx context.Context, params *entity.NewUser) (*ent
 	if err := params.ValidateEmail(); err != nil {
 		return nil, err
 	}
+	if err := entity.ValidateDisplayName(params.DisplayName); err != nil {
+		return nil, err
+	}
 	if params.Home != nil {
 		if err := uc.checkHome(ctx, params.Home); err != nil {
 			return nil, err
@@ -620,6 +632,12 @@ func (uc *userUseCase) checkHome(ctx context.Context, home *entity.Home) error {
 		return err
 	}
 	return home.CheckArea(area)
+}
+
+// SetDisplayName sets, changes or removes the user's display name. The
+// repository checks the rule, and its failures are returned as they are.
+func (uc *userUseCase) SetDisplayName(ctx context.Context, id string, displayName *string) (*entity.User, error) {
+	return uc.userRepo.UpdateDisplayName(ctx, id, displayName)
 }
 
 // SetHome sets or changes the user's home Area after checking it names a

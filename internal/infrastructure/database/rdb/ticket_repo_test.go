@@ -15,7 +15,7 @@ import (
 // seedFanUser seeds a user with unique email and provider user ID.
 func seedFanUser(t *testing.T, db *rdb.Database) string {
 	t.Helper()
-	return seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	return seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 }
 
 func TestTicketRepository_ListByUser(t *testing.T) {

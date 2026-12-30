@@ -226,7 +226,7 @@ func TestEmailVerificationRepository_Confirm(t *testing.T) {
 		require.Len(t, announced, 1)
 		assert.Equal(t, fan.Email, announced[0].GetEmail().GetValue(), "the previous email")
 		assert.True(t, announced[0].GetEmailVerified(), "the previous email was verified")
-		assert.Empty(t, announced[0].GetName())
+		assert.Nil(t, announced[0].GetDisplayName())
 	})
 
 	t.Run("taken meanwhile", func(t *testing.T) {

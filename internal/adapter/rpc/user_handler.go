@@ -79,7 +79,7 @@ func (h *UserHandler) Get(ctx context.Context, _ *userv1.GetRequest) (*userv1.Ge
 func (h *UserHandler) Create(ctx context.Context, req *userv1.CreateRequest) (*userv1.CreateResponse, error) {
 	// Extract JWT claims from authenticated context (set by auth interceptor).
 	// This is critical for security — we extract all identity fields from validated JWT claims
-	// (provider_user_id, email, name) and never trust client-provided identity data.
+	// (provider_user_id, email) and never trust client-provided identity data.
 	claims, err := pb.GetClaimsFromContext(ctx)
 	if err != nil {
 		return nil, err
@@ -201,6 +201,36 @@ func (h *UserHandler) SetHome(ctx context.Context, req *userv1.SetHomeRequest) (
 
 	return &userv1.SetHomeResponse{
 		User: pb.FromUser(updatedUser),
+	}, nil
+}
+
+// SetDisplayName sets or changes the signed-in caller's display name; a
+// request without one removes it.
+func (h *UserHandler) SetDisplayName(ctx context.Context, req *userv1.SetDisplayNameRequest) (*userv1.SetDisplayNameResponse, error) {
+	// The value is checked before the caller is resolved, so a malformed one
+	// fails the same way for every caller, as in SetPreferredLanguage.
+	displayName := pb.ToDisplayName(req.DisplayName)
+	if err := entity.ValidateDisplayName(displayName); err != nil {
+		return nil, err
+	}
+
+	providerUserID, err := pb.GetExternalUserID(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	caller, err := h.userUseCase.ResolveCaller(ctx, providerUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	user, err := h.userUseCase.SetDisplayName(ctx, caller.ID, displayName)
+	if err != nil {
+		return nil, err
+	}
+
+	return &userv1.SetDisplayNameResponse{
+		User: pb.FromUser(user),
 	}, nil
 }
 

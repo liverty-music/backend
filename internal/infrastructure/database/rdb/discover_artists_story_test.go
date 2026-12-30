@@ -236,7 +236,7 @@ func found(namesAndMBIDs ...string) []*entity.Artist {
 func (s *discoverStory) follow(artistID string) {
 	s.t.Helper()
 	ext := uuid.NewV4().String()
-	userID := seedUser(s.t, s.db, "Fan", ext+"@example.com", ext)
+	userID := seedUser(s.t, s.db, ext+"@example.com", ext)
 	require.NoError(s.t, s.follows.Follow(s.ctx, userID, artistID))
 }
 

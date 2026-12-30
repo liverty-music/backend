@@ -87,7 +87,7 @@ func TestUserCreate_EmailVerified(t *testing.T) {
 		return user
 	}
 	claimsOfNewFan := func(verified bool) *authctx.Claims {
-		return &authctx.Claims{Sub: uuid.NewString(), Email: uuid.NewString() + "@example.test", Name: "fan", EmailVerified: verified}
+		return &authctx.Claims{Sub: uuid.NewString(), Email: uuid.NewString() + "@example.test", EmailVerified: verified}
 	}
 	stored := func(t *testing.T, id string) bool {
 		t.Helper()

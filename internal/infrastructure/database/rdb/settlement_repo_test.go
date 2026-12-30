@@ -82,7 +82,7 @@ func TestSettlementRepository_Integration(t *testing.T) {
 
 	eventID := seedPublishedEvent(t, db)
 	stock := seedStockForEvent(t, db, eventID, entity.TicketSaleMethodLottery, 100, 4)
-	userID := seedUser(t, db, "settlement-fan", entity.NewID()+"@example.test", entity.NewID())
+	userID := seedUser(t, db, entity.NewID()+"@example.test", entity.NewID())
 	entryID := seedWonEntryForSettlement(t, db, stock, userID)
 
 	organizerID := entity.NewID()
@@ -170,7 +170,7 @@ func TestSettlementRepository_Integration(t *testing.T) {
 	// @spec components/entity/settlement/mark-released "Failure changes nothing"
 	t.Run("MarkReleased rolls back the status flip when a split update fails", func(t *testing.T) {
 		// A fresh user keeps one entry per user, sale and event.
-		otherUserID := seedUser(t, db, "settlement-fan-2", entity.NewID()+"@example.test", entity.NewID())
+		otherUserID := seedUser(t, db, entity.NewID()+"@example.test", entity.NewID())
 		otherEntryID := seedWonEntryForSettlement(t, db, stock, otherUserID)
 		_, created := seedOrderForSettlement(t, db, issuanceRepo, otherEntryID, organizerID, eventID, settledAt)
 

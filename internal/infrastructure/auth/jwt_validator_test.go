@@ -387,7 +387,6 @@ func TestValidateToken(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Equal(t, tt.want.sub, claims.Sub)
 			assert.Equal(t, tt.want.email, claims.Email)
-			assert.Equal(t, tt.want.name, claims.Name)
 			assert.Equal(t, tt.want.emailVerified, claims.EmailVerified)
 		})
 	}

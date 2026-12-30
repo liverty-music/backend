@@ -85,10 +85,10 @@ func lockUserElsewhere(t *testing.T, clone testutil.TestDatabase, userID string)
 	return release
 }
 
-// renameUser changes the user's name under the User's lock.
+// renameUser changes the user's full name, the column these tests write, under the User's lock.
 func renameUser(ctx context.Context, db *rdb.Database, userID, name string) error {
 	return rdb.NewTransactor(db).LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
-		_, err := db.Pool.Exec(ctx, `UPDATE users SET name = $2 WHERE id = $1`, userID, name)
+		_, err := db.Pool.Exec(ctx, `UPDATE users SET full_name = $2 WHERE id = $1`, userID, name)
 		return err
 	})
 }
@@ -96,7 +96,7 @@ func renameUser(ctx context.Context, db *rdb.Database, userID, name string) erro
 func userName(t *testing.T, db *rdb.Database, userID string) string {
 	t.Helper()
 	var name string
-	require.NoError(t, db.Pool.QueryRow(context.Background(), `SELECT name FROM users WHERE id = $1`, userID).Scan(&name))
+	require.NoError(t, db.Pool.QueryRow(context.Background(), `SELECT full_name FROM users WHERE id = $1`, userID).Scan(&name))
 	return name
 }
 
@@ -110,13 +110,13 @@ func TestConnectionLimits_StuckProcess(t *testing.T) {
 	stuck := openTestDB(t, clone, 1, rdb.WithConnectionParameter("idle_in_transaction_session_timeout", limit.String()))
 
 	users := rdb.NewUserRepository(stuck, testAnnouncer)
-	userID := seedUser(t, other, "before", "stuck@example.com", "stuck")
+	userID := seedUser(t, other, "stuck@example.com", "stuck")
 	goOn := make(chan struct{})
 	locked := make(chan struct{})
 	ended := make(chan error, 1)
 	go func() {
 		ended <- rdb.NewTransactor(stuck).LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
-			if _, err := stuck.Pool.Exec(ctx, `UPDATE users SET name = 'half' WHERE id = $1`, userID); err != nil {
+			if _, err := stuck.Pool.Exec(ctx, `UPDATE users SET full_name = 'half' WHERE id = $1`, userID); err != nil {
 				return err
 			}
 			close(locked)
@@ -150,7 +150,7 @@ func TestConnectionLimits_KilledProcess(t *testing.T) {
 	ctx := context.Background()
 	clone := testutil.NewDatabase(t)
 	other := openTestDB(t, clone, 2)
-	userID := seedUser(t, other, "before", "killed@example.com", "killed")
+	userID := seedUser(t, other, "killed@example.com", "killed")
 
 	// The proxy closes the connections without a cancel request, as the end of
 	// a killed process does.
@@ -203,7 +203,8 @@ func TestConnectionLimits_LockWait(t *testing.T) {
 	t.Run("a call gives up a lock after 5 seconds", func(t *testing.T) {
 		t.Parallel()
 		ctx := bounded(t)
-		userID := seedUser(t, api, "before", "long@example.com", "long")
+		userID := seedUser(t, api, "long@example.com", "long")
+		require.NoError(t, renameUser(ctx, api, userID, "before"))
 		release := lockUserElsewhere(t, clone, userID)
 		start := time.Now()
 
@@ -238,7 +239,7 @@ func TestConnectionLimits_LockWait(t *testing.T) {
 	t.Run("a call goes on when the lock is released", func(t *testing.T) {
 		t.Parallel()
 		ctx := bounded(t)
-		userID := seedUser(t, api, "before", "short@example.com", "short")
+		userID := seedUser(t, api, "short@example.com", "short")
 		release := lockUserElsewhere(t, clone, userID)
 		released := time.AfterFunc(time.Second, release)
 		defer released.Stop()
@@ -254,7 +255,7 @@ func TestConnectionLimits_LockWait(t *testing.T) {
 		ctx := bounded(t)
 		// The pool as the workflow worker opens it: without a wait limit.
 		worker := openTestDB(t, clone, 1)
-		userID := seedUser(t, api, "before", "step@example.com", "step")
+		userID := seedUser(t, api, "step@example.com", "step")
 		release := lockUserElsewhere(t, clone, userID)
 		released := time.AfterFunc(apiLockWait+time.Second, release)
 		defer released.Stop()

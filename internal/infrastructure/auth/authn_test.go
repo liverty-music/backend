@@ -60,7 +60,6 @@ func TestNewAuthFunc(t *testing.T) {
 				m.On("ValidateToken", mock.Anything, "valid-token").Return(&authctx.Claims{
 					Sub:   "user-123",
 					Email: "test@example.com",
-					Name:  "Test User",
 				}, nil)
 				return m
 			},
@@ -68,7 +67,6 @@ func TestNewAuthFunc(t *testing.T) {
 				claimsEqual: &authctx.Claims{
 					Sub:   "user-123",
 					Email: "test@example.com",
-					Name:  "Test User",
 				},
 			},
 		},
@@ -142,7 +140,6 @@ func TestNewAuthFunc(t *testing.T) {
 				m.On("ValidateToken", mock.Anything, "valid-token").Return(&authctx.Claims{
 					Sub:   "user-789",
 					Email: "public@example.com",
-					Name:  "Public User",
 				}, nil)
 				return m
 			},
@@ -150,7 +147,6 @@ func TestNewAuthFunc(t *testing.T) {
 				claimsEqual: &authctx.Claims{
 					Sub:   "user-789",
 					Email: "public@example.com",
-					Name:  "Public User",
 				},
 			},
 		},
@@ -225,7 +221,6 @@ func TestClaimsBridgeInterceptor(t *testing.T) {
 				return authn.SetInfo(context.Background(), &authctx.Claims{
 					Sub:   "user-456",
 					Email: "bridge@example.com",
-					Name:  "Bridge User",
 				})
 			},
 			want: want{
@@ -233,7 +228,6 @@ func TestClaimsBridgeInterceptor(t *testing.T) {
 				claims: &authctx.Claims{
 					Sub:   "user-456",
 					Email: "bridge@example.com",
-					Name:  "Bridge User",
 				},
 			},
 		},

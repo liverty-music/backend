@@ -280,7 +280,7 @@ func TestStory_RunAnEventFromTheOrganizerConsole(t *testing.T) {
 
 		// A fan holds two tickets of the event with a registered wallet key.
 		fanKey := testutil.NewDeviceKey(t)
-		fanID := entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
+		fanID := entity.UserID(seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
 		tickets := seedIssuedTickets(t, db, eventID, string(fanID), 2)
 		_, _, err := rdb.NewWalletPublicKeyRepository(db).Register(s.ctx, fanID, fanKey.PublicKey(t), time.Now())
 		require.NoError(t, err)

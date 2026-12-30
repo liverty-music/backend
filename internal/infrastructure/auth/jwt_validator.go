@@ -135,21 +135,15 @@ func (v *JWTValidator) WithAcceptedIssuers(issuers []string) *JWTValidator {
 	return &cp
 }
 
-// optionalProfileClaims returns the name claim (optional, empty when absent)
-// and the email_verified claim of the token's private claims; email_verified is
-// false when the claim is absent (fail-closed).
-func optionalProfileClaims(token jwt.Token) (name string, emailVerified bool) {
-	if nameVal, ok := token.Field("name"); ok {
-		if nameStr, ok := nameVal.(string); ok {
-			name = nameStr
-		}
-	}
+// emailVerifiedClaim returns the email_verified claim of the token's private
+// claims; false when the claim is absent (fail-closed).
+func emailVerifiedClaim(token jwt.Token) bool {
 	if evVal, ok := token.Field("email_verified"); ok {
 		if evBool, ok := evVal.(bool); ok {
-			emailVerified = evBool
+			return evBool
 		}
 	}
-	return name, emailVerified
+	return false
 }
 
 // ValidateToken validates a JWT token and returns the claims.
@@ -221,7 +215,7 @@ func (v *JWTValidator) parse(ctx context.Context, tokenString string) (*authctx.
 		return nil, time.Time{}, fmt.Errorf("email claim is not a string")
 	}
 
-	name, emailVerified := optionalProfileClaims(token)
+	emailVerified := emailVerifiedClaim(token)
 
 	// Extract Zitadel project role names from the token.
 	//
@@ -248,7 +242,6 @@ func (v *JWTValidator) parse(ctx context.Context, tokenString string) (*authctx.
 	return &authctx.Claims{
 		Sub:             sub,
 		Email:           emailStr,
-		Name:            name,
 		EmailVerified:   emailVerified,
 		Roles:           roles,
 		Audiences:       audiences,

@@ -48,6 +48,39 @@ func ValidatePersonalDetails(fullName, phoneNumber *string) error {
 	return nil
 }
 
+// DisplayNameMaxLen is the longest display name accepted, in Unicode code
+// points.
+const DisplayNameMaxLen = 20
+
+// displayNameRe is the form of a display name. It is the pattern of the proto's
+// DisplayName, so the server answers as the generated validation does.
+//
+// It names what may not come first (marks, separators, the categories Cc, Cf,
+// Co and Cs, and the letters and symbols drawn blank: U+115F, U+1160, U+2800,
+// U+3164, U+FFA0) instead of listing what may, so a code point Unicode has not
+// assigned yet passes: an emoji newer than the server's Unicode version is
+// accepted. \p{C} would not do, as it includes unassigned code points. After
+// the first character, control characters, line and paragraph separators,
+// characters that change the writing direction and the blank ones are refused,
+// and the last character is not white space.
+var displayNameRe = regexp.MustCompile(`^[^\p{M}\p{Z}\p{Cc}\p{Cf}\p{Co}\p{Cs}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]` +
+	`(?:[^\p{Cc}\p{Zl}\p{Zp}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]*` +
+	`[^\p{Z}\p{Cc}\p{Zl}\p{Zp}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}])?$`)
+
+// ValidateDisplayName reports whether name follows the User's display name
+// rule: when given, 1 to 20 Unicode code points of the form [displayNameRe]
+// describes. A nil value is absent, which is valid. It fails with
+// InvalidArgument, which callers return as it is.
+func ValidateDisplayName(name *string) error {
+	if name == nil {
+		return nil
+	}
+	if utf8.RuneCountInString(*name) > DisplayNameMaxLen || !displayNameRe.MatchString(*name) {
+		return apperr.New(codes.InvalidArgument, "display name must be 1 to 20 characters, without leading or trailing spaces, control or invisible characters")
+	}
+	return nil
+}
+
 // countryCodeRe validates ISO 3166-1 alpha-2 country codes (e.g., "JP", "US").
 var countryCodeRe = regexp.MustCompile(`^[A-Z]{2}$`)
 
@@ -141,8 +174,10 @@ type User struct {
 	// existing User's address does not count. The payment gates and passkey
 	// recovery read it.
 	EmailVerified bool
-	// Name is the user's display name.
-	Name string
+	// DisplayName is the public name the user chose, shown on the images they
+	// share ([ValidateDisplayName]); nil while they have none. It is never
+	// derived from another value, and two users may have the same one.
+	DisplayName *string
 	// PreferredLanguage is the user's preferred ISO 639-1 two-letter language code
 	// (e.g., "en", "ja"). A User always has one; Create requires it.
 	PreferredLanguage string
@@ -181,8 +216,9 @@ type NewUser struct {
 	// EmailVerified is whether the code emailed to Email was typed during
 	// sign-up (User.EmailVerified of the new User).
 	EmailVerified bool
-	// Name is the user's display name.
-	Name string
+	// DisplayName is the display name the user chose before signing up
+	// (User.DisplayName of the new User); nil when they chose none.
+	DisplayName *string
 	// PreferredLanguage is the user's preferred ISO 639-1 two-letter language code
 	// (e.g., "en", "ja"). A User always has one; Create requires it.
 	PreferredLanguage string
@@ -209,7 +245,7 @@ func CreateUser(params *NewUser) *User {
 		ProviderUserID:    params.ProviderUserID,
 		Email:             params.Email,
 		EmailVerified:     params.EmailVerified,
-		Name:              params.Name,
+		DisplayName:       params.DisplayName,
 		PreferredLanguage: params.PreferredLanguage,
 		TimeZone:          params.TimeZone,
 	}
@@ -228,11 +264,13 @@ func (u *User) EmailLanguage() string {
 // UserRepository defines the interface for user data access.
 type UserRepository interface {
 	// Create stores a new User with the email as given, in its own letter
-	// case, and, when params.Home is set, its Home together with it.
+	// case, its display name when params.DisplayName is set and, when
+	// params.Home is set, its Home together with it.
 	//
 	// # Possible errors
 	//
-	//  - InvalidArgument: params is nil or its preferred language is empty.
+	//  - InvalidArgument: params is nil, its preferred language is empty or
+	//    its display name breaks the display name rule. Nothing is stored.
 	//  - AlreadyExists: another User has the same provider user ID or the
 	//    same email; two emails are the same when they are equal with letter
 	//    case ignored. Nothing is stored.
@@ -345,6 +383,17 @@ type UserRepository interface {
 	//
 	//  - NotFound: If the user does not exist.
 	UpdateHome(ctx context.Context, id string, home *Home) (*User, error)
+
+	// UpdateDisplayName sets the user's display name to the given one, or
+	// removes it when displayName is nil, changes no other attribute and
+	// returns the updated user. It announces nothing.
+	//
+	// # Possible errors
+	//
+	//  - InvalidArgument: the id is empty or the display name breaks the
+	//    display name rule. Nothing changes.
+	//  - NotFound: If the user does not exist.
+	UpdateDisplayName(ctx context.Context, id string, displayName *string) (*User, error)
 
 	// UpdatePersonalDetails sets the user's full name and phone number to the
 	// given values (nil stores the value as absent), leaves the user's

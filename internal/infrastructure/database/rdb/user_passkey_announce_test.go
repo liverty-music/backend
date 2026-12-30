@@ -30,7 +30,7 @@ import (
 // own.
 func newUniqueUser() *entity.NewUser {
 	tag := uuid.NewV7().String()
-	return &entity.NewUser{ProviderUserID: "ext-" + tag, Email: tag + "@example.com", Name: "Display Name", PreferredLanguage: "ja"}
+	return &entity.NewUser{ProviderUserID: "ext-" + tag, Email: tag + "@example.com", PreferredLanguage: "ja"}
 }
 
 func usersAnnounced(t *testing.T, db *rdb.Database, mark string, subject, userID string) []*entityv1.User {
@@ -58,7 +58,41 @@ func TestUserRepository_CreateAnnounces(t *testing.T) {
 		require.Len(t, got, 1)
 		assert.Equal(t, params.ProviderUserID, got[0].GetProviderUserId().GetValue())
 		assert.Equal(t, params.Email, got[0].GetEmail().GetValue())
-		assert.Empty(t, got[0].GetName(), "no display name")
+		assert.Nil(t, got[0].GetDisplayName())
+		assert.Nil(t, got[0].GetFullName())
+		assert.Nil(t, got[0].GetPhoneNumber())
+	})
+
+	t.Run("a new user with a display name", func(t *testing.T) {
+		// @spec components/entity/user/create "New user"
+		params := newUniqueUser()
+		params.DisplayName = new("りん")
+		mark := announcementMark(t, db)
+
+		user, err := repo.Create(ctx, params)
+
+		require.NoError(t, err)
+		got := usersAnnounced(t, db, mark, entity.SubjectUserCreated, user.ID)
+		require.Len(t, got, 1)
+		assert.Nil(t, got[0].GetDisplayName(), "no announcement carries it")
+	})
+
+	t.Run("a user with every name", func(t *testing.T) {
+		// @spec components/infrastructure/backend/process/event-delivery "New user announced"
+		params := newUniqueUser()
+		params.DisplayName = new("りん")
+		user, err := repo.Create(ctx, params)
+		require.NoError(t, err)
+		_, err = repo.UpdatePersonalDetails(ctx, user.ID, new("山田 花子"), new("+819012345678"))
+		require.NoError(t, err)
+		mark := announcementMark(t, db)
+
+		require.NoError(t, repo.RecordLogin(ctx, user.ID, time.Now()))
+
+		got := usersAnnounced(t, db, mark, entity.SubjectUserSignedIn, user.ID)
+		require.Len(t, got, 1)
+		assert.Equal(t, params.Email, got[0].GetEmail().GetValue())
+		assert.Nil(t, got[0].GetDisplayName())
 		assert.Nil(t, got[0].GetFullName())
 		assert.Nil(t, got[0].GetPhoneNumber())
 	})
@@ -133,7 +167,7 @@ func TestUserRepository_RecordLogin(t *testing.T) {
 		got := usersAnnounced(t, db, mark, entity.SubjectUserSignedIn, u.ID)
 		require.Len(t, got, 1)
 		assert.True(t, got[0].GetLastLoginTime().AsTime().Equal(at12))
-		assert.Empty(t, got[0].GetName())
+		assert.Nil(t, got[0].GetDisplayName())
 	})
 
 	t.Run("same or older sign-in", func(t *testing.T) {
