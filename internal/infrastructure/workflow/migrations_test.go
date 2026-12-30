@@ -74,6 +74,18 @@ func versions(lines []string) []int {
 	return vs
 }
 
+// failingBuilds returns lines without the IF NOT EXISTS of a concurrent index
+// build. DBOS prints it, and our migrations leave it out so that the next try
+// after a build that was cut fails instead of dropping the old index
+// (db-migration-workflow skill). The migrations before that rule still have it.
+func failingBuilds(lines []string) []string {
+	builds := make([]string, len(lines))
+	for i, line := range lines {
+		builds[i] = strings.Replace(line, "INDEX CONCURRENTLY IF NOT EXISTS ", "INDEX CONCURRENTLY ", 1)
+	}
+	return builds
+}
+
 // TestDBOSMigrationsMatchModule fails when the pinned DBOS module and the
 // committed Atlas migrations disagree, most often because the module was
 // bumped without the migration its new system tables need (OpenSpec change
@@ -94,7 +106,7 @@ func TestDBOSMigrationsMatchModule(t *testing.T) {
 	require.NoError(t, err)
 	wantLines := strings.Split(strings.Join(want, "\n"), "\n")
 
-	if !assert.Equal(t, wantLines, committed) {
+	if !assert.Equal(t, failingBuilds(wantLines), failingBuilds(committed)) {
 		have := map[int]bool{}
 		for _, v := range versions(committed) {
 			have[v] = true
@@ -103,7 +115,7 @@ func TestDBOSMigrationsMatchModule(t *testing.T) {
 			if !have[v] {
 				t.Logf("the module has DBOS migration %d and later, which no Atlas migration holds: add one with the output of "+
 					"`go run github.com/dbos-inc/dbos-transact-golang/cmd/dbos@<version in go.mod> migrate --print-migrations %d` "+
-					"between the BEGIN and END markers (backend/AGENTS.md, \"Durable workflows\")", v, v)
+					"between the BEGIN and END markers, without IF NOT EXISTS after INDEX CONCURRENTLY (backend/AGENTS.md, \"Durable workflows\")", v, v)
 				break
 			}
 		}

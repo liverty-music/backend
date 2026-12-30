@@ -39,10 +39,27 @@ Production migrations are handled by the **Atlas Kubernetes Operator** — the b
 When adding a new migration:
 1. Edit `schema.sql` to the desired state first; never write a schema migration by hand (functions are the exception, see "Function migrations"). Lock-safety rules for the generated SQL (concurrent indexes, `NOT VALID` constraints, expand and contract) are in the `postgres-migration` skill.
 2. Generate the file with `scripts/atlas-dev.sh atlas migrate diff --env local <descriptive_name>` (needs Docker for the dev database). An empty diff means no migration is needed. An unexpected `DROP` + `CREATE` pair means `schema.sql` drifted from the migrations; fix `schema.sql` instead of the generated file.
-3. To add data changes (a backfill) or `-- atlas:txmode none` (required for `CREATE INDEX CONCURRENTLY`), edit the generated file and run `atlas migrate hash --env local`. The generated file needs no other edit: its names are unqualified and no `SET search_path` is required, because production, the local database, CI's test database and the dev database of `migrate diff` and `migrate validate` all apply migrations with `search_path=app`. Older files start with `SET search_path TO app, public;` from the time the dev database had no search path; leave them as they are.
+3. To add data changes (a backfill) or `-- atlas:txmode none` (required for `CREATE INDEX CONCURRENTLY`), edit the generated file. Every file also gets the statement of "Lock waits, and migrations without a transaction" below; then run `atlas migrate hash --env local`. It needs no other edit: its names are unqualified and no `SET search_path` is required, because production, the local database, CI's test database and the dev database of `migrate diff` and `migrate validate` all apply migrations with `search_path=app`. Older files start with `SET search_path TO app, public;` from the time the dev database had no search path; leave them as they are.
 4. Add the new file to `k8s/atlas/base/kustomization.yaml` under `configMapGenerator.files`.
 5. Run `scripts/check-migration-drift.sh` (kustomization listing, `schema.sql` changed with the migrations, `atlas migrate validate` through `scripts/atlas-dev.sh`, timestamp order against `origin/main`) and `make lint-schema`.
 6. All of these changes go in the same PR.
+
+#### Lock waits, and migrations without a transaction
+
+While a migration waits for a table, every call that needs the table queues behind it. So the first statement of every migration is:
+
+```sql
+SET LOCAL lock_timeout = '5s';
+```
+
+A migration that waits longer for a lock fails, changes nothing, and the operator tries it again. `atlas migrate diff` does not write the line: add it and run `atlas migrate hash --env local`. The limit is a statement of the migration and not a parameter of the operator's connection, because there it would also cut the index builds below.
+
+A file with `-- atlas:txmode none` (needed for `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY`) has no such line: a concurrent build waits for every open transaction of the table, but no call queues behind it. It follows another rule: **no `IF NOT EXISTS` after `CREATE INDEX CONCURRENTLY`.** A build that is cut leaves an index that the database cannot use (`pg_index.indisvalid` is false). With `IF NOT EXISTS` the next try finds the name taken, goes on, drops the index that was to be replaced and reports success (reproduced on 2026-12-30). Without it, the next try stops there with `relation "<name>" already exists`, and the old index stays.
+
+- **To repair a build that was cut**, sign in as `postgres` (break-glass login in the cloud-provisioning runbook `cloud-sql-access.md`), check that `indisvalid` of the named index is false, and run `DROP INDEX CONCURRENTLY <name>;`. The operator's next try builds the index again.
+- **A change that locks a table with traffic** (`ALTER TABLE`) goes in a file of its own, with a transaction, because nothing limits its wait in a file without one.
+
+`TestMigrations_LockLimitAndIndexBuilds` rejects a file that breaks one of the two rules.
 
 #### Reference data (areas and time zones)
 
