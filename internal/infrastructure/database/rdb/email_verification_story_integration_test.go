@@ -68,20 +68,60 @@ func TestEmailVerification_StrangerAtTheMistypedAddress(t *testing.T) {
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 }
 
-// The identity provider's flag says nothing about the product's: a User signed
-// up with a token that calls the address verified has not confirmed a code.
-func TestUserCreate_AddressVerifiedAtTheIdentityProviderOnly(t *testing.T) {
+// A new User's email is verified exactly when the sign-up confirmed it, and
+// what the identity provider says later changes nothing.
+func TestUserCreate_EmailVerified(t *testing.T) {
 	t.Parallel()
-	// @spec components/entity/user "Address verified at the identity provider only"
 	db := newTestDB(t)
 	ctx := context.Background()
 	users := rdb.NewUserRepository(db, testAnnouncer)
-	claims := &authctx.Claims{Sub: uuid.NewString(), Email: uuid.NewString() + "@example.test", Name: "fan", EmailVerified: true}
-
-	created, err := users.Create(ctx, pb.NewUserFromCreateRequest(claims, &userv1.CreateRequest{PreferredLanguage: "ja"}))
+	logger, err := logging.New()
 	require.NoError(t, err)
+	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil, usecase.PasskeyMailers{},
+		usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(db), time.Now, logger)
 
-	got, err := users.Get(ctx, created.ID)
-	require.NoError(t, err)
-	assert.False(t, got.EmailVerified)
+	signUp := func(t *testing.T, claims *authctx.Claims) *entity.User {
+		t.Helper()
+		user, err := uc.Create(ctx, pb.NewUserFromCreateRequest(claims, &userv1.CreateRequest{PreferredLanguage: "ja"}))
+		require.NoError(t, err)
+		return user
+	}
+	claimsOfNewFan := func(verified bool) *authctx.Claims {
+		return &authctx.Claims{Sub: uuid.NewString(), Email: uuid.NewString() + "@example.test", Name: "fan", EmailVerified: verified}
+	}
+	stored := func(t *testing.T, id string) bool {
+		t.Helper()
+		got, err := users.Get(ctx, id)
+		require.NoError(t, err)
+		return got.EmailVerified
+	}
+
+	t.Run("typed the code during sign-up", func(t *testing.T) {
+		// @spec components/entity/user "New User"
+		created := signUp(t, claimsOfNewFan(true))
+
+		assert.True(t, created.EmailVerified)
+		assert.True(t, stored(t, created.ID))
+	})
+
+	t.Run("nobody confirmed the address", func(t *testing.T) {
+		// @spec components/entity/user "New User without the code"
+		created := signUp(t, claimsOfNewFan(false))
+
+		assert.False(t, created.EmailVerified)
+		assert.False(t, stored(t, created.ID))
+	})
+
+	t.Run("the identity provider reports the address verified afterwards", func(t *testing.T) {
+		// @spec components/entity/user "Address verified at the identity provider later"
+		claims := claimsOfNewFan(false)
+		created := signUp(t, claims)
+
+		claims.EmailVerified = true
+		again := signUp(t, claims)
+
+		assert.Equal(t, created.ID, again.ID)
+		assert.False(t, again.EmailVerified)
+		assert.False(t, stored(t, created.ID))
+	})
 }

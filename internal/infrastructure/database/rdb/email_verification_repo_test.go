@@ -38,9 +38,7 @@ func TestEmailVerificationRepository_CreateAndGet(t *testing.T) {
 		// @spec components/entity/email-verification/create "First one"
 		// @spec components/entity/email-verification/get "Still in progress"
 		// @spec components/entity/email-verification/get-by-user-id "One in progress"
-		// @spec components/entity/user "New User"
 		fan := newVerificationFan(t, users, "")
-		assert.False(t, fan.EmailVerified)
 
 		v, err := repo.Create(ctx, fan.ID, "new@example.com")
 

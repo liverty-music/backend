@@ -51,31 +51,45 @@ func appendClaims(t *testing.T, handler http.Handler, body string) []map[string]
 	return resp.AppendClaims
 }
 
-func TestPreAccessTokenHandler_HumanUser_InjectsEmailClaim(t *testing.T) {
+func TestPreAccessTokenHandler_Claims(t *testing.T) {
 	t.Parallel()
-	validator := mocks.NewMockTokenValidator(t)
-	validator.EXPECT().ValidateWebhookToken(mock.Anything, "signed-body").Return(tokenWith(t, map[string]any{
-		"user": map[string]any{"human": map[string]any{"email": "alice@example.com"}},
-	}), nil)
-	handler := webhook.NewPreAccessTokenHandler(validator, newLogger(t))
+	email := map[string]any{"key": "email", "value": "alice@example.com"}
+	tests := []struct {
+		name string
+		user map[string]any
+		want []map[string]any
+	}{
+		{
+			// @spec components/adapter/fan/api/webhook/pre-access-token "Verified address"
+			name: "verified address",
+			user: map[string]any{"human": map[string]any{"email": "alice@example.com", "is_email_verified": true}},
+			want: []map[string]any{email, {"key": "email_verified", "value": true}},
+		},
+		{
+			// @spec components/adapter/fan/api/webhook/pre-access-token "Payload without the flag"
+			name: "payload without the flag",
+			user: map[string]any{"human": map[string]any{"email": "alice@example.com"}},
+			want: []map[string]any{email, {"key": "email_verified", "value": false}},
+		},
+		{
+			// @spec components/adapter/fan/api/webhook/pre-access-token "Machine user"
+			name: "machine user, which has no human object",
+			user: map[string]any{"id": "312909075212468632"},
+			want: []map[string]any{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			validator := mocks.NewMockTokenValidator(t)
+			validator.EXPECT().ValidateWebhookToken(mock.Anything, "signed-body").Return(tokenWith(t, map[string]any{"user": tt.user}), nil)
+			handler := webhook.NewPreAccessTokenHandler(validator, newLogger(t))
 
-	claims := appendClaims(t, handler, "signed-body")
+			claims := appendClaims(t, handler, "signed-body")
 
-	assert.Equal(t, []map[string]any{{"key": "email", "value": "alice@example.com"}}, claims)
-}
-
-func TestPreAccessTokenHandler_MachineUser_OmitsEmailClaim(t *testing.T) {
-	t.Parallel()
-	validator := mocks.NewMockTokenValidator(t)
-	// Machine users have no `user.human` object at all.
-	validator.EXPECT().ValidateWebhookToken(mock.Anything, "signed-body").Return(tokenWith(t, map[string]any{
-		"user": map[string]any{"id": "312909075212468632"},
-	}), nil)
-	handler := webhook.NewPreAccessTokenHandler(validator, newLogger(t))
-
-	claims := appendClaims(t, handler, "signed-body")
-
-	assert.Empty(t, claims)
+			assert.Equal(t, tt.want, claims)
+		})
+	}
 }
 
 func TestPreAccessTokenHandler_InvalidToken_Returns401(t *testing.T) {

@@ -280,8 +280,46 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 	})
 
-	// User.Create stored nothing, so it announced nothing and no
-	// verification email is started.
+	for _, tt := range []struct {
+		name     string
+		verified bool
+	}{
+		// @spec components/usecase/user/create "Confirmed during sign-up"
+		{name: "stores the email as verified when the sign-up confirmed it", verified: true},
+		// @spec components/usecase/user/create "Not confirmed during sign-up"
+		{name: "stores the email as not verified when the sign-up did not confirm it", verified: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := newUserTestDeps(t)
+			params := &entity.NewUser{PreferredLanguage: "ja", ProviderUserID: "ext-new", Email: "new@example.com", EmailVerified: tt.verified}
+			d.repo.EXPECT().Create(ctx, params).RunAndReturn(func(_ context.Context, p *entity.NewUser) (*entity.User, error) {
+				return entity.CreateUser(p), nil
+			}).Once()
+
+			result, err := d.uc.Create(ctx, params)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.verified, result.EmailVerified)
+		})
+	}
+
+	// @spec components/usecase/user/create "Existing User"
+	t.Run("leaves the verified state of an existing user as it is", func(t *testing.T) {
+		t.Parallel()
+		d := newUserTestDeps(t)
+		params := &entity.NewUser{PreferredLanguage: "ja", ProviderUserID: "ext-existing", Email: "existing@example.com", EmailVerified: true}
+		d.repo.EXPECT().Create(ctx, params).Return(nil, apperr.New(codes.AlreadyExists, "duplicate user")).Once()
+		d.repo.EXPECT().GetByProviderUserID(ctx, "ext-existing").
+			Return(&entity.User{ID: "user-existing-1", ProviderUserID: "ext-existing", Email: "existing@example.com"}, nil).Once()
+
+		result, err := d.uc.Create(ctx, params)
+
+		require.NoError(t, err)
+		assert.False(t, result.EmailVerified)
+	})
+
+	// User.Create stored nothing, so it announced nothing.
 	// @spec components/usecase/user/create "Same identity again"
 	t.Run("idempotent — duplicate provider_user_id returns existing user", func(t *testing.T) {
 		t.Parallel()

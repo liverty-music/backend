@@ -115,8 +115,8 @@ func GetExternalUserID(ctx context.Context) (string, error) {
 
 // NewUserFromCreateRequest converts JWT claims and a CreateRequest to a domain NewUser.
 //
-// Security note: All identity fields (provider_user_id, email, name) are extracted from
-// validated JWT claims to prevent client-side identity tampering. The home and
+// Security note: All identity fields (provider_user_id, email, email_verified, name) are
+// extracted from validated JWT claims to prevent client-side identity tampering. The home and
 // preferred_language fields are client-provided data accepted at signup.
 //
 // preferred_language is optional in the proto; an absent field returns an empty string
@@ -130,6 +130,7 @@ func NewUserFromCreateRequest(claims *authctx.Claims, req *userv1.CreateRequest)
 	return &entity.NewUser{
 		ProviderUserID:    claims.Sub,
 		Email:             claims.Email,
+		EmailVerified:     claims.EmailVerified,
 		Name:              claims.Name,
 		Home:              ToHome(req.GetHome()),
 		PreferredLanguage: req.GetPreferredLanguage(),

@@ -106,8 +106,8 @@ const (
 	`
 
 	insertUserQuery = `
-		INSERT INTO users (id, provider_user_id, email, name, preferred_language, time_zone)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO users (id, provider_user_id, email, email_verified, name, preferred_language, time_zone)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 
 	// deleteUserQuery removes the user and records its identity as removed, in
@@ -268,7 +268,7 @@ func (r *UserRepository) Create(ctx context.Context, params *entity.NewUser) (*e
 	// Keep NULL = "never asserted" for time_zone: callers carry it as a Go
 	// string, so an unfilled field arrives here as the empty string.
 	_, err = tx.Exec(ctx, insertUserQuery,
-		user.ID, params.ProviderUserID, params.Email, params.Name,
+		user.ID, params.ProviderUserID, params.Email, params.EmailVerified, params.Name,
 		params.PreferredLanguage,
 		nullStringFromEmpty(params.TimeZone),
 	)

@@ -17,8 +17,9 @@ type Claims struct {
 	// Name is the user's display name.
 	Name string
 	// EmailVerified is the token's email_verified private claim, false when
-	// absent. The pre-access-token webhook appends only email, so it says
-	// nothing about the User: whether a User's email is verified is
+	// absent. The pre-access-token webhook appends it from the identity
+	// provider's state. Only UserService.Create reads it, for a new User;
+	// whether an existing User's email is verified is
 	// entity.User.EmailVerified.
 	EmailVerified bool
 	// Roles is the list of Zitadel project role names the caller holds.
