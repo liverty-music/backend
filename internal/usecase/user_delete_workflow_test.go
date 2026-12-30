@@ -431,7 +431,7 @@ func TestUserUseCase_RunDeleteUser(t *testing.T) {
 
 	t.Run("removes nothing without identity removal configured", func(t *testing.T) {
 		t.Parallel()
-		d := newUserTestDepsNoVerifier(t) // no expectation: a read or removal fails the test
+		d := newUserTestDepsBare(t) // no expectation: a read or removal fails the test
 
 		_, err := d.uc.RunDeleteUser(ctx, &inlineFlow{}, request)
 

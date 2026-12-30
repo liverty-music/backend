@@ -43,11 +43,6 @@ func NewPostmarkPasskeyChangeSenderForTest(fanWebBaseURL string, japanTime *time
 	return newPostmarkPasskeyChangeSender(fanWebBaseURL, japanTime, apiURL, testConfig(serverToken), logger)
 }
 
-// NewPostmarkEmailVerificationSenderForTest points the sender at a stub Postmark API.
-func NewPostmarkEmailVerificationSenderForTest(codes EmailVerificationCodeIssuer, fanWebBaseURL, apiURL, serverToken string, logger *logging.Logger) *PostmarkEmailVerificationSender {
-	return newPostmarkEmailVerificationSender(codes, fanWebBaseURL, apiURL, testConfig(serverToken), logger)
-}
-
 // NewPostmarkLotteryLossSenderForTest points the sender at a stub Postmark API.
 func NewPostmarkLotteryLossSenderForTest(apiURL, serverToken string, logger *logging.Logger) *PostmarkLotteryLossSender {
 	return newPostmarkLotteryLossSender(apiURL, testConfig(serverToken), logger)

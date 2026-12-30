@@ -22,27 +22,18 @@ func TestIdentityUserUseCase(t *testing.T) {
 
 	t.Run("passes each call to its port and returns the result", func(t *testing.T) {
 		t.Parallel()
-		codesPort := ucmocks.NewMockEmailVerificationCodes(t)
 		links := ucmocks.NewMockPasskeyRegistrationCodes(t)
 		remover := entitymocks.NewMockIdentityRemover(t)
-		codesPort.EXPECT().IssueEmailVerificationCode(ctx, "sub-1").Return("fan@example.com", "ABC123", nil).Once()
-		codesPort.EXPECT().VerifyEmail(ctx, "sub-1", "ABC123").Return(nil).Once()
 		links.EXPECT().GetIdentityEmail(ctx, "sub-1").
 			Return(&entity.IdentityEmail{Address: "fan@example.com", Verified: true, Organization: "org-1"}, nil).Once()
 		links.EXPECT().CreatePasskeyRegistrationLink(ctx, "sub-1", "org-1").Return("https://link", nil).Once()
 		remover.EXPECT().DeleteIdentity(ctx, "sub-1").Return(nil).Once()
 		emails := entitymocks.NewMockIdentityEmailSetter(t)
 		emails.EXPECT().SetIdentityEmail(ctx, "sub-1", "new@example.com").Return(nil).Once()
-		uc := usecase.NewIdentityUserUseCase(codesPort, links, remover, emails)
+		uc := usecase.NewIdentityUserUseCase(links, remover, emails)
 
-		address, code, err := uc.IssueEmailVerificationCode(ctx, "sub-1")
+		link, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
 		require.NoError(t, err)
-		assert.Equal(t, "fan@example.com", address)
-		assert.Equal(t, "ABC123", code)
-		require.NoError(t, uc.VerifyEmail(ctx, "sub-1", "ABC123"))
-		linkAddress, link, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
-		require.NoError(t, err)
-		assert.Equal(t, "fan@example.com", linkAddress)
 		assert.Equal(t, "https://link", link)
 		assert.NoError(t, uc.DeleteIdentity(ctx, "sub-1"))
 		assert.NoError(t, uc.SetIdentityEmail(ctx, "sub-1", "new@example.com"))
@@ -50,23 +41,16 @@ func TestIdentityUserUseCase(t *testing.T) {
 
 	t.Run("keeps the port's error code", func(t *testing.T) {
 		t.Parallel()
-		codesPort := ucmocks.NewMockEmailVerificationCodes(t)
 		links := ucmocks.NewMockPasskeyRegistrationCodes(t)
 		remover := entitymocks.NewMockIdentityRemover(t)
-		codesPort.EXPECT().IssueEmailVerificationCode(ctx, "sub-1").Return("", "", apperr.New(codes.FailedPrecondition, "verified")).Once()
-		codesPort.EXPECT().VerifyEmail(ctx, "sub-1", "bad").Return(apperr.New(codes.InvalidArgument, "bad code")).Once()
 		links.EXPECT().GetIdentityEmail(ctx, "sub-1").Return(nil, apperr.New(codes.NotFound, "gone")).Once()
 		remover.EXPECT().DeleteIdentity(ctx, "sub-1").Return(apperr.New(codes.Internal, "failed")).Once()
 		emails := entitymocks.NewMockIdentityEmailSetter(t)
 		emails.EXPECT().SetIdentityEmail(ctx, "sub-1", "new@example.com").Return(apperr.New(codes.AlreadyExists, "taken")).Once()
-		uc := usecase.NewIdentityUserUseCase(codesPort, links, remover, emails)
+		uc := usecase.NewIdentityUserUseCase(links, remover, emails)
 
-		var err error
 		assert.ErrorIs(t, uc.SetIdentityEmail(ctx, "sub-1", "new@example.com"), apperr.ErrAlreadyExists)
-		_, _, err = uc.IssueEmailVerificationCode(ctx, "sub-1")
-		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
-		assert.ErrorIs(t, uc.VerifyEmail(ctx, "sub-1", "bad"), apperr.ErrInvalidArgument)
-		_, _, err = uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
+		_, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
 		assert.ErrorIs(t, uc.DeleteIdentity(ctx, "sub-1"), apperr.ErrInternal)
 	})
@@ -79,12 +63,11 @@ func TestIdentityUserUseCase(t *testing.T) {
 		links.EXPECT().GetIdentityEmail(ctx, "sub-1").
 			Return(&entity.IdentityEmail{Address: "fan@example.com", Verified: false, Organization: "org-1"}, nil).Once()
 		links.EXPECT().CreatePasskeyRegistrationLink(ctx, "sub-1", "org-1").Return("https://login.example/link", nil).Once()
-		uc := usecase.NewIdentityUserUseCase(ucmocks.NewMockEmailVerificationCodes(t), links, entitymocks.NewMockIdentityRemover(t), entitymocks.NewMockIdentityEmailSetter(t))
+		uc := usecase.NewIdentityUserUseCase(links, entitymocks.NewMockIdentityRemover(t), entitymocks.NewMockIdentityEmailSetter(t))
 
-		address, link, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
+		link, err := uc.IssuePasskeyRegistrationLink(ctx, "sub-1")
 
 		require.NoError(t, err)
-		assert.Equal(t, "fan@example.com", address)
 		assert.Equal(t, "https://login.example/link", link)
 	})
 }

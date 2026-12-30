@@ -65,8 +65,7 @@ type OrganizationRepository struct {
 }
 
 // NewOrganizationRepository creates an OrganizationRepository that authenticates
-// to the Zitadel Management API using a machine user's private key JWT — the
-// same pattern as NewEmailVerifier in this package.
+// to the Zitadel Management API using a machine user's private key JWT.
 //
 // r is the route to the sign-in service.
 // provisionerKeyPath is the path to the organizer-provisioner machine key JSON.

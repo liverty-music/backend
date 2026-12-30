@@ -103,80 +103,8 @@ func (_c *MockIdentityUserUseCase_DeleteIdentity_Call) RunAndReturn(run func(ctx
 	return _c
 }
 
-// IssueEmailVerificationCode provides a mock function for the type MockIdentityUserUseCase
-func (_mock *MockIdentityUserUseCase) IssueEmailVerificationCode(ctx context.Context, providerUserID string) (string, string, error) {
-	ret := _mock.Called(ctx, providerUserID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for IssueEmailVerificationCode")
-	}
-
-	var r0 string
-	var r1 string
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, string, error)); ok {
-		return returnFunc(ctx, providerUserID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) string); ok {
-		r0 = returnFunc(ctx, providerUserID)
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) string); ok {
-		r1 = returnFunc(ctx, providerUserID)
-	} else {
-		r1 = ret.Get(1).(string)
-	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, string) error); ok {
-		r2 = returnFunc(ctx, providerUserID)
-	} else {
-		r2 = ret.Error(2)
-	}
-	return r0, r1, r2
-}
-
-// MockIdentityUserUseCase_IssueEmailVerificationCode_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IssueEmailVerificationCode'
-type MockIdentityUserUseCase_IssueEmailVerificationCode_Call struct {
-	*mock.Call
-}
-
-// IssueEmailVerificationCode is a helper method to define mock.On call
-//   - ctx context.Context
-//   - providerUserID string
-func (_e *MockIdentityUserUseCase_Expecter) IssueEmailVerificationCode(ctx any, providerUserID any) *MockIdentityUserUseCase_IssueEmailVerificationCode_Call {
-	return &MockIdentityUserUseCase_IssueEmailVerificationCode_Call{Call: _e.mock.On("IssueEmailVerificationCode", ctx, providerUserID)}
-}
-
-func (_c *MockIdentityUserUseCase_IssueEmailVerificationCode_Call) Run(run func(ctx context.Context, providerUserID string)) *MockIdentityUserUseCase_IssueEmailVerificationCode_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockIdentityUserUseCase_IssueEmailVerificationCode_Call) Return(address string, code string, err error) *MockIdentityUserUseCase_IssueEmailVerificationCode_Call {
-	_c.Call.Return(address, code, err)
-	return _c
-}
-
-func (_c *MockIdentityUserUseCase_IssueEmailVerificationCode_Call) RunAndReturn(run func(ctx context.Context, providerUserID string) (string, string, error)) *MockIdentityUserUseCase_IssueEmailVerificationCode_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // IssuePasskeyRegistrationLink provides a mock function for the type MockIdentityUserUseCase
-func (_mock *MockIdentityUserUseCase) IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (string, string, error) {
+func (_mock *MockIdentityUserUseCase) IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (string, error) {
 	ret := _mock.Called(ctx, providerUserID)
 
 	if len(ret) == 0 {
@@ -184,9 +112,8 @@ func (_mock *MockIdentityUserUseCase) IssuePasskeyRegistrationLink(ctx context.C
 	}
 
 	var r0 string
-	var r1 string
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, string, error)); ok {
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, error)); ok {
 		return returnFunc(ctx, providerUserID)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, string) string); ok {
@@ -194,17 +121,12 @@ func (_mock *MockIdentityUserUseCase) IssuePasskeyRegistrationLink(ctx context.C
 	} else {
 		r0 = ret.Get(0).(string)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string) string); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = returnFunc(ctx, providerUserID)
 	} else {
-		r1 = ret.Get(1).(string)
+		r1 = ret.Error(1)
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, string) error); ok {
-		r2 = returnFunc(ctx, providerUserID)
-	} else {
-		r2 = ret.Error(2)
-	}
-	return r0, r1, r2
+	return r0, r1
 }
 
 // MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IssuePasskeyRegistrationLink'
@@ -237,12 +159,12 @@ func (_c *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call) Run(run fun
 	return _c
 }
 
-func (_c *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call) Return(address string, link string, err error) *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call {
-	_c.Call.Return(address, link, err)
+func (_c *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call) Return(link string, err error) *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call {
+	_c.Call.Return(link, err)
 	return _c
 }
 
-func (_c *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call) RunAndReturn(run func(ctx context.Context, providerUserID string) (string, string, error)) *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call {
+func (_c *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call) RunAndReturn(run func(ctx context.Context, providerUserID string) (string, error)) *MockIdentityUserUseCase_IssuePasskeyRegistrationLink_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -306,69 +228,6 @@ func (_c *MockIdentityUserUseCase_SetIdentityEmail_Call) Return(err error) *Mock
 }
 
 func (_c *MockIdentityUserUseCase_SetIdentityEmail_Call) RunAndReturn(run func(ctx context.Context, providerUserID string, email string) error) *MockIdentityUserUseCase_SetIdentityEmail_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// VerifyEmail provides a mock function for the type MockIdentityUserUseCase
-func (_mock *MockIdentityUserUseCase) VerifyEmail(ctx context.Context, providerUserID string, code string) error {
-	ret := _mock.Called(ctx, providerUserID, code)
-
-	if len(ret) == 0 {
-		panic("no return value specified for VerifyEmail")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
-		r0 = returnFunc(ctx, providerUserID, code)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockIdentityUserUseCase_VerifyEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'VerifyEmail'
-type MockIdentityUserUseCase_VerifyEmail_Call struct {
-	*mock.Call
-}
-
-// VerifyEmail is a helper method to define mock.On call
-//   - ctx context.Context
-//   - providerUserID string
-//   - code string
-func (_e *MockIdentityUserUseCase_Expecter) VerifyEmail(ctx any, providerUserID any, code any) *MockIdentityUserUseCase_VerifyEmail_Call {
-	return &MockIdentityUserUseCase_VerifyEmail_Call{Call: _e.mock.On("VerifyEmail", ctx, providerUserID, code)}
-}
-
-func (_c *MockIdentityUserUseCase_VerifyEmail_Call) Run(run func(ctx context.Context, providerUserID string, code string)) *MockIdentityUserUseCase_VerifyEmail_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockIdentityUserUseCase_VerifyEmail_Call) Return(err error) *MockIdentityUserUseCase_VerifyEmail_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockIdentityUserUseCase_VerifyEmail_Call) RunAndReturn(run func(ctx context.Context, providerUserID string, code string) error) *MockIdentityUserUseCase_VerifyEmail_Call {
 	_c.Call.Return(run)
 	return _c
 }

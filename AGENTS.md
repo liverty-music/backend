@@ -45,7 +45,7 @@ A fact is announced by the entity behavior that stores it, in the same transacti
     - Its queue is the one of the service it calls. A service with a limit of its own gets a queue of its own (`RegisterRateLimitedQueue`).
     - It is tried again for 7 days while it fails with Unavailable or DeadlineExceeded, then an admin is told; any other error tells an admin at once. A shorter `Timeout` is for work a person waits for.
 - A receiver decodes the protobuf payload, reads values not on the entity by id, and names its own guard against a repeated delivery (a send time, a unique key, a workflow named after the announcement id, PostHog's `uuid`): a worker that stops after the effect and before the record of the step runs it again.
-- A request for one receiver with no stored change behind it is not an announcement: the requester starts the receiver's workflow through `usecase.Workflows`, named `<workflow name>:<business key>`, so a repeated request starts nothing new. When every call is a new request (an email verification resend, a passkey recovery link), the key is a fresh id per allowed call and the requester's rate limit bounds how often it runs.
+- A request for one receiver with no stored change behind it is not an announcement: the requester starts the receiver's workflow through `usecase.Workflows`, named `<workflow name>:<business key>`, so a repeated request starts nothing new. When every call is a new request (a passkey recovery link), the key is a fresh id per allowed call and the requester's rate limit bounds how often it runs.
 
 ## Key Technical Decisions
 

@@ -398,17 +398,12 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 }
 
 // registerAccountWorkflows registers the workflows of a fan's account. The
-// worker's UserUseCase sends the verification codes and the passkey recovery
-// links the fan API requests, the verification email of each new User and the
-// change email of each announced Passkey, and removes the accounts whose
-// deletion the APIs accepted; it starts nothing. The passkey use case records each passkey notice, whose
+// worker's UserUseCase sends the passkey recovery links the fan API requests
+// and the change email of each announced Passkey, and removes the accounts
+// whose deletion the APIs accepted; it starts nothing. The passkey use case records each passkey notice, whose
 // removal waits for the run of the same passkey's addition.
 func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *config.WorkerConfig, db *rdb.Database, announcer rdb.Announcer, japanTime *time.Location,
 	followPlans entity.FollowPlanSubscriptions, logger *logging.Logger) error {
-	emailVerifier, err := newEmailVerifier(&cfg.AccountEmailConfig, logger)
-	if err != nil {
-		return err
-	}
 	changeEmails, err := newPasskeyChangeEmailSender(&cfg.AccountEmailConfig, japanTime, logger)
 	if err != nil {
 		return err
@@ -431,7 +426,7 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 		Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), infrapayment.NewNoopOrderPayments(logger)),
 		Now:            time.Now,
 	}
-	users := usecase.NewUserUseCase(rdb.NewUserRepository(db, announcer), rdb.NewAreaRepository(db), deletionReads, nil, emailVerifier, nil,
+	users := usecase.NewUserUseCase(rdb.NewUserRepository(db, announcer), rdb.NewAreaRepository(db), deletionReads, nil,
 		newIdentityRemover(&cfg.AccountEmailConfig),
 		usecase.PasskeyMailers{
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
@@ -446,10 +441,8 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 	workflow.Register(rt, usecase.WorkflowNotifyEmailChange, users.RunNotifyEmailChange)
 	workflow.Register(rt, usecase.WorkflowApplyEmailChange, users.RunApplyEmailChange)
 	registerEmailVerificationWorkflows(rt, cfg, codeKey, db, announcer, logger)
-	workflow.Register(rt, usecase.WorkflowReissueEmailVerification, users.RunReissueEmailVerification)
 	workflow.Register(rt, usecase.WorkflowSendPasskeyRecoveryLink, users.RunSendPasskeyRecoveryLink)
 	workflow.Register(rt, usecase.WorkflowNotifyPasskeyChange, users.RunNotifyPasskeyChange)
-	workflow.Register(rt, usecase.WorkflowSendVerification, users.RunSendVerification)
 	workflow.Register(rt, usecase.WorkflowDeleteUser, users.RunDeleteUser)
 	workflow.Register(rt, usecase.WorkflowForgetRemovedIdentity, users.RunForgetRemovedIdentity)
 

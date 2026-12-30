@@ -30,7 +30,7 @@ func TestConnectServer_AccessLogRecordsClientAddress(t *testing.T) {
 	require.NoError(t, err)
 
 	userUC := usecasemocks.NewMockUserUseCase(t)
-	userUC.EXPECT().VerifyEmail(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	userUC.EXPECT().RequestPasskeyRecovery(mock.Anything, mock.Anything).Return().Once()
 	handler := func(s *connect.Server) {
 		userv1connect.RegisterUserServiceHandler(s, rpc.NewUserHandler(userUC, nil, logger))
 	}
@@ -40,10 +40,10 @@ func TestConnectServer_AccessLogRecordsClientAddress(t *testing.T) {
 	t.Cleanup(ts.Close)
 	client := userv1connect.NewUserServiceClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL)))
 
-	_, req := verifyEmailRequest("019a0000-0000-7000-8000-000000000001", "AB12CD", "203.0.113.5")
+	_, req := passkeyRecoveryRequest("fan@example.com", "203.0.113.5")
 	ctx := throughLoadBalancer(context.Background(), "203.0.113.5")
 	ctx = withHeader(ctx, "X-Forwarded-For", "192.0.2.1,203.0.113.5,198.51.100.1")
-	_, err = client.VerifyEmail(ctx, req)
+	_, err = client.RequestPasskeyRecovery(ctx, req)
 	require.NoError(t, err)
 	ts.Close() // waits for the handler, so its entry is written
 

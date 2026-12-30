@@ -80,13 +80,12 @@ func TestUserHandler_NotSignedIn(t *testing.T) {
 		_, updateErr := client.Update(ctx, &userv1.UpdateRequest{PhoneNumber: &entitypb.PhoneNumber{Value: "+819098765432"}})
 		_, langErr := client.SetPreferredLanguage(ctx, &userv1.SetPreferredLanguageRequest{PreferredLanguage: "en"})
 		_, homeErr := client.SetHome(ctx, &userv1.SetHomeRequest{Home: &entitypb.Home{CountryCode: "JP", Level_1: "JP-13"}})
-		_, resendErr := client.ResendEmailVerification(ctx, &userv1.ResendEmailVerificationRequest{})
 		// @spec components/adapter/fan/api/rpc/user "Not signed in"
 		_, nameErr := client.SetDisplayName(ctx, &userv1.SetDisplayNameRequest{DisplayName: &entitypb.DisplayName{Value: "りん"}})
 		_, blockersErr := client.ListDeletionBlockers(ctx, &userv1.ListDeletionBlockersRequest{})
 		_, deleteErr := client.Delete(ctx, &userv1.DeleteRequest{IdToken: "id-token"})
 
-		for _, err := range []error{getErr, createErr, updateErr, langErr, homeErr, resendErr, blockersErr, deleteErr, nameErr} {
+		for _, err := range []error{getErr, createErr, updateErr, langErr, homeErr, blockersErr, deleteErr, nameErr} {
 			assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 		}
 	})
@@ -265,7 +264,6 @@ func TestUserHandler_Get(t *testing.T) {
 		assert.Nil(t, (&userv1.SetHomeRequest{}).ProtoReflect().Descriptor().Fields().ByName("user_id"), "SetHomeRequest names no User")
 		assert.Nil(t, (&userv1.SetPreferredLanguageRequest{}).ProtoReflect().Descriptor().Fields().ByName("user_id"), "SetPreferredLanguageRequest names no User")
 		assert.Nil(t, (&userv1.UpdateRequest{}).ProtoReflect().Descriptor().Fields().ByName("user_id"), "UpdateRequest names no User")
-		assert.Nil(t, (&userv1.ResendEmailVerificationRequest{}).ProtoReflect().Descriptor().Fields().ByName("user_id"), "ResendEmailVerificationRequest names no User")
 	})
 
 	// @spec components/adapter/fan/api/rpc/user "Caller has no account"
@@ -643,48 +641,6 @@ func TestUserHandler_SetPreferredLanguage(t *testing.T) {
 				})
 
 				assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-			})
-		}
-	})
-}
-
-func TestUserHandler_ResendEmailVerification(t *testing.T) {
-	t.Parallel()
-
-	// @spec components/adapter/fan/api/rpc/user "Caller resends their own email"
-	t.Run("delegate to the usecase with the caller's identity", func(t *testing.T) {
-		t.Parallel()
-		h, userUC := newUserHandler(t)
-		userUC.EXPECT().ResendEmailVerification(mock.Anything, testCallerExtID).Return(nil).Once()
-
-		resp, err := h.ResendEmailVerification(authedCtx(testCallerExtID), &userv1.ResendEmailVerificationRequest{})
-
-		require.NoError(t, err)
-		assert.NotNil(t, resp)
-	})
-
-	// @spec components/adapter/fan/api/rpc/user "Usecase failure returned unchanged"
-	t.Run("return the usecase failure unchanged", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name    string
-			ucErr   error
-			wantErr error
-		}{
-			{"ResourceExhausted on rate limit", apperr.New(apperr.ErrResourceExhausted.Code, "resend rate limit exceeded"), apperr.ErrResourceExhausted},
-			{"Unavailable when the request cannot be announced", apperr.New(apperr.ErrUnavailable.Code, "announce email verification resend request"), apperr.ErrUnavailable},
-			{"NotFound when the caller has no User", apperr.New(apperr.ErrNotFound.Code, "user not found"), apperr.ErrNotFound},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				h, userUC := newUserHandler(t)
-				userUC.EXPECT().ResendEmailVerification(mock.Anything, testCallerExtID).Return(tc.ucErr).Once()
-
-				resp, err := h.ResendEmailVerification(authedCtx(testCallerExtID), &userv1.ResendEmailVerificationRequest{})
-
-				assert.Nil(t, resp)
-				assert.ErrorIs(t, err, tc.wantErr)
 			})
 		}
 	})

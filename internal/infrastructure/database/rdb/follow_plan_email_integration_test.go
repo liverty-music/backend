@@ -62,7 +62,7 @@ func TestFollowPlanSubscribe_EmailChangedMeanwhile(t *testing.T) {
 	subscriptions := entitymocks.NewMockFollowPlanSubscriptions(t)
 	identities := entitymocks.NewMockIdentityEmailSetter(t)
 	identities.EXPECT().SetIdentityEmail(mock.Anything, fan.ProviderUserID, changed).Return(nil)
-	userUC := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil,
+	userUC := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil,
 		usecase.PasskeyMailers{}, usecase.FollowPlanEnding{},
 		usecase.EmailChangePorts{Identities: identities, Plans: plans, Customers: subscriptions},
 		rdb.NewTransactor(db), time.Now, logger)

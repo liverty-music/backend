@@ -27,13 +27,11 @@ packages:
       ConcertSearchRepository: {}
       ConcertSearcher: {}
       DisputeRepository: {}
-      EmailCodeVerifier: {}
       EmailChangeNoticeSender: {}
       EmailFinder: {}
       EmailRepository: {}
       EmailVerificationMailer: {}
       EmailVerificationRepository: {}
-      EmailVerifier: {}
       EventRepository: {}
       FollowPlanRepository: {}
       FollowPlanSubscriptions: {}
@@ -96,12 +94,6 @@ packages:
   github.com/liverty-music/backend/internal/adapter/webhook:
     interfaces:
       TokenValidator: {}
-  github.com/liverty-music/backend/internal/infrastructure/mail:
-    interfaces:
-      EmailVerificationCodeIssuer: {}
-  github.com/liverty-music/backend/internal/infrastructure/zitadel:
-    interfaces:
-      EmailCodeClient: {}
   github.com/liverty-music/backend/internal/infrastructure/auth:
     interfaces:
       TokenValidator: {}
@@ -123,7 +115,6 @@ packages:
       ConcertUseCase: {}
       ConcertsByIDsReader: {}
       DisputeStarter: {}
-      EmailVerificationCodes: {}
       EmailVerificationUseCase: {}
       EventOrganizerRepository: {}
       EventPublishStatePort: {}

@@ -133,6 +133,7 @@ func TestEmailVerificationUseCase_Create(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/email-verification/create "Verified old address"
 		// @spec components/usecase/email-verification/create "Another code"
+		// @spec components/infrastructure/backend/process/identity-provider-credentials "Fan requests a verification resend"
 		// @spec components/usecase/email-verification/create "Another code for a new address"
 		d := newVerificationDeps(t)
 		d.user(true)

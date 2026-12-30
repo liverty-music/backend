@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -40,51 +39,6 @@ func (f *retryingFlow) Step(ctx context.Context, _ string, fn func(context.Conte
 // Transaction is a step that tries again, as in the workflow runtime.
 func (f *retryingFlow) Transaction(ctx context.Context, name string, fn func(context.Context) ([]byte, error), opts ...usecase.StepOption) ([]byte, error) {
 	return f.Step(ctx, name, fn, opts...)
-}
-
-func TestUserUseCase_RunReissueEmailVerification(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	user := &entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}
-
-	t.Run("sends a fresh code to the User of the request", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
-
-		_, err := d.uc.RunReissueEmailVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
-
-		require.NoError(t, err)
-	})
-
-	// @spec components/usecase/user/reissue-email-verification "Identity provider down"
-	t.Run("tries the step again and sends once the identity provider answers", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).
-			Return("", apperr.New(codes.Unavailable, "identity service unavailable")).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
-		f := &retryingFlow{}
-
-		_, err := d.uc.RunReissueEmailVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
-
-		require.NoError(t, err)
-		assert.Equal(t, 2, f.tries)
-	})
-
-	t.Run("ends with a refusal of the identity provider", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).
-			Return("", apperr.New(codes.Internal, "identity provider refused")).Once()
-
-		_, err := d.uc.RunReissueEmailVerification(ctx, &retryingFlow{}, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.ErrorIs(t, err, apperr.ErrInternal)
-	})
 }
 
 func TestUserUseCase_RunSendPasskeyRecoveryLink(t *testing.T) {

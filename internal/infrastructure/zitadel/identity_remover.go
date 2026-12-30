@@ -32,7 +32,7 @@ type IdentityRemover struct {
 }
 
 // NewIdentityRemover creates an IdentityRemover that authenticates to the
-// Zitadel API using a machine user's private key JWT, like NewEmailVerifier.
+// Zitadel API using a machine user's private key JWT.
 //
 // r is the route to the sign-in service. keyPath is the file path to the
 // backend-app machine key JSON. opts are additional zitadel connection

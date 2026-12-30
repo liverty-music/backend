@@ -31,8 +31,6 @@ type IdentityApp struct {
 	WorkflowWorkerServer *server.ConnectServer
 	// AdminConsoleAPIServer serves the admin console API's procedures.
 	AdminConsoleAPIServer *server.ConnectServer
-	// FanAPIServer serves the fan API's procedures.
-	FanAPIServer *server.ConnectServer
 	// HealthServer serves the gRPC health check for the kubelet probes.
 	HealthServer *server.ConnectServer
 	// Health reports readiness; the entry point sets it ready once every
@@ -43,12 +41,10 @@ type IdentityApp struct {
 }
 
 // WorkflowWorkerProcedures are the identity-service procedures the workflow
-// worker may call: verification codes, passkey registration links, the identity
-// removal of a fan whose account is being removed, and the Organization removal
-// of an Organizer that is being deleted.
+// worker may call: passkey registration links, sign-in name changes, the
+// identity removal of a fan whose account is being removed, and the
+// Organization removal of an Organizer that is being deleted.
 var WorkflowWorkerProcedures = []string{
-	backenduserv1connect.UserServiceSendEmailVerificationProcedure,
-	backenduserv1connect.UserServiceResendEmailVerificationProcedure,
 	backenduserv1connect.UserServiceIssuePasskeyRegistrationLinkProcedure,
 	backenduserv1connect.UserServiceSetIdentityEmailProcedure,
 	backenduserv1connect.UserServiceDeleteIdentityProcedure,
@@ -65,22 +61,12 @@ var AdminConsoleAPIProcedures = []string{
 	backendorganizationv1connect.OrganizationServiceDeactivateIdentitiesProcedure,
 }
 
-// FanAPIProcedures are the identity-service procedures the fan API may call:
-// confirming an email address with the code from its verification email.
-var FanAPIProcedures = []string{
-	backenduserv1connect.UserServiceVerifyEmailProcedure,
-}
-
 // identityHandlers builds the identity-provider clients and returns the
 // handlers of the identity service's UserService and OrganizationService.
 func identityHandlers(ctx context.Context, cfg *config.IdentityConfig, logger *logging.Logger) ([]server.RPCHandlerFunc, error) {
 	signIn, err := route.New(cfg.IssuerURL, cfg.ZitadelInternalURL)
 	if err != nil {
 		return nil, err
-	}
-	emailVerifier, err := infrazitadel.NewEmailVerifier(ctx, signIn, cfg.ZitadelMachineKeyForBackendAppPath, logger)
-	if err != nil {
-		return nil, fmt.Errorf("create zitadel email verifier: %w", err)
 	}
 	identityRemover, err := infrazitadel.NewIdentityRemover(ctx, signIn, cfg.ZitadelMachineKeyForBackendAppPath, logger)
 	if err != nil {
@@ -104,7 +90,7 @@ func identityHandlers(ctx context.Context, cfg *config.IdentityConfig, logger *l
 	// set is refused with PermissionDenied instead of looking unimplemented.
 	return []server.RPCHandlerFunc{
 		func(s *connect.Server) {
-			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(emailVerifier, passkeyLinks, identityRemover, identityEmails)))
+			backenduserv1connect.RegisterUserServiceHandler(s, rpc.NewBackendUserHandler(usecase.NewIdentityUserUseCase(passkeyLinks, identityRemover, identityEmails)))
 		},
 		func(s *connect.Server) {
 			backendorganizationv1connect.RegisterOrganizationServiceHandler(s, rpc.NewBackendOrganizationHandler(usecase.NewIdentityOrganizationUseCase(organizations)))
@@ -144,28 +130,25 @@ func InitializeIdentityApp(ctx context.Context) (*IdentityApp, error) {
 	}
 	workflowWorkerSrv := server.NewBackendServer(listener(cfg.Listeners.WorkflowWorkerPort), logger, WorkflowWorkerProcedures, handlers...)
 	adminConsoleAPISrv := server.NewBackendServer(listener(cfg.Listeners.AdminConsoleAPIPort), logger, AdminConsoleAPIProcedures, handlers...)
-	fanAPISrv := server.NewBackendServer(listener(cfg.Listeners.FanAPIPort), logger, FanAPIProcedures, handlers...)
 
 	health := rpc.NewProcessHealthCheckHandler()
 	healthSrv := server.NewHealthCheckServer(listener(cfg.Listeners.HealthPort), logger, func(s *connect.Server) {
 		grpchealth.Register(s, health)
 	})
 
-	shutdown.AddDrainPhase(health, workflowWorkerSrv, adminConsoleAPISrv, fanAPISrv, healthSrv)
+	shutdown.AddDrainPhase(health, workflowWorkerSrv, adminConsoleAPISrv, healthSrv)
 	shutdown.AddObservePhase(telemetryCloser)
 	startGoroutineLeakDetection(ctx, cfg.GoroutineLeak, cfg.Telemetry.ServiceName, logger)
 
 	logger.Info(ctx, "identity service initialized",
 		slog.Int("workflow_worker_port", cfg.Listeners.WorkflowWorkerPort),
 		slog.Int("admin_console_api_port", cfg.Listeners.AdminConsoleAPIPort),
-		slog.Int("fan_api_port", cfg.Listeners.FanAPIPort),
 		slog.Int("health_port", cfg.Listeners.HealthPort),
 	)
 
 	return &IdentityApp{
 		WorkflowWorkerServer:  workflowWorkerSrv,
 		AdminConsoleAPIServer: adminConsoleAPISrv,
-		FanAPIServer:          fanAPISrv,
 		HealthServer:          healthSrv,
 		Health:                health,
 		Logger:                logger,

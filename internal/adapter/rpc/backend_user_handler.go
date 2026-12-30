@@ -14,7 +14,7 @@ import (
 var _ backenduserv1connect.UserServiceHandler = (*BackendUserHandler)(nil)
 
 // BackendUserHandler implements the identity service's UserService, which the
-// workflow worker and the fan API call to change a fan's identity at the
+// workflow worker calls to change a fan's identity at the
 // identity provider. The identity service holds the identity-provider
 // credentials and has no business rules of its own, so each method calls the
 // IdentityUserUseCase, which passes it to one identity-provider port, and
@@ -30,53 +30,15 @@ func NewBackendUserHandler(identityUC usecase.IdentityUserUseCase) *BackendUserH
 	return &BackendUserHandler{identityUC: identityUC}
 }
 
-// SendEmailVerification issues a verification code for the identity's email
-// address and returns the address and the code, which the caller emails.
-func (h *BackendUserHandler) SendEmailVerification(ctx context.Context, req *backenduserv1.SendEmailVerificationRequest) (*backenduserv1.SendEmailVerificationResponse, error) {
-	address, code, err := h.identityUC.IssueEmailVerificationCode(ctx, req.GetProviderUserId().GetValue())
-	if err != nil {
-		return nil, err
-	}
-	return &backenduserv1.SendEmailVerificationResponse{
-		Email: &entityv1.Email{Value: address},
-		Code:  &entityv1.EmailVerificationCode{Value: code},
-	}, nil
-}
-
-// ResendEmailVerification issues a new verification code for the identity's
-// email address, when the fan asks for one, and returns the address and the
-// code. Returns FailedPrecondition when the address is already verified.
-func (h *BackendUserHandler) ResendEmailVerification(ctx context.Context, req *backenduserv1.ResendEmailVerificationRequest) (*backenduserv1.ResendEmailVerificationResponse, error) {
-	address, code, err := h.identityUC.IssueEmailVerificationCode(ctx, req.GetProviderUserId().GetValue())
-	if err != nil {
-		return nil, err
-	}
-	return &backenduserv1.ResendEmailVerificationResponse{
-		Email: &entityv1.Email{Value: address},
-		Code:  &entityv1.EmailVerificationCode{Value: code},
-	}, nil
-}
-
-// VerifyEmail marks the identity's email address verified with the code from
-// its verification email. The code is never logged.
-func (h *BackendUserHandler) VerifyEmail(ctx context.Context, req *backenduserv1.VerifyEmailRequest) (*backenduserv1.VerifyEmailResponse, error) {
-	if err := h.identityUC.VerifyEmail(ctx, req.GetProviderUserId().GetValue(), req.GetCode().GetValue()); err != nil {
-		return nil, err
-	}
-	return &backenduserv1.VerifyEmailResponse{}, nil
-}
-
-// IssuePasskeyRegistrationLink returns the identity's email address and a
-// passkey registration link. The link is a credential and is never
-// logged.
+// IssuePasskeyRegistrationLink returns a passkey registration link for the
+// identity. The link is a credential and is never logged.
 func (h *BackendUserHandler) IssuePasskeyRegistrationLink(ctx context.Context, req *backenduserv1.IssuePasskeyRegistrationLinkRequest) (*backenduserv1.IssuePasskeyRegistrationLinkResponse, error) {
-	address, link, err := h.identityUC.IssuePasskeyRegistrationLink(ctx, req.GetProviderUserId().GetValue())
+	link, err := h.identityUC.IssuePasskeyRegistrationLink(ctx, req.GetProviderUserId().GetValue())
 	if err != nil {
 		return nil, err
 	}
 	return &backenduserv1.IssuePasskeyRegistrationLinkResponse{
-		Email: &entityv1.Email{Value: address},
-		Link:  &entityv1.Url{Value: link},
+		Link: &entityv1.Url{Value: link},
 	}, nil
 }
 

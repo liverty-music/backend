@@ -13,26 +13,6 @@ import (
 	"github.com/liverty-music/backend/pkg/config"
 )
 
-// newEmailVerifier returns the sender of verification emails, whose
-// codes the identity service issues and whose links open the fan web (origin
-// derived from the issuer), or nil without IDENTITY_SERVICE_URL (local
-// development), which makes the verification handlers skip with a warning.
-// Without a Postmark token (local development) the sender fails every send.
-func newEmailVerifier(cfg *config.AccountEmailConfig, logger *logging.Logger) (entity.EmailVerifier, error) {
-	if cfg.IdentityServiceURL == "" {
-		return nil, nil
-	}
-	if cfg.Postmark.ServerToken == "" {
-		return mail.NewNoopEmailVerificationSender(logger), nil
-	}
-	fanWebBaseURL, err := infrazitadel.FanWebBaseURLFromIssuer(cfg.ZitadelDomain)
-	if err != nil {
-		return nil, fmt.Errorf("derive fan web base url: %w", err)
-	}
-	return mail.NewPostmarkEmailVerificationSender(identity.NewUserClient(cfg.IdentityServiceURL), fanWebBaseURL,
-		cfg.Postmark, logger), nil
-}
-
 // newEmailVerificationMailer returns the mailer of EmailVerification codes:
 // Postmark when its server token is set, else (local development) a mailer
 // that fails with Unavailable.

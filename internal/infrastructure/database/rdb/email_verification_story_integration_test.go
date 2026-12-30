@@ -62,7 +62,7 @@ func TestEmailVerification_StrangerAtTheMistypedAddress(t *testing.T) {
 	assert.Equal(t, fan.ID, found.ID)
 	assert.False(t, found.EmailVerified, "the address stays unverified")
 	// The mock fails the test when a link is issued.
-	issuer := usecase.NewIdentityUserUseCase(nil, ucmocks.NewMockPasskeyRegistrationCodes(t), nil, nil)
+	issuer := usecase.NewIdentityUserUseCase(ucmocks.NewMockPasskeyRegistrationCodes(t), nil, nil)
 	links := mail.NewPostmarkPasskeyRegistrationLinkSender(issuer, config.PostmarkConfig{}, logger)
 	_, err = links.SendPasskeyRegistrationLink(ctx, entity.NewID(), found)
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
@@ -77,7 +77,7 @@ func TestUserCreate_EmailVerified(t *testing.T) {
 	users := rdb.NewUserRepository(db, testAnnouncer)
 	logger, err := logging.New()
 	require.NoError(t, err)
-	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, nil, nil, usecase.PasskeyMailers{},
+	uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, nil, nil, usecase.PasskeyMailers{},
 		usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, rdb.NewTransactor(db), time.Now, logger)
 
 	signUp := func(t *testing.T, claims *authctx.Claims) *entity.User {

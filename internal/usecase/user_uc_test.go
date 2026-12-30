@@ -2,7 +2,6 @@ package usecase_test
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -33,8 +32,6 @@ type userTestDeps struct {
 	checkoutRepo    *mocks.MockCheckoutRepository
 	orderRepo       *mocks.MockOrderRepository
 	resaleEntryRepo *mocks.MockResaleEntryRepository
-	emailVerifier   *mocks.MockEmailVerifier
-	emailCodes      *mocks.MockEmailCodeVerifier
 	identityRemover *mocks.MockIdentityRemover
 	areas           *mocks.MockAreaRepository
 	plans           *mocks.MockFollowPlanRepository
@@ -81,8 +78,6 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		checkoutRepo:    mocks.NewMockCheckoutRepository(t),
 		orderRepo:       mocks.NewMockOrderRepository(t),
 		resaleEntryRepo: mocks.NewMockResaleEntryRepository(t),
-		emailVerifier:   mocks.NewMockEmailVerifier(t),
-		emailCodes:      mocks.NewMockEmailCodeVerifier(t),
 		identityRemover: mocks.NewMockIdentityRemover(t),
 		workflows:       ucmocks.NewMockWorkflows(t),
 		areas:           mocks.NewMockAreaRepository(t),
@@ -104,19 +99,19 @@ func newUserTestDepsWithPlan(t *testing.T, plan *entity.FollowPlan) *userTestDep
 		Checkouts:      d.checkoutRepo,
 		Orders:         d.orderRepo,
 		Now:            func() time.Time { return userTestNow },
-	}, d.workflows, d.emailVerifier, d.emailCodes, d.identityRemover, usecase.PasskeyMailers{Email: d.email.uc},
+	}, d.workflows, d.identityRemover, usecase.PasskeyMailers{Email: d.email.uc},
 		usecase.FollowPlanEnding{Plans: d.plans, Subscriptions: d.subscriptions}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
-// newUserTestDepsNoVerifier builds test dependencies with a nil EmailVerifier,
-// mirroring local dev where the Zitadel API client is not configured.
-func newUserTestDepsNoVerifier(t *testing.T) *userTestDeps {
+// newUserTestDepsBare builds test dependencies with a User repository and
+// nothing else configured.
+func newUserTestDepsBare(t *testing.T) *userTestDeps {
 	t.Helper()
 	d := &userTestDeps{
 		repo: mocks.NewMockUserRepository(t),
 	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, ucmocks.NewMockWorkflows(t), nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
 	return d
 }
 
@@ -839,375 +834,6 @@ const (
 	testResolveExtID  = "ext-resolve-1"
 )
 
-// newUserTestDepsWithWorkflows builds test dependencies whose Workflows is a
-// mock, so a test can assert what is started or make the start fail.
-func newUserTestDepsWithWorkflows(t *testing.T) (*userTestDeps, *ucmocks.MockWorkflows) {
-	t.Helper()
-	workflows := ucmocks.NewMockWorkflows(t)
-	d := &userTestDeps{
-		repo:          mocks.NewMockUserRepository(t),
-		emailVerifier: mocks.NewMockEmailVerifier(t),
-	}
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, workflows, d.emailVerifier, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
-	return d, workflows
-}
-
-// expectResendStarted expects times reissue-email-verification starts for
-// userID.
-func expectResendStarted(workflows *ucmocks.MockWorkflows, userID string, times int) {
-	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything,
-		usecase.UserRequest{UserID: userID}, mock.Anything).Return(nil).Times(times)
-}
-
-// resendNow is the time the resend tests' clock reads.
-var resendNow = time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
-
-func TestUserUseCase_ResendEmailVerification(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-
-	// @spec components/usecase/user/resend-email-verification "Caller resends their own email"
-	t.Run("starts a resend for the caller's User", func(t *testing.T) {
-		t.Parallel()
-		d, workflows := newUserTestDepsWithWorkflows(t)
-
-		d.repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
-			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
-		expectResendStarted(workflows, testResolveUserID, 1)
-		// The verifier MUST NOT be called: sending is ReissueEmailVerification's part.
-
-		err := d.uc.ResendEmailVerification(ctx, testResolveExtID)
-
-		assert.NoError(t, err)
-	})
-
-	// @spec components/usecase/user/resend-email-verification "Caller already verified"
-	// @spec components/usecase/user/resend-email-verification "Email verification not configured"
-	t.Run("succeeds and starts the resend without a verifier, whatever the address state", func(t *testing.T) {
-		t.Parallel()
-		workflows := ucmocks.NewMockWorkflows(t)
-		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, workflows, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), func() time.Time { return resendNow }, newTestLogger(t))
-
-		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
-			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
-		expectResendStarted(workflows, testResolveUserID, 1)
-
-		err := uc.ResendEmailVerification(ctx, testResolveExtID)
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("NotFound — the caller has no User", func(t *testing.T) {
-		t.Parallel()
-		d, _ := newUserTestDepsWithWorkflows(t)
-
-		d.repo.EXPECT().GetByProviderUserID(ctx, "ext-ghost").
-			Return(nil, apperr.New(codes.NotFound, "user not found")).Once()
-
-		err := d.uc.ResendEmailVerification(ctx, "ext-ghost")
-
-		assert.ErrorIs(t, err, apperr.ErrNotFound)
-	})
-
-	// @spec components/usecase/user/resend-email-verification "Work cannot be started"
-	t.Run("Unavailable — the resend cannot be started", func(t *testing.T) {
-		t.Parallel()
-		d, workflows := newUserTestDepsWithWorkflows(t)
-
-		d.repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
-			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Once()
-		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything, mock.Anything, mock.Anything).
-			Return(errors.New("database down")).Once()
-
-		err := d.uc.ResendEmailVerification(ctx, testResolveExtID)
-
-		assert.ErrorIs(t, err, apperr.ErrUnavailable)
-	})
-
-	// The resend rate limit (3 per rolling 10-minute window) is tracked in
-	// memory, scoped to this process/instance — see the Go doc on
-	// UserUseCase.ResendEmailVerification. A 4th request within the window
-	// is rejected with ResourceExhausted before anything is started.
-	// @spec components/usecase/user/resend-email-verification "Too many requests"
-	t.Run("ResourceExhausted — 4th request within the 10-minute window is rate-limited", func(t *testing.T) {
-		t.Parallel()
-		d, workflows := newUserTestDepsWithWorkflows(t)
-
-		const rateExtID = "ext-rate"
-		const rateUserID = "user-rate"
-		rateUser := &entity.User{ID: rateUserID, ProviderUserID: rateExtID}
-
-		d.repo.EXPECT().GetByProviderUserID(ctx, rateExtID).Return(rateUser, nil).Times(4)
-		expectResendStarted(workflows, rateUserID, 3)
-
-		for range 3 {
-			err := d.uc.ResendEmailVerification(ctx, rateExtID)
-			assert.NoError(t, err)
-		}
-
-		err := d.uc.ResendEmailVerification(ctx, rateExtID)
-		assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
-	})
-
-	// Every request counts toward the limit once the caller is resolved, whether
-	// or not an email is then sent: three requests for an already verified
-	// address send nothing but still use up the quota. Failed starts count
-	// too.
-	// @spec components/usecase/user/resend-email-verification "Failed attempts count"
-	t.Run("requests that send nothing count toward the limit", func(t *testing.T) {
-		t.Parallel()
-		d, workflows := newUserTestDepsWithWorkflows(t)
-
-		const rateExtID = "ext-rate-failed"
-		const rateUserID = "user-rate-failed"
-		rateUser := &entity.User{ID: rateUserID, ProviderUserID: rateExtID}
-
-		d.repo.EXPECT().GetByProviderUserID(ctx, rateExtID).Return(rateUser, nil).Times(4)
-		workflows.EXPECT().Start(mock.Anything, usecase.WorkflowReissueEmailVerification, mock.Anything, mock.Anything, mock.Anything).
-			Return(errors.New("database down")).Times(3)
-
-		for range 3 {
-			err := d.uc.ResendEmailVerification(ctx, rateExtID)
-			assert.ErrorIs(t, err, apperr.ErrUnavailable)
-		}
-
-		err := d.uc.ResendEmailVerification(ctx, rateExtID)
-		assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
-	})
-
-	// @spec components/usecase/user/resend-email-verification "Two requests"
-	t.Run("each request starts its own resend", func(t *testing.T) {
-		t.Parallel()
-		w := ucmocks.NewMockWorkflows(t)
-		starts := captureStarts(w)
-		repo := mocks.NewMockUserRepository(t)
-		uc := usecase.NewUserUseCase(repo, nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
-		repo.EXPECT().GetByProviderUserID(ctx, testResolveExtID).
-			Return(&entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}, nil).Twice()
-
-		require.NoError(t, uc.ResendEmailVerification(ctx, testResolveExtID))
-		require.NoError(t, uc.ResendEmailVerification(ctx, testResolveExtID))
-
-		started := starts()
-		require.Len(t, started, 2)
-		assert.NotEqual(t, started[0].id, started[1].id, "two resends run for the caller's User")
-		for _, start := range started {
-			assert.Equal(t, usecase.WorkflowReissueEmailVerification, start.workflow)
-			assert.Equal(t, usecase.UserRequest{UserID: testResolveUserID}, start.input)
-		}
-	})
-
-	// The rate limit is per providerUserID: a different user is unaffected by
-	// another user's exhausted quota.
-	// @spec components/usecase/user/resend-email-verification "Limit is per user"
-	t.Run("rate limit is scoped per user", func(t *testing.T) {
-		t.Parallel()
-		d, workflows := newUserTestDepsWithWorkflows(t)
-
-		const rateExtID = "ext-rate-a"
-		const otherExtID = "ext-rate-b"
-		const rateUserID = "user-rate-a"
-		const otherUserID = "user-rate-b"
-
-		d.repo.EXPECT().GetByProviderUserID(ctx, rateExtID).
-			Return(&entity.User{ID: rateUserID, ProviderUserID: rateExtID}, nil).Times(3)
-		d.repo.EXPECT().GetByProviderUserID(ctx, otherExtID).
-			Return(&entity.User{ID: otherUserID, ProviderUserID: otherExtID}, nil).Once()
-		expectResendStarted(workflows, rateUserID, 3)
-		expectResendStarted(workflows, otherUserID, 1)
-
-		for range 3 {
-			require.NoError(t, d.uc.ResendEmailVerification(ctx, rateExtID))
-		}
-
-		assert.NoError(t, d.uc.ResendEmailVerification(ctx, otherExtID))
-	})
-}
-
-func TestUserUseCase_ReissueEmailVerificationEmail(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	user := &entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}
-
-	// @spec components/usecase/user/reissue-email-verification "Unverified address"
-	t.Run("sends a fresh code to the User's address", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
-
-		assert.NoError(t, runReissue(ctx, d.uc))
-	})
-
-	// @spec components/usecase/user/reissue-email-verification "Already verified"
-	t.Run("finishes when the address is already verified", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).
-			Return("", apperr.New(codes.FailedPrecondition, "email is already verified")).Once()
-
-		assert.NoError(t, runReissue(ctx, d.uc))
-	})
-
-	// @spec components/usecase/user/reissue-email-verification "Account deleted since the request"
-	t.Run("finishes without sending when the User is gone", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).
-			Return(nil, apperr.New(codes.NotFound, "user not found")).Once()
-		// The verifier MUST NOT be called.
-
-		assert.NoError(t, runReissue(ctx, d.uc))
-	})
-
-	// @spec components/usecase/user/reissue-email-verification "Verification not configured"
-	t.Run("finishes without sending when the verifier is not configured", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDepsNoVerifier(t)
-		// Nothing is read or sent.
-
-		assert.NoError(t, runReissue(ctx, d.uc))
-	})
-
-	// @spec components/usecase/user/reissue-email-verification "Identity provider refuses"
-	t.Run("fails with the identity provider's refusal", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().ResendVerification(mock.Anything, "email-1", user).
-			Return("", apperr.New(codes.Internal, "zitadel unavailable")).Once()
-
-		assert.ErrorIs(t, runReissue(ctx, d.uc), apperr.ErrInternal)
-	})
-
-	t.Run("fails so the request runs again when the User cannot be read", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).
-			Return(nil, apperr.New(codes.Unavailable, "database unavailable")).Once()
-
-		assert.ErrorIs(t, runReissue(ctx, d.uc), apperr.ErrUnavailable)
-	})
-}
-
-// runReissue runs the reissue-email-verification workflow for the test user.
-func runReissue(ctx context.Context, uc usecase.UserUseCase) error {
-	_, err := uc.RunReissueEmailVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
-	return err
-}
-
-func TestUserUseCase_VerifyEmail(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	user := &entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}
-
-	tests := []struct {
-		name    string
-		setup   func(d *userTestDeps)
-		wantErr error
-	}{
-		{
-			// @spec components/usecase/user/verify-email "Link from the email"
-			name: "verifies the User's address with the code",
-			setup: func(d *userTestDeps) {
-				d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-				d.emailCodes.EXPECT().VerifyEmail(ctx, testResolveExtID, "ABC123").Return(nil).Once()
-			},
-		},
-		{
-			// @spec components/usecase/user/verify-email "Unknown User"
-			name: "an unknown User fails like a wrong code",
-			setup: func(d *userTestDeps) {
-				d.repo.EXPECT().Get(ctx, testResolveUserID).Return(nil, apperr.New(codes.NotFound, "user not found")).Once()
-			},
-			wantErr: apperr.ErrInvalidArgument,
-		},
-		{
-			// @spec components/usecase/user/verify-email "Expired or used link"
-			name: "a wrong, expired or used code is InvalidArgument",
-			setup: func(d *userTestDeps) {
-				d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-				d.emailCodes.EXPECT().VerifyEmail(ctx, testResolveExtID, "ABC123").Return(apperr.New(codes.InvalidArgument, "code is not valid")).Once()
-			},
-			wantErr: apperr.ErrInvalidArgument,
-		},
-		{
-			name: "an identity gone at the identity provider fails like a wrong code",
-			setup: func(d *userTestDeps) {
-				d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-				d.emailCodes.EXPECT().VerifyEmail(ctx, testResolveExtID, "ABC123").Return(apperr.New(codes.NotFound, "identity not found")).Once()
-			},
-			wantErr: apperr.ErrInvalidArgument,
-		},
-		{
-			// @spec components/usecase/user/verify-email "Identity provider down"
-			name: "an unreachable identity provider is Unavailable",
-			setup: func(d *userTestDeps) {
-				d.repo.EXPECT().Get(ctx, testResolveUserID).Return(user, nil).Once()
-				d.emailCodes.EXPECT().VerifyEmail(ctx, testResolveExtID, "ABC123").Return(apperr.New(codes.Unavailable, "down")).Once()
-			},
-			wantErr: apperr.ErrUnavailable,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			d := newUserTestDeps(t)
-			tt.setup(d)
-
-			err := d.uc.VerifyEmail(ctx, testResolveUserID, "ABC123")
-
-			if tt.wantErr != nil {
-				assert.ErrorIs(t, err, tt.wantErr)
-				return
-			}
-			assert.NoError(t, err)
-		})
-	}
-
-	// @spec components/usecase/user/verify-email "Sixth attempt for one User"
-	t.Run("the sixth attempt for one User in 60 minutes reads nothing", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(nil, apperr.New(codes.NotFound, "user not found")).Times(5)
-
-		for range 5 {
-			assert.ErrorIs(t, d.uc.VerifyEmail(ctx, testResolveUserID, "WRONG1"), apperr.ErrInvalidArgument)
-		}
-		assert.ErrorIs(t, d.uc.VerifyEmail(ctx, testResolveUserID, "ABC123"), apperr.ErrResourceExhausted)
-	})
-
-	t.Run("another User id has its own attempts", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		const otherID = "019a0000-0000-7000-8000-0000000000u2"
-		d.repo.EXPECT().Get(ctx, testResolveUserID).Return(nil, apperr.New(codes.NotFound, "user not found")).Times(5)
-		d.repo.EXPECT().Get(ctx, otherID).Return(nil, apperr.New(codes.NotFound, "user not found")).Once()
-
-		for range 5 {
-			_ = d.uc.VerifyEmail(ctx, testResolveUserID, "WRONG1")
-		}
-		assert.ErrorIs(t, d.uc.VerifyEmail(ctx, otherID, "ABC123"), apperr.ErrInvalidArgument)
-	})
-
-	t.Run("without the identity service the call is Unavailable", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDepsNoVerifier(t)
-
-		assert.ErrorIs(t, d.uc.VerifyEmail(ctx, testResolveUserID, "ABC123"), apperr.ErrUnavailable)
-	})
-}
-
 // deletionTestUser is the User the deletion tests act on.
 var deletionTestUser = &entity.User{ID: "019a0000-0000-7000-8000-0000000000a1", ProviderUserID: "zitadel-user-1"}
 
@@ -1624,86 +1250,4 @@ func TestUserUseCase_Update(t *testing.T) {
 			assert.Equal(t, &tt.wantName, got.FullName)
 		})
 	}
-}
-
-func TestUserUseCase_RunSendVerification(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	user := &entity.User{ID: testResolveUserID, ProviderUserID: testResolveExtID}
-
-	t.Run("sends the verification email to the new User", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
-
-		_, err := d.uc.RunSendVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("gives up after the first try and 3 retries, a minute apart at least", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", apperr.New(codes.Unavailable, "postmark down")).Times(4)
-		f := &retryingFlow{}
-
-		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.ErrorIs(t, err, apperr.ErrUnavailable, "the run fails, which reports it; the User stays created")
-		assert.Equal(t, 4, f.tries)
-		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute)
-	})
-
-	t.Run("sends on a retry after a temporary failure", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", apperr.New(codes.DeadlineExceeded, "no answer")).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", nil).Once()
-		f := &retryingFlow{}
-
-		_, err := d.uc.RunSendVerification(ctx, f, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.NoError(t, err)
-		assert.Equal(t, 2, f.tries)
-		assert.GreaterOrEqual(t, f.options.RetryInterval*95/100, time.Minute, "the later send starts a minute or more after")
-	})
-	t.Run("sends nothing when email verification is not configured", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDepsNoVerifier(t)
-		// Nothing is read or sent.
-
-		_, err := d.uc.RunSendVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("finishes without sending for an address already verified", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.repo.EXPECT().Get(mock.Anything, testResolveUserID).Return(user, nil).Once()
-		d.emailVerifier.EXPECT().SendVerification(mock.Anything, "email-1", user).Return("", apperr.New(codes.FailedPrecondition, "verified")).Once()
-
-		_, err := d.uc.RunSendVerification(ctx, &inlineFlow{}, usecase.UserRequest{UserID: testResolveUserID})
-
-		assert.NoError(t, err)
-	})
-
-	t.Run("the same announcement starts one email", func(t *testing.T) {
-		t.Parallel()
-		w := ucmocks.NewMockWorkflows(t)
-		starts := captureStarts(w)
-		uc := usecase.NewUserUseCase(mocks.NewMockUserRepository(t), nil, usecase.DeletionBlockerReads{}, w, nil, nil, nil, usecase.PasskeyMailers{}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, runsAnyLock(t), time.Now, newTestLogger(t))
-
-		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))
-		require.NoError(t, uc.StartSendVerification(ctx, "announcement-1", testResolveUserID))
-
-		// Both starts carry one id, so the workflow runtime runs one workflow.
-		started := starts()
-		require.Len(t, started, 2)
-		assert.Equal(t, started[0].id, started[1].id)
-		assert.Equal(t, usecase.WorkflowSendVerification, started[0].workflow)
-	})
 }

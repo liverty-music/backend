@@ -22,8 +22,6 @@ import (
 
 // Compile-time interface compliance checks.
 var (
-	_ mail.EmailVerificationCodeIssuer   = (*UserClient)(nil)
-	_ entity.EmailCodeVerifier           = (*UserClient)(nil)
 	_ entity.IdentityRemover             = (*UserClient)(nil)
 	_ entity.IdentityEmailSetter         = (*UserClient)(nil)
 	_ mail.PasskeyRegistrationLinkIssuer = (*UserClient)(nil)
@@ -31,9 +29,8 @@ var (
 )
 
 // UserClient changes a fan's identity through the identity service's
-// UserService. The workflow worker uses it for verification codes, passkey
-// registration links, sign-in name changes and identity removal, and the fan
-// API to verify an email address with a code.
+// UserService. The workflow worker uses it for passkey registration links,
+// sign-in name changes and identity removal.
 type UserClient struct {
 	client backenduserv1connect.UserServiceClient
 }
@@ -48,46 +45,14 @@ func userIDOf(id string) *entityv1.User_ProviderUserId {
 	return &entityv1.User_ProviderUserId{Value: id}
 }
 
-// IssueEmailVerificationCode implements [mail.EmailVerificationCodeIssuer]
-// with SendEmailVerification. The code is a credential and is never logged.
-func (c *UserClient) IssueEmailVerificationCode(ctx context.Context, providerUserID string) (address, code string, err error) {
-	resp, err := c.client.SendEmailVerification(ctx, &backenduserv1.SendEmailVerificationRequest{ProviderUserId: userIDOf(providerUserID)})
-	if err != nil {
-		return "", "", backendrpc.ToAppErr(err, "send email verification code", slog.String("provider_user_id", providerUserID))
-	}
-	return resp.GetEmail().GetValue(), resp.GetCode().GetValue(), nil
-}
-
-// ReissueEmailVerificationCode implements [mail.EmailVerificationCodeIssuer]
-// with ResendEmailVerification. The code is a credential and is never logged.
-func (c *UserClient) ReissueEmailVerificationCode(ctx context.Context, providerUserID string) (address, code string, err error) {
-	resp, err := c.client.ResendEmailVerification(ctx, &backenduserv1.ResendEmailVerificationRequest{ProviderUserId: userIDOf(providerUserID)})
-	if err != nil {
-		return "", "", backendrpc.ToAppErr(err, "resend email verification code", slog.String("provider_user_id", providerUserID))
-	}
-	return resp.GetEmail().GetValue(), resp.GetCode().GetValue(), nil
-}
-
-// VerifyEmail implements [entity.EmailCodeVerifier]. The code is never logged.
-func (c *UserClient) VerifyEmail(ctx context.Context, providerUserID, code string) error {
-	_, err := c.client.VerifyEmail(ctx, &backenduserv1.VerifyEmailRequest{
-		ProviderUserId: userIDOf(providerUserID),
-		Code:           &entityv1.EmailVerificationCode{Value: code},
-	})
-	if err != nil {
-		return backendrpc.ToAppErr(err, "verify email", slog.String("provider_user_id", providerUserID))
-	}
-	return nil
-}
-
 // IssuePasskeyRegistrationLink implements [mail.PasskeyRegistrationLinkIssuer].
 // The link is a credential and is never logged.
-func (c *UserClient) IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (address, link string, err error) {
+func (c *UserClient) IssuePasskeyRegistrationLink(ctx context.Context, providerUserID string) (string, error) {
 	resp, err := c.client.IssuePasskeyRegistrationLink(ctx, &backenduserv1.IssuePasskeyRegistrationLinkRequest{ProviderUserId: userIDOf(providerUserID)})
 	if err != nil {
-		return "", "", backendrpc.ToAppErr(err, "issue passkey registration link", slog.String("provider_user_id", providerUserID))
+		return "", backendrpc.ToAppErr(err, "issue passkey registration link", slog.String("provider_user_id", providerUserID))
 	}
-	return resp.GetEmail().GetValue(), resp.GetLink().GetValue(), nil
+	return resp.GetLink().GetValue(), nil
 }
 
 // SetIdentityEmail implements [entity.IdentityEmailSetter].

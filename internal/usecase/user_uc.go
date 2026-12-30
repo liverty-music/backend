@@ -15,14 +15,6 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// resendRateLimit and resendRateWindow bound how often a user may request a
-// verification-email resend: at most resendRateLimit requests within any
-// rolling resendRateWindow.
-const (
-	resendRateLimit  = 3
-	resendRateWindow = 10 * time.Minute
-)
-
 // UserUseCase defines the interface for user-related business logic.
 type UserUseCase interface {
 	// Create registers a new user, or returns the existing user when the
@@ -174,28 +166,6 @@ type UserUseCase interface {
 	//  - NotFound: no user exists for providerUserID.
 	ResolveCaller(ctx context.Context, providerUserID string) (*entity.User, error)
 
-	// ResendEmailVerification starts the reissue-email-verification workflow
-	// for the caller identified by providerUserID (the Zitadel subject claim),
-	// when the resend rate limit has not been exceeded. Each allowed request
-	// starts one run; the fresh code is sent by RunReissueEmailVerification in
-	// the workflow worker, so this process needs no identity-provider
-	// credential. The call succeeds for an address that is already verified;
-	// the run then sends nothing.
-	//
-	// The rate limit (3 resends per rolling 10-minute window) is tracked in
-	// memory, scoped to this process. It is NOT shared across replicas, so
-	// the effective limit is 3-per-replica and resets whenever the process
-	// restarts. Make it shared (e.g. via Redis) if the limit must hold
-	// cluster-wide.
-	//
-	// # Possible errors
-	//
-	//  - ResourceExhausted: the resend rate limit has been exceeded.
-	//  - Unavailable: the workflow could not be started; the request still
-	//    counts toward the limit.
-	//  - NotFound: no user exists for providerUserID.
-	ResendEmailVerification(ctx context.Context, providerUserID string) error
-
 	// RequestPasskeyRecovery asks for a passkey registration link for the
 	// User whose email is the given address, on behalf of a person who cannot
 	// sign in. It succeeds in the same way whether or not the address belongs
@@ -219,28 +189,6 @@ type UserUseCase interface {
 	//    unchanged.
 	RecordLogin(ctx context.Context, providerUserID string, at time.Time) error
 
-	// StartSendVerification starts the send-verification workflow for the
-	// new User userID that the announcement announcementID announced, named
-	// after it, so an announcement delivered twice sends one email.
-	//
-	// # Possible errors
-	//
-	//  - Unavailable: the workflow could not be started.
-	StartSendVerification(ctx context.Context, announcementID, userID string) error
-
-	// RunSendVerification is the send-verification workflow: it sends the
-	// User's verification email (User.SendVerification), trying again a
-	// minute after a failure, at most 4 times in all, and then gives up; the
-	// User stays created. A User that no longer exists, an address already
-	// verified or email verification that is not configured finishes without
-	// sending.
-	//
-	// # Possible errors
-	//
-	//  - The error of a step or a wait as the workflow runtime returns it
-	//    (Canceled, Aborted), so DBOS decides whether the run goes on.
-	RunSendVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
-
 	// StartNotifyPasskeyChange starts the notify-passkey-change workflow for
 	// the Passkey announcement announcementID, named after it, so an
 	// announcement delivered twice is emailed once.
@@ -259,17 +207,6 @@ type UserUseCase interface {
 	//  - InvalidArgument: the kind of change is unknown.
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunNotifyPasskeyChange(ctx context.Context, f Flow, in PasskeyChangeNotice) (struct{}, error)
-
-	// RunReissueEmailVerification is the reissue-email-verification workflow
-	// ResendEmailVerification starts: it sends a fresh verification code
-	// through [SendEmail]. A User that no longer exists, an address already
-	// verified or email verification that is not configured finishes without
-	// sending.
-	//
-	// # Possible errors
-	//
-	//  - The error of the workflow runtime (Canceled, Aborted).
-	RunReissueEmailVerification(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
 
 	// StartNotifyEmailChange starts the notify-email-change workflow for a
 	// done change of the announcement announcementID, named after it, so an
@@ -317,25 +254,6 @@ type UserUseCase interface {
 	//
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunSendPasskeyRecoveryLink(ctx context.Context, f Flow, in UserRequest) (struct{}, error)
-
-	// VerifyEmail confirms the email address of the User userID with the code
-	// from that User's verification email, for whoever holds the link: it
-	// needs no sign-in. At most 5 attempts per User id in any 60 minutes are
-	// accepted, counted before the User is read and whatever their outcome;
-	// the per-client limit is applied before the call, by the server. An
-	// unknown User and a wrong, expired or used code fail alike, so the
-	// outcome never reveals whether a User exists.
-	//
-	// Like the resend limit, the per-User limit is held in memory per process.
-	//
-	// # Possible errors
-	//
-	//  - InvalidArgument: no User has the id, or the code is wrong, older
-	//    than 1 hour or already used.
-	//  - ResourceExhausted: the per-User limit is reached; nothing is read.
-	//  - Unavailable: the identity provider cannot be reached, or email
-	//    verification is not configured in this process.
-	VerifyEmail(ctx context.Context, userID, code string) error
 }
 
 // PasskeyMailers are the senders of the passkey emails: the registration link
@@ -361,14 +279,6 @@ const (
 	passkeyRecoveryWindow = 60 * time.Minute
 	// passkeyRecoveryTimeout bounds the background lookup and start.
 	passkeyRecoveryTimeout = 30 * time.Second
-)
-
-// verifyEmailLimit and verifyEmailWindow bound the email verification
-// attempts for one User id: at most verifyEmailLimit within any
-// verifyEmailWindow.
-const (
-	verifyEmailLimit  = 5
-	verifyEmailWindow = 60 * time.Minute
 )
 
 // FollowPlanEnding are the FollowPlan behaviors the removal of a User uses
@@ -410,18 +320,12 @@ type userUseCase struct {
 	areas           entity.AreaRepository
 	deletionReads   DeletionBlockerReads
 	workflows       Workflows
-	emailVerifier   entity.EmailVerifier
-	emailCodes      entity.EmailCodeVerifier
 	identityRemover entity.IdentityRemover
 	passkeyMailers  PasskeyMailers
 	emailChanges    EmailChangePorts
 	transactor      Transactor
 	clock           Clock
 	logger          *logging.Logger
-
-	// verifyEmailLimiter bounds the email verification attempts for one User
-	// id.
-	verifyEmailLimiter *slidingWindowLimiter
 
 	// passkeyRecoveryLimiter bounds the recovery links started for one
 	// address.
@@ -430,10 +334,6 @@ type userUseCase struct {
 	// RequestPasskeyRecovery returns. Tests replace it to run the task
 	// synchronously.
 	background func(task func())
-
-	// resendLimiter bounds the verification-email resends one identity
-	// provider user may request.
-	resendLimiter *slidingWindowLimiter
 }
 
 // Compile-time interface compliance check
@@ -441,21 +341,16 @@ var _ UserUseCase = (*userUseCase)(nil)
 
 // NewUserUseCase creates a new user use case.
 // It requires a user repository for data persistence, the Areas a Home is
-// checked against, the reads that deletion
-// checks for activity in progress, the workflows the resend and recovery
-// requests start, an email verifier for triggering verification emails and an
-// identity remover for the delete-user workflow (both set only in the
-// workflow worker, and nil there without the identity service, e.g. local
-// dev), the passkey email senders (empty outside the workflow worker), and a
-// logger. emailCodes confirms addresses with emailed
-// codes; it is nil outside the fan API.
+// checked against, the reads that deletion checks for activity in progress,
+// the workflows the recovery requests start, an identity remover for the
+// delete-user workflow (set only in the workflow worker, and nil there without
+// the identity service, e.g. local dev), the passkey email senders (empty
+// outside the workflow worker), and a logger.
 func NewUserUseCase(
 	userRepo entity.UserRepository,
 	areas entity.AreaRepository,
 	deletionReads DeletionBlockerReads,
 	workflows Workflows,
-	emailVerifier entity.EmailVerifier,
-	emailCodes entity.EmailCodeVerifier,
 	identityRemover entity.IdentityRemover,
 	passkeyMailers PasskeyMailers,
 	followPlans FollowPlanEnding,
@@ -470,8 +365,6 @@ func NewUserUseCase(
 		areas:                  areas,
 		deletionReads:          deletionReads,
 		workflows:              workflows,
-		emailVerifier:          emailVerifier,
-		emailCodes:             emailCodes,
 		identityRemover:        identityRemover,
 		passkeyMailers:         passkeyMailers,
 		emailChanges:           emailChanges,
@@ -479,9 +372,7 @@ func NewUserUseCase(
 		clock:                  clock,
 		logger:                 logger,
 		passkeyRecoveryLimiter: newSlidingWindowLimiter(passkeyRecoveryLimit, passkeyRecoveryWindow, clock),
-		verifyEmailLimiter:     newSlidingWindowLimiter(verifyEmailLimit, verifyEmailWindow, clock),
 		background:             func(task func()) { go task() },
-		resendLimiter:          newSlidingWindowLimiter(resendRateLimit, resendRateWindow, clock),
 	}
 }
 
@@ -879,54 +770,6 @@ func (uc *userUseCase) Update(ctx context.Context, providerUserID string, fullNa
 // ResolveCaller returns the caller's own user, identified by providerUserID.
 func (uc *userUseCase) ResolveCaller(ctx context.Context, providerUserID string) (*entity.User, error) {
 	return uc.GetByProviderUserID(ctx, providerUserID)
-}
-
-// ResendEmailVerification starts one reissue-email-verification run for the
-// caller, enforcing the in-memory resend rate limit first.
-func (uc *userUseCase) ResendEmailVerification(ctx context.Context, providerUserID string) error {
-	user, err := uc.ResolveCaller(ctx, providerUserID)
-	if err != nil {
-		return err
-	}
-
-	if !uc.resendLimiter.allow(user.ProviderUserID) {
-		return apperr.New(codes.ResourceExhausted, "resend rate limit exceeded")
-	}
-
-	if err := uc.workflows.Start(ctx, WorkflowReissueEmailVerification,
-		requestWorkflowID(WorkflowReissueEmailVerification, entity.NewID()), UserRequest{UserID: user.ID}, WithTimeout(messageTimeout)); err != nil {
-		return apperr.Wrap(err, codes.Unavailable, "start email verification resend",
-			slog.String("user_id", user.ID))
-	}
-
-	return nil
-}
-
-// VerifyEmail implements [UserUseCase].
-func (uc *userUseCase) VerifyEmail(ctx context.Context, userID, code string) error {
-	attrs := slog.String("user_id", userID)
-	if !uc.verifyEmailLimiter.allow(userID) {
-		return apperr.New(codes.ResourceExhausted, "too many email verification attempts for the user", attrs)
-	}
-	if uc.emailCodes == nil {
-		return apperr.New(codes.Unavailable, "email verification is not configured", attrs)
-	}
-	user, err := uc.userRepo.Get(ctx, userID)
-	if errors.Is(err, apperr.ErrNotFound) {
-		return apperr.Wrap(err, codes.InvalidArgument, "email verification link is not valid", attrs)
-	}
-	if err != nil {
-		return err
-	}
-	err = uc.emailCodes.VerifyEmail(ctx, user.ProviderUserID, code)
-	if errors.Is(err, apperr.ErrInvalidArgument) || errors.Is(err, apperr.ErrNotFound) {
-		return apperr.Wrap(err, codes.InvalidArgument, "email verification link is not valid", attrs)
-	}
-	if err != nil {
-		return err
-	}
-	uc.logger.Info(ctx, "email verified", attrs)
-	return nil
 }
 
 // RequestPasskeyRecovery implements [UserUseCase]. The per-address check runs

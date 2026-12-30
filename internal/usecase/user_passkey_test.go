@@ -37,7 +37,7 @@ func newUserPasskeyTestDeps(t *testing.T) *userPasskeyTestDeps {
 		email:        newEmailDeps(t),
 	}
 	d.email.acceptsAny()
-	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, d.workflows, nil, nil, nil,
+	d.uc = usecase.NewUserUseCase(d.repo, nil, usecase.DeletionBlockerReads{}, d.workflows, nil,
 		usecase.PasskeyMailers{RegistrationLinks: d.links, ChangeEmails: d.changeEmails, Email: d.email.uc}, usecase.FollowPlanEnding{}, usecase.EmailChangePorts{}, nil, time.Now, newTestLogger(t))
 	usecase.RunPasskeyRecoverySynchronously(d.uc)
 	return d
