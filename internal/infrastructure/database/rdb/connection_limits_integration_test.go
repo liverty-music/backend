@@ -3,6 +3,7 @@ package rdb_test
 import (
 	"bytes"
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -67,7 +68,8 @@ func TestNew_ConnectionLimits(t *testing.T) {
 }
 
 // lockUserElsewhere locks the user's row in a transaction of a connection of
-// its own, as another process does, until release is called.
+// its own, as another process does, until release is called or the test ends.
+// Another goroutine may call release; the test does not end before it is done.
 func lockUserElsewhere(t *testing.T, clone testutil.TestDatabase, userID string) (release func()) {
 	t.Helper()
 	ctx := context.Background()
@@ -78,7 +80,9 @@ func lockUserElsewhere(t *testing.T, clone testutil.TestDatabase, userID string)
 	require.NoError(t, err)
 	_, err = tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID)
 	require.NoError(t, err)
-	return func() { assert.NoError(t, tx.Rollback(ctx)) }
+	release = sync.OnceFunc(func() { assert.NoError(t, tx.Rollback(ctx)) })
+	t.Cleanup(release)
+	return release
 }
 
 // renameUser changes the user's name under the User's lock.
