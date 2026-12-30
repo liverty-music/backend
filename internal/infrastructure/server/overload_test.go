@@ -116,14 +116,26 @@ func TestConnectServer_RecoversFromOverload(t *testing.T) {
 		calls    []sentCall
 		inFlight sync.WaitGroup
 	)
-	start := time.Now()
-	call := func() {
+	list := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
-		sent := time.Since(start)
 		_, err := concerts.ListByArtist(ctx, &concertv1.ListByArtistRequest{
 			ArtistId: &entityv1.ArtistId{Value: "019a0000-0000-7000-8000-0000000000b1"},
 		})
+		return err
+	}
+	// Two calls at once open both connections first. On a busy test server that
+	// takes seconds, which are not part of the overload.
+	var opening sync.WaitGroup
+	for range 2 {
+		opening.Go(func() { assert.NoError(t, list()) })
+	}
+	opening.Wait()
+
+	start := time.Now()
+	call := func() {
+		sent := time.Since(start)
+		err := list()
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, sentCall{sent: sent, took: time.Since(start) - sent, err: err})
