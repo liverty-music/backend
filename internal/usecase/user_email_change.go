@@ -164,9 +164,19 @@ func (uc *userUseCase) setIdentityEmail(ctx context.Context, userID string) (ide
 	return identitySet, nil
 }
 
+// customerEmailTimeout is how long setCustomerEmail waits for the payment
+// provider under the User's lock, retries of the client included. It is the
+// time a call of an API server has, so the lock is held no longer than by
+// [FollowPlanUseCase] Subscribe, and shorter than the time after which
+// PostgreSQL ends an idle transaction.
+const customerEmailTimeout = 30 * time.Second
+
 // setCustomerEmail gives the User's current email to the customer record of
 // their FollowPlan, when they have one. The User's lock keeps a concurrent
 // change from being overwritten with the email read before it.
+//
+// The call to the payment provider has a limit, because the lock is held until
+// it ends: past it the step fails and the engine tries it again.
 func (uc *userUseCase) setCustomerEmail(ctx context.Context, userID string) error {
 	var locked bool
 	err := uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
@@ -185,6 +195,8 @@ func (uc *userUseCase) setCustomerEmail(ctx context.Context, userID string) erro
 		if plan.ProviderCustomerID == nil {
 			return nil
 		}
+		ctx, cancel := context.WithTimeout(ctx, customerEmailTimeout)
+		defer cancel()
 		return uc.emailChanges.Customers.SetCustomerEmail(ctx, *plan.ProviderCustomerID, user.Email)
 	})
 	if !locked && errors.Is(err, apperr.ErrNotFound) {

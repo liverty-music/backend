@@ -29,6 +29,11 @@ const (
 	// Unavailable. It is longer than a passing burst and well below the 10
 	// seconds of the readiness check.
 	apiConnectionWaitLimit = 3 * time.Second
+
+	// apiLockWaitLimit is how long a statement of an API server or the webhook
+	// server waits for a lock another transaction holds. It is shorter than
+	// the 10 seconds after which the apps give up on a call.
+	apiLockWaitLimit = 5 * time.Second
 	// receptionUnknownTokenLimit is how many calls with unknown link tokens
 	// a client may make within receptionUnknownTokenWindow before
 	// further scanner calls are refused with ResourceExhausted.
@@ -149,6 +154,16 @@ func (s unavailableTokenSource) Token() (*oauth2.Token, error) {
 	return nil, s.err
 }
 
+// apiPoolOptions returns the limits a database call has while a person or
+// Stripe waits for its answer: the ones of the API servers and the webhook
+// server, and of no other process.
+func apiPoolOptions() []rdb.PoolOption {
+	return []rdb.PoolOption{
+		rdb.WithConnectionWaitLimit(apiConnectionWaitLimit),
+		rdb.WithLockWaitLimit(apiLockWaitLimit),
+	}
+}
+
 // InitializeApp creates a new App with all dependencies wired up manually.
 func InitializeApp(ctx context.Context) (*App, error) {
 	cfg, err := config.Load[config.ServerConfig]()
@@ -168,7 +183,7 @@ func InitializeApp(ctx context.Context) (*App, error) {
 		logger.Warn(ctx, "⚠️  CORS not configured, browser requests will fail")
 	}
 
-	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger, rdb.WithConnectionWaitLimit(apiConnectionWaitLimit))
+	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger, apiPoolOptions()...)
 	if err != nil {
 		return nil, err
 	}

@@ -110,8 +110,8 @@ func (_c *MockCatalogArtistRepository_GetAppliedDump_Call) RunAndReturn(run func
 }
 
 // Sync provides a mock function for the type MockCatalogArtistRepository
-func (_mock *MockCatalogArtistRepository) Sync(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect) (entity.CatalogSyncResult, error) {
-	ret := _mock.Called(ctx, dumpID, markets, artists, redirects)
+func (_mock *MockCatalogArtistRepository) Sync(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect, maxChanges int) (entity.CatalogSyncResult, error) {
+	ret := _mock.Called(ctx, dumpID, markets, artists, redirects, maxChanges)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Sync")
@@ -119,16 +119,16 @@ func (_mock *MockCatalogArtistRepository) Sync(ctx context.Context, dumpID strin
 
 	var r0 entity.CatalogSyncResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []entity.Market, []entity.MarketedCatalogArtist, []entity.CatalogRedirect) (entity.CatalogSyncResult, error)); ok {
-		return returnFunc(ctx, dumpID, markets, artists, redirects)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []entity.Market, []entity.MarketedCatalogArtist, []entity.CatalogRedirect, int) (entity.CatalogSyncResult, error)); ok {
+		return returnFunc(ctx, dumpID, markets, artists, redirects, maxChanges)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []entity.Market, []entity.MarketedCatalogArtist, []entity.CatalogRedirect) entity.CatalogSyncResult); ok {
-		r0 = returnFunc(ctx, dumpID, markets, artists, redirects)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []entity.Market, []entity.MarketedCatalogArtist, []entity.CatalogRedirect, int) entity.CatalogSyncResult); ok {
+		r0 = returnFunc(ctx, dumpID, markets, artists, redirects, maxChanges)
 	} else {
 		r0 = ret.Get(0).(entity.CatalogSyncResult)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, []entity.Market, []entity.MarketedCatalogArtist, []entity.CatalogRedirect) error); ok {
-		r1 = returnFunc(ctx, dumpID, markets, artists, redirects)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, []entity.Market, []entity.MarketedCatalogArtist, []entity.CatalogRedirect, int) error); ok {
+		r1 = returnFunc(ctx, dumpID, markets, artists, redirects, maxChanges)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -146,11 +146,12 @@ type MockCatalogArtistRepository_Sync_Call struct {
 //   - markets []entity.Market
 //   - artists []entity.MarketedCatalogArtist
 //   - redirects []entity.CatalogRedirect
-func (_e *MockCatalogArtistRepository_Expecter) Sync(ctx any, dumpID any, markets any, artists any, redirects any) *MockCatalogArtistRepository_Sync_Call {
-	return &MockCatalogArtistRepository_Sync_Call{Call: _e.mock.On("Sync", ctx, dumpID, markets, artists, redirects)}
+//   - maxChanges int
+func (_e *MockCatalogArtistRepository_Expecter) Sync(ctx any, dumpID any, markets any, artists any, redirects any, maxChanges any) *MockCatalogArtistRepository_Sync_Call {
+	return &MockCatalogArtistRepository_Sync_Call{Call: _e.mock.On("Sync", ctx, dumpID, markets, artists, redirects, maxChanges)}
 }
 
-func (_c *MockCatalogArtistRepository_Sync_Call) Run(run func(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect)) *MockCatalogArtistRepository_Sync_Call {
+func (_c *MockCatalogArtistRepository_Sync_Call) Run(run func(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect, maxChanges int)) *MockCatalogArtistRepository_Sync_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -172,12 +173,17 @@ func (_c *MockCatalogArtistRepository_Sync_Call) Run(run func(ctx context.Contex
 		if args[4] != nil {
 			arg4 = args[4].([]entity.CatalogRedirect)
 		}
+		var arg5 int
+		if args[5] != nil {
+			arg5 = args[5].(int)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
 			arg4,
+			arg5,
 		)
 	})
 	return _c
@@ -188,7 +194,7 @@ func (_c *MockCatalogArtistRepository_Sync_Call) Return(catalogSyncResult entity
 	return _c
 }
 
-func (_c *MockCatalogArtistRepository_Sync_Call) RunAndReturn(run func(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect) (entity.CatalogSyncResult, error)) *MockCatalogArtistRepository_Sync_Call {
+func (_c *MockCatalogArtistRepository_Sync_Call) RunAndReturn(run func(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect, maxChanges int) (entity.CatalogSyncResult, error)) *MockCatalogArtistRepository_Sync_Call {
 	_c.Call.Return(run)
 	return _c
 }

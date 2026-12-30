@@ -122,6 +122,10 @@ var pgErrorCodes = map[string]codes.Code{
 	"40001": codes.Unavailable, // serialization_failure
 	"40P01": codes.Unavailable, // deadlock_detected
 
+	// Invalid transaction state (Class 25). PostgreSQL has ended the
+	// transaction and the connection, so nothing is stored.
+	"25P03": codes.Unavailable, // idle_in_transaction_session_timeout
+
 	// Lock wait bounded by lock_timeout (Class 55)
 	"55P03": codes.Unavailable, // lock_not_available
 

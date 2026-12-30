@@ -44,8 +44,8 @@ const lotteryEntrySelect = `
 	LEFT JOIN order_refunds orf ON orf.order_id = o.id
 `
 
-// lotteryEntryCreateTimeout bounds every wait of Create's transaction: a lock
-// held by a concurrent Create or an event removal, and each statement. The
+// lotteryEntryCreateTimeout bounds each statement of Create's transaction,
+// with its wait for a lock of a concurrent Create or an event removal. The
 // draw starts entity.LotteryDrawDelay after the end time, longer than one
 // Create transaction can take.
 const lotteryEntryCreateTimeout = "10s"

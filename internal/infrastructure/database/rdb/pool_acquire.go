@@ -14,8 +14,25 @@ import (
 	"github.com/pannpers/go-apperr/apperr/codes"
 )
 
-// PoolOption configures a [TracedPool].
-type PoolOption func(*TracedPool)
+// PoolOption configures the pool of a process.
+type PoolOption func(*poolOptions)
+
+// poolOptions is what the [PoolOption] values of one pool ask for.
+type poolOptions struct {
+	// waitLimit is how long a call waits for a connection; zero is as long as
+	// its context lets it.
+	waitLimit time.Duration
+	// parameters are the PostgreSQL settings of every connection, by name.
+	parameters map[string]string
+}
+
+func poolOptionsOf(opts []PoolOption) poolOptions {
+	o := poolOptions{parameters: map[string]string{}}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
 
 // WithConnectionWaitLimit makes a call wait at most limit for a connection and
 // then fail with Unavailable, so that the calls a server cannot answer do not
@@ -23,7 +40,22 @@ type PoolOption func(*TracedPool)
 // keeps the time of its call. API servers set it; the workflow worker and the
 // jobs, which nobody waits for, do not.
 func WithConnectionWaitLimit(limit time.Duration) PoolOption {
-	return func(tp *TracedPool) { tp.waitLimit = limit }
+	return func(o *poolOptions) { o.waitLimit = limit }
+}
+
+// WithLockWaitLimit makes a statement wait at most limit for each lock another
+// transaction holds, and then fail with Unavailable. API servers set it: a
+// person waits for their answer. The workflow worker and the jobs do not,
+// because DBOS does not try again to record a workflow's result after it, and
+// the workflow would stay pending. Only [New] applies it: a pool made outside
+// New has its connections already configured.
+func WithLockWaitLimit(limit time.Duration) PoolOption {
+	return func(o *poolOptions) { o.parameters["lock_timeout"] = pgMilliseconds(limit) }
+}
+
+// pgMilliseconds writes d as PostgreSQL reads a time setting.
+func pgMilliseconds(d time.Duration) string {
+	return fmt.Sprintf("%dms", d.Milliseconds())
 }
 
 // Acquire takes a connection from the pool, the one way every call of tp takes

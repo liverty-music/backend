@@ -32,3 +32,6 @@ func Receivers() []usecase.Receiver {
 
 // ListenersOf is listenersOf.
 var ListenersOf = listenersOf
+
+// APIPoolOptions is apiPoolOptions.
+var APIPoolOptions = apiPoolOptions

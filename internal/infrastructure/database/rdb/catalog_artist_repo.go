@@ -92,8 +92,10 @@ func appliedDumpOf(ctx context.Context, q interface {
 // Sync implements [entity.CatalogArtistRepository].
 //
 // It reads the fingerprint of every artist in the copy and works out outside
-// the database which artists are new, changed or gone. A copy that holds a
-// dump is brought in line in one transaction (removes the changed and gone
+// the database which artists are new, changed or gone. No transaction is open
+// meanwhile: only Sync writes the copy, and the lock of its session keeps
+// another Sync out. A copy that holds a dump is brought in line in one
+// transaction (removes the changed and gone
 // artists with their rows, copies in the new and changed ones), so MVCC gives a
 // reader the copy before or after and nothing is renamed or swapped, which
 // keeps a reader's prepared statements valid.
@@ -104,7 +106,7 @@ func appliedDumpOf(ctx context.Context, q interface {
 // OpenSpec change mirror-musicbrainz-catalog, D2). A run that stops part way is
 // continued by the next one, which finds the artists already written by their
 // fingerprint.
-func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect) (entity.CatalogSyncResult, error) {
+func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, markets []entity.Market, artists []entity.MarketedCatalogArtist, redirects []entity.CatalogRedirect, maxChanges int) (entity.CatalogSyncResult, error) {
 	// One connection, with the lock of its session, serves the whole run: a
 	// second run waits here and then diffs the copy as the first left it. The
 	// same connection runs every transaction, because a first import takes
@@ -122,66 +124,54 @@ func (r *CatalogArtistRepository) Sync(ctx context.Context, dumpID string, marke
 	if err != nil {
 		return entity.CatalogSyncResult{}, err
 	}
-	finish := func(tx pgx.Tx, gone []string) error {
-		return finishCatalogSync(ctx, tx, dumpID, markets, len(artists), gone, redirects)
-	}
-	if applied == nil {
-		return r.syncFirstImport(ctx, conn, dumpID, artists, finish)
+	if applied != nil && applied.ID > dumpID {
+		// A run that was slow to download may get the lock after a run of a
+		// newer dump; dump ids sort by their time.
+		return entity.CatalogSyncResult{}, apperr.New(codes.FailedPrecondition, "the catalog copy holds a newer dump",
+			slog.String("applied_dump_id", applied.ID), slog.String("dump_id", dumpID))
 	}
 
-	var result entity.CatalogSyncResult
-	err = r.inTx(ctx, conn, dumpID, func(tx pgx.Tx) error {
-		existing, err := readFingerprints(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var writes []catalogWrite
-		var gone []string
-		writes, gone, result = diffCatalog(existing, artists)
-		if err := writeCatalogArtists(ctx, tx, artists, writes); err != nil {
-			return err
-		}
-		return finish(tx, gone)
-	})
-	if err != nil {
-		return entity.CatalogSyncResult{}, err
-	}
-	return result, nil
-}
-
-// syncFirstImport fills a copy that holds no dump, chunk by chunk, and ends
-// with the transaction that finish makes.
-func (r *CatalogArtistRepository) syncFirstImport(ctx context.Context, conn *Conn, dumpID string, artists []entity.MarketedCatalogArtist, finish func(pgx.Tx, []string) error) (entity.CatalogSyncResult, error) {
 	existing, err := readFingerprints(ctx, conn)
 	if err != nil {
 		return entity.CatalogSyncResult{}, err
 	}
 	writes, gone, result := diffCatalog(existing, artists)
-	for chunk := range slices.Chunk(writes, r.chunkSize) {
-		if err := r.inTx(ctx, conn, dumpID, func(tx pgx.Tx) error {
-			return writeCatalogArtists(ctx, tx, artists, chunk)
-		}); err != nil {
-			return entity.CatalogSyncResult{}, err
+	if applied == nil {
+		for chunk := range slices.Chunk(writes, r.chunkSize) {
+			if err := inCatalogTx(ctx, conn, func(tx pgx.Tx) error {
+				return writeCatalogArtists(ctx, tx, artists, chunk)
+			}); err != nil {
+				return entity.CatalogSyncResult{}, err
+			}
 		}
+		writes = nil
+	} else if changes := result.Added + result.Changed + result.Removed; changes > maxChanges {
+		return entity.CatalogSyncResult{}, apperr.New(codes.FailedPrecondition, "the catalog dump would change too many artists of the copy",
+			slog.String("applied_dump_id", applied.ID), slog.String("dump_id", dumpID),
+			slog.Int("added", result.Added), slog.Int("changed", result.Changed), slog.Int("removed", result.Removed),
+			slog.Int("max_changes", maxChanges))
 	}
-	if err := r.inTx(ctx, conn, dumpID, func(tx pgx.Tx) error { return finish(tx, gone) }); err != nil {
+
+	if err := inCatalogTx(ctx, conn, func(tx pgx.Tx) error {
+		if err := writeCatalogArtists(ctx, tx, artists, writes); err != nil {
+			return err
+		}
+		return finishCatalogSync(ctx, tx, dumpID, markets, len(artists), gone, redirects)
+	}); err != nil {
 		return entity.CatalogSyncResult{}, err
 	}
 	return result, nil
 }
 
-// inTx runs fn in a transaction on conn, whose session holds the lock of the
-// catalog sync, refuses a dump older than the one the copy holds, and commits.
-func (r *CatalogArtistRepository) inTx(ctx context.Context, conn *Conn, dumpID string, fn func(pgx.Tx) error) error {
+// inCatalogTx runs fn in a transaction on conn, whose session holds the lock of
+// the catalog sync, and commits.
+func inCatalogTx(ctx context.Context, conn *Conn, fn func(pgx.Tx) error) error {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return toAppErr(err, "failed to begin the catalog sync")
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if err := refuseOlderDump(ctx, tx, dumpID); err != nil {
-		return err
-	}
 	if err := fn(tx); err != nil {
 		return err
 	}
@@ -268,23 +258,6 @@ func finishCatalogSync(ctx context.Context, tx pgx.Tx, dumpID string, markets []
 	}
 	if _, err := tx.Exec(ctx, upsertDumpStateQuery, dumpID, marketNames, int64(artistCount)); err != nil {
 		return toAppErr(err, "failed to record the applied dump")
-	}
-	return nil
-}
-
-// refuseOlderDump fails when the copy holds a newer dump than dumpID. A run
-// that was slow to download may get the lock after a run of a newer dump; dump
-// ids sort by their time, so the older one is refused.
-func refuseOlderDump(ctx context.Context, tx pgx.Tx, dumpID string) error {
-	var current string
-	switch err := tx.QueryRow(ctx, `SELECT dump_id FROM musicbrainz.dump_state`).Scan(&current); {
-	case errors.Is(err, pgx.ErrNoRows):
-		return nil
-	case err != nil:
-		return toAppErr(err, "failed to read the applied dump")
-	case current > dumpID:
-		return apperr.New(codes.FailedPrecondition, "the catalog copy holds a newer dump",
-			slog.String("applied_dump_id", current), slog.String("dump_id", dumpID))
 	}
 	return nil
 }

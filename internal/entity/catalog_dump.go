@@ -109,6 +109,10 @@ type CatalogArtistRepository interface {
 	// than the one the copy holds is refused, so a slow run cannot write an
 	// older dump over a newer one that another run applied meanwhile.
 	//
+	// A dump that would add, change or remove more than maxChanges artists of
+	// a copy that holds a dump is refused, because writing them would keep the
+	// shared database busy. A first import has no such limit.
+	//
 	// A copy that holds no dump is filled in several transactions and the
 	// dump is recorded only in the last one, so a Sync that fails part way
 	// leaves the artists already written in the copy, records no dump, and a
@@ -117,8 +121,9 @@ type CatalogArtistRepository interface {
 	//
 	// # Possible errors
 	//
-	//   - FailedPrecondition: the copy holds a newer dump than dumpID.
+	//   - FailedPrecondition: the copy holds a newer dump than dumpID, or the
+	//     dump would make more than maxChanges changes; the copy is unchanged.
 	//   - Unavailable: the store cannot be reached.
 	//   - Internal: unexpected failure; a copy that holds a dump is unchanged.
-	Sync(ctx context.Context, dumpID string, markets []Market, artists []MarketedCatalogArtist, redirects []CatalogRedirect) (CatalogSyncResult, error)
+	Sync(ctx context.Context, dumpID string, markets []Market, artists []MarketedCatalogArtist, redirects []CatalogRedirect, maxChanges int) (CatalogSyncResult, error)
 }

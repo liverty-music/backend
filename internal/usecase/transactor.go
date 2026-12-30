@@ -49,7 +49,9 @@ func HasToFinish(ctx context.Context) bool {
 // payment provider under the User's lock: [FollowPlanUseCase], so that two
 // Subscribes of a fan cannot start two subscriptions, and both it and
 // [UserUseCase.RunApplyEmailChange] while they give the customer record the
-// User's email, so that an earlier read cannot overwrite a later change. A value
+// User's email, so that an earlier read cannot overwrite a later change. Each
+// ends the call after 30 seconds: PostgreSQL ends a transaction whose process
+// sends nothing for 60. A value
 // read before the lock is stale inside fn; read it again.
 //
 // There is one method for each kind of record, not one that takes the kind, so
@@ -60,8 +62,9 @@ func HasToFinish(ctx context.Context) bool {
 //
 //   - NotFound: the record does not exist; fn does not run.
 //   - InvalidArgument: the id is empty; fn does not run.
-//   - Unavailable: the store cannot be reached, or a deadlock or serialization
-//     failure rolled the transaction back; try again.
+//   - Unavailable: the store cannot be reached, another transaction kept a
+//     lock longer than an API server waits (5 seconds), or a deadlock or
+//     serialization failure rolled the transaction back; try again.
 //   - Internal: database failure.
 //   - whatever fn returns, unchanged; the transaction rolls back.
 type Transactor interface {

@@ -43,7 +43,8 @@ func newBusyServer(t *testing.T) *httptest.Server {
 }
 
 // newAPIPool returns a pool of maxConns connections to url with the API's wait
-// of 3s for one.
+// of 3s for one. The connections are open already: on a busy test server that
+// takes seconds, which a test would count as the time of its calls.
 func newAPIPool(t *testing.T, url string, maxConns int32) *rdb.TracedPool {
 	t.Helper()
 	cfg, err := pgxpool.ParseConfig(url)
@@ -52,6 +53,11 @@ func newAPIPool(t *testing.T, url string, maxConns int32) *rdb.TracedPool {
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
+	for range maxConns {
+		conn, err := pool.Acquire(context.Background())
+		require.NoError(t, err)
+		defer conn.Release()
+	}
 	return rdb.NewTracedPool(pool, "test-db", "localhost", rdb.WithConnectionWaitLimit(3*time.Second))
 }
 

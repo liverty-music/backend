@@ -2,7 +2,10 @@ package rdb_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"math"
 	"sync"
 	"testing"
 
@@ -20,6 +23,9 @@ var (
 	catalogMarketJP = entity.Market{Country: "JP", Language: "ja"}
 	catalogMarketKR = entity.Market{Country: "KR", Language: "ko"}
 )
+
+// noChangeLimit is a limit of Sync that no dump reaches.
+const noChangeLimit = math.MaxInt
 
 // catalogMBID returns a well-formed MBID for the test artist n.
 func catalogMBID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
@@ -110,7 +116,7 @@ func TestCatalogArtistRepository_GetAppliedDump(t *testing.T) {
 			marketed(catalogArtistOf(2, "LiSA"), catalogMarketJP),
 			marketed(catalogArtistOf(3, "Noise Unit")),
 		}
-		_, err := repo.Sync(ctx, "20261128-002205", []entity.Market{catalogMarketJP, catalogMarketKR}, artists, nil)
+		_, err := repo.Sync(ctx, "20261128-002205", []entity.Market{catalogMarketJP, catalogMarketKR}, artists, nil, noChangeLimit)
 		require.NoError(t, err)
 
 		got, err := repo.GetAppliedDump(ctx)
@@ -152,10 +158,10 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 	// @spec components/entity/catalog-artist/sync "Name changed in the catalog"
 	t.Run("Name changed in the catalog", func(t *testing.T) {
 		truncateCatalog(t, db)
-		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "the band"))}, nil)
+		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "the band"))}, nil, noChangeLimit)
 		require.NoError(t, err)
 
-		result, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "The Band"))}, nil)
+		result, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "The Band"))}, nil, noChangeLimit)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.CatalogSyncResult{Changed: 1}, result)
@@ -183,7 +189,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		chunked := rdb.NewCatalogArtistRepository(db)
 		chunked.SetChunkSize(2)
 
-		_, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(brokenLast), nil)
+		_, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(brokenLast), nil, noChangeLimit)
 
 		require.Error(t, err)
 		applied, err := chunked.GetAppliedDump(ctx)
@@ -197,10 +203,10 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		truncateCatalog(t, db)
 		chunked := rdb.NewCatalogArtistRepository(db)
 		chunked.SetChunkSize(2)
-		_, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(brokenLast), nil)
+		_, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(brokenLast), nil, noChangeLimit)
 		require.Error(t, err)
 
-		result, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(catalogArtistOf(5, "Artist 5")), nil)
+		result, err := chunked.Sync(ctx, "20261202-002233", markets, firstImport(catalogArtistOf(5, "Artist 5")), nil, noChangeLimit)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.CatalogSyncResult{Added: 1}, result, "only the artist the copy lacks is written")
@@ -222,7 +228,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 			wg.Go(func() {
 				chunked := rdb.NewCatalogArtistRepository(db)
 				chunked.SetChunkSize(2)
-				results[i], errs[i] = chunked.Sync(ctx, "20261202-002233", markets, dump, nil)
+				results[i], errs[i] = chunked.Sync(ctx, "20261202-002233", markets, dump, nil, noChangeLimit)
 			})
 		}
 		wg.Wait()
@@ -236,15 +242,79 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 	// @spec components/entity/catalog-artist/sync "Older dump than the copy's"
 	t.Run("An older dump is refused", func(t *testing.T) {
 		truncateCatalog(t, db)
-		_, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Newer"))}, nil)
+		_, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Newer"))}, nil, noChangeLimit)
 		require.NoError(t, err)
 
-		_, err = repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Older"))}, nil)
+		_, err = repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Older"))}, nil, noChangeLimit)
 
 		assert.ErrorIs(t, err, apperr.ErrFailedPrecondition)
 		assert.Equal(t, "Newer", artistNameInCopy(t, db, catalogMBID(1)))
 		applied, err := repo.GetAppliedDump(ctx)
 		require.NoError(t, err)
+		assert.Equal(t, "20261202-002233", applied.ID)
+	})
+
+	// limited has a copy of three artists and a dump that adds one, changes
+	// one and removes one: 3 changes.
+	limited := func(t *testing.T) []entity.MarketedCatalogArtist {
+		t.Helper()
+		truncateCatalog(t, db)
+		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{
+			marketed(catalogArtistOf(1, "Kept")), marketed(catalogArtistOf(2, "Before")), marketed(catalogArtistOf(3, "Gone")),
+		}, nil, noChangeLimit)
+		require.NoError(t, err)
+		return []entity.MarketedCatalogArtist{
+			marketed(catalogArtistOf(1, "Kept")), marketed(catalogArtistOf(2, "After")), marketed(catalogArtistOf(4, "New")),
+		}
+	}
+
+	// @spec components/entity/catalog-artist/sync "More changes than the limit"
+	t.Run("More changes than the limit", func(t *testing.T) {
+		dump := limited(t)
+		before := rowVersions(t, db)
+
+		_, err := repo.Sync(ctx, "20261202-002233", markets, dump, nil, 2)
+
+		require.ErrorIs(t, err, apperr.ErrFailedPrecondition)
+		appErr, ok := errors.AsType[*apperr.AppErr](err)
+		require.True(t, ok)
+		got := map[string]int64{}
+		for _, a := range appErr.Attrs {
+			if a.Value.Kind() == slog.KindInt64 {
+				got[a.Key] = a.Value.Int64()
+			}
+		}
+		assert.Equal(t, map[string]int64{"added": 1, "changed": 1, "removed": 1, "max_changes": 2}, got)
+		assert.Equal(t, before, rowVersions(t, db), "nothing in the copy is written")
+		applied, err := repo.GetAppliedDump(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "20261128-002205", applied.ID)
+	})
+
+	// @spec components/entity/catalog-artist/sync "As many changes as the limit"
+	t.Run("As many changes as the limit", func(t *testing.T) {
+		dump := limited(t)
+
+		result, err := repo.Sync(ctx, "20261202-002233", markets, dump, nil, 3)
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.CatalogSyncResult{Added: 1, Changed: 1, Removed: 1}, result)
+		applied, err := repo.GetAppliedDump(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "20261202-002233", applied.ID)
+	})
+
+	// @spec components/entity/catalog-artist/sync "First import above the limit"
+	t.Run("First import above the limit", func(t *testing.T) {
+		truncateCatalog(t, db)
+
+		result, err := repo.Sync(ctx, "20261202-002233", markets, firstImport(catalogArtistOf(5, "Artist 5")), nil, 2)
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.CatalogSyncResult{Added: 5}, result)
+		applied, err := repo.GetAppliedDump(ctx)
+		require.NoError(t, err)
+		require.NotNil(t, applied)
 		assert.Equal(t, "20261202-002233", applied.ID)
 	})
 
@@ -255,11 +325,11 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		gone.Aliases = []entity.CatalogAlias{{Name: "Away"}}
 		gone.OfficialSiteLinks = []entity.OfficialSiteRelation{{URL: "https://gone.example/"}}
 		kept := catalogArtistOf(2, "Kept")
-		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(gone, catalogMarketJP), marketed(kept)}, nil)
+		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(gone, catalogMarketJP), marketed(kept)}, nil, noChangeLimit)
 		require.NoError(t, err)
 		registered := seedArtist(t, db, "Gone", catalogMBID(1))
 
-		result, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(kept)}, nil)
+		result, err := repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{marketed(kept)}, nil, noChangeLimit)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.CatalogSyncResult{Removed: 1}, result)
@@ -286,7 +356,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 			return artists
 		}
 		const before, after = 2000, 3000
-		_, err := repo.Sync(ctx, "A", markets, build("old", before), nil)
+		_, err := repo.Sync(ctx, "A", markets, build("old", before), nil, noChangeLimit)
 		require.NoError(t, err)
 
 		stop := make(chan struct{})
@@ -322,7 +392,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 				}
 			}
 		})
-		_, err = repo.Sync(ctx, "B", markets, build("new", after), nil)
+		_, err = repo.Sync(ctx, "B", markets, build("new", after), nil, noChangeLimit)
 		close(stop)
 		wg.Wait()
 
@@ -335,14 +405,14 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 	// @spec components/entity/catalog-artist/sync "Interrupted Sync"
 	t.Run("Interrupted Sync", func(t *testing.T) {
 		truncateCatalog(t, db)
-		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Before"))}, nil)
+		_, err := repo.Sync(ctx, "20261128-002205", markets, []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "Before"))}, nil, noChangeLimit)
 		require.NoError(t, err)
 		bad := catalogArtistOf(3, "Bad")
 		bad.MBID = "too-short" // violates the MBID check, after the artists before it were copied
 
 		_, err = repo.Sync(ctx, "20261202-002233", markets, []entity.MarketedCatalogArtist{
 			marketed(catalogArtistOf(1, "After")), marketed(catalogArtistOf(2, "Two")), marketed(bad),
-		}, nil)
+		}, nil, noChangeLimit)
 
 		require.Error(t, err)
 		assert.Equal(t, "Before", artistNameInCopy(t, db, catalogMBID(1)))
@@ -359,12 +429,12 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		a.OfficialSiteLinks = []entity.OfficialSiteRelation{{URL: "https://yorushika.example/", SourceCredit: "ヨルシカ"}}
 		artists := []entity.MarketedCatalogArtist{marketed(a, catalogMarketJP), marketed(catalogArtistOf(2, "Other"))}
 		redirects := []entity.CatalogRedirect{{MergedMBID: catalogMBID(9), MBID: catalogMBID(1)}}
-		_, err := repo.Sync(ctx, "20261128-002205", markets, artists, redirects)
+		_, err := repo.Sync(ctx, "20261128-002205", markets, artists, redirects, noChangeLimit)
 		require.NoError(t, err)
 		first := rowVersions(t, db)
 		require.NotEmpty(t, first)
 
-		result, err := repo.Sync(ctx, "20261128-002205", markets, artists, redirects)
+		result, err := repo.Sync(ctx, "20261128-002205", markets, artists, redirects, noChangeLimit)
 
 		require.NoError(t, err)
 		assert.Equal(t, entity.CatalogSyncResult{}, result)
@@ -376,7 +446,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 		a := catalogArtistOf(1, "ヨルシカ")
 		a.Aliases = []entity.CatalogAlias{{Name: "Yorushika"}, {Name: "ヨルシカ"}}
 		_, err := repo.Sync(ctx, "A", markets, []entity.MarketedCatalogArtist{marketed(a, catalogMarketJP)},
-			[]entity.CatalogRedirect{{MergedMBID: catalogMBID(8), MBID: catalogMBID(1)}, {MergedMBID: catalogMBID(9), MBID: catalogMBID(1)}})
+			[]entity.CatalogRedirect{{MergedMBID: catalogMBID(8), MBID: catalogMBID(1)}, {MergedMBID: catalogMBID(9), MBID: catalogMBID(1)}}, noChangeLimit)
 		require.NoError(t, err)
 		assert.Equal(t, 2, catalogRowCount(t, db, "musicbrainz.artist_aliases"))
 		assert.Equal(t, 1, catalogRowCount(t, db, "artist_markets"))
@@ -386,7 +456,7 @@ func TestCatalogArtistRepository_Sync(t *testing.T) {
 
 		a.Aliases = []entity.CatalogAlias{{Name: "Yorushika"}}
 		_, err = repo.Sync(ctx, "B", markets, []entity.MarketedCatalogArtist{marketed(a)},
-			[]entity.CatalogRedirect{{MergedMBID: catalogMBID(8), MBID: catalogMBID(2)}})
+			[]entity.CatalogRedirect{{MergedMBID: catalogMBID(8), MBID: catalogMBID(2)}}, noChangeLimit)
 		require.NoError(t, err)
 
 		assert.Equal(t, 1, catalogRowCount(t, db, "musicbrainz.artist_aliases"))
@@ -410,13 +480,13 @@ func TestCatalogArtistRepository_Sync_StoreUnreachable(t *testing.T) {
 	repo := rdb.NewCatalogArtistRepository(db)
 	artists := []entity.MarketedCatalogArtist{marketed(catalogArtistOf(1, "One"))}
 	markets := []entity.Market{catalogMarketJP}
-	_, err := repo.Sync(context.Background(), "A", markets, artists, nil)
+	_, err := repo.Sync(context.Background(), "A", markets, artists, nil, noChangeLimit)
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 
 	proxy.Stop()
 
 	for range 4 {
-		_, err = repo.Sync(context.Background(), "B", markets, artists, nil)
+		_, err = repo.Sync(context.Background(), "B", markets, artists, nil, noChangeLimit)
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	}
 	assert.Equal(t, 1, catalogRowCount(t, openTestDB(t, clone, 2), "musicbrainz.artists"))

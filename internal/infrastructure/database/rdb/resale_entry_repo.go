@@ -46,8 +46,8 @@ const resaleEntrySelect = `
 	LEFT JOIN card_authorizations ca ON ca.id = o.card_authorization_id
 `
 
-// resaleEntryCreateTimeout bounds every wait of Create's transaction: a lock
-// held by a concurrent Create, a draw or an event removal, and each statement.
+// resaleEntryCreateTimeout bounds each statement of Create's transaction, with
+// its wait for a lock of a concurrent Create, a draw or an event removal.
 const resaleEntryCreateTimeout = "10s"
 
 const (

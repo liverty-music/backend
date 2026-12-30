@@ -17,6 +17,13 @@ import (
 // is refused as truncated or broken.
 const shrinkGuardPercent = 95
 
+// maxDumpChanges is the most artists one dump may add, change or remove. The
+// largest dump so far changed 13,631; 100,000 take 4 to 5 minutes to write,
+// and every artist more than 2 hours, on the database all users share. A
+// release that changes more on purpose (a new market, a new rule for the
+// search terms) raises it.
+const maxDumpChanges = 100_000
+
 // CatalogArtistImporter keeps Liverty Music's copy of the music catalog
 // current. It is the import of the specs' CatalogArtistUseCase (component
 // usecase/catalog-artist/import), kept apart from [CatalogArtistUseCase] so
@@ -28,14 +35,16 @@ type CatalogArtistImporter interface {
 	// with the configured markets. It reads the dump, works out which of the
 	// configured markets each artist is relevant to and applies the dump in
 	// one step. A dump with fewer than 95% as many artists as the copy holds
-	// is refused. On any failure the copy holds the dump it held before.
+	// is refused, and so is one that would change more than 100,000 artists of
+	// a filled copy. On any failure the copy holds the dump it held before.
 	//
 	// # Possible errors
 	//
 	//   - the error of [entity.CatalogSource] GetPublishedDump and ReadDump,
 	//     and of [entity.CatalogArtistRepository] GetAppliedDump and Sync,
 	//     unchanged.
-	//   - FailedPrecondition: the new dump would shrink the copy.
+	//   - FailedPrecondition: the new dump would shrink the copy, or change too
+	//     many of its artists.
 	//   - Canceled: the run was asked to shut down before it applied
 	//     anything.
 	Import(ctx context.Context) error
@@ -98,8 +107,11 @@ func (uc *catalogArtistImporter) Import(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	result, err := uc.repo.Sync(ctx, published, uc.markets, artists, dump.Redirects)
+	result, err := uc.repo.Sync(ctx, published, uc.markets, artists, dump.Redirects, maxDumpChanges)
 	if err != nil {
+		if errors.Is(err, apperr.ErrFailedPrecondition) {
+			uc.logger.Error(ctx, "the catalog copy refused the dump", err, slog.String("dump_id", published))
+		}
 		return err
 	}
 	uc.logger.Info(ctx, "imported the catalog dump", slog.String("dump_id", published),

@@ -36,11 +36,20 @@ func newTestDBWithPool(t *testing.T, maxConns int) *rdb.Database {
 
 // openTestDB connects to the test's database clone with a pool of at most
 // maxConns connections, closed when the test ends.
-func openTestDB(t *testing.T, clone testutil.TestDatabase, maxConns int) *rdb.Database {
+func openTestDB(t *testing.T, clone testutil.TestDatabase, maxConns int, opts ...rdb.PoolOption) *rdb.Database {
 	t.Helper()
 	logger, err := logging.New()
 	require.NoError(t, err)
-	db, err := rdb.New(context.Background(), config.DatabaseConfig{
+	db, err := rdb.New(context.Background(), testDBConfig(clone, maxConns), true, logger, opts...)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	return db
+}
+
+// testDBConfig is the configuration of a pool of at most maxConns connections
+// to the clone.
+func testDBConfig(clone testutil.TestDatabase, maxConns int) config.DatabaseConfig {
+	return config.DatabaseConfig{
 		Host:    "localhost",
 		Port:    clone.Port,
 		Name:    clone.Name,
@@ -49,14 +58,11 @@ func openTestDB(t *testing.T, clone testutil.TestDatabase, maxConns int) *rdb.Da
 		// Same search_path as production (app, public).
 		Schema:            "app",
 		MaxOpenConns:      maxConns,
-		MaxIdleConns:      2,
+		MaxIdleConns:      min(2, maxConns),
 		ConnMaxLifetime:   1800,
 		MaxConnIdleTime:   600,
 		HealthCheckPeriod: 60,
-	}, true, logger)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, db.Close()) })
-	return db
+	}
 }
 
 // databaseOf names the database db is connected to, for a test that opens a
