@@ -24,7 +24,7 @@ func TestPasskeyRepository(t *testing.T) {
 	newFan := func(t *testing.T) *entity.User {
 		t.Helper()
 		cleanTables(t, db)
-		user, err := users.Create(ctx, newTestUser("ext-passkey-1", "passkey@example.com", "Passkey Fan"))
+		user, err := users.Create(ctx, newTestUser("ext-passkey-1", "passkey@example.com"))
 		require.NoError(t, err)
 		return user
 	}

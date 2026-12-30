@@ -112,7 +112,7 @@ func (f *authoredFixture) discovered(date time.Time, start *entity.TimeOfDay) (e
 	f.exec(`INSERT INTO events (id, series_id, venue_id, local_event_date, local_start_time) VALUES ($1, $2, $3, $4, $5::text::time)`,
 		eventID, seriesID, f.venueID, date, timeOfDayArg(start))
 	f.exec(`INSERT INTO concerts (event_id) VALUES ($1)`, eventID)
-	fanID = seedUser(f.t, f.db, "Fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	fanID = seedUser(f.t, f.db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 	f.exec(`INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fanID, eventID)
 	return eventID, fanID
 }

@@ -23,7 +23,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 	newFan := func(t *testing.T) string {
 		t.Helper()
 		tag := uuid.NewV7().String()
-		return seedUser(t, db, "push "+tag, tag+"@example.test", "ext-"+tag)
+		return seedUser(t, db, tag+"@example.test", "ext-"+tag)
 	}
 	newEndpoint := func() string { return "https://web.push.apple.com/sub/" + uuid.NewV7().String() }
 	subscribed := func(t *testing.T, subject string, mark string, id string) []*entityv1.PushSubscription {

@@ -31,7 +31,7 @@ func TestTicketRepository_AdmitAnnounces(t *testing.T) {
 	newTicket := func(t *testing.T) (entity.TicketID, *entity.Scanner) {
 		t.Helper()
 		eventID := seedAdmissionEvent(t, db)
-		fan := seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+		fan := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 		return seedIssuedTickets(t, db, eventID, fan, 1)[0], seedScanner(t, db, eventID)
 	}
 

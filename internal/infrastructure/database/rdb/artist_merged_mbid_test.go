@@ -51,7 +51,7 @@ func TestArtistRepository_UpdateMergedMBID(t *testing.T) {
 		cleanTables(t, db)
 		id := seedArtist(t, db, "Penthouse", mbidA)
 		giveDetails(t, db, repo, id)
-		userID := seedUser(t, db, "Fan", "fan-merged@example.com", "ext-fan-merged")
+		userID := seedUser(t, db, "fan-merged@example.com", "ext-fan-merged")
 		followArtist(t, db, userID, id)
 		before := get(t, id)
 		site, err := repo.GetOfficialSite(ctx, id)

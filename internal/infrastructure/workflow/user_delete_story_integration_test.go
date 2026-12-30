@@ -110,7 +110,7 @@ func newDeletionStory(t *testing.T, apiClock usecase.Clock) *deletionStory {
 // address, by the identity providerUserID.
 func storyFan(providerUserID string) *entity.NewUser {
 	return &entity.NewUser{
-		ProviderUserID: providerUserID, Email: "story@example.com", Name: "Story",
+		ProviderUserID: providerUserID, Email: "story@example.com",
 		PreferredLanguage: "ja", TimeZone: "Asia/Tokyo",
 	}
 }

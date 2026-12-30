@@ -21,7 +21,7 @@ func TestUserRepository_Delete_StoreUnreachable(t *testing.T) {
 	ctx := context.Background()
 	clone := testutil.NewDatabase(t)
 	direct := openTestDB(t, clone, 2)
-	user, err := rdb.NewUserRepository(direct, testAnnouncer).Create(ctx, newTestUser("ext-unreachable", "unreachable@example.com", "Unreachable"))
+	user, err := rdb.NewUserRepository(direct, testAnnouncer).Create(ctx, newTestUser("ext-unreachable", "unreachable@example.com"))
 	require.NoError(t, err)
 
 	proxy := dbproxy.Start(t, clone.Port)
@@ -51,7 +51,7 @@ func TestUserRepository_ForgetRemovedIdentity_StoreUnreachable(t *testing.T) {
 	ctx := context.Background()
 	clone := testutil.NewDatabase(t)
 	direct := openTestDB(t, clone, 2)
-	user, err := rdb.NewUserRepository(direct, testAnnouncer).Create(ctx, newTestUser("ext-forget-unreachable", "forget-unreachable@example.com", "Unreachable"))
+	user, err := rdb.NewUserRepository(direct, testAnnouncer).Create(ctx, newTestUser("ext-forget-unreachable", "forget-unreachable@example.com"))
 	require.NoError(t, err)
 	require.NoError(t, rdb.NewUserRepository(direct, testAnnouncer).Delete(ctx, user.ID))
 
@@ -67,7 +67,7 @@ func TestUserRepository_ForgetRemovedIdentity_StoreUnreachable(t *testing.T) {
 	for range 4 {
 		assert.ErrorIs(t, repo.ForgetRemovedIdentity(ctx, "ext-forget-unreachable"), apperr.ErrUnavailable)
 	}
-	_, err = rdb.NewUserRepository(direct, testAnnouncer).Create(ctx, newTestUser("ext-forget-unreachable", "forget-unreachable-2@example.com", "Again"))
+	_, err = rdb.NewUserRepository(direct, testAnnouncer).Create(ctx, newTestUser("ext-forget-unreachable", "forget-unreachable-2@example.com"))
 	assert.ErrorIs(t, err, apperr.ErrFailedPrecondition, "the record remains")
 }
 

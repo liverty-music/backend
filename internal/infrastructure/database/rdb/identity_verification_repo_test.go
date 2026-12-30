@@ -22,7 +22,7 @@ func TestIdentityVerificationRepository_CreateAndGet(t *testing.T) {
 	ctx := context.Background()
 	repo := rdb.NewIdentityVerificationRepository(db)
 
-	userID := seedUser(t, db, "vi-user", "vi-user@example.com", "ext-vi-1")
+	userID := seedUser(t, db, "vi-user@example.com", "ext-vi-1")
 	vi := entity.NewIdentityVerification(userID, "ps-key-1", entity.VerificationMethodJPKI, time.Now())
 
 	created, err := repo.Create(ctx, vi)
@@ -56,8 +56,8 @@ func TestIdentityVerificationRepository_DedupePartialUniqueIndex(t *testing.T) {
 	ctx := context.Background()
 	repo := rdb.NewIdentityVerificationRepository(db)
 
-	user1 := seedUser(t, db, "person-a1", "a1@example.com", "ext-a1")
-	user2 := seedUser(t, db, "person-a2", "a2@example.com", "ext-a2")
+	user1 := seedUser(t, db, "a1@example.com", "ext-a1")
+	user2 := seedUser(t, db, "a2@example.com", "ext-a2")
 	const sharedKey = "ps-shared-person"
 
 	first, err := repo.Create(ctx, entity.NewIdentityVerification(user1, sharedKey, entity.VerificationMethodJPKI, time.Now()))
@@ -133,7 +133,7 @@ func TestIdentityVerificationRepository_UpdateStatusAndDelete(t *testing.T) {
 	ctx := context.Background()
 	repo := rdb.NewIdentityVerificationRepository(db)
 
-	userID := seedUser(t, db, "vi-mut", "vi-mut@example.com", "ext-vi-mut")
+	userID := seedUser(t, db, "vi-mut@example.com", "ext-vi-mut")
 	created, err := repo.Create(ctx, entity.NewIdentityVerification(userID, "ps-mut", entity.VerificationMethodJPKI, time.Now()))
 	require.NoError(t, err)
 

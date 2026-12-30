@@ -390,8 +390,10 @@ type DisputeEvidence struct {
 // DisputeEvidenceAccount is the account the Tickets of a disputed Order are
 // bound to.
 type DisputeEvidenceAccount struct {
-	// Name is the account's name; empty when it has none.
-	Name string
+	// FullName is the account's full name (User.FullName), the customer's
+	// name the payment provider asks for; nil when the User has none. The
+	// display name, a name chosen for the public, is never evidence.
+	FullName *string
 	// Email is the account's email address.
 	Email string
 }

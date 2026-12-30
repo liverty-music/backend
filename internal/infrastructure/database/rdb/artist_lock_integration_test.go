@@ -128,7 +128,7 @@ func TestArtistChangedDuringALookup(t *testing.T) {
 			answersAfter{func() { assert.NoError(t, repo.UpdateMBID(ctx, id, mbidB, "Penthouse", false, nil)) }, wrong},
 			rdb.NewTransactor(db), storyFollowMetrics{}, logger)
 
-		require.NoError(t, follows.Follow(ctx, seedUser(t, db, "Follower", "follower@example.com", entity.NewID()), id))
+		require.NoError(t, follows.Follow(ctx, seedUser(t, db, "follower@example.com", entity.NewID()), id))
 		<-read
 		<-read
 		// Waits for the background transaction: it holds the artist's lock.

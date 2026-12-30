@@ -33,7 +33,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 				require.NoError(t, err)
 				artistID := created[0].ID
 
-				userID := seedUser(t, db, "Test User 1", "fanart-test-1@example.com", "ext-fanart-01")
+				userID := seedUser(t, db, "fanart-test-1@example.com", "ext-fanart-01")
 
 				fanart := &entity.Fanart{
 					ArtistThumb: []entity.FanartImage{
@@ -78,7 +78,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 			name: "no followed artists returns empty slice",
 			setup: func() string {
 				cleanTables(t, db)
-				return seedUser(t, db, "Lonely User", "lonely@example.com", "ext-lonely-01")
+				return seedUser(t, db, "lonely@example.com", "ext-lonely-01")
 			},
 			want: nil,
 		},
@@ -101,7 +101,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 				err = artistRepo.UpdateFanart(ctx, created[0].ID, artistMBID(t, db, created[0].ID), fanart, time.Date(2026, 3, 16, 10, 0, 0, 0, time.UTC))
 				require.NoError(t, err)
 
-				userID := seedUser(t, db, "Mixed User", "mixed@example.com", "ext-mixed-01")
+				userID := seedUser(t, db, "mixed@example.com", "ext-mixed-01")
 
 				err = followRepo.Follow(ctx, userID, created[0].ID)
 				require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestFollowRepository_ListByUser(t *testing.T) {
 				require.NoError(t, err)
 				artistID := created[0].ID
 
-				userID := seedUser(t, db, "Test User 2", "fanart-test-2@example.com", "ext-fanart-02")
+				userID := seedUser(t, db, "fanart-test-2@example.com", "ext-fanart-02")
 
 				err = followRepo.Follow(ctx, userID, artistID)
 				require.NoError(t, err)
@@ -215,7 +215,7 @@ func TestFollowRepository_Follow(t *testing.T) {
 			name: "follow succeeds",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "Follow User", "follow@test.com", "ext-follow-01")
+				userID := seedUser(t, db, "follow@test.com", "ext-follow-01")
 				artistID := seedArtist(t, db, "Follow Artist", "a1000000-0000-0000-0000-000000000001")
 				return userID, artistID
 			},
@@ -230,7 +230,7 @@ func TestFollowRepository_Follow(t *testing.T) {
 			name: "duplicate follow fails with AlreadyExists and leaves hype unchanged",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "Dup Follow User", "dupfollow@test.com", "ext-dupfollow-01")
+				userID := seedUser(t, db, "dupfollow@test.com", "ext-dupfollow-01")
 				artistID := seedArtist(t, db, "Dup Follow Artist", "a1000000-0000-0000-0000-000000000002")
 				err := followRepo.Follow(ctx, userID, artistID)
 				require.NoError(t, err)
@@ -253,7 +253,7 @@ func TestFollowRepository_Follow(t *testing.T) {
 			name: "unknown artist fails with NotFound and stores nothing",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "Orphan Follow User", "orphanfollow@test.com", "ext-orphanfollow-01")
+				userID := seedUser(t, db, "orphanfollow@test.com", "ext-orphanfollow-01")
 				// A syntactically valid but non-existent artist id.
 				return userID, entity.NewID()
 			},
@@ -301,7 +301,7 @@ func TestFollowRepository_Unfollow(t *testing.T) {
 			name: "unfollow existing relationship",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "Unfollow User", "unfollow@test.com", "ext-unfollow-01")
+				userID := seedUser(t, db, "unfollow@test.com", "ext-unfollow-01")
 				artistID := seedArtist(t, db, "Unfollow Artist", "a2000000-0000-0000-0000-000000000001")
 				err := followRepo.Follow(ctx, userID, artistID)
 				require.NoError(t, err)
@@ -312,7 +312,7 @@ func TestFollowRepository_Unfollow(t *testing.T) {
 			name: "unfollow non-existent relationship",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "Ghost Unfollow User", "ghost-unfollow@test.com", "ext-ghost-unfollow-01")
+				userID := seedUser(t, db, "ghost-unfollow@test.com", "ext-ghost-unfollow-01")
 				artistID := seedArtist(t, db, "Ghost Artist", "a2000000-0000-0000-0000-000000000002")
 				return userID, artistID
 			},
@@ -351,7 +351,7 @@ func TestFollowRepository_SetHype(t *testing.T) {
 			name: "set hype on existing follow",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "Hype User", "hype@test.com", "ext-hype-01")
+				userID := seedUser(t, db, "hype@test.com", "ext-hype-01")
 				artistID := seedArtist(t, db, "Hype Artist", "a3000000-0000-0000-0000-000000000001")
 				err := followRepo.Follow(ctx, userID, artistID)
 				require.NoError(t, err)
@@ -363,7 +363,7 @@ func TestFollowRepository_SetHype(t *testing.T) {
 			name: "set hype on non-existent follow returns NotFound",
 			setup: func() (string, string) {
 				cleanTables(t, db)
-				userID := seedUser(t, db, "No Follow Hype User", "nofollow-hype@test.com", "ext-nofollow-hype-01")
+				userID := seedUser(t, db, "nofollow-hype@test.com", "ext-nofollow-hype-01")
 				artistID := seedArtist(t, db, "No Follow Hype Artist", "a3000000-0000-0000-0000-000000000002")
 				return userID, artistID
 			},
@@ -406,8 +406,8 @@ func TestFollowRepository_ListAll(t *testing.T) {
 	t.Run("Artist followed by two fans", func(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "ListAll Artist 1", "a4000000-0000-0000-0000-000000000001")
-		user1ID := seedUser(t, db, "ListAll User 1", "listall-user1@test.com", "ext-listall-01")
-		user2ID := seedUser(t, db, "ListAll User 2", "listall-user2@test.com", "ext-listall-02")
+		user1ID := seedUser(t, db, "listall-user1@test.com", "ext-listall-01")
+		user2ID := seedUser(t, db, "listall-user2@test.com", "ext-listall-02")
 		require.NoError(t, followRepo.Follow(ctx, user1ID, artistID))
 		require.NoError(t, followRepo.Follow(ctx, user2ID, artistID))
 
@@ -426,7 +426,7 @@ func TestFollowRepository_ListAll(t *testing.T) {
 		cleanTables(t, db)
 		keptID := seedArtist(t, db, "ListAll Kept", "a4000000-0000-0000-0000-000000000002")
 		droppedID := seedArtist(t, db, "ListAll Dropped", "a4000000-0000-0000-0000-000000000003")
-		userID := seedUser(t, db, "ListAll User 3", "listall-user3@test.com", "ext-listall-03")
+		userID := seedUser(t, db, "listall-user3@test.com", "ext-listall-03")
 		require.NoError(t, followRepo.Follow(ctx, userID, keptID))
 		require.NoError(t, followRepo.Follow(ctx, userID, droppedID))
 		require.NoError(t, followRepo.Unfollow(ctx, userID, droppedID))
@@ -454,7 +454,7 @@ func TestFollowRepository_ListAll(t *testing.T) {
 		cleanTables(t, db)
 		artistID := seedArtist(t, db, "ListAll Ended", "a4000000-0000-0000-0000-000000000005")
 		require.NoError(t, artistRepo.UpdateActivityEnded(ctx, artistID, artistMBID(t, db, artistID), true))
-		userID := seedUser(t, db, "ListAll User 4", "listall-user4@test.com", "ext-listall-04")
+		userID := seedUser(t, db, "listall-user4@test.com", "ext-listall-04")
 		require.NoError(t, followRepo.Follow(ctx, userID, artistID))
 
 		got, err := followRepo.ListAll(ctx)
@@ -496,14 +496,14 @@ func TestFollowRepository_ListFollowers(t *testing.T) {
 				artistID := seedArtist(t, db, "Followers Artist", "a5000000-0000-0000-0000-000000000002")
 
 				// User without home area.
-				noHomeUserID := seedUser(t, db, "No Home User", "nohome@test.com", "ext-nohome-01")
+				noHomeUserID := seedUser(t, db, "nohome@test.com", "ext-nohome-01")
 				err := followRepo.Follow(ctx, noHomeUserID, artistID)
 				require.NoError(t, err)
 				err = followRepo.SetHype(ctx, noHomeUserID, artistID, entity.HypeAway)
 				require.NoError(t, err)
 
 				// User with home area.
-				homeUserID := seedUser(t, db, "Home User", "home@test.com", "ext-home-01")
+				homeUserID := seedUser(t, db, "home@test.com", "ext-home-01")
 				seedUserHome(t, db, homeUserID, "JP-13")
 				err = followRepo.Follow(ctx, homeUserID, artistID)
 				require.NoError(t, err)
@@ -552,7 +552,7 @@ func TestFollowRepository_ListFollowers(t *testing.T) {
 				cleanTables(t, db)
 				artistID := seedArtist(t, db, "Centroid Artist", "a5000000-0000-0000-0000-000000000004")
 
-				userID := seedUser(t, db, "Centroid User", "centroid@test.com", "ext-centroid-01")
+				userID := seedUser(t, db, "centroid@test.com", "ext-centroid-01")
 				seedUserHome(t, db, userID, "JP-13")
 				err := followRepo.Follow(ctx, userID, artistID)
 				require.NoError(t, err)
@@ -579,11 +579,11 @@ func TestFollowRepository_ListFollowers(t *testing.T) {
 				cleanTables(t, db)
 				artistID := seedArtist(t, db, "Lang Artist", "a5000000-0000-0000-0000-000000000003")
 
-				jaUserID := seedUser(t, db, "JA User", "ja@test.com", "ext-ja-01")
+				jaUserID := seedUser(t, db, "ja@test.com", "ext-ja-01")
 				err := followRepo.Follow(ctx, jaUserID, artistID)
 				require.NoError(t, err)
 
-				enUserID := seedUser(t, db, "EN User", "en@test.com", "ext-en-01")
+				enUserID := seedUser(t, db, "en@test.com", "ext-en-01")
 				_, err = db.Pool.Exec(ctx,
 					`UPDATE users SET preferred_language = $1 WHERE id = $2`,
 					"en", enUserID,

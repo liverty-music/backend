@@ -9,6 +9,7 @@ import (
 	userv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/rpc/user/v1"
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/liverty-music/backend/internal/adapter/pb"
 	"github.com/liverty-music/backend/internal/adapter/rpc"
 	rpcmocks "github.com/liverty-music/backend/internal/adapter/rpc/mocks"
 	"github.com/liverty-music/backend/internal/entity"
@@ -60,7 +61,7 @@ func newUserBoundaryClient(t *testing.T, h *rpc.UserHandler) userv1connect.UserS
 }
 
 func callerUser() *entity.User {
-	return &entity.User{ID: testCallerUserID, ProviderUserID: testCallerExtID, Email: "test@example.com", Name: "Test User"}
+	return &entity.User{ID: testCallerUserID, ProviderUserID: testCallerExtID, Email: "test@example.com"}
 }
 
 func TestUserHandler_NotSignedIn(t *testing.T) {
@@ -80,12 +81,61 @@ func TestUserHandler_NotSignedIn(t *testing.T) {
 		_, langErr := client.SetPreferredLanguage(ctx, &userv1.SetPreferredLanguageRequest{PreferredLanguage: "en"})
 		_, homeErr := client.SetHome(ctx, &userv1.SetHomeRequest{Home: &entitypb.Home{CountryCode: "JP", Level_1: "JP-13"}})
 		_, resendErr := client.ResendEmailVerification(ctx, &userv1.ResendEmailVerificationRequest{})
+		// @spec components/adapter/fan/api/rpc/user "Not signed in"
+		_, nameErr := client.SetDisplayName(ctx, &userv1.SetDisplayNameRequest{DisplayName: &entitypb.DisplayName{Value: "りん"}})
 		_, blockersErr := client.ListDeletionBlockers(ctx, &userv1.ListDeletionBlockersRequest{})
 		_, deleteErr := client.Delete(ctx, &userv1.DeleteRequest{IdToken: "id-token"})
 
-		for _, err := range []error{getErr, createErr, updateErr, langErr, homeErr, resendErr, blockersErr, deleteErr} {
+		for _, err := range []error{getErr, createErr, updateErr, langErr, homeErr, resendErr, blockersErr, deleteErr, nameErr} {
 			assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 		}
+	})
+}
+
+func TestUserHandler_SetDisplayName(t *testing.T) {
+	t.Parallel()
+
+	signedIn := func() context.Context {
+		return authctx.WithClaims(context.Background(), &authctx.Claims{Sub: testCallerExtID})
+	}
+
+	for _, tt := range []struct {
+		name string
+		req  *userv1.SetDisplayNameRequest
+		want *string
+	}{
+		// @spec components/adapter/fan/api/rpc/user "Fan chooses a display name"
+		{"set the display name", &userv1.SetDisplayNameRequest{DisplayName: &entitypb.DisplayName{Value: "りん"}}, new("りん")},
+		// @spec components/adapter/fan/api/rpc/user "Fan removes it"
+		{"remove it without one in the request", &userv1.SetDisplayNameRequest{}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h, userUC := newUserHandler(t)
+			userUC.EXPECT().ResolveCaller(mock.Anything, testCallerExtID).Return(callerUser(), nil).Once()
+			updated := callerUser()
+			updated.DisplayName = tt.want
+			userUC.EXPECT().SetDisplayName(mock.Anything, testCallerUserID, tt.want).Return(updated, nil).Once()
+
+			resp, err := h.SetDisplayName(signedIn(), tt.req)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want != nil, resp.GetUser().HasDisplayName())
+			assert.Equal(t, tt.want, pb.ToDisplayName(resp.GetUser().GetDisplayName()))
+		})
+	}
+
+	// @spec components/adapter/fan/api/rpc/user "Malformed display name"
+	t.Run("reject a malformed one before the caller is resolved", func(t *testing.T) {
+		t.Parallel()
+		// The mock fails the test if any usecase method runs.
+		h, _ := newUserHandler(t)
+
+		_, err := h.SetDisplayName(signedIn(), &userv1.SetDisplayNameRequest{
+			DisplayName: &entitypb.DisplayName{Value: "123456789012345678901"},
+		})
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
 	})
 }
 
@@ -236,7 +286,7 @@ func TestUserHandler_Create(t *testing.T) {
 	t.Parallel()
 
 	identityCtx := func() context.Context {
-		return authctx.WithClaims(context.Background(), &authctx.Claims{Sub: testCallerExtID, Email: "id@example.com", Name: "Identity Name"})
+		return authctx.WithClaims(context.Background(), &authctx.Claims{Sub: testCallerExtID, Email: "id@example.com"})
 	}
 
 	// @spec components/adapter/fan/api/rpc/user "First sign-in"
@@ -244,8 +294,8 @@ func TestUserHandler_Create(t *testing.T) {
 		t.Parallel()
 		h, userUC := newUserHandler(t)
 		userUC.EXPECT().Create(mock.Anything, mock.MatchedBy(func(nu *entity.NewUser) bool {
-			return nu.ProviderUserID == testCallerExtID && nu.Email == "id@example.com" && nu.Name == "Identity Name" && nu.PreferredLanguage == "ja"
-		})).Return(&entity.User{ID: testCallerUserID, ProviderUserID: testCallerExtID, Email: "id@example.com", Name: "Identity Name", PreferredLanguage: "ja"}, nil).Once()
+			return nu.ProviderUserID == testCallerExtID && nu.Email == "id@example.com" && nu.DisplayName == nil && nu.PreferredLanguage == "ja"
+		})).Return(&entity.User{ID: testCallerUserID, ProviderUserID: testCallerExtID, Email: "id@example.com", PreferredLanguage: "ja"}, nil).Once()
 
 		resp, err := h.Create(identityCtx(), &userv1.CreateRequest{
 			Email:             &entitypb.Email{Value: "id@example.com"},
@@ -272,7 +322,7 @@ func TestUserHandler_Create(t *testing.T) {
 			userUC.EXPECT().Create(mock.Anything, mock.MatchedBy(func(nu *entity.NewUser) bool {
 				return nu.EmailVerified == tt.verified
 			})).Return(&entity.User{ID: testCallerUserID, Email: "id@example.com", EmailVerified: tt.verified}, nil).Once()
-			ctx := authctx.WithClaims(context.Background(), &authctx.Claims{Sub: testCallerExtID, Email: "id@example.com", Name: "Identity Name", EmailVerified: tt.verified})
+			ctx := authctx.WithClaims(context.Background(), &authctx.Claims{Sub: testCallerExtID, Email: "id@example.com", EmailVerified: tt.verified})
 
 			resp, err := h.Create(ctx, &userv1.CreateRequest{
 				Email:             &entitypb.Email{Value: "id@example.com"},
@@ -283,6 +333,43 @@ func TestUserHandler_Create(t *testing.T) {
 			assert.Equal(t, tt.verified, resp.GetUser().GetEmailVerified())
 		})
 	}
+
+	// @spec components/adapter/fan/api/rpc/user "Guest had chosen one"
+	t.Run("take the display name from the request", func(t *testing.T) {
+		t.Parallel()
+		h, userUC := newUserHandler(t)
+		userUC.EXPECT().Create(mock.Anything, mock.MatchedBy(func(nu *entity.NewUser) bool {
+			return nu.DisplayName != nil && *nu.DisplayName == "りん"
+		})).Return(&entity.User{ID: testCallerUserID, Email: "id@example.com", DisplayName: new("りん")}, nil).Once()
+
+		resp, err := h.Create(identityCtx(), &userv1.CreateRequest{
+			Email:             &entitypb.Email{Value: "id@example.com"},
+			PreferredLanguage: "ja",
+			DisplayName:       &entitypb.DisplayName{Value: "りん"},
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, "りん", resp.GetUser().GetDisplayName().GetValue())
+	})
+
+	// The claims carry no name at all, so whatever the identity is called, a
+	// request without a display name makes a User without one.
+	// @spec components/adapter/fan/api/rpc/user "Sign-in identity that carries a name"
+	t.Run("take no name from the sign-in identity", func(t *testing.T) {
+		t.Parallel()
+		h, userUC := newUserHandler(t)
+		userUC.EXPECT().Create(mock.Anything, mock.MatchedBy(func(nu *entity.NewUser) bool {
+			return nu.DisplayName == nil
+		})).Return(&entity.User{ID: testCallerUserID, Email: "id@example.com"}, nil).Once()
+
+		resp, err := h.Create(identityCtx(), &userv1.CreateRequest{
+			Email:             &entitypb.Email{Value: "id@example.com"},
+			PreferredLanguage: "ja",
+		})
+
+		require.NoError(t, err)
+		assert.False(t, resp.GetUser().HasDisplayName())
+	})
 
 	// @spec components/adapter/fan/api/rpc/user "Request email differs from the identity"
 	t.Run("take the email from the sign-in identity, not the request", func(t *testing.T) {

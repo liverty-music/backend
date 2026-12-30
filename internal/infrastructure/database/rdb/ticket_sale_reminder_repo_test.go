@@ -36,7 +36,7 @@ func TestTicketSaleReminderRepository_AlreadySent(t *testing.T) {
 	repo := rdb.NewTicketSaleReminderRepository(db)
 
 	saleID := seedDiscoveredSale(t, db)
-	userID := seedUser(t, db, "UserAS", "useras@example.com", "ext-as")
+	userID := seedUser(t, db, "useras@example.com", "ext-as")
 	require.NoError(t, repo.RecordSent(ctx, userID, saleID, entity.ReminderStageApplyClose24H))
 
 	t.Run("recorded", func(t *testing.T) {
@@ -67,8 +67,8 @@ func TestTicketSaleReminderRepository_ListSentStages(t *testing.T) {
 	repo := rdb.NewTicketSaleReminderRepository(db)
 
 	saleID := seedDiscoveredSale(t, db)
-	userA := seedUser(t, db, "UserLA", "userla@example.com", "ext-la")
-	userB := seedUser(t, db, "UserLB", "userlb@example.com", "ext-lb")
+	userA := seedUser(t, db, "userla@example.com", "ext-la")
+	userB := seedUser(t, db, "userlb@example.com", "ext-lb")
 	require.NoError(t, repo.RecordSent(ctx, userA, saleID, entity.ReminderStageApplyOpen))
 	require.NoError(t, repo.RecordSent(ctx, userA, saleID, entity.ReminderStageApplyClose24H))
 
@@ -102,7 +102,7 @@ func TestTicketSaleReminderRepository_RecordSent(t *testing.T) {
 	repo := rdb.NewTicketSaleReminderRepository(db)
 
 	saleID := seedDiscoveredSale(t, db)
-	userID := seedUser(t, db, "UserRS", "userrs@example.com", "ext-rs")
+	userID := seedUser(t, db, "userrs@example.com", "ext-rs")
 	sentAt := func(t *testing.T) []time.Time {
 		t.Helper()
 		rows, err := db.Pool.Query(ctx,

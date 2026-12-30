@@ -62,7 +62,7 @@ func TestStripeDisputes_Integration(t *testing.T) {
 		EventName:      "Integration test concert",
 		EventLocalDate: time.Now().AddDate(0, 1, 0),
 		VenueName:      "Integration test hall",
-		Account:        &entity.DisputeEvidenceAccount{Name: "Test Fan", Email: "fan@example.com"},
+		Account:        &entity.DisputeEvidenceAccount{FullName: new("Test Fan"), Email: "fan@example.com"},
 		Tickets:        []entity.DisputeEvidenceTicket{{ID: entity.TicketID(entity.NewID()), IssueTime: time.Now()}},
 		RefundTerms:    "No refund unless the event is cancelled.",
 	}

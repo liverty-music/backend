@@ -21,7 +21,7 @@ type UserRepository struct {
 }
 
 const (
-	userColumns = `u.id, u.provider_user_id, u.email, u.email_verified, u.name, u.preferred_language, u.time_zone, u.full_name, u.phone_number, u.last_login_time`
+	userColumns = `u.id, u.provider_user_id, u.email, u.email_verified, u.display_name, u.preferred_language, u.time_zone, u.full_name, u.phone_number, u.last_login_time`
 
 	// homeColumns are the user's home Area and, from the Area, its country
 	// and reference point; homeJoin reaches them.
@@ -93,6 +93,20 @@ const (
 		` + homeJoin + `
 	`
 
+	// updateDisplayNameQuery sets or clears the display name in one atomic
+	// UPDATE + SELECT, like updatePreferredLanguageQuery. A NULL parameter
+	// removes it.
+	updateDisplayNameQuery = `
+		WITH updated AS (
+			UPDATE users SET display_name = $2
+			WHERE id = $1
+			RETURNING *
+		)
+		SELECT ` + userColumns + `, ` + homeColumns + `
+		FROM updated u
+		` + homeJoin + `
+	`
+
 	// upsertUserHomeQuery stores the user's home Area; the foreign key
 	// refuses a code that is no first-level Area.
 	upsertUserHomeQuery = `
@@ -106,7 +120,7 @@ const (
 	`
 
 	insertUserQuery = `
-		INSERT INTO users (id, provider_user_id, email, email_verified, name, preferred_language, time_zone)
+		INSERT INTO users (id, provider_user_id, email, email_verified, display_name, preferred_language, time_zone)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 
@@ -163,8 +177,8 @@ func nullStringFromEmpty(s string) sql.NullString {
 //
 // Every nullable users column (time_zone, full_name, phone_number) is scanned
 // into a sql.NullString intermediate, then assigned to the entity field when
-// .Valid: the time zone as its string, the full name and phone number as
-// pointers that stay nil for NULL. pgx errors out when scanning SQL NULL into a
+// .Valid: the time zone as its string, the display name, full name and phone
+// number as pointers that stay nil for NULL. pgx errors out when scanning SQL NULL into a
 // non-nullable Go destination (a bare string), so the intermediate-local
 // pattern protects every read path that shares this scanner (Get,
 // GetByProviderUserID, GetByEmail, Update, UpdatePreferredLanguage,
@@ -172,13 +186,13 @@ func nullStringFromEmpty(s string) sql.NullString {
 func scanUser(scanner interface{ Scan(dest ...any) error }) (*entity.User, error) {
 	user := &entity.User{}
 	var timeZone sql.NullString
-	var fullName, phoneNumber sql.NullString
+	var displayName, fullName, phoneNumber sql.NullString
 	var lastLoginAt sql.NullTime
 	var homeArea, homeCountry sql.NullString
 	var homeLat, homeLng sql.NullFloat64
 
 	err := scanner.Scan(
-		&user.ID, &user.ProviderUserID, &user.Email, &user.EmailVerified, &user.Name,
+		&user.ID, &user.ProviderUserID, &user.Email, &user.EmailVerified, &displayName,
 		&user.PreferredLanguage, &timeZone,
 		&fullName, &phoneNumber, &lastLoginAt,
 		&homeArea, &homeCountry, &homeLat, &homeLng,
@@ -188,6 +202,9 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (*entity.User, error
 	}
 	if timeZone.Valid {
 		user.TimeZone = timeZone.String
+	}
+	if displayName.Valid {
+		user.DisplayName = &displayName.String
 	}
 	if fullName.Valid {
 		user.FullName = &fullName.String
@@ -233,6 +250,18 @@ func writeUserHome(ctx context.Context, tx pgx.Tx, userID, area string) (*entity
 	return homeOf(code, country, lat, lng), nil
 }
 
+// checkNewUser reports whether params can be stored as a new User. It fails
+// with InvalidArgument.
+func checkNewUser(params *entity.NewUser) error {
+	if params == nil {
+		return apperr.New(codes.InvalidArgument, "params cannot be nil")
+	}
+	if params.PreferredLanguage == "" {
+		return apperr.New(codes.InvalidArgument, "preferred language is required")
+	}
+	return entity.ValidateDisplayName(params.DisplayName)
+}
+
 // Create creates a new user in the database.
 // If params.Home is non-nil, the home record is inserted atomically.
 //
@@ -241,11 +270,8 @@ func writeUserHome(ctx context.Context, tx pgx.Tx, userID, area string) (*entity
 // USER.created with the User without its full name, phone number and display
 // name, in the transaction of the insert. Nothing on AlreadyExists or FailedPrecondition.
 func (r *UserRepository) Create(ctx context.Context, params *entity.NewUser) (*entity.User, error) {
-	if params == nil {
-		return nil, apperr.New(codes.InvalidArgument, "params cannot be nil")
-	}
-	if params.PreferredLanguage == "" {
-		return nil, apperr.New(codes.InvalidArgument, "preferred language is required")
+	if err := checkNewUser(params); err != nil {
+		return nil, err
 	}
 
 	// Create returns the in-memory entity built from params (not a row
@@ -253,7 +279,7 @@ func (r *UserRepository) Create(ctx context.Context, params *entity.NewUser) (*e
 	// every column we write here round-trips identically through pgx (no
 	// triggers, generated columns, or server-side normalization on
 	// users.* writes). If that ever changes — e.g., a DB-side normalizer
-	// is added to preferred_language, or a trigger rewrites name — switch
+	// is added to preferred_language, or a trigger rewrites display_name — switch
 	// Create to the CTE RETURNING + scanUser pattern that Update,
 	// UpdateHome, and UpdatePreferredLanguage already use, so the caller
 	// observes DB truth instead of a stale snapshot of params.
@@ -268,7 +294,7 @@ func (r *UserRepository) Create(ctx context.Context, params *entity.NewUser) (*e
 	// Keep NULL = "never asserted" for time_zone: callers carry it as a Go
 	// string, so an unfilled field arrives here as the empty string.
 	_, err = tx.Exec(ctx, insertUserQuery,
-		user.ID, params.ProviderUserID, params.Email, params.EmailVerified, params.Name,
+		user.ID, params.ProviderUserID, params.Email, params.EmailVerified, params.DisplayName,
 		params.PreferredLanguage,
 		nullStringFromEmpty(params.TimeZone),
 	)
@@ -424,6 +450,32 @@ func (r *UserRepository) GetByEmail(ctx context.Context, email string) (*entity.
 		return nil, apperr.New(codes.Internal, "more than one user has the email when letter case is ignored",
 			slog.String("user_id", users[0].ID), slog.String("other_user_id", users[1].ID))
 	}
+}
+
+// UpdateDisplayName sets the user's display name, or removes it when
+// displayName is nil, and returns the refreshed user. It checks nothing but
+// the rule before it writes, so it takes no lock: of two writes at once, the
+// later one stays.
+func (r *UserRepository) UpdateDisplayName(ctx context.Context, id string, displayName *string) (*entity.User, error) {
+	if id == "" {
+		return nil, apperr.New(codes.InvalidArgument, "user ID cannot be empty")
+	}
+	if err := entity.ValidateDisplayName(displayName); err != nil {
+		return nil, err
+	}
+	// A nil pointer is sent as NULL: the value is removed.
+	user, err := scanUser(r.db.Pool.QueryRow(ctx, updateDisplayNameQuery, id, displayName))
+	if err != nil {
+		return nil, toAppErr(err, "failed to update display name", slog.String("user_id", id))
+	}
+
+	r.db.logger.Info(ctx, "user updated",
+		slog.String("entityType", "user"),
+		slog.String("userID", id),
+		slog.String("field", "displayName"),
+	)
+
+	return user, nil
 }
 
 // UpdatePersonalDetails sets the user's full name and phone number, storing

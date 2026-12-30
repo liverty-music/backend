@@ -1141,8 +1141,8 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 		// Setup: user, 2 artists, venue, concerts, follow relationships
 		userID := "018b2f19-e591-7d12-bf9e-f0e74f1b5001"
 		_, err := db.Pool.Exec(ctx,
-			"INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, $4, 'ja')",
-			userID, "Test User", "follower@test.com", "ext-user-001",
+			"INSERT INTO users (id, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, 'ja')",
+			userID, "follower@test.com", "ext-user-001",
 		)
 		require.NoError(t, err)
 
@@ -1203,8 +1203,8 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 
 		userID := "018b2f19-e591-7d12-bf9e-f0e74f1b5003"
 		_, err := db.Pool.Exec(ctx,
-			"INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, $4, 'ja')",
-			userID, "Coord User", "coord@test.com", "ext-user-003",
+			"INSERT INTO users (id, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, 'ja')",
+			userID, "coord@test.com", "ext-user-003",
 		)
 		require.NoError(t, err)
 
@@ -1251,8 +1251,8 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 
 		userID := "018b2f19-e591-7d12-bf9e-f0e74f1b5002"
 		_, err := db.Pool.Exec(ctx,
-			"INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, $4, 'ja')",
-			userID, "Lonely User", "lonely@test.com", "ext-user-002",
+			"INSERT INTO users (id, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, 'ja')",
+			userID, "lonely@test.com", "ext-user-002",
 		)
 		require.NoError(t, err)
 
@@ -1266,8 +1266,8 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 
 		userID := "018b2f19-e591-7d12-bf9e-f0e74f1b5004"
 		_, err := db.Pool.Exec(ctx,
-			"INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, $4, 'ja')",
-			userID, "Date User", "date@test.com", "ext-user-004",
+			"INSERT INTO users (id, email, provider_user_id, preferred_language) VALUES ($1, $2, $3, 'ja')",
+			userID, "date@test.com", "ext-user-004",
 		)
 		require.NoError(t, err)
 
@@ -1339,7 +1339,7 @@ func TestConcertRepository_ListByFollower(t *testing.T) {
 	t.Run("excludes DRAFT, UNLISTED and CANCELLED first-party series", func(t *testing.T) {
 		cleanTables(t, db)
 
-		userID := seedUser(t, db, "Guard User", "guard@test.com", "ext-user-guard")
+		userID := seedUser(t, db, "guard@test.com", "ext-user-guard")
 		artistID := seedArtist(t, db, "Guard Band", "aaaaaaaa-aaaa-aaaa-aaaa-f0e74f1b5099")
 		venueID := seedVenue(t, db, "Guard Venue")
 		organizerID := seedOrganizer(t, db)

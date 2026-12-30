@@ -82,7 +82,7 @@ func TestFromUserForAnnouncement(t *testing.T) {
 	user := &entity.User{
 		ID:          "u",
 		Email:       "fan@example.com",
-		Name:        "Taro Yamada",
+		DisplayName: new("りん"),
 		FullName:    new("山田 太郎"),
 		PhoneNumber: new("+819012345678"),
 	}
@@ -93,8 +93,8 @@ func TestFromUserForAnnouncement(t *testing.T) {
 	assert.Equal(t, "fan@example.com", got.GetEmail().GetValue())
 	assert.Nil(t, got.GetFullName())
 	assert.Nil(t, got.GetPhoneNumber())
-	assert.Empty(t, got.GetName())
-	assert.Equal(t, "Taro Yamada", user.Name, "the entity is left unchanged")
+	assert.Nil(t, got.GetDisplayName())
+	assert.Equal(t, new("りん"), user.DisplayName, "the entity is left unchanged")
 }
 
 func TestFromPasskey_NameAndUser(t *testing.T) {

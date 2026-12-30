@@ -117,7 +117,7 @@ func (s *oneEventStory) byArtist(artistID string) *concertv1.ListByArtistRespons
 // track has a new fan track the concert and returns the fan.
 func (s *oneEventStory) track(eventID string) string {
 	s.t.Helper()
-	fan := seedUser(s.t, s.db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	fan := seedUser(s.t, s.db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 	_, err := s.db.Pool.Exec(s.ctx, `INSERT INTO ticket_journeys (user_id, event_id, status) VALUES ($1, $2, 1)`, fan, eventID)
 	require.NoError(s.t, err)
 	return fan

@@ -241,7 +241,7 @@ func TestFollowRepository_ListByUserCarriesTheHeroID(t *testing.T) {
 
 	withHero := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e301", nil, "10361")
 	without := createHeroArtist(t, ctx, artistRepo, db, "fa000000-0000-0000-0000-00000000e302", nil, "")
-	userID := seedUser(t, db, "Hero Fan", "hero-fan@example.com", "ext-hero-fan")
+	userID := seedUser(t, db, "hero-fan@example.com", "ext-hero-fan")
 	require.NoError(t, followRepo.Follow(ctx, userID, withHero))
 	require.NoError(t, followRepo.Follow(ctx, userID, without))
 

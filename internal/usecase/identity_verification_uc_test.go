@@ -41,7 +41,7 @@ func newIdentityVerificationTestDeps(t *testing.T) *identityVerificationTestDeps
 
 // sampleUser returns a minimal User for test setup.
 func sampleUser(id string) *entity.User {
-	return &entity.User{ID: id, ProviderUserID: "ext-" + id, Email: id + "@example.com", Name: "Test User"}
+	return &entity.User{ID: id, ProviderUserID: "ext-" + id, Email: id + "@example.com"}
 }
 
 // sampleIdentityVerification returns a new IdentityVerification in ACTIVE status.

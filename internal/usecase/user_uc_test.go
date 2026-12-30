@@ -134,13 +134,11 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		params := &entity.NewUser{
 			PreferredLanguage: "ja",
-			Name:              "John Doe",
 			Email:             "john@example.com",
 		}
 
 		expectedUser := &entity.User{
 			ID:    "user-123",
-			Name:  "John Doe",
 			Email: "john@example.com",
 		}
 
@@ -158,7 +156,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		params := &entity.NewUser{
 			PreferredLanguage: "ja",
-			Name:              "John Doe",
 			Email:             "john@example.com",
 			Home: &entity.Home{
 				CountryCode: "JP",
@@ -168,7 +165,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		expectedUser := &entity.User{
 			ID:    "user-123",
-			Name:  "John Doe",
 			Email: "john@example.com",
 			Home: &entity.Home{
 				CountryCode: "JP",
@@ -190,7 +186,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		params := &entity.NewUser{
 			PreferredLanguage: "ja",
-			Name:              "John Doe",
 			Email:             "john@example.com",
 			Home: &entity.Home{
 				CountryCode: "jp",
@@ -212,7 +207,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		params := &entity.NewUser{
 			PreferredLanguage: "ja",
-			Name:              "John Doe",
 			Email:             "john@example.com",
 			Home: &entity.Home{
 				CountryCode: "JP",
@@ -233,7 +227,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		params := &entity.NewUser{
 			PreferredLanguage: "ja",
-			Name:              "Jane Doe",
 			Email:             "jane@example.com",
 		}
 
@@ -250,7 +243,7 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 	t.Run("error - the new User cannot be announced", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
-		params := &entity.NewUser{Name: "Jane Doe", Email: "jane@example.com", PreferredLanguage: "ja"}
+		params := &entity.NewUser{Email: "jane@example.com", PreferredLanguage: "ja"}
 		// User.Create fails with Unavailable and stores nothing when its
 		// announcement cannot be recorded (tested on the repository).
 		d.repo.EXPECT().Create(ctx, params).Return(nil, apperr.New(codes.Unavailable, "announcement not recorded")).Once()
@@ -267,7 +260,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 
 		params := &entity.NewUser{
 			PreferredLanguage: "ja",
-			Name:              "Jane Doe",
 			Email:             "jane@example.com",
 		}
 
@@ -329,14 +321,12 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 			PreferredLanguage: "en",
 			ProviderUserID:    "ext-existing",
 			Email:             "existing@example.com",
-			Name:              "Existing User",
 		}
 		existingUser := &entity.User{
 			PreferredLanguage: "ja",
 			ID:                "user-existing-1",
 			ProviderUserID:    "ext-existing",
 			Email:             "existing@example.com",
-			Name:              "Existing User",
 		}
 
 		d.repo.EXPECT().Create(ctx, params).
@@ -374,7 +364,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 			PreferredLanguage: "ja",
 			ProviderUserID:    "ext-new-caller",
 			Email:             "taken@example.com",
-			Name:              "New Caller",
 		}
 
 		d.repo.EXPECT().Create(ctx, params).
@@ -436,7 +425,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 					PreferredLanguage: "ja",
 					ProviderUserID:    tc.providerUserID,
 					Email:             tc.email,
-					Name:              "retry probe",
 				}
 
 				d.repo.EXPECT().Create(ctx, params).
@@ -478,7 +466,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 				result, err := d.uc.Create(ctx, &entity.NewUser{
 					ProviderUserID:    "ext-bad-lang",
 					Email:             "bad-lang@example.com",
-					Name:              "Bad Lang",
 					PreferredLanguage: bad,
 				})
 
@@ -497,7 +484,6 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 		result, err := d.uc.Create(ctx, &entity.NewUser{
 			ProviderUserID: "ext-no-lang",
 			Email:          "no-lang@example.com",
-			Name:           "No Lang",
 		})
 
 		assert.Nil(t, result)
@@ -510,8 +496,8 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 		d := newUserTestDeps(t)
 		home := &entity.Home{CountryCode: "JP", Level1: "JP-13"}
 		// The values reach User.Create as given, and the stored User comes back.
-		params := &entity.NewUser{ProviderUserID: "ext-1", Email: "new@example.com", Name: "New", PreferredLanguage: "ja", Home: home}
-		stored := &entity.User{ID: "user-1", ProviderUserID: "ext-1", Email: "new@example.com", Name: "New", PreferredLanguage: "ja", Home: home}
+		params := &entity.NewUser{ProviderUserID: "ext-1", Email: "new@example.com", PreferredLanguage: "ja", Home: home}
+		stored := &entity.User{ID: "user-1", ProviderUserID: "ext-1", Email: "new@example.com", PreferredLanguage: "ja", Home: home}
 		d.repo.EXPECT().Create(ctx, params).Return(stored, nil).Once()
 
 		result, err := d.uc.Create(ctx, params)
@@ -526,8 +512,8 @@ func TestUserUseCase_CreateUser(t *testing.T) {
 	t.Run("new user without a home", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)
-		params := &entity.NewUser{ProviderUserID: "ext-2", Email: "nohome@example.com", Name: "No Home", PreferredLanguage: "en"}
-		stored := &entity.User{ID: "user-2", ProviderUserID: "ext-2", Email: "nohome@example.com", Name: "No Home", PreferredLanguage: "en"}
+		params := &entity.NewUser{ProviderUserID: "ext-2", Email: "nohome@example.com", PreferredLanguage: "en"}
+		stored := &entity.User{ID: "user-2", ProviderUserID: "ext-2", Email: "nohome@example.com", PreferredLanguage: "en"}
 		d.repo.EXPECT().Create(ctx, params).Return(stored, nil).Once()
 
 		result, err := d.uc.Create(ctx, params)
@@ -549,7 +535,6 @@ func TestUserUseCase_GetUser(t *testing.T) {
 
 		expectedUser := &entity.User{
 			ID:    "user-123",
-			Name:  "John Doe",
 			Email: "john@example.com",
 		}
 
@@ -616,7 +601,6 @@ func TestUserUseCase_GetByProviderUserID(t *testing.T) {
 		expectedUser := &entity.User{
 			ID:             "user-123",
 			ProviderUserID: "ext-123",
-			Name:           "John Doe",
 			Email:          "john@example.com",
 		}
 

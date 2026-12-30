@@ -18,7 +18,7 @@ import (
 // saleFan seeds a fan user with a unique email and returns its id.
 func saleFan(t *testing.T, db *rdb.Database) string {
 	t.Helper()
-	return seedUser(t, db, "sale-fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	return seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 }
 
 // insertStockOrder stores an Order of count tickets of the stock for the user

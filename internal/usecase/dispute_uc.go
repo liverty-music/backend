@@ -697,7 +697,7 @@ func (uc *disputeUseCase) evidence(ctx context.Context, orderID entity.OrderID) 
 	case err != nil:
 		return nil, err
 	default:
-		out.Account = &entity.DisputeEvidenceAccount{Name: user.Name, Email: user.Email}
+		out.Account = &entity.DisputeEvidenceAccount{FullName: user.FullName, Email: user.Email}
 	}
 	return out, nil
 }

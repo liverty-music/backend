@@ -21,7 +21,7 @@ import (
 func newJourneyFan(t *testing.T, db *rdb.Database) (userID, eventID string) {
 	t.Helper()
 	tag := uuid.NewV7().String()
-	userID = seedUser(t, db, "journey "+tag, tag+"@example.test", "ext-"+tag)
+	userID = seedUser(t, db, tag+"@example.test", "ext-"+tag)
 	eventID = seedEvent(t, db, seedVenue(t, db, "venue "+tag), seedArtist(t, db, "artist "+tag, uuid.NewV7().String()), "event "+tag, "2026-06-01")
 	return userID, eventID
 }

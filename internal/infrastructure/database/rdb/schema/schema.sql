@@ -9,7 +9,7 @@ SET search_path TO app, public;
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY,
     provider_user_id TEXT UNIQUE NOT NULL,
-    name TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL,
     preferred_language TEXT NOT NULL,
     time_zone TEXT,
@@ -17,10 +17,12 @@ CREATE TABLE IF NOT EXISTS users (
     phone_number TEXT,
     last_login_time TIMESTAMPTZ,
     email_verified BOOLEAN NOT NULL DEFAULT false,
+    display_name TEXT,
     CONSTRAINT chk_users_id_uuidv7 CHECK (substring(id::text, 15, 1) = '7'),
     CONSTRAINT chk_users_full_name_len CHECK (full_name IS NULL OR char_length(full_name) BETWEEN 1 AND 200),
     CONSTRAINT chk_users_phone_number_e164 CHECK (phone_number IS NULL OR phone_number ~ '^\+[1-9][0-9]{1,14}$'),
-    CONSTRAINT chk_users_email_len CHECK (char_length(email) <= 165)
+    CONSTRAINT chk_users_email_len CHECK (char_length(email) <= 165),
+    CONSTRAINT chk_users_display_name_len CHECK (display_name IS NULL OR char_length(display_name) BETWEEN 1 AND 20)
 );
 
 COMMENT ON TABLE users IS 'User profiles and authentication data';
@@ -28,7 +30,8 @@ COMMENT ON COLUMN users.last_login_time IS 'When the user last signed in, as rep
 COMMENT ON COLUMN users.id IS 'Unique user identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN users.provider_user_id IS 'The identity provider''s ID for the user (Zitadel sub claim), used for account sync';
 COMMENT ON COLUMN users.email IS 'Primary contact and login identifier (at most 165 characters)';
-COMMENT ON COLUMN users.name IS 'User display name from identity provider';
+COMMENT ON COLUMN users.name IS 'No longer read or written; dropped by a later migration';
+COMMENT ON COLUMN users.display_name IS 'The public name the user chose, shown on the images they share (1-20 characters); NULL while the user has none';
 COMMENT ON COLUMN users.preferred_language IS 'User preferred language code (e.g., en, ja). Set when the user is created.';
 COMMENT ON COLUMN users.time_zone IS 'User time zone (IANA time zone database)';
 COMMENT ON COLUMN users.full_name IS '本人確認 full name (1-200 characters) shown on the face of the user''s tickets; NULL until the user first gives it';

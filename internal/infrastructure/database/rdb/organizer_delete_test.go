@@ -51,7 +51,7 @@ func seedDeletableOrganizer(t *testing.T, db *rdb.Database, status entity.Organi
 		o.organizerID, int16(status), "org-"+o.organizerID, testShortName(o.organizerID))
 	o.artistID = seedArtist(t, db, "delete-artist", uuid.NewV7().String())
 	exec(`INSERT INTO organizer_artists (organizer_id, artist_id) VALUES ($1, $2)`, o.organizerID, o.artistID)
-	o.followerID = seedUser(t, db, "delete-follower", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	o.followerID = seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 	exec(`INSERT INTO followed_artists (user_id, artist_id) VALUES ($1, $2)`, o.followerID, o.artistID)
 
 	venueID := seedVenue(t, db, "delete-venue-"+uuid.NewV7().String())
@@ -93,7 +93,7 @@ func seedPurchase(t *testing.T, db *rdb.Database, o deletableOrganizer, orderSta
 		require.NoError(t, err)
 	}
 
-	userID := seedUser(t, db, "delete-fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	userID := seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 	p := seededPurchase{ticketID: entity.NewID(), settlementID: entity.NewID()}
 	_, p.orderID = insertStockEntry(t, db, o.stock, userID, orderStatus, entity.LotteryEntryStateWon, 1)
 	paidAt := issuedTicketsTime

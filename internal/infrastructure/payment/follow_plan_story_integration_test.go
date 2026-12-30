@@ -302,7 +302,7 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 		Transactor: rdb.NewTransactor(db), ReturnURL: "https://example.com/plan", SellsPaid: true, Now: f.now, Logger: logger,
 	})
 	_, err = db.Pool.Exec(ctx,
-		`INSERT INTO users (id, name, email, provider_user_id, preferred_language) VALUES ($1, 'E2E fan', 'fan@example.com', $2, 'ja')`,
+		`INSERT INTO users (id, email, provider_user_id, preferred_language) VALUES ($1, 'fan@example.com', $2, 'ja')`,
 		f.userID, "e2e-"+f.userID)
 	require.NoError(t, err)
 	// A fan verifies their email before paying.

@@ -165,7 +165,7 @@ func TestTicketUseCase_Admit_Integration(t *testing.T) {
 		s := &stage{eventID: seedAdmissionEvent(t, db), fan: testutil.NewDeviceKey(t)}
 		_, err := db.Pool.Exec(ctx, `UPDATE events SET local_open_time = '18:00', local_start_time = '19:00' WHERE id = $1`, s.eventID)
 		require.NoError(t, err)
-		s.fanID = entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
+		s.fanID = entity.UserID(seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String()))
 		s.tickets = seedIssuedTickets(t, db, s.eventID, string(s.fanID), n)
 		_, _, err = keyRepo.Register(ctx, s.fanID, s.fan.PublicKey(t), nov20(9, 0))
 		require.NoError(t, err)

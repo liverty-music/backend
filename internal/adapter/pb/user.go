@@ -13,7 +13,7 @@ import (
 )
 
 // FromUser converts domain User entity to protobuf User: its profile
-// fields, and its full name and phone number when set. It never carries the
+// fields, and its display name, full name and phone number when set. It never carries the
 // home's centroid or a verification level.
 func FromUser(user *entity.User) *proto.User {
 	if user == nil {
@@ -31,8 +31,10 @@ func FromUser(user *entity.User) *proto.User {
 			Value: user.ProviderUserID,
 		},
 		EmailVerified:     user.EmailVerified,
-		Name:              user.Name,
 		PreferredLanguage: user.PreferredLanguage,
+	}
+	if user.DisplayName != nil {
+		pb.DisplayName = &proto.DisplayName{Value: *user.DisplayName}
 	}
 	if user.Home != nil {
 		pb.Home = FromHome(user.Home)
@@ -53,8 +55,7 @@ func FromUser(user *entity.User) *proto.User {
 }
 
 // FromUserForAnnouncement converts a User for an announcement payload: as
-// [FromUser], without the full name, the phone number and the identity
-// provider's display name, which often holds the same real name.
+// [FromUser], without the full name, the phone number and the display name.
 func FromUserForAnnouncement(user *entity.User) *proto.User {
 	pb := FromUser(user)
 	if pb == nil {
@@ -62,7 +63,7 @@ func FromUserForAnnouncement(user *entity.User) *proto.User {
 	}
 	pb.FullName = nil
 	pb.PhoneNumber = nil
-	pb.Name = ""
+	pb.DisplayName = nil
 	return pb
 }
 
@@ -115,9 +116,10 @@ func GetExternalUserID(ctx context.Context) (string, error) {
 
 // NewUserFromCreateRequest converts JWT claims and a CreateRequest to a domain NewUser.
 //
-// Security note: All identity fields (provider_user_id, email, email_verified, name) are
-// extracted from validated JWT claims to prevent client-side identity tampering. The home and
-// preferred_language fields are client-provided data accepted at signup.
+// Security note: All identity fields (provider_user_id, email, email_verified) are
+// extracted from validated JWT claims to prevent client-side identity tampering. The home,
+// preferred_language and display_name fields are client-provided data accepted at signup.
+// No name is taken from the sign-in identity.
 //
 // preferred_language is optional in the proto; an absent field returns an empty string
 // via GetPreferredLanguage(), which is passed through to the entity as-is. The
@@ -131,10 +133,21 @@ func NewUserFromCreateRequest(claims *authctx.Claims, req *userv1.CreateRequest)
 		ProviderUserID:    claims.Sub,
 		Email:             claims.Email,
 		EmailVerified:     claims.EmailVerified,
-		Name:              claims.Name,
+		DisplayName:       ToDisplayName(req.DisplayName),
 		Home:              ToHome(req.GetHome()),
 		PreferredLanguage: req.GetPreferredLanguage(),
 	}
+}
+
+// ToDisplayName converts a request's optional DisplayName: nil when the
+// request has none. A message with an empty value is given, not absent, and
+// breaks the display name rule.
+func ToDisplayName(name *proto.DisplayName) *string {
+	if name == nil {
+		return nil
+	}
+	v := name.GetValue()
+	return &v
 }
 
 // PersonalDetailsFromUpdateRequest returns the full name and phone number a

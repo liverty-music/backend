@@ -20,7 +20,7 @@ import (
 func seedFan(t *testing.T, db *rdb.Database) (userID, artistID string) {
 	t.Helper()
 	tag := guuid.NewString()
-	userID = seedUser(t, db, "Fan "+tag, tag+"@example.com", "ext-"+tag)
+	userID = seedUser(t, db, tag+"@example.com", "ext-"+tag)
 	artistID = seedArtist(t, db, "Artist "+tag, guuid.NewString())
 	return userID, artistID
 }

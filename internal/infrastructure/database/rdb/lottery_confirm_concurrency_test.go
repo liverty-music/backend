@@ -45,7 +45,7 @@ func TestLotteryEntryConfirm_FanAndNoticeAtTheSameTime(t *testing.T) {
 	attempts := make([]attempt, fans)
 	cards := entitymocks.NewMockCardAuthorizationRepository(t)
 	for n := range attempts {
-		a := attempt{entity.UserID(seedUser(t, db, "fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())), newCardAuthorizationID(db)}
+		a := attempt{entity.UserID(seedUser(t, db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())), newCardAuthorizationID(db)}
 		attempts[n] = a
 		cards.EXPECT().Get(mock.Anything, a.id).Return(&entity.CardAuthorization{
 			ID: a.id, Amount: f.SeatType.AmountFor(3), CardBrand: "visa", Status: entity.CardAuthorizationStatusAuthorized,

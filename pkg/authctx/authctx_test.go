@@ -21,7 +21,6 @@ func TestWithClaims(t *testing.T) {
 			claims: &authctx.Claims{
 				Sub:   "user-123",
 				Email: "test@example.com",
-				Name:  "Test User",
 			},
 		},
 		{
@@ -29,7 +28,6 @@ func TestWithClaims(t *testing.T) {
 			claims: &authctx.Claims{
 				Sub:   "user-456",
 				Email: "another@example.com",
-				Name:  "",
 			},
 		},
 	}
@@ -47,7 +45,6 @@ func TestWithClaims(t *testing.T) {
 			assert.True(t, ok, "GetClaims should return true when claims are set")
 			assert.Equal(t, tt.claims.Sub, claims.Sub)
 			assert.Equal(t, tt.claims.Email, claims.Email)
-			assert.Equal(t, tt.claims.Name, claims.Name)
 		})
 	}
 }
@@ -72,7 +69,6 @@ func TestGetClaims(t *testing.T) {
 		expectedClaims := &authctx.Claims{
 			Sub:   "user-456",
 			Email: "test@example.com",
-			Name:  "Test User",
 		}
 		ctx = authctx.WithClaims(ctx, expectedClaims)
 
@@ -80,7 +76,6 @@ func TestGetClaims(t *testing.T) {
 		assert.True(t, ok, "GetClaims should return true when claims are set")
 		assert.Equal(t, expectedClaims.Sub, claims.Sub)
 		assert.Equal(t, expectedClaims.Email, claims.Email)
-		assert.Equal(t, expectedClaims.Name, claims.Name)
 	})
 }
 

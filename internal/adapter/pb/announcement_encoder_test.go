@@ -78,10 +78,10 @@ func TestAnnouncementEncoder_Encode(t *testing.T) {
 		{"TicketSale", &entity.TicketSale{ID: "ts"}, func(t *testing.T, m proto.Message) {
 			assert.Equal(t, "ts", m.(*entityv1.TicketSale).GetId().GetValue())
 		}},
-		{"User without its identity-provider display name", &entity.User{ID: "u", Name: "Display Name"}, func(t *testing.T, m proto.Message) {
+		{"User without its display name", &entity.User{ID: "u", DisplayName: new("りん")}, func(t *testing.T, m proto.Message) {
 			u := m.(*entityv1.User)
 			assert.Equal(t, "u", u.GetId().GetValue())
-			assert.Empty(t, u.GetName())
+			assert.Nil(t, u.GetDisplayName())
 		}},
 	}
 	for _, tt := range tests {

@@ -95,7 +95,7 @@ func (f *visibilityFixture) flag(sql string, args ...any) bool {
 
 func (f *visibilityFixture) fan() string {
 	f.t.Helper()
-	return seedUser(f.t, f.db, "Fan", uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
+	return seedUser(f.t, f.db, uuid.NewV7().String()+"@example.test", uuid.NewV7().String())
 }
 
 var (
