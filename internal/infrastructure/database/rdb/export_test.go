@@ -40,3 +40,12 @@ func (r *CatalogArtistRepository) SetChunkSize(n int) { r.chunkSize = n }
 
 // ToAppErr exposes toAppErr for its mapping test.
 var ToAppErr = toAppErr
+
+// WithConnectionParameter sets a PostgreSQL setting of every connection, for
+// tests that need a shorter limit than production's.
+func WithConnectionParameter(name, value string) PoolOption {
+	return func(o *poolOptions) { o.parameters[name] = value }
+}
+
+// BoundEntryCreation is boundEntryCreation.
+var BoundEntryCreation = boundEntryCreation

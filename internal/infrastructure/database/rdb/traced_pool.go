@@ -46,9 +46,7 @@ func NewTracedPool(pool *pgxpool.Pool, dbNamespace, serverAddress string, opts .
 		tracer:        otel.Tracer(tracerName),
 		dbNamespace:   dbNamespace,
 		serverAddress: serverAddress,
-	}
-	for _, opt := range opts {
-		opt(tp)
+		waitLimit:     poolOptionsOf(opts).waitLimit,
 	}
 	tp.registerPoolMetrics(pool)
 	return tp

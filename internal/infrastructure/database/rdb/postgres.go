@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"time"
 
@@ -20,9 +21,25 @@ type Database struct {
 	dialer *cloudsqlconn.Dialer
 }
 
+const (
+	// idleInTransactionLimit is how long a transaction stays open while its
+	// process sends nothing. PostgreSQL then ends it and releases its locks, so
+	// a process that is stuck does not block the others. It is longer than the
+	// longest pause a transaction makes on purpose, the 30 seconds of a call to
+	// Stripe under a User's lock.
+	idleInTransactionLimit = 60 * time.Second
+
+	// clientCheckInterval is how often PostgreSQL looks, while it runs a
+	// statement, whether the client is still connected. Without it a statement
+	// of a killed process runs to its end and keeps its locks.
+	clientCheckInterval = 5 * time.Second
+)
+
 // poolConfigOf returns the pgxpool configuration of the database settings:
 // the connection limits and lifetimes that fit the DB's max_connections budget
-// and Cloud SQL's maintenance restarts.
+// and Cloud SQL's maintenance restarts, and the limits every connection of
+// every process has on what it holds (spec
+// components/infrastructure/backend/process/database-waits).
 func poolConfigOf(dbCfg config.DatabaseConfig) (*pgxpool.Config, error) {
 	poolConfig, err := pgxpool.ParseConfig(dbCfg.GetDSN())
 	if err != nil {
@@ -53,6 +70,10 @@ func poolConfigOf(dbCfg config.DatabaseConfig) (*pgxpool.Config, error) {
 	// Detects stale connections from Cloud SQL restarts or network interruptions (PSC).
 	poolConfig.HealthCheckPeriod = time.Duration(dbCfg.HealthCheckPeriod) * time.Second
 
+	params := poolConfig.ConnConfig.RuntimeParams
+	params["idle_in_transaction_session_timeout"] = pgMilliseconds(idleInTransactionLimit)
+	params["client_connection_check_interval"] = pgMilliseconds(clientCheckInterval)
+
 	return poolConfig, nil
 }
 
@@ -63,30 +84,16 @@ func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger 
 	if err != nil {
 		return nil, err
 	}
+	maps.Copy(poolConfig.ConnConfig.RuntimeParams, poolOptionsOf(opts).parameters)
 
 	var dialer *cloudsqlconn.Dialer
 	if !isLocal {
-		opts := []cloudsqlconn.Option{
-			cloudsqlconn.WithIAMAuthN(),
-			// Use Private Service Connect (PSC) for non-local environments (dev, stg, prod)
-			cloudsqlconn.WithDefaultDialOptions(cloudsqlconn.WithPSC()),
-			// Nothing reads the connector's own metrics, and they cannot show
-			// what runs out here (Postgres connection slots, which a client
-			// takes after the dial). The exporter also logs an ERROR line on
-			// every run of a Job and, without roles/monitoring.metricWriter,
-			// a PermissionDenied.
-			cloudsqlconn.WithBuiltInMetrics(false),
-		}
-
-		d, err := cloudsqlconn.NewDialer(ctx, opts...)
+		dialer, err = newCloudSQLDialer(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create cloud sql connector dialer: %w", err)
+			return nil, err
 		}
-		dialer = d
-
-		// Configure pgx to use the dialer
 		poolConfig.ConnConfig.DialFunc = func(dialCtx context.Context, _ string, _ string) (net.Conn, error) {
-			return d.Dial(dialCtx, dbCfg.InstanceConnectionName)
+			return dialer.Dial(dialCtx, dbCfg.InstanceConnectionName)
 		}
 	}
 
@@ -105,7 +112,15 @@ func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger 
 	}
 
 	// Wait for a database that is briefly unreachable instead of exiting.
-	if err := waitForDatabase(ctx, database.Ping, logger, wallClock{}); err != nil {
+	var limits connectionLimits
+	connect := func(ctx context.Context) error {
+		if err := database.Ping(ctx); err != nil {
+			return err
+		}
+		limits, err = database.connectionLimits(ctx)
+		return err
+	}
+	if err := waitForDatabase(ctx, connect, logger, wallClock{}); err != nil {
 		_ = database.Close()
 		return nil, err
 	}
@@ -119,9 +134,53 @@ func New(ctx context.Context, dbCfg config.DatabaseConfig, isLocal bool, logger 
 		slog.Int("conn_max_lifetime_s", dbCfg.ConnMaxLifetime),
 		slog.Int("max_conn_idle_time_s", dbCfg.MaxConnIdleTime),
 		slog.Int("health_check_period_s", dbCfg.HealthCheckPeriod),
+		slog.String("idle_in_transaction_session_timeout", limits.idleInTransaction),
+		slog.String("client_connection_check_interval", limits.clientCheck),
+		slog.String("lock_timeout", limits.lockWait),
 	)
 
 	return database, nil
+}
+
+// newCloudSQLDialer returns the dialer that reaches Cloud SQL with the
+// workload's own IAM login.
+func newCloudSQLDialer(ctx context.Context) (*cloudsqlconn.Dialer, error) {
+	dialer, err := cloudsqlconn.NewDialer(ctx,
+		cloudsqlconn.WithIAMAuthN(),
+		// Use Private Service Connect (PSC) for non-local environments (dev, stg, prod)
+		cloudsqlconn.WithDefaultDialOptions(cloudsqlconn.WithPSC()),
+		// Nothing reads the connector's own metrics, and they cannot show
+		// what runs out here (Postgres connection slots, which a client
+		// takes after the dial). The exporter also logs an ERROR line on
+		// every run of a Job and, without roles/monitoring.metricWriter,
+		// a PermissionDenied.
+		cloudsqlconn.WithBuiltInMetrics(false),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create cloud sql connector dialer: %w", err)
+	}
+	return dialer, nil
+}
+
+// connectionLimits are the limits of a connection as the server reports them;
+// "0" is no limit. The start-up log line names them, because nobody can read
+// the settings of another login's connection in production.
+type connectionLimits struct {
+	idleInTransaction, clientCheck, lockWait string
+}
+
+func (d *Database) connectionLimits(ctx context.Context) (connectionLimits, error) {
+	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
+	defer cancel()
+
+	var l connectionLimits
+	err := d.Pool.QueryRow(ctx, `SELECT current_setting('idle_in_transaction_session_timeout'),
+		current_setting('client_connection_check_interval'), current_setting('lock_timeout')`,
+	).Scan(&l.idleInTransaction, &l.clientCheck, &l.lockWait)
+	if err != nil {
+		return connectionLimits{}, fmt.Errorf("failed to read the limits of the connection: %w", err)
+	}
+	return l, nil
 }
 
 const pingTimeout = 5 * time.Second

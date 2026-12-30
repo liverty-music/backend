@@ -94,12 +94,27 @@ One `events` row holds one performance for its whole life: the catalog columns f
 
 Each backend process signs in as a database user of its own and holds only what its role grants: the tables and columns its code uses, and the functions it calls. A new use of a table, a new table and a newly started workflow each need a grant in a migration (`db-migration-workflow` skill); `internal/testutil/dbprivilege` fails with the statement to add. An API process serves only the listeners of its `API_WORKLOAD` (`listenersOf` in `internal/di/app.go`).
 
+### Limits of a connection
+
+`rdb.New` limits every connection of every process, so that a process that is stuck or gone does not block the others (spec `components/infrastructure/backend/process/database-waits`):
+
+| Setting | Value | Set for |
+|---|---|---|
+| `idle_in_transaction_session_timeout` | 60 s | every process (`poolConfigOf`) |
+| `client_connection_check_interval` | 5 s | every process (`poolConfigOf`) |
+| `lock_timeout` | 5 s | the API servers and the webhook server (`apiPoolOptions` in `internal/di`) |
+
+- The workflow worker and the jobs have no `lock_timeout`: DBOS does not try again to record a workflow's result after it, and the workflow would stay pending. Do not give them one, nor a `statement_timeout`.
+- A repository sets no `lock_timeout` of its own. A new limit is a setting of the connection, not of a query.
+- A migration sets its own `lock_timeout` as its first statement (`db-migration-workflow` skill).
+- A transaction never waits on anything but the database for longer than 60 seconds. Work in memory over many rows runs before the transaction begins (cf. `CatalogArtistRepository.Sync`).
+
 ### A change that depends on what it read
 
 Two rules decide where a check and the write that depends on it run (OpenSpec change `close-check-write-gaps`):
 
 1. **No other service is written to**: a `Lock...` method of `usecase.Transactor` (`LockSeries`, `LockUser`, ...) locks one record and runs `fn` in one transaction; every repository call `fn` makes with its ctx joins it. Whatever another service has to answer (a venue lookup, the music catalog) is asked before the lock, and `fn` reads and checks again, because a value read before the lock is stale. Log that something was stored after the method returned. There is one method for each kind of record, never one that takes the kind: a process is granted the locks of the methods its code calls.
-2. **Another service is written to** (a charge, a refund, a release): a workflow, with the call and the transaction in separate steps (next section). Stripe is called under the User lock all the same in two cases: `FollowPlanUseCase.Subscribe` starts the subscription there, because its answer is a payment secret that no step may record, and `Subscribe` and `UserUseCase.RunApplyEmailChange` give the Stripe Customer the User's email (`SetCustomerEmail`) there, so that an address read before a change is never written after it.
+2. **Another service is written to** (a charge, a refund, a release): a workflow, with the call and the transaction in separate steps (next section). Stripe is called under the User lock all the same in two cases: `FollowPlanUseCase.Subscribe` starts the subscription there, because its answer is a payment secret that no step may record, and `Subscribe` and `UserUseCase.RunApplyEmailChange` give the Stripe Customer the User's email (`SetCustomerEmail`) there, so that an address read before a change is never written after it. Such a call ends after 30 seconds, by the limit of an API call or a deadline of its own (`setCustomerEmail`).
 
 | Lock | Taken by every change of |
 |---|---|
@@ -131,7 +146,7 @@ A process that must survive a stopped process is a workflow, not a sweeper: a us
 - An RPC that waits for a workflow waits `callerWait` (8 seconds, below the apps' 10) through `awaitForCaller`, then fails with Unavailable while the workflow goes on.
 - A queue's settings live only in code, where the queue is registered; never change them at runtime, because the next start of the worker overwrites them.
 
-**Upgrading `github.com/dbos-inc/dbos-transact-golang`**: the workloads never migrate the `dbos` schema themselves (`SkipMigrations`), and a worker whose schema is behind refuses to start. Before bumping the module, add an Atlas migration holding the output of `go run github.com/dbos-inc/dbos-transact-golang/cmd/dbos@<new version> migrate --print-migrations <first new number>` between the `-- BEGIN/END dbos migrate --print-migrations <n>` markers (see `20261027120000_create_dbos_schema.sql`), with `-- atlas:txmode none` at the top. `TestDBOSMigrationsMatchModule` fails until the committed SQL matches the module, and names the number to print. These migrations have no counterpart in `schema.sql`; `atlas.hcl` keeps `migrate diff` from dropping the `dbos` schema.
+**Upgrading `github.com/dbos-inc/dbos-transact-golang`**: the workloads never migrate the `dbos` schema themselves (`SkipMigrations`), and a worker whose schema is behind refuses to start. Before bumping the module, add an Atlas migration holding the output of `go run github.com/dbos-inc/dbos-transact-golang/cmd/dbos@<new version> migrate --print-migrations <first new number>` between the `-- BEGIN/END dbos migrate --print-migrations <n>` markers (see `20261027120000_create_dbos_schema.sql`), with `-- atlas:txmode none` at the top outside the markers. In the pasted output, remove `IF NOT EXISTS` after `CREATE INDEX CONCURRENTLY` (`db-migration-workflow` skill); the test below ignores that difference. `TestDBOSMigrationsMatchModule` fails until the committed SQL matches the module, and names the number to print. These migrations have no counterpart in `schema.sql`; `atlas.hcl` keeps `migrate diff` from dropping the `dbos` schema.
 
 A workflow that needs an admin, and the `workflow` subcommands that resolve it, are in the cloud-provisioning runbook `docs/runbooks/workflow-needs-admin.md`.
 

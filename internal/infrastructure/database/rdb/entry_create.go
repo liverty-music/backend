@@ -7,15 +7,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// entryTimeoutsQuery sets both timeouts for the rest of the transaction, as
-// SET LOCAL does; SET LOCAL itself takes no parameter.
-const entryTimeoutsQuery = `SELECT set_config('lock_timeout', $1, true), set_config('statement_timeout', $1, true)`
+// entryTimeoutQuery sets the statement timeout for the rest of the
+// transaction, as SET LOCAL does; SET LOCAL itself takes no parameter.
+const entryTimeoutQuery = `SELECT set_config('statement_timeout', $1, true)`
 
-// boundEntryCreation sets, for the rest of tx, the lock and statement timeouts
-// of an entry creation, so a creation that waits on a lock fails with
-// Unavailable (see toAppErr) instead of holding the connection.
+// boundEntryCreation sets, for the rest of tx, how long one statement of an
+// entry creation may take, its wait for a lock included; past it the creation
+// fails with Unavailable (see toAppErr). In an API server the lock wait limit of
+// the connection ([WithLockWaitLimit]) is shorter and ends that wait first.
 func boundEntryCreation(ctx context.Context, tx pgx.Tx, timeout, msg string, attrs []slog.Attr) error {
-	if _, err := tx.Exec(ctx, entryTimeoutsQuery, timeout); err != nil {
+	if _, err := tx.Exec(ctx, entryTimeoutQuery, timeout); err != nil {
 		return toAppErr(err, msg, attrs...)
 	}
 	return nil
