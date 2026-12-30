@@ -92,11 +92,15 @@ type ArtistUseCase interface {
 	// ListTop returns the artists offered to fans that have an upcoming
 	// concert, those with one in country first, as Artist.ListTop lists them
 	// ([entity.ArtistRepository.ListTop]). It ignores tag, registers no
-	// artist, calls no external service and keeps no cache. A limit of 0
-	// means 50.
+	// artist and calls no external service. A limit of 0 means 50.
+	//
+	// It answers from a read at most [TopArtistsReuse] old, which every call
+	// of the same country shares; names ListTop does not recognize count as no
+	// country.
 	//
 	// # Possible errors:
 	//
+	//   - DeadlineExceeded: ctx's time ended while the store was read.
 	//   - Unavailable: the store cannot be reached.
 	//   - Internal: database query failure.
 	ListTop(ctx context.Context, country string, tag string, limit int32) ([]*entity.Artist, error)
@@ -271,6 +275,7 @@ type artistUseCase struct {
 	describer      entity.NamesakeDescriber
 	namesakes      entity.NamesakeCatalog
 	cache          entity.Cache
+	topArtists     topArtistsReads
 	clock          Clock
 	logger         *logging.Logger
 }
@@ -447,10 +452,25 @@ func firstN(artists []*entity.Artist, n int32) []*entity.Artist {
 	return artists[:n:n]
 }
 
-// ListTop returns the artists Artist.ListTop lists for the country, which are
-// those offered to fans at the time of the call. tag is ignored.
+// ListTop returns the artists Artist.ListTop lists for the country, which were
+// offered to fans when they were read, at most [TopArtistsReuse] ago. tag is
+// ignored.
 func (uc *artistUseCase) ListTop(ctx context.Context, country string, _ string, limit int32) ([]*entity.Artist, error) {
-	return uc.artistRepo.ListTop(ctx, country, limit)
+	if _, ok := entity.TopCountryCode(country); !ok {
+		country = ""
+	}
+	if limit <= 0 {
+		limit = entity.DefaultTopLimit
+	}
+	// The read takes the largest limit, so one read serves every limit: the
+	// order is total, so a smaller list is its first entries.
+	artists, err := uc.topArtists.of(ctx, country, uc.clock, func(ctx context.Context) ([]*entity.Artist, error) {
+		return uc.artistRepo.ListTop(ctx, country, entity.MaxTopLimit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return firstN(artists, limit), nil
 }
 
 // offered returns the artists isOffered accepts, in order:

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -368,6 +369,8 @@ func TestArtistUseCase_ListTop(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
+	// A read takes the largest limit a caller may ask for.
+	const all = entity.MaxTopLimit
 
 	// @spec components/usecase/artist/list-top "Fan in Japan"
 	t.Run("returns the artists Artist.ListTop lists, in that order", func(t *testing.T) {
@@ -377,7 +380,7 @@ func TestArtistUseCase_ListTop(t *testing.T) {
 		_, listed, _ := registeredArtists(t, 3)
 		// No Search, ListSimilar, ListByMBIDs or Create expectation: ListTop
 		// reads the store only, and the mocks fail any other call.
-		d.repo.EXPECT().ListTop(ctx, "Japan", int32(50)).Return(listed, nil).Once()
+		d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(listed, nil).Once()
 
 		result, err := d.uc.ListTop(ctx, "Japan", "", 50)
 
@@ -391,7 +394,7 @@ func TestArtistUseCase_ListTop(t *testing.T) {
 		d := newArtistTestDeps(t)
 
 		_, listed, _ := registeredArtists(t, 2)
-		d.repo.EXPECT().ListTop(ctx, "Japan", int32(0)).Return(listed, nil).Twice()
+		d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(listed, nil).Once()
 
 		withTag, err := d.uc.ListTop(ctx, "Japan", "rock", 0)
 		require.NoError(t, err)
@@ -401,41 +404,161 @@ func TestArtistUseCase_ListTop(t *testing.T) {
 		assert.Equal(t, withoutTag, withTag)
 	})
 
+	// @spec components/usecase/artist/list-top "Another limit"
+	t.Run("answers every limit from one read of the country", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+
+		_, listed, _ := registeredArtists(t, 60)
+		d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(listed, nil).Once()
+
+		two, err := d.uc.ListTop(ctx, "Japan", "", 2)
+		require.NoError(t, err)
+		unset, err := d.uc.ListTop(ctx, "Japan", "", 0)
+		require.NoError(t, err)
+
+		assert.Equal(t, listed[:2], two)
+		assert.Equal(t, listed[:50], unset)
+	})
+
+	// @spec components/usecase/artist/list-top "Countries that are not recognized"
+	t.Run("reads each country it recognizes once, and every other name as none", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+
+		_, listed, _ := registeredArtists(t, 1)
+		for _, country := range []string{"Japan", "South Korea", ""} {
+			d.repo.EXPECT().ListTop(mock.Anything, country, all).Return(listed, nil).Once()
+		}
+
+		for _, country := range []string{"Japan", "South Korea", "", "Atlantis", "japan", "Japan"} {
+			_, err := d.uc.ListTop(ctx, country, "", 0)
+			require.NoError(t, err)
+		}
+	})
+
+	// @spec components/usecase/artist/list-top "Second call within 30 seconds"
 	// @spec components/usecase/artist/list-top "New concert found"
-	t.Run("reads the store on every call, so a new concert shows at once", func(t *testing.T) {
+	t.Run("reads again only once its read is 30 seconds old, so a new concert shows within that", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			d := newArtistTestDeps(t)
 
 			_, before, _ := registeredArtists(t, 1)
-			d.repo.EXPECT().ListTop(ctx, "Japan", int32(0)).Return(before, nil).Once()
+			d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(before, nil).Once()
 			first, err := d.uc.ListTop(ctx, "Japan", "", 0)
 			require.NoError(t, err)
 
-			time.Sleep(time.Minute)
+			time.Sleep(29 * time.Second)
+			within, err := d.uc.ListTop(ctx, "Japan", "", 0)
+			require.NoError(t, err)
+
+			time.Sleep(time.Second)
 			found := verifiedArtist("id-found", "Found", "mbid-found")
 			after := append(append([]*entity.Artist{}, before...), found)
-			d.repo.EXPECT().ListTop(ctx, "Japan", int32(0)).Return(after, nil).Once()
-
+			d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(after, nil).Once()
 			second, err := d.uc.ListTop(ctx, "Japan", "", 0)
 
 			require.NoError(t, err)
-			assert.NotContains(t, first, found)
+			assert.Equal(t, first, within)
+			assert.NotContains(t, within, found)
 			assert.Contains(t, second, found)
 		})
 	})
 
+	// @spec components/usecase/artist/list-top "Many calls at once"
+	t.Run("shares one read among calls made while it is under way", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newArtistTestDeps(t)
+
+			_, listed, _ := registeredArtists(t, 1)
+			d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).
+				RunAndReturn(func(context.Context, string, int32) ([]*entity.Artist, error) {
+					time.Sleep(time.Second)
+					return listed, nil
+				}).Once()
+
+			var calls sync.WaitGroup
+			for range 100 {
+				calls.Go(func() {
+					result, err := d.uc.ListTop(ctx, "Japan", "", 0)
+					assert.NoError(t, err)
+					assert.Equal(t, listed, result)
+				})
+			}
+			calls.Wait()
+		})
+	})
+
+	// @spec components/usecase/artist/list-top "The first caller's time ends"
+	t.Run("lets a shared read go on when the call that started it is out of time", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newArtistTestDeps(t)
+
+			_, listed, _ := registeredArtists(t, 1)
+			d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).
+				RunAndReturn(func(ctx context.Context, _ string, _ int32) ([]*entity.Artist, error) {
+					time.Sleep(2 * time.Second)
+					return listed, ctx.Err()
+				}).Once()
+			short, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+
+			var other sync.WaitGroup
+			other.Go(func() {
+				time.Sleep(500 * time.Millisecond)
+				result, err := d.uc.ListTop(ctx, "Japan", "", 0)
+				assert.NoError(t, err)
+				assert.Equal(t, listed, result)
+			})
+			result, err := d.uc.ListTop(short, "Japan", "", 0)
+
+			assert.ErrorIs(t, err, apperr.ErrDeadlineExceeded)
+			assert.Nil(t, result)
+			other.Wait()
+		})
+	})
+
+	t.Run("leave a cancelled call to the interceptor", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newArtistTestDeps(t)
+
+			d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).
+				RunAndReturn(func(context.Context, string, int32) ([]*entity.Artist, error) {
+					time.Sleep(time.Second)
+					return []*entity.Artist{}, nil
+				}).Once()
+			gone, cancel := context.WithCancel(ctx)
+			cancel()
+
+			_, err := d.uc.ListTop(gone, "Japan", "", 0)
+
+			assert.Equal(t, context.Canceled, err)
+			time.Sleep(2 * time.Second) // the read ends inside the bubble
+		})
+	})
+
 	// @spec components/usecase/artist/list-top "Store unreachable"
-	t.Run("passes on the store's failure", func(t *testing.T) {
+	// @spec components/usecase/artist/list-top "Failed read"
+	t.Run("passes on the store's failure and reads again on the next call", func(t *testing.T) {
 		t.Parallel()
 		d := newArtistTestDeps(t)
 
-		d.repo.EXPECT().ListTop(ctx, "Japan", int32(0)).Return(nil, apperr.ErrUnavailable).Once()
+		_, listed, _ := registeredArtists(t, 1)
+		d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(nil, apperr.ErrUnavailable).Once()
 
 		result, err := d.uc.ListTop(ctx, "Japan", "", 0)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Nil(t, result)
+
+		d.repo.EXPECT().ListTop(mock.Anything, "Japan", all).Return(listed, nil).Once()
+		result, err = d.uc.ListTop(ctx, "Japan", "", 0)
+		require.NoError(t, err)
+		assert.Equal(t, listed, result)
 	})
 }
 
