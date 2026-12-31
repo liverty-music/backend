@@ -675,10 +675,10 @@ func GroupByDateAndProximity(concerts []*Concert, home *Home) []*ProximityGroup 
 type ConcertRepository interface {
 	// ListByArtist returns every Concert whose performers include the artist,
 	// of every date, ordered by local date ascending, each with its Venue
-	// (name and admin area), Series and performers. Concerts that are not
-	// visible to fans are left out: a DRAFT or CANCELLED event of a
-	// first-party series, and every event of an UNLISTED one. An artist with
-	// no concerts, or an unknown artist, gives an empty list.
+	// (name, admin area, and coordinates when known), Series and performers.
+	// Concerts that are not visible to fans are left out: a DRAFT or CANCELLED
+	// event of a first-party series, and every event of an UNLISTED one. An
+	// artist with no concerts, or an unknown artist, gives an empty list.
 	// [ConcertRepository.ListUpcomingByArtist] lists only the concerts from
 	// the current date onward.
 	//

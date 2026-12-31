@@ -98,7 +98,7 @@ const (
 		       s.title, s.type, s.source_url,
 		       s.organizer_id, s.description, s.visibility, ` + seriesPublishStateColumn + `,
 		       m.id, m.organizer_id,
-		       v.id, v.name, v.admin_area, v.time_zone
+		       v.id, v.name, v.admin_area, v.time_zone, v.latitude, v.longitude
 		FROM events e
 		JOIN series s ON e.series_id = s.id
 		JOIN venues v ON e.venue_id = v.id
@@ -119,7 +119,7 @@ const (
 		       s.title, s.type, s.source_url,
 		       s.organizer_id, s.description, s.visibility, ` + seriesPublishStateColumn + `,
 		       m.id, m.organizer_id,
-		       v.id, v.name, v.admin_area, v.time_zone
+		       v.id, v.name, v.admin_area, v.time_zone, v.latitude, v.longitude
 		FROM events e
 		JOIN series s ON e.series_id = s.id
 		JOIN venues v ON e.venue_id = v.id
@@ -157,7 +157,7 @@ const (
 	// the OR on v.admin_area guarantees HOME-tier venues are never missed even when
 	// their coordinates fall outside the box (or are NULL). The precise Haversine
 	// 200 km cut and HOME/NEARBY classification happen in the use-case layer.
-	// Venue lat/lng are included (withCoords) so that classification can run.
+	// Venue lat/lng are included so that classification can run.
 	// Params: $1 from, $2 to, $3 latMin, $4 latMax, $5 lngMin, $6 lngMax,
 	// $7 lngMin2, $8 lngMax2 (a second longitude range for a box across
 	// ±180°, else the first one again), $9 admin_area. The box parameters are
@@ -184,7 +184,7 @@ const (
 	`
 
 	// catalogConcertsSelect is the projection and joins of the admin catalog
-	// reads, scanned by scanConcertRow with coordinates.
+	// reads, scanned by scanConcertRow.
 	catalogConcertsSelect = `
 		SELECT e.id, e.series_id, e.venue_id, e.listed_venue_name, e.local_event_date, e.local_start_time::text, e.local_open_time::text, e.publish_state,
 		       s.title, s.type, s.source_url,
@@ -200,7 +200,7 @@ const (
 
 	// listAllConcertsQuery returns every published concert with no audience
 	// filter, for the admin console's catalog management. Venue lat/lng are
-	// included (withCoords) so the shared scanConcertRow path is reused.
+	// included so the shared scanConcertRow path is reused.
 	// Admin queries intentionally omit the visibility guard so admins can
 	// see all series states.
 	listAllConcertsQuery = catalogConcertsSelect + `
@@ -297,15 +297,14 @@ func NewConcertRepository(db *Database, announcer Announcer) *ConcertRepository 
 }
 
 // scanConcertRow scans a row from the standard JOIN (events + series + cover
-// image + venue) into a Concert without populating Artists. Pass
-// withCoords=true when the query selects venue lat/lng (used by ListByArtists /
-// ListByFollower).
+// image + venue, its coordinates included) into a Concert without populating
+// Artists.
 //
 // The Series carries its first-party attributes (organizer, description,
 // visibility, publish state) and its cover image's identity, so every read
 // returns the same Series shape as the concert page. The share token is never
 // read here.
-func scanConcertRow(rowScan func(dest ...any) error, withCoords bool) (*entity.Concert, error) {
+func scanConcertRow(rowScan func(dest ...any) error) (*entity.Concert, error) {
 	var (
 		c             entity.Concert
 		series        entity.Series
@@ -328,10 +327,7 @@ func scanConcertRow(rowScan func(dest ...any) error, withCoords bool) (*entity.C
 		&series.Title, &seriesT, &sourceURL,
 		&organizerID, &description, &visibility, &publishState,
 		&seriesImageID, &imageOrgID,
-		&venue.ID, &venue.Name, &venue.AdminArea, &venue.TimeZone,
-	}
-	if withCoords {
-		dests = append(dests, &lat, &lng)
+		&venue.ID, &venue.Name, &venue.AdminArea, &venue.TimeZone, &lat, &lng,
 	}
 	if err := rowScan(dests...); err != nil {
 		return nil, toAppErr(err, "failed to scan concert row")
@@ -533,7 +529,7 @@ func (r *ConcertRepository) listByArtist(ctx context.Context, artistID, query st
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		c, err := scanConcertRow(rows.Scan, false)
+		c, err := scanConcertRow(rows.Scan)
 		if err != nil {
 			// scanConcertRow already returns a classified error
 			// (toAppErr-wrapped pgx errors or apperr.New for the
@@ -570,10 +566,9 @@ func (r *ConcertRepository) ListByIDs(ctx context.Context, ids []string) ([]*ent
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		// withCoords=true matches the lat/lng columns selected by
-		// listConcertsByIDsQuery — required so NotifyNewConcerts can
-		// evaluate HypeNearby followers via Venue.Coordinates.
-		c, err := scanConcertRow(rows.Scan, true)
+		// listConcertsByIDsQuery selects the coordinates, so NotifyNewConcerts
+		// can evaluate HypeNearby followers via Venue.Coordinates.
+		c, err := scanConcertRow(rows.Scan)
 		if err != nil {
 			return nil, err
 		}
@@ -603,7 +598,7 @@ func (r *ConcertRepository) ListByFollower(ctx context.Context, userID string, f
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		c, err := scanConcertRow(rows.Scan, true)
+		c, err := scanConcertRow(rows.Scan)
 		if err != nil {
 			return nil, err
 		}
@@ -634,7 +629,7 @@ func (r *ConcertRepository) ListByArtists(ctx context.Context, artistIDs []strin
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		c, err := scanConcertRow(rows.Scan, true)
+		c, err := scanConcertRow(rows.Scan)
 		if err != nil {
 			return nil, err
 		}
@@ -673,7 +668,7 @@ func (r *ConcertRepository) ListByLocation(ctx context.Context, location *entity
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		c, err := scanConcertRow(rows.Scan, true)
+		c, err := scanConcertRow(rows.Scan)
 		if err != nil {
 			return nil, err
 		}
@@ -716,7 +711,7 @@ func (r *ConcertRepository) listCatalog(ctx context.Context, failure, query stri
 
 	var concerts []*entity.Concert
 	for rows.Next() {
-		c, err := scanConcertRow(rows.Scan, true)
+		c, err := scanConcertRow(rows.Scan)
 		if err != nil {
 			return nil, err
 		}

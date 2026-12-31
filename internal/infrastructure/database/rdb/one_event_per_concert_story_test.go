@@ -67,6 +67,9 @@ func newOneEventStory(t *testing.T, db *rdb.Database) *oneEventStory {
 	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(db, testAnnouncer), concertRepo, venueRepo, seriesRepo, organizerRepo,
 		nil, rdb.NewConcertCandidateRepository(db), rdb.NewRejectedConcertRepository(db), nil, rdb.NewAreaRepository(db),
 		&storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
+	// The fans' reads are their own, each made after the last one's reuse passed.
+	fanConcerts := usecase.NewConcertUseCase(nil, concertRepo, venueRepo, seriesRepo, organizerRepo,
+		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, laterClock(), logger)
 	series := usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer), venueRepo, nil, organizerRepo,
 		rdb.NewTicketSaleRepository(db, testAnnouncer), nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	organizers := usecase.NewOrganizerUseCase(organizerRepo, nil, nil, nil, rdb.NewArtistRepository(db, testAnnouncer), nil,
@@ -78,7 +81,7 @@ func newOneEventStory(t *testing.T, db *rdb.Database) *oneEventStory {
 	s := &oneEventStory{
 		reviewStory: newReviewStory(t, db),
 		orgID:       seedOrganizer(t, db),
-		fans:        handler.NewConcertHandler(concerts, nil, nil, nil, logger),
+		fans:        handler.NewConcertHandler(fanConcerts, nil, nil, nil, logger),
 		adminShows:  handler.NewAdminConcertHandler(concerts, nil, logger),
 		ownShows:    handler.NewOrganizerConcertHandler(concerts, organizers, nil),
 		ownSeries:   handler.NewOrganizerSeriesHandler(series, organizers, nil, logger),

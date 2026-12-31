@@ -1,0 +1,239 @@
+package usecase_test
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/liverty-music/backend/internal/entity"
+)
+
+// concertOf returns a concert of the performers on a day of October 2027.
+func concertOf(id string, day int, performers ...string) *entity.Concert {
+	c := &entity.Concert{ID: id, LocalDate: time.Date(2027, 10, day, 0, 0, 0, 0, time.UTC), Venue: &entity.Venue{AdminArea: new("JP-13")}}
+	for _, p := range performers {
+		c.Artists = append(c.Artists, &entity.Artist{ID: p})
+	}
+	return c
+}
+
+// groupedIDs returns the ids of the grouped concerts, date by date.
+func groupedIDs(groups []*entity.ProximityGroup) []string {
+	var ids []string
+	for _, g := range groups {
+		ids = append(ids, concertIDs(slices.Concat(g.Home, g.Nearby, g.Away))...)
+	}
+	return ids
+}
+
+func TestConcertUseCase_ListByArtist_ReusesReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/usecase/concert/list-by-artist "Second call within 60 seconds"
+	// @spec components/usecase/concert/list-by-artist "Concert cancelled after a read"
+	// @spec stories/publish-an-organizer-concert "Cancel seen within 60 seconds"
+	t.Run("reads again only once its read is 60 seconds old, so a cancel shows within that", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			kept, cancelled := concertOf("kept", 1, "a1"), concertOf("cancelled", 2, "a1")
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return([]*entity.Concert{kept, cancelled}, nil).Once()
+			first, err := d.uc.ListByArtist(ctx, "a1")
+			require.NoError(t, err)
+
+			time.Sleep(59 * time.Second)
+			within, err := d.uc.ListByArtist(ctx, "a1")
+			require.NoError(t, err)
+
+			time.Sleep(time.Second)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return([]*entity.Concert{kept}, nil).Once()
+			after, err := d.uc.ListByArtist(ctx, "a1")
+			require.NoError(t, err)
+
+			assert.Equal(t, concertIDs(first), concertIDs(within))
+			assert.Equal(t, []string{"kept"}, concertIDs(after))
+		})
+	})
+
+	// @spec components/usecase/concert/list-by-artist "Read by ListByArtists"
+	t.Run("answers from what ListByArtists read", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1", "a2"}).Return([]*entity.Concert{concertOf("c1", 1, "a1"), concertOf("c2", 2, "a2")}, nil).Once()
+		_, err := d.uc.ListByArtists(ctx, []string{"a1", "a2"}, nil)
+		require.NoError(t, err)
+
+		got, err := d.uc.ListByArtist(ctx, "a1")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c1"}, concertIDs(got))
+	})
+
+	// @spec components/usecase/concert/list-by-artist "Many calls at once"
+	t.Run("shares one read among calls made while it is under way", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
+				RunAndReturn(func(context.Context, string) ([]*entity.Concert, error) {
+					time.Sleep(time.Second)
+					return []*entity.Concert{concertOf("c1", 1, "a1")}, nil
+				}).Once()
+
+			var calls sync.WaitGroup
+			for range 100 {
+				calls.Go(func() {
+					got, err := d.uc.ListByArtist(ctx, "a1")
+					assert.NoError(t, err)
+					assert.Equal(t, []string{"c1"}, concertIDs(got))
+				})
+			}
+			calls.Wait()
+		})
+	})
+
+	// @spec components/usecase/concert/list-by-artist "Failed read"
+	t.Run("reads again after a failed read", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return(nil, apperr.ErrUnavailable).Once()
+		_, err := d.uc.ListByArtist(ctx, "a1")
+		require.ErrorIs(t, err, apperr.ErrUnavailable)
+
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return([]*entity.Concert{concertOf("c1", 1, "a1")}, nil).Once()
+		got, err := d.uc.ListByArtist(ctx, "a1")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c1"}, concertIDs(got))
+	})
+
+	t.Run("takes an id in upper case as the same artist", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"0199-ab"}).Return([]*entity.Concert{concertOf("c1", 1, "0199-ab")}, nil).Once()
+
+		groups, err := d.uc.ListByArtists(ctx, []string{"0199-AB"}, nil)
+		require.NoError(t, err)
+		got, err := d.uc.ListByArtist(ctx, "0199-Ab")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c1"}, groupedIDs(groups))
+		assert.Equal(t, []string{"c1"}, concertIDs(got))
+	})
+
+	t.Run("gives each caller a list of its own", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return([]*entity.Concert{concertOf("c1", 1, "a1"), concertOf("c2", 2, "a1")}, nil).Once()
+		first, err := d.uc.ListByArtist(ctx, "a1")
+		require.NoError(t, err)
+
+		slices.Reverse(first)
+		second, err := d.uc.ListByArtist(ctx, "a1")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c1", "c2"}, concertIDs(second))
+	})
+
+	t.Run("drops the oldest reads when it holds too many concerts", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		many := func(artist string) []*entity.Concert {
+			concerts := make([]*entity.Concert, 6000)
+			for i := range concerts {
+				concerts[i] = concertOf("c", 1, artist)
+			}
+			return concerts
+		}
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return(many("a1"), nil).Twice()
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a2").Return(many("a2"), nil).Once()
+
+		for _, id := range []string{"a1", "a2", "a2", "a1"} {
+			_, err := d.uc.ListByArtist(ctx, id)
+			require.NoError(t, err)
+		}
+	})
+}
+
+func TestConcertUseCase_ListByArtists_ReusesReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/usecase/concert/list-by-artists "Some artists read recently"
+	t.Run("reads only the artists it has no recent read for", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return([]*entity.Concert{concertOf("later", 9, "a1")}, nil).Once()
+			_, err := d.uc.ListByArtists(ctx, []string{"a1"}, nil)
+			require.NoError(t, err)
+
+			time.Sleep(10 * time.Second)
+			d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a2"}).Return([]*entity.Concert{concertOf("earlier", 1, "a2")}, nil).Once()
+			groups, err := d.uc.ListByArtists(ctx, []string{"a1", "a2"}, nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"earlier", "later"}, groupedIDs(groups))
+		})
+	})
+
+	// @spec components/usecase/concert/list-by-artists "Concert of two chosen artists read at different times"
+	t.Run("returns a concert of two artists read at different times once", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return([]*entity.Concert{concertOf("both", 1, "a1", "a2")}, nil).Once()
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a2"}).Return([]*entity.Concert{concertOf("both", 1, "a1", "a2")}, nil).Once()
+		for _, id := range []string{"a1", "a2"} {
+			_, err := d.uc.ListByArtists(ctx, []string{id}, nil)
+			require.NoError(t, err)
+		}
+
+		groups, err := d.uc.ListByArtists(ctx, []string{"a1", "a2"}, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"both"}, groupedIDs(groups))
+	})
+
+	// @spec components/usecase/concert/list-by-artists "Another home area"
+	t.Run("groups what it read for each caller's home", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.areas.EXPECT().Resolve(mock.Anything, "JP-13", (*string)(nil)).Return(firstLevelArea("JP-13", nil), nil).Once()
+		d.areas.EXPECT().Resolve(mock.Anything, "JP-40", (*string)(nil)).Return(firstLevelArea("JP-40", nil), nil).Once()
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return([]*entity.Concert{concertOf("tokyo", 1, "a1")}, nil).Once()
+
+		inTokyo, err := d.uc.ListByArtists(ctx, []string{"a1"}, &entity.Home{CountryCode: "JP", Level1: "JP-13"})
+		require.NoError(t, err)
+		inFukuoka, err := d.uc.ListByArtists(ctx, []string{"a1"}, &entity.Home{CountryCode: "JP", Level1: "JP-40"})
+		require.NoError(t, err)
+
+		require.Len(t, inTokyo, 1)
+		require.Len(t, inFukuoka, 1)
+		assert.Len(t, inTokyo[0].Home, 1)
+		assert.Len(t, inFukuoka[0].Away, 1)
+	})
+
+	// @spec components/usecase/concert/list-by-artists "Failed read"
+	t.Run("reads again after a failed read", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return(nil, apperr.ErrUnavailable).Once()
+		_, err := d.uc.ListByArtists(ctx, []string{"a1"}, nil)
+		require.ErrorIs(t, err, apperr.ErrUnavailable)
+
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return([]*entity.Concert{concertOf("c1", 1, "a1")}, nil).Once()
+		groups, err := d.uc.ListByArtists(ctx, []string{"a1"}, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"c1"}, groupedIDs(groups))
+	})
+}

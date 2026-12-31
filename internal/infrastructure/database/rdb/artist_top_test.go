@@ -56,9 +56,9 @@ func (f *topFixture) upcoming(artistID, venueID string, n int) {
 	}
 }
 
-func (f *topFixture) listTop(country string, limit int32) []string {
+func (f *topFixture) listTop(country string) []string {
 	f.t.Helper()
-	artists, err := f.repo.ListTop(f.ctx, country, limit)
+	artists, err := f.repo.ListTop(f.ctx, country)
 	require.NoError(f.t, err)
 	ids := make([]string, len(artists))
 	for i, a := range artists {
@@ -80,7 +80,7 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(c, f.jp, 1)
 		f.upcoming(d, f.kr, 5)
 
-		assert.Equal(t, []string{a, b, c}, f.listTop("Japan", 3))
+		assert.Equal(t, []string{a, b, c, d}, f.listTop("Japan"))
 	})
 
 	t.Run("Country with too few artists", func(t *testing.T) {
@@ -91,7 +91,7 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(d, f.kr, 5)
 		f.upcoming(e, f.tw, 2)
 
-		assert.Equal(t, []string{a, d, e}, f.listTop("Japan", 3))
+		assert.Equal(t, []string{a, d, e}, f.listTop("Japan"))
 	})
 
 	t.Run("Country not given", func(t *testing.T) {
@@ -103,7 +103,7 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(e, f.tw, 2)
 		f.upcoming(e, f.jp, 1)
 
-		assert.Equal(t, []string{d, e, a}, f.listTop("", 0))
+		assert.Equal(t, []string{d, e, a}, f.listTop(""))
 	})
 
 	t.Run("Country name that is not an ISO short name", func(t *testing.T) {
@@ -113,7 +113,7 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(a, f.jp, 3)
 		f.upcoming(d, f.kr, 1)
 
-		assert.Equal(t, []string{d, a}, f.listTop("South Korea", 0))
+		assert.Equal(t, []string{d, a}, f.listTop("South Korea"))
 	})
 
 	t.Run("Artists not offered to fans", func(t *testing.T) {
@@ -126,7 +126,13 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(c, f.jp, 2)
 		f.upcoming(e, f.jp, 1)
 
-		assert.Equal(t, []string{c, e}, f.listTop("Japan", 2))
+		got, err := f.repo.ListTop(f.ctx, "Japan")
+
+		require.NoError(t, err)
+		require.Len(t, got, 4)
+		assert.Equal(t, []string{a, b, c, e}, []string{got[0].ID, got[1].ID, got[2].ID, got[3].ID})
+		assert.Equal(t, entity.MBIDStatusUnverified, got[0].MBIDStatus)
+		assert.True(t, got[1].ActivityEnded)
 	})
 
 	t.Run("Country not recognized", func(t *testing.T) {
@@ -137,8 +143,8 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(d, f.kr, 2)
 		f.upcoming(e, f.tw, 1)
 
-		assert.Equal(t, f.listTop("", 0), f.listTop("Atlantis", 0))
-		assert.Equal(t, []string{a, d, e}, f.listTop("Atlantis", 0))
+		assert.Equal(t, f.listTop(""), f.listTop("Atlantis"))
+		assert.Equal(t, []string{a, d, e}, f.listTop("Atlantis"))
 	})
 
 	t.Run("Past and cancelled concerts", func(t *testing.T) {
@@ -152,7 +158,7 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(x, f.kr, 1)
 		f.upcoming(y, f.jp, 1)
 
-		assert.Equal(t, []string{y, x}, f.listTop("Japan", 0), "x has no upcoming concert in Japan")
+		assert.Equal(t, []string{y, x}, f.listTop("Japan"), "x has no upcoming concert in Japan")
 	})
 
 	t.Run("Draft event", func(t *testing.T) {
@@ -165,7 +171,7 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f.upcoming(x, f.kr, 1)
 		f.upcoming(y, f.jp, 1)
 
-		assert.Equal(t, []string{y, x}, f.listTop("Japan", 0), "x has no concert in Japan")
+		assert.Equal(t, []string{y, x}, f.listTop("Japan"), "x has no concert in Japan")
 	})
 
 	t.Run("No concert at all", func(t *testing.T) {
@@ -173,19 +179,10 @@ func TestArtistRepository_ListTop(t *testing.T) {
 		f := newTopFixture(t, db)
 		f.offered()
 
-		got, err := f.repo.ListTop(f.ctx, "Japan", 0)
+		got, err := f.repo.ListTop(f.ctx, "Japan")
 		require.NoError(t, err)
 		assert.NotNil(t, got)
 		assert.Empty(t, got)
-	})
-
-	t.Run("A limit of 0 means 50", func(t *testing.T) {
-		f := newTopFixture(t, db)
-		for range 51 {
-			f.upcoming(f.offered(), f.jp, 1)
-		}
-
-		assert.Len(t, f.listTop("Japan", 0), 50)
 	})
 }
 
@@ -199,7 +196,7 @@ func TestArtistRepository_ListTop_StoreUnreachable(t *testing.T) {
 	through := clone
 	through.Port = proxy.Port()
 	repo := rdb.NewArtistRepository(openTestDB(t, through, 2), testAnnouncer)
-	_, err := repo.ListTop(ctx, "Japan", 0)
+	_, err := repo.ListTop(ctx, "Japan")
 	require.NoError(t, err, "the store is reached through the proxy before it stops")
 
 	proxy.Stop()
@@ -207,7 +204,7 @@ func TestArtistRepository_ListTop_StoreUnreachable(t *testing.T) {
 	// The first calls use the connections the stop broke; later ones fail to
 	// connect.
 	for range 4 {
-		_, err = repo.ListTop(ctx, "Japan", 0)
+		_, err = repo.ListTop(ctx, "Japan")
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	}
 }

@@ -885,8 +885,8 @@ func (_c *MockArtistRepository_ListStaleOrMissingFanart_Call) RunAndReturn(run f
 }
 
 // ListTop provides a mock function for the type MockArtistRepository
-func (_mock *MockArtistRepository) ListTop(ctx context.Context, country string, limit int32) ([]*entity.Artist, error) {
-	ret := _mock.Called(ctx, country, limit)
+func (_mock *MockArtistRepository) ListTop(ctx context.Context, country string) ([]*entity.Artist, error) {
+	ret := _mock.Called(ctx, country)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListTop")
@@ -894,18 +894,18 @@ func (_mock *MockArtistRepository) ListTop(ctx context.Context, country string, 
 
 	var r0 []*entity.Artist
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int32) ([]*entity.Artist, error)); ok {
-		return returnFunc(ctx, country, limit)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]*entity.Artist, error)); ok {
+		return returnFunc(ctx, country)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int32) []*entity.Artist); ok {
-		r0 = returnFunc(ctx, country, limit)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []*entity.Artist); ok {
+		r0 = returnFunc(ctx, country)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*entity.Artist)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int32) error); ok {
-		r1 = returnFunc(ctx, country, limit)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, country)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -920,12 +920,11 @@ type MockArtistRepository_ListTop_Call struct {
 // ListTop is a helper method to define mock.On call
 //   - ctx context.Context
 //   - country string
-//   - limit int32
-func (_e *MockArtistRepository_Expecter) ListTop(ctx any, country any, limit any) *MockArtistRepository_ListTop_Call {
-	return &MockArtistRepository_ListTop_Call{Call: _e.mock.On("ListTop", ctx, country, limit)}
+func (_e *MockArtistRepository_Expecter) ListTop(ctx any, country any) *MockArtistRepository_ListTop_Call {
+	return &MockArtistRepository_ListTop_Call{Call: _e.mock.On("ListTop", ctx, country)}
 }
 
-func (_c *MockArtistRepository_ListTop_Call) Run(run func(ctx context.Context, country string, limit int32)) *MockArtistRepository_ListTop_Call {
+func (_c *MockArtistRepository_ListTop_Call) Run(run func(ctx context.Context, country string)) *MockArtistRepository_ListTop_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -935,14 +934,9 @@ func (_c *MockArtistRepository_ListTop_Call) Run(run func(ctx context.Context, c
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 int32
-		if args[2] != nil {
-			arg2 = args[2].(int32)
-		}
 		run(
 			arg0,
 			arg1,
-			arg2,
 		)
 	})
 	return _c
@@ -953,7 +947,7 @@ func (_c *MockArtistRepository_ListTop_Call) Return(artists []*entity.Artist, er
 	return _c
 }
 
-func (_c *MockArtistRepository_ListTop_Call) RunAndReturn(run func(ctx context.Context, country string, limit int32) ([]*entity.Artist, error)) *MockArtistRepository_ListTop_Call {
+func (_c *MockArtistRepository_ListTop_Call) RunAndReturn(run func(ctx context.Context, country string) ([]*entity.Artist, error)) *MockArtistRepository_ListTop_Call {
 	_c.Call.Return(run)
 	return _c
 }
