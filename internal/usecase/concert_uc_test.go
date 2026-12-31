@@ -13,6 +13,7 @@ import (
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -110,7 +111,7 @@ func TestConcertUseCase_ListConcertsByArtist(t *testing.T) {
 			setup: func(d *concertTestDeps) {
 				// Concert.ListByArtist lists every date, oldest first, with no
 				// date cut; the usecase passes it through.
-				d.concertRepo.EXPECT().ListByArtist(ctx, "a1").Return([]*entity.Concert{past, future}, nil).Once()
+				d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return([]*entity.Concert{past, future}, nil).Once()
 			},
 			want: []string{"c-past", "c-future"},
 		},
@@ -119,7 +120,7 @@ func TestConcertUseCase_ListConcertsByArtist(t *testing.T) {
 			name:     "return an empty list for an artist with no concert",
 			artistID: "a1",
 			setup: func(d *concertTestDeps) {
-				d.concertRepo.EXPECT().ListByArtist(ctx, "a1").Return(nil, nil).Once()
+				d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return(nil, nil).Once()
 			},
 			want: nil,
 		},
@@ -130,7 +131,7 @@ func TestConcertUseCase_ListConcertsByArtist(t *testing.T) {
 			setup: func(d *concertTestDeps) {
 				// Concert.ListByArtist yields an empty list for an unknown
 				// Artist (entity/concert/list-by-artist).
-				d.concertRepo.EXPECT().ListByArtist(ctx, "artist-unknown").Return(nil, nil).Once()
+				d.concertRepo.EXPECT().ListByArtist(mock.Anything, "artist-unknown").Return(nil, nil).Once()
 			},
 			want: nil,
 		},
@@ -139,7 +140,7 @@ func TestConcertUseCase_ListConcertsByArtist(t *testing.T) {
 			name:     "fail with InvalidArgument when no artist id is given",
 			artistID: "",
 			setup: func(d *concertTestDeps) {
-				d.concertRepo.EXPECT().ListByArtist(ctx, "").
+				d.concertRepo.EXPECT().ListByArtist(mock.Anything, "").
 					Return(nil, apperr.New(codes.InvalidArgument, "artist id must not be empty")).Once()
 			},
 			wantErr: apperr.ErrInvalidArgument,
@@ -297,7 +298,7 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 	concertsAt := func(venues ...*entity.Venue) []*entity.Concert {
 		out := make([]*entity.Concert, 0, len(venues))
 		for i, v := range venues {
-			out = append(out, &entity.Concert{ID: fmt.Sprintf("c%d", i), LocalDate: date1, Venue: v, Series: &entity.Series{Title: "Tour"}})
+			out = append(out, &entity.Concert{ID: fmt.Sprintf("c%d", i), LocalDate: date1, Venue: v, Series: &entity.Series{Title: "Tour"}, Artists: []*entity.Artist{{ID: "a1"}}})
 		}
 		return out
 	}
@@ -307,7 +308,7 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 		// @spec components/usecase/concert/list-by-artists "Home given by prefecture only"
 		d := newConcertTestDeps(t)
 		d.areas.EXPECT().Resolve(ctx, "JP-40", (*string)(nil)).Return(firstLevelArea("JP-40", fukuoka), nil).Once()
-		d.concertRepo.EXPECT().ListByArtists(ctx, []string{"a1"}).Return(concertsAt(
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return(concertsAt(
 			&entity.Venue{AdminArea: new("JP-41"), Coordinates: saga},
 			&entity.Venue{AdminArea: new("JP-13"), Coordinates: tokyo},
 		), nil).Once()
@@ -324,7 +325,7 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 		d := newConcertTestDeps(t)
 		// Sacramento, and Reno (US-NV) about 180 km away.
 		d.areas.EXPECT().Resolve(ctx, "US-CA", (*string)(nil)).Return(firstLevelArea("US-CA", &entity.Coordinates{Latitude: 38.5816, Longitude: -121.4944}), nil).Once()
-		d.concertRepo.EXPECT().ListByArtists(ctx, []string{"a1"}).Return(concertsAt(
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return(concertsAt(
 			&entity.Venue{AdminArea: new("US-NV"), Coordinates: &entity.Coordinates{Latitude: 39.5296, Longitude: -119.8138}},
 		), nil).Once()
 
@@ -338,7 +339,7 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 		// @spec components/usecase/concert/list-by-artists "Area without a reference point"
 		d := newConcertTestDeps(t)
 		d.areas.EXPECT().Resolve(ctx, "HK", (*string)(nil)).Return(&entity.Area{Code: "HK", Kind: entity.AreaKindCountry, CountryCode: "HK", NameEN: "Hong Kong"}, nil).Once()
-		d.concertRepo.EXPECT().ListByArtists(ctx, []string{"a1"}).Return(concertsAt(
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return(concertsAt(
 			&entity.Venue{AdminArea: new("HK")},
 			&entity.Venue{AdminArea: new("MO"), Coordinates: &entity.Coordinates{Latitude: 22.19, Longitude: 113.54}},
 		), nil).Once()
@@ -354,7 +355,7 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 		// @spec components/usecase/concert/list-by-artists "Code that is no first-level Area"
 		d := newConcertTestDeps(t)
 		d.areas.EXPECT().Resolve(ctx, "JP-99", (*string)(nil)).Return(nil, apperr.New(codes.NotFound, "no area")).Once()
-		d.concertRepo.EXPECT().ListByArtists(ctx, []string{"a1"}).Return(concertsAt(
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return(concertsAt(
 			&entity.Venue{AdminArea: new("JP-41"), Coordinates: saga},
 		), nil).Once()
 
@@ -367,7 +368,7 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/list-by-artists "No home area"
 		d := newConcertTestDeps(t)
-		d.concertRepo.EXPECT().ListByArtists(ctx, []string{"a1"}).Return(concertsAt(&entity.Venue{}), nil).Once()
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1"}).Return(concertsAt(&entity.Venue{}), nil).Once()
 
 		groups, err := d.uc.ListByArtists(ctx, []string{"a1"}, nil)
 		require.NoError(t, err)

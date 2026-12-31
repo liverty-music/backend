@@ -2,6 +2,7 @@ package rdb_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,8 +63,17 @@ func newPublishStory(t *testing.T, db *rdb.Database) *publishStory {
 	s.series = usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer), venueRepo, nil, organizerRepo,
 		rdb.NewTicketSaleRepository(db, testAnnouncer), nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	s.concerts = usecase.NewConcertUseCase(nil, concertRepo, venueRepo, seriesRepo, organizerRepo,
-		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
+		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, laterClock(), logger)
 	return s
+}
+
+// laterClock reads at least [usecase.ArtistConcertsReuse] later each time, so
+// that a story's fan looks after the reuse of the last read has passed.
+func laterClock() usecase.Clock {
+	var reads atomic.Int64
+	return func() time.Time {
+		return time.Now().Add(time.Duration(reads.Add(1)) * usecase.ArtistConcertsReuse)
+	}
 }
 
 // input returns the editor's input for a date day days after the story date;

@@ -1,10 +1,13 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
@@ -87,9 +90,9 @@ type ConcertUseCase interface {
 	Delete(ctx context.Context, eventID string) error
 
 	// ListByArtist returns the artist's Concerts of every date that are
-	// visible to fans, the earliest first (Concert.ListByArtist). An artist
-	// with no Concerts, and an artist that does not exist, give an empty
-	// list, not an error.
+	// visible to fans, the earliest first (Concert.ListByArtist), from a read
+	// sent at most [ArtistConcertsReuse] ago. An artist with no Concerts, and
+	// an artist that does not exist, give an empty list, not an error.
 	//
 	// # Possible errors
 	//
@@ -110,7 +113,9 @@ type ConcertUseCase interface {
 	ListFollowed(ctx context.Context, userID string, home *entity.Home, from *time.Time) ([]*entity.ProximityGroup, error)
 
 	// ListByArtists returns concerts for the specified artists, grouped by date
-	// and classified by proximity to the given home.
+	// and classified by proximity to the given home. Each artist's concerts
+	// come from a read sent at most [ArtistConcertsReuse] ago, shared with
+	// ListByArtist.
 	//
 	// # Possible errors
 	//
@@ -234,6 +239,9 @@ type concertUseCase struct {
 	freshness SearchFreshness
 	clock     Clock
 	logger    *logging.Logger
+	// artistConcerts keeps the fan-visible concerts of each artist read for
+	// ListByArtist and ListByArtists.
+	artistConcerts *recentReads[[]*entity.Concert]
 }
 
 // SearchFreshness holds the windows that decide whether SearchNewConcerts
@@ -312,17 +320,95 @@ func NewConcertUseCase(
 		freshness:            freshness,
 		clock:                clock,
 		logger:               logger,
+		artistConcerts:       newRecentReads(ArtistConcertsReuse, artistConcertsKept, func(c []*entity.Concert) int { return 1 + len(c) }),
 	}
 }
 
-// ListByArtist returns the artist's fan-visible concerts of every date.
+const (
+	// ArtistConcertsReuse is how long ConcertUseCase.ListByArtist and
+	// ListByArtists answer from one read of an artist's concerts. They are the
+	// same for every caller.
+	ArtistConcertsReuse = 60 * time.Second
+	// artistConcertsKept bounds the artists and concerts kept together, a few
+	// kilobytes each, so that what callers ask for cannot exhaust the memory.
+	artistConcertsKept = 10_000
+)
+
+// ListByArtist returns the artist's fan-visible concerts of every date, from a
+// read sent at most [ArtistConcertsReuse] ago. The Concerts are shared with
+// other callers: the caller must not write to them.
 func (uc *concertUseCase) ListByArtist(ctx context.Context, artistID string) ([]*entity.Concert, error) {
-	concerts, err := uc.concertRepo.ListByArtist(ctx, artistID)
+	// An id is the same in upper case, and the database returns it in lower.
+	key := strings.ToLower(artistID)
+	reads, err := uc.artistConcerts.of(ctx, []string{key}, uc.clock, func(ctx context.Context, _ []string) (map[string][]*entity.Concert, error) {
+		concerts, err := uc.concertRepo.ListByArtist(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]*entity.Concert{key: concerts}, nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	return concerts, nil
+	return slices.Clone(reads[key]), nil
+}
+
+// concertsByArtists returns, once each and by local date, the fan-visible
+// concerts of the artists. It reads together the artists with no read sent at
+// most [ArtistConcertsReuse] ago. The Concerts are shared with other callers.
+func (uc *concertUseCase) concertsByArtists(ctx context.Context, artistIDs []string) ([]*entity.Concert, error) {
+	keys := make([]string, len(artistIDs))
+	for i, id := range artistIDs {
+		keys[i] = strings.ToLower(id)
+	}
+	reads, err := uc.artistConcerts.of(ctx, keys, uc.clock, func(ctx context.Context, missing []string) (map[string][]*entity.Concert, error) {
+		concerts, err := uc.concertRepo.ListByArtists(ctx, missing)
+		if err != nil {
+			return nil, err
+		}
+		return byPerformer(concerts, missing), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return onceEach(reads, keys), nil
+}
+
+// byPerformer lists, under each of the ids, the concerts it performs in, in
+// their order.
+func byPerformer(concerts []*entity.Concert, artistIDs []string) map[string][]*entity.Concert {
+	byArtist := make(map[string][]*entity.Concert, len(artistIDs))
+	for _, id := range artistIDs {
+		byArtist[id] = nil
+	}
+	for _, c := range concerts {
+		for _, a := range c.Artists {
+			if of, ok := byArtist[a.ID]; ok {
+				byArtist[a.ID] = append(of, c)
+			}
+		}
+	}
+	return byArtist
+}
+
+// onceEach returns the concerts listed under the ids, once each and by local
+// date.
+func onceEach(byArtist map[string][]*entity.Concert, artistIDs []string) []*entity.Concert {
+	var concerts []*entity.Concert
+	listed := make(map[string]bool)
+	for _, id := range artistIDs {
+		for _, c := range byArtist[id] {
+			if !listed[c.ID] {
+				listed[c.ID] = true
+				concerts = append(concerts, c)
+			}
+		}
+	}
+	slices.SortFunc(concerts, func(a, b *entity.Concert) int {
+		return cmp.Or(a.LocalDate.Compare(b.LocalDate), cmp.Compare(a.ID, b.ID))
+	})
+	return concerts
 }
 
 // Get returns the Concert of one Event when the Event has a concert page.
@@ -416,7 +502,7 @@ func (uc *concertUseCase) ListByArtists(ctx context.Context, artistIDs []string,
 		}
 	}
 
-	concerts, err := uc.concertRepo.ListByArtists(ctx, artistIDs)
+	concerts, err := uc.concertsByArtists(ctx, artistIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list concerts by artists: %w", err)
 	}

@@ -389,6 +389,20 @@ func TestConcertRepository_ListByArtist_Visibility(t *testing.T) {
 		assert.Equal(t, []string{past, future}, concertIDs(all))
 	})
 
+	t.Run("return the Venue with its coordinates", func(t *testing.T) {
+		// @spec components/entity/concert/list-by-artist "Venue with coordinates"
+		f := newVisibilityFixture(t, db)
+		a := f.artist()
+		lat, lng := 35.6895, 139.6917
+		f.event(f.discoveredSeries(), f.venue("JP-13", &lat, &lng), 3, "", a)
+
+		got, err := f.repo.ListByArtist(f.ctx, a)
+
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, &entity.Coordinates{Latitude: lat, Longitude: lng}, got[0].Venue.Coordinates)
+	})
+
 	t.Run("leave out a DRAFT organizer concert", func(t *testing.T) {
 		// @spec components/entity/concert/list-by-artist "Draft Organizer concert excluded"
 		f := newVisibilityFixture(t, db)
