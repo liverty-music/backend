@@ -353,6 +353,7 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 
 	// The registry can hold the artist the given one was merged into as a row of
 	// its own; both stand for the given artist.
+	// @spec components/entity/artist/list-similar "Registered under the MBID the given artist was merged into"
 	t.Run("a second row under the MBID the given artist was merged into is left out", func(t *testing.T) {
 		t.Parallel()
 		db, repo := stored(t, 3, nil, map[int]int{1: 2}, similar(1, 1, 3))
