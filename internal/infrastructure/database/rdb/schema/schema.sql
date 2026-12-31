@@ -9,7 +9,6 @@ SET search_path TO app, public;
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY,
     provider_user_id TEXT UNIQUE NOT NULL,
-    name TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL,
     preferred_language TEXT NOT NULL,
     time_zone TEXT,
@@ -30,7 +29,6 @@ COMMENT ON COLUMN users.last_login_time IS 'When the user last signed in, as rep
 COMMENT ON COLUMN users.id IS 'Unique user identifier (UUIDv7, application-generated)';
 COMMENT ON COLUMN users.provider_user_id IS 'The identity provider''s ID for the user (Zitadel sub claim), used for account sync';
 COMMENT ON COLUMN users.email IS 'Primary contact and login identifier (at most 165 characters)';
-COMMENT ON COLUMN users.name IS 'No longer read or written; dropped by a later migration';
 COMMENT ON COLUMN users.display_name IS 'The public name the user chose, shown on the images they share (1-20 characters); NULL while the user has none';
 COMMENT ON COLUMN users.preferred_language IS 'User preferred language code (e.g., en, ja). Set when the user is created.';
 COMMENT ON COLUMN users.time_zone IS 'User time zone (IANA time zone database)';

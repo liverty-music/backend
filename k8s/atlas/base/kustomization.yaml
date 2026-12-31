@@ -229,6 +229,7 @@ configMapGenerator:
   - migrations/20261229203825_add_missing_and_drop_redundant_indexes.sql
   - migrations/20261230055559_add_user_display_name.sql
   - migrations/20261230125517_drop_link_email_verification.sql
+  - migrations/20261231041558_drop_user_name.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir
