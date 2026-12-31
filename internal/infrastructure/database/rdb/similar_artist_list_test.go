@@ -351,6 +351,21 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 		assert.Equal(t, similarMBIDs(2), mbidsOf(got))
 	})
 
+	// The registry can hold the artist the given one was merged into as a row of
+	// its own; both stand for the given artist.
+	t.Run("a second row under the MBID the given artist was merged into is left out", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 3, nil, map[int]int{1: 2}, similar(1, 1, 3))
+		given := register(t, db, "Given", 1, 1, entity.MBIDStatusVerified, false)
+		register(t, db, "Merge survivor", 2, 2, entity.MBIDStatusVerified, false)
+		seed := seedOf(1)
+		seed.ID = given
+
+		got := list(t, repo, seed, 0)
+
+		assert.Equal(t, similarMBIDs(3), mbidsOf(got))
+	})
+
 	// @spec components/entity/artist/list-similar "No dump ever applied"
 	t.Run("No dump ever applied", func(t *testing.T) {
 		t.Parallel()

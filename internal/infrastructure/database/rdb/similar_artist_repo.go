@@ -40,7 +40,8 @@ const (
 	// catalog. COALESCE evaluates a lookup only when those before it found
 	// nothing, so artist_redirects is scanned by mbid, which has no index, only
 	// for an artist without a list of its own. A stored MBID the catalog merged
-	// stands for the artist it was merged into.
+	// stands for the artist it was merged into, and one that stands for the
+	// given artist is left out, also when another row is registered under it.
 	//
 	// A listed artist registered under that MBID or a stored one (matched) is
 	// read from its own row, once, at its first position, and left out when its
@@ -50,8 +51,9 @@ const (
 	// into a join, which would look up every listed artist; so kept, it is not
 	// run for a registered one. An
 	// unregistered one the catalog does not know or marks as ended is left out,
-	// as is the given artist itself, all before the limit. An unregistered row
-	// has an empty id and no listening MBID but its MBID.
+	// as is the given artist found under its listening MBID, all before the
+	// limit. An unregistered row has an empty id and no listening MBID but its
+	// MBID.
 	listSimilarArtistsQuery = `
 		WITH list AS (
 			SELECT COALESCE(
@@ -67,11 +69,14 @@ const (
 					ORDER BY cardinality(s.similar_mbids) DESC, s.mbid
 					LIMIT 1)
 			) AS similar_mbids
+		), seed AS (
+			SELECT COALESCE((SELECT mbid FROM musicbrainz.artist_redirects WHERE merged_mbid = $1::text), $1::text) AS mbid
 		), listed AS (
 			SELECT COALESCE(r.mbid, u.mbid::text) AS mbid, array_agg(u.mbid::text) AS stored, min(u.position) AS position
 			FROM list
 			CROSS JOIN unnest(list.similar_mbids) WITH ORDINALITY AS u(mbid, position)
 			LEFT JOIN musicbrainz.artist_redirects r ON r.merged_mbid = u.mbid::text
+			WHERE COALESCE(r.mbid, u.mbid::text) <> (SELECT mbid FROM seed)
 			GROUP BY 1
 		), matched AS (
 			SELECT x.id AS artist_id, min(l.mbid) AS mbid, min(l.position) AS position
@@ -94,7 +99,6 @@ const (
 		) c ON true
 		WHERE CASE WHEN a.id IS NULL
 			THEN c.mbid IS NOT NULL
-				AND m.mbid <> COALESCE((SELECT mbid FROM musicbrainz.artist_redirects WHERE merged_mbid = $1::text), $1::text)
 			ELSE NOT a.activity_ended AND a.id IS DISTINCT FROM NULLIF($3::text, '')::uuid
 		END
 		ORDER BY m.position
