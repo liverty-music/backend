@@ -157,7 +157,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -ldflags='-w -s' \
     -o /out ./cmd/series-image-processor
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS series-image-processor
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS series-image-processor
 RUN apk add --no-cache vips ca-certificates \
     && addgroup -S nonroot && adduser -S -G nonroot nonroot
 USER nonroot:nonroot
@@ -175,7 +175,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     -ldflags='-w -s' \
     -o /out ./cmd/job/artist-hero-mirror
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS artist-hero-mirror
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS artist-hero-mirror
 RUN apk add --no-cache vips ca-certificates \
     && addgroup -S nonroot && adduser -S -G nonroot nonroot
 USER nonroot:nonroot
