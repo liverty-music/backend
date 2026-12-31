@@ -459,24 +459,23 @@ type ArtistRepository interface {
 	//   - Internal: database query failure.
 	ListByMBIDs(ctx context.Context, mbids []string) ([]*Artist, error)
 
-	// ListTop returns the registered artists offered to fans (MBIDStatus
-	// Verified, ActivityEnded false) that perform in at least one upcoming
-	// concert: a concert visible to fans whose date at its venue is today or
-	// later. First come the artists with an upcoming concert at a venue in
-	// country, by their number of upcoming concerts there, most first; then
-	// the other artists, by their number of upcoming concerts anywhere. Ties
-	// keep a stable order, and each artist is listed once. country is the
-	// English country name the fan app derives from the device's time zone
-	// ("Japan", "United States", "South Korea"); when it is empty or not a
-	// name ListTop recognizes, every artist is ordered by its upcoming
-	// concerts anywhere. At most limit artists are returned, counted after
-	// the artists not offered to fans are left out; a limit of 0 means 50.
+	// ListTop returns the registered artists that perform in at least one
+	// upcoming concert: a concert visible to fans whose date at its venue is
+	// today or later. First come the artists with an upcoming concert at a
+	// venue in country, by their number of upcoming concerts there, most
+	// first; then the other artists, by their number of upcoming concerts
+	// anywhere. Ties keep a stable order, and each artist is listed once.
+	// country is the English country name the fan app derives from the
+	// device's time zone ("Japan", "United States", "South Korea"); when it is
+	// empty or not a name ListTop recognizes, every artist is ordered by its
+	// upcoming concerts anywhere. Artists not offered to fans
+	// ([Artist.IsOffered]) are among them: the caller filters and cuts.
 	//
 	// # Possible errors:
 	//
 	//   - Unavailable: the store cannot be reached.
 	//   - Internal: database query failure.
-	ListTop(ctx context.Context, country string, limit int32) ([]*Artist, error)
+	ListTop(ctx context.Context, country string) ([]*Artist, error)
 
 	// UpdateName sets the display name of the artist with the given id to
 	// name, which was read for mbid, and reports whether it stored the name.
@@ -744,12 +743,15 @@ type SimilarArtistLister interface {
 	// it, by the MBID the music catalog merged it into or, when none is stored
 	// under that either, by an MBID the catalog merged into it (the longest
 	// such list, among equally long ones the one of the smallest MBID), in the
-	// stored order, each with the name and MBID the music catalog gives it. It leaves out,
-	// before it applies the limit, a stored artist the catalog does not know
-	// or marks as ended, and the artist itself; a merged MBID stands for the
-	// artist it was merged into, which is listed once, at its first position.
-	// A limit greater than zero returns at most that many; zero returns all.
-	// An artist without a list has an empty result.
+	// stored order. A stored artist that is registered, under its MBID or
+	// ListeningMBID, is returned as registered; one that is not is returned
+	// with the music catalog's name and MBID and without an ID, Unverified. It
+	// leaves out, before it applies the limit, a registered artist whose
+	// activity has ended, an unregistered one the catalog does not know or
+	// marks as ended, and the artist itself; a merged MBID stands for the
+	// artist it was merged into. An artist is listed once, at its first
+	// position. A limit greater than zero returns at most that many; zero
+	// returns all. An artist without a list has an empty result.
 	//
 	// # Possible errors:
 	//

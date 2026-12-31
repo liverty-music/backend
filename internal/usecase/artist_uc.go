@@ -265,6 +265,14 @@ const ArtistCacheTTL = 6 * time.Hour
 // offered to fans.
 const similarLookupLimit = 50
 
+// TopArtistsReuse is how long ArtistUseCase.ListTop answers from one read. The
+// list is the same for every caller of a country, and its query is heavy.
+const TopArtistsReuse = 30 * time.Second
+
+// topArtistsKept is more reads than there are countries ListTop recognizes, so
+// none is dropped before it is too old.
+const topArtistsKept = 100
+
 // artistUseCase implements the ArtistUseCase interface.
 type artistUseCase struct {
 	artistRepo     entity.ArtistRepository
@@ -275,9 +283,12 @@ type artistUseCase struct {
 	describer      entity.NamesakeDescriber
 	namesakes      entity.NamesakeCatalog
 	cache          entity.Cache
-	topArtists     topArtistsReads
-	clock          Clock
-	logger         *logging.Logger
+	// topArtists keeps the last read of the top artists for each country name
+	// ListTop recognizes, and one for none, so its size does not follow what
+	// callers send.
+	topArtists *recentReads[[]*entity.Artist]
+	clock      Clock
+	logger     *logging.Logger
 }
 
 // Compile-time interface compliance check
@@ -311,6 +322,7 @@ func NewArtistUseCase(
 		namesakes:      namesakes,
 		describer:      describer,
 		cache:          cache,
+		topArtists:     newRecentReads(TopArtistsReuse, topArtistsKept, func([]*entity.Artist) int { return 1 }),
 		clock:          clock,
 		logger:         logger,
 	}
@@ -424,7 +436,8 @@ func (uc *artistUseCase) Search(ctx context.Context, query string) ([]*entity.Ar
 // ListSimilar returns the artists similar to the artist that are offered to
 // fans: the first limit of them, or all when limit is 0. It reads
 // similarLookupLimit similar artists whatever the limit and registers those not
-// registered yet, Unverified, so a later call offers them once verified.
+// registered yet, Unverified, so a later call offers them once verified. When
+// every one is registered, it reads nothing more than Artist.ListSimilar did.
 func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit int32) ([]*entity.Artist, error) {
 	artist, err := uc.artistRepo.Get(ctx, artistID)
 	if err != nil {
@@ -436,10 +449,26 @@ func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit
 		return nil, err
 	}
 
-	registered, err := uc.persistArtists(ctx, similar)
+	// Collected before registering: Create gives a new artist its id on the
+	// object it is given.
+	var unregistered []*entity.Artist
+	isUnregistered := make(map[*entity.Artist]bool)
+	for _, a := range similar {
+		if a.ID == "" {
+			unregistered = append(unregistered, a)
+			isUnregistered[a] = true
+		}
+	}
+	byMBID, err := uc.registerArtists(ctx, unregistered)
 	if err != nil {
 		return nil, err
 	}
+	registered := listedOnce(similar, func(a *entity.Artist) *entity.Artist {
+		if isUnregistered[a] {
+			return registeredAs(byMBID, a)
+		}
+		return a
+	})
 
 	return firstN(offered(registered, (*entity.Artist).IsOffered), limit), nil
 }
@@ -452,9 +481,9 @@ func firstN(artists []*entity.Artist, n int32) []*entity.Artist {
 	return artists[:n:n]
 }
 
-// ListTop returns the artists Artist.ListTop lists for the country, which were
-// offered to fans when they were read, at most [TopArtistsReuse] ago. tag is
-// ignored.
+// ListTop returns, of the artists Artist.ListTop lists for the country, those
+// offered to fans when they were read, at most [TopArtistsReuse] ago: the first
+// limit of them, 50 when limit is 0. tag is ignored.
 func (uc *artistUseCase) ListTop(ctx context.Context, country string, _ string, limit int32) ([]*entity.Artist, error) {
 	if _, ok := entity.TopCountryCode(country); !ok {
 		country = ""
@@ -462,19 +491,24 @@ func (uc *artistUseCase) ListTop(ctx context.Context, country string, _ string, 
 	if limit <= 0 {
 		limit = entity.DefaultTopLimit
 	}
-	// The read takes the largest limit, so one read serves every limit: the
-	// order is total, so a smaller list is its first entries.
-	artists, err := uc.topArtists.of(ctx, country, uc.clock, func(ctx context.Context) ([]*entity.Artist, error) {
-		return uc.artistRepo.ListTop(ctx, country, entity.MaxTopLimit)
+	// The read keeps as many offered artists as the largest limit asks for, so
+	// one read serves every limit: the order is total, so a smaller list is its
+	// first entries.
+	reads, err := uc.topArtists.of(ctx, []string{country}, uc.clock, func(ctx context.Context, _ []string) (map[string][]*entity.Artist, error) {
+		listed, err := uc.artistRepo.ListTop(ctx, country)
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]*entity.Artist{country: firstN(offered(listed, (*entity.Artist).IsOffered), entity.MaxTopLimit)}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return firstN(artists, limit), nil
+	return firstN(reads[country], limit), nil
 }
 
 // offered returns the artists isOffered accepts, in order:
-// [entity.Artist.IsOffered] for similar artists,
+// [entity.Artist.IsOffered] for similar and top artists,
 // [entity.Artist.IsOfferedInSearch] for name search.
 func offered(artists []*entity.Artist, isOffered func(*entity.Artist) bool) []*entity.Artist {
 	result := make([]*entity.Artist, 0, len(artists))

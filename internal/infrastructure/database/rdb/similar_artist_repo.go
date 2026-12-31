@@ -32,17 +32,26 @@ func NewSimilarArtistRepository(db *Database) *SimilarArtistRepository {
 
 const (
 	// listSimilarArtistsQuery reads the artists similar to the artist with
-	// MBID $1, at most $2 of them (0: all), in the stored order. The list is
-	// the one stored under $1 or, when there is none, under the MBID the
+	// MBID $1 and id $3, at most $2 of them (0: all), in the stored order. The
+	// list is the one stored under $1 or, when there is none, under the MBID the
 	// catalog merged $1 into or, when there is none either, under an MBID the
 	// catalog merged into $1 (the longest, then the smallest MBID): the lists
 	// keep the MBIDs of the listening dump, which can be older than the
 	// catalog. COALESCE evaluates a lookup only when those before it found
 	// nothing, so artist_redirects is scanned by mbid, which has no index, only
-	// for an artist without a list of its own. A stored MBID the catalog merged stands for the
-	// artist it was merged into, which is listed once, at its first position;
-	// one the catalog does not know or marks as ended is left out, as is the
-	// given artist itself, all before the limit.
+	// for an artist without a list of its own. A stored MBID the catalog merged
+	// stands for the artist it was merged into.
+	//
+	// A listed artist registered under that MBID or a stored one (matched) is
+	// read from its own row, once, at its first position, and left out when its
+	// activity has ended. The copy of the catalog is read only for the others:
+	// most similar artists are registered, and the copy is far larger than the
+	// database's memory. OFFSET 0 keeps PostgreSQL from folding the lateral
+	// into a join, which would look up every listed artist; so kept, it is not
+	// run for a registered one. An
+	// unregistered one the catalog does not know or marks as ended is left out,
+	// as is the given artist itself, all before the limit. An unregistered row
+	// has an empty id and no listening MBID but its MBID.
 	listSimilarArtistsQuery = `
 		WITH list AS (
 			SELECT COALESCE(
@@ -59,18 +68,36 @@ const (
 					LIMIT 1)
 			) AS similar_mbids
 		), listed AS (
-			SELECT COALESCE(r.mbid, u.mbid::text) AS mbid, min(u.position) AS position
+			SELECT COALESCE(r.mbid, u.mbid::text) AS mbid, array_agg(u.mbid::text) AS stored, min(u.position) AS position
 			FROM list
 			CROSS JOIN unnest(list.similar_mbids) WITH ORDINALITY AS u(mbid, position)
 			LEFT JOIN musicbrainz.artist_redirects r ON r.merged_mbid = u.mbid::text
 			GROUP BY 1
+		), matched AS (
+			SELECT x.id AS artist_id, min(l.mbid) AS mbid, min(l.position) AS position
+			FROM listed l
+			LEFT JOIN LATERAL (
+				SELECT id FROM artists
+				WHERE mbid = ANY(l.stored || l.mbid) OR listening_mbid = ANY(l.stored || l.mbid)
+				ORDER BY (mbid = l.mbid) DESC, id
+				LIMIT 1
+			) x ON true
+			GROUP BY x.id, CASE WHEN x.id IS NULL THEN l.mbid END
 		)
-		SELECT a.mbid, a.name
-		FROM listed l
-		JOIN musicbrainz.artists a ON a.mbid = l.mbid
-		WHERE NOT a.activity_ended
-			AND a.mbid <> COALESCE((SELECT mbid FROM musicbrainz.artist_redirects WHERE merged_mbid = $1::text), $1::text)
-		ORDER BY l.position
+		SELECT COALESCE(a.id::text, ''), COALESCE(a.name, c.name), COALESCE(a.mbid, c.mbid), a.fanart, a.fanart_sync_time, a.hero_fanart_image_id, a.official_site_check_time, COALESCE(a.activity_ended, false), CASE WHEN a.id IS NULL THEN c.mbid ELSE a.listening_mbid END, COALESCE(a.mbid_status, 'unverified'), a.known_names, ` + artistOrganizerColumn + `
+		FROM matched m
+		LEFT JOIN artists a ON a.id = m.artist_id
+		LEFT JOIN LATERAL (
+			SELECT mbid, name FROM musicbrainz.artists
+			WHERE m.artist_id IS NULL AND mbid = m.mbid AND NOT activity_ended
+			OFFSET 0
+		) c ON true
+		WHERE CASE WHEN a.id IS NULL
+			THEN c.mbid IS NOT NULL
+				AND m.mbid <> COALESCE((SELECT mbid FROM musicbrainz.artist_redirects WHERE merged_mbid = $1::text), $1::text)
+			ELSE NOT a.activity_ended AND a.id IS DISTINCT FROM NULLIF($3::text, '')::uuid
+		END
+		ORDER BY m.position
 		LIMIT NULLIF($2::int, 0)`
 
 	// similarArtistLockQuery serialises replacements, so two runs of the
@@ -170,7 +197,7 @@ func similarArtistsRow(s entity.SimilarArtists) ([]any, error) {
 }
 
 // ListSimilar implements [entity.SimilarArtistLister]. It reads the stored
-// list and the copy of the catalog in one snapshot.
+// list, the registered artists and the copy of the catalog in one snapshot.
 func (r *SimilarArtistRepository) ListSimilar(ctx context.Context, artist *entity.Artist, limit int32) ([]*entity.Artist, error) {
 	artists := []*entity.Artist{}
 	err := readCatalogCopy(ctx, r.db, func(tx pgx.Tx) error {
@@ -181,17 +208,17 @@ func (r *SimilarArtistRepository) ListSimilar(ctx context.Context, artist *entit
 		if applied == nil {
 			return apperr.New(codes.Unavailable, "no listening dump has been applied yet")
 		}
-		rows, err := tx.Query(ctx, listSimilarArtistsQuery, artist.MBID, max(limit, 0))
+		rows, err := tx.Query(ctx, listSimilarArtistsQuery, artist.MBID, max(limit, 0), artist.ID)
 		if err != nil {
 			return toAppErr(err, "failed to list the similar artists")
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var mbid, name string
-			if err := rows.Scan(&mbid, &name); err != nil {
+			similar, err := scanArtist(rows.Scan)
+			if err != nil {
 				return toAppErr(err, "failed to scan a similar artist")
 			}
-			artists = append(artists, entity.NewArtist(name, mbid))
+			artists = append(artists, similar)
 		}
 		if err := rows.Err(); err != nil {
 			return toAppErr(err, "failed to list the similar artists")

@@ -55,14 +55,32 @@ func (c *storyImageCatalog) ResolveImages(_ context.Context, mbid string) (*enti
 // lookup lists.
 type storyArtistCatalog struct {
 	results []*entity.Artist
+	// registered is where a similar-artist lookup finds the registered ones.
+	registered entity.ArtistRepository
 }
 
 func (c *storyArtistCatalog) Search(context.Context, string) ([]*entity.Artist, error) {
 	return c.results, nil
 }
 
-func (c *storyArtistCatalog) ListSimilar(context.Context, *entity.Artist, int32) ([]*entity.Artist, error) {
-	return c.results, nil
+// ListSimilar returns the results as Artist.ListSimilar does: a registered one
+// as registered, any other without an ID.
+func (c *storyArtistCatalog) ListSimilar(ctx context.Context, _ *entity.Artist, _ int32) ([]*entity.Artist, error) {
+	similar := make([]*entity.Artist, 0, len(c.results))
+	for _, result := range c.results {
+		registered, err := c.registered.ListByMBIDs(ctx, []string{result.MBID})
+		if err != nil {
+			return nil, err
+		}
+		if len(registered) > 0 {
+			similar = append(similar, registered[0])
+			continue
+		}
+		unregistered := *result
+		unregistered.ID = ""
+		similar = append(similar, &unregistered)
+	}
+	return similar, nil
 }
 
 // storyMusicBrainz knows every artist under the name it was registered with,
@@ -171,6 +189,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 		catalog:    &storyImageCatalog{lookups: map[string]int{}},
 		mb:         newStoryMusicBrainz(),
 	}
+	s.found.registered = s.artistRepo
 	results := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { _ = results.Close() })
 	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.found, s.mb, s.mb, s.kb, results, time.Now, logger)

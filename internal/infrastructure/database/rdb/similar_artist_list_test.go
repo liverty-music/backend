@@ -2,6 +2,7 @@ package rdb_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -225,6 +226,131 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 		assert.Equal(t, similarMBIDs(4, 3, 5), mbidsOf(got))
 	})
 
+	// register stores the registered artist of the test artist n: found under
+	// the listening MBID of n, with the MBID of mbid.
+	register := func(t *testing.T, db *rdb.Database, name string, n, mbid int, status entity.MBIDStatus, ended bool) string {
+		t.Helper()
+		id := entity.NewID()
+		_, err := db.Pool.Exec(ctx, `
+			INSERT INTO artists (id, name, mbid, listening_mbid, mbid_status, activity_ended)
+			VALUES ($1, $2, $3, $4, $5, $6)`,
+			id, name, similarMBID(mbid), similarMBID(n), status, ended)
+		require.NoError(t, err)
+		return id
+	}
+	// stored is setup that also returns the database, to register artists in.
+	stored := func(t *testing.T, n int, ended []int, merged map[int]int, lists ...entity.SimilarArtists) (*rdb.Database, *rdb.SimilarArtistRepository) {
+		t.Helper()
+		db := newTestDB(t)
+		similarCatalog(t, db, n, ended, merged)
+		repo := rdb.NewSimilarArtistRepository(db)
+		require.NoError(t, repo.ReplaceSimilar(ctx, "20261215-000003", 101313, lists))
+		return db, repo
+	}
+
+	// @spec components/entity/artist/list-similar "Registered similar artist"
+	t.Run("Registered similar artist", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 3, nil, nil, similar(1, 2, 3))
+		id := register(t, db, "X", 2, 2, entity.MBIDStatusVerified, false)
+
+		got := list(t, repo, seedOf(1), 0)
+
+		require.Len(t, got, 2)
+		assert.Equal(t, id, got[0].ID)
+		assert.Equal(t, "X", got[0].Name, "the registered name, not the catalog's")
+		assert.Equal(t, entity.MBIDStatusVerified, got[0].MBIDStatus)
+	})
+
+	// @spec components/entity/artist/list-similar "Unregistered similar artist"
+	t.Run("Unregistered similar artist", func(t *testing.T) {
+		t.Parallel()
+		repo := setup(t, 2, nil, nil, similar(1, 2))
+
+		got := list(t, repo, seedOf(1), 0)
+
+		require.Len(t, got, 1)
+		assert.Empty(t, got[0].ID)
+		assert.Equal(t, "Artist 2", got[0].Name)
+		assert.Equal(t, similarMBID(2), got[0].MBID)
+		assert.Equal(t, similarMBID(2), got[0].LookupMBID())
+		assert.False(t, got[0].IsOffered())
+	})
+
+	// @spec components/entity/artist/list-similar "Registered under a replaced MBID"
+	t.Run("Registered under a replaced MBID", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 4, nil, nil, similar(1, 2, 3))
+		id := register(t, db, "Corrected", 2, 4, entity.MBIDStatusVerified, false)
+
+		got := list(t, repo, seedOf(1), 0)
+
+		require.Len(t, got, 2)
+		assert.Equal(t, id, got[0].ID)
+		assert.Equal(t, similarMBID(4), got[0].MBID)
+	})
+
+	// @spec components/entity/artist/list-similar "Registered artist that has ended"
+	t.Run("Registered artist that has ended", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 4, nil, nil, similar(1, 2, 3, 4))
+		register(t, db, "Ended", 2, 2, entity.MBIDStatusVerified, true)
+
+		got := list(t, repo, seedOf(1), 2)
+
+		assert.Equal(t, similarMBIDs(3, 4), mbidsOf(got), "it does not count toward the limit")
+	})
+
+	// @spec components/entity/artist/list-similar "Registered artist the catalog does not know"
+	t.Run("Registered artist the catalog does not know", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 3, nil, nil, similar(1, 99, 3))
+		id := register(t, db, "Kept", 99, 99, entity.MBIDStatusVerified, false)
+
+		got := list(t, repo, seedOf(1), 0)
+
+		require.Len(t, got, 2)
+		assert.Equal(t, id, got[0].ID)
+	})
+
+	// @spec components/entity/artist/list-similar "Two stored MBIDs of one registered artist"
+	t.Run("Two stored MBIDs of one registered artist", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 4, nil, nil, similar(1, 2, 3, 4))
+		id := register(t, db, "Corrected", 2, 4, entity.MBIDStatusVerified, false)
+
+		got := list(t, repo, seedOf(1), 2)
+
+		require.Len(t, got, 2, "it takes one place of the limit")
+		assert.Equal(t, id, got[0].ID)
+		assert.Equal(t, similarMBID(3), got[1].MBID)
+	})
+
+	// A merge the daily refresh has not moved the registered artist past yet.
+	t.Run("a registered artist that still has a merged MBID is found", func(t *testing.T) {
+		t.Parallel()
+		db, repo := stored(t, 3, nil, map[int]int{2: 3}, similar(1, 2))
+		id := register(t, db, "Not moved yet", 2, 2, entity.MBIDStatusVerified, false)
+
+		got := list(t, repo, seedOf(1), 0)
+
+		require.Len(t, got, 1)
+		assert.Equal(t, id, got[0].ID)
+	})
+
+	t.Run("the given artist found under its listening MBID is left out", func(t *testing.T) {
+		t.Parallel()
+		// The seed was found under 4 and corrected to 1; the list of 1 holds 4.
+		db, repo := stored(t, 4, nil, nil, similar(1, 4, 2))
+		id := register(t, db, "Seed", 4, 1, entity.MBIDStatusVerified, false)
+		seed := seedOf(1)
+		seed.ID = id
+
+		got := list(t, repo, seed, 0)
+
+		assert.Equal(t, similarMBIDs(2), mbidsOf(got))
+	})
+
 	// @spec components/entity/artist/list-similar "No dump ever applied"
 	t.Run("No dump ever applied", func(t *testing.T) {
 		t.Parallel()
@@ -246,6 +372,56 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
+}
+
+// The copy of the catalog is far larger than the database's memory, so the
+// query must not look up a listed artist that is registered there. PostgreSQL
+// folds a plain lateral subquery into a join and looks all of them up.
+func TestSimilarArtistRepository_ListSimilar_ReadsTheCatalogOnlyForUnregisteredArtists(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := newTestDB(t)
+	similarCatalog(t, db, 6, nil, nil)
+	require.NoError(t, rdb.NewSimilarArtistRepository(db).ReplaceSimilar(ctx, "20261215-000003", 101313,
+		[]entity.SimilarArtists{similar(1, 2, 3, 4, 5, 6)}))
+	for _, n := range []int{2, 4, 6} {
+		_, err := db.Pool.Exec(ctx, `INSERT INTO artists (id, name, mbid, listening_mbid) VALUES ($1, $2, $3, $3)`,
+			entity.NewID(), fmt.Sprintf("Artist %d", n), similarMBID(n))
+		require.NoError(t, err)
+	}
+
+	var plan []byte
+	require.NoError(t, db.Pool.QueryRow(ctx,
+		"EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) "+rdb.ListSimilarArtistsQuery,
+		similarMBID(1), 0, entity.NewID(),
+	).Scan(&plan))
+	var explained []struct {
+		Plan planNode
+	}
+	require.NoError(t, json.Unmarshal(plan, &explained))
+
+	assert.Equal(t, 2.0, explained[0].Plan.loopsOf("musicbrainz", "artists"),
+		"one lookup for each of the 2 unregistered artists, 3 and 5")
+}
+
+// planNode is a node of an EXPLAIN (FORMAT JSON) plan.
+type planNode struct {
+	Schema       string     `json:"Schema"`
+	RelationName string     `json:"Relation Name"`
+	ActualLoops  float64    `json:"Actual Loops"`
+	Plans        []planNode `json:"Plans"`
+}
+
+// loopsOf returns how many times the plan read the table.
+func (n planNode) loopsOf(schema, table string) float64 {
+	var loops float64
+	if n.Schema == schema && n.RelationName == table {
+		loops = n.ActualLoops
+	}
+	for _, child := range n.Plans {
+		loops += child.loopsOf(schema, table)
+	}
+	return loops
 }
 
 // @spec components/entity/artist/list-similar "Store unreachable"

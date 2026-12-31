@@ -49,3 +49,6 @@ func WithConnectionParameter(name, value string) PoolOption {
 
 // BoundEntryCreation is boundEntryCreation.
 var BoundEntryCreation = boundEntryCreation
+
+// ListSimilarArtistsQuery is exposed for the test of its plan.
+const ListSimilarArtistsQuery = listSimilarArtistsQuery
