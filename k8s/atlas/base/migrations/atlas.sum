@@ -1,4 +1,4 @@
-h1:ItUIjoc33tiyH8+lPSZJgNkfoHzEOKcVoEArvSU66Jk=
+h1:HM9lKSrMahmc7lVJ6tuxKGY8AI15FB5BZDiGRemY8RM=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -214,3 +214,4 @@ h1:ItUIjoc33tiyH8+lPSZJgNkfoHzEOKcVoEArvSU66Jk=
 20261229203825_add_missing_and_drop_redundant_indexes.sql h1:pOrt6B3FhprHR43W57hQwTI1Cyz7cDdqeB4G662ZWTU=
 20261230055559_add_user_display_name.sql h1:/fGcvDZTK3RRxLram2baIwq8znM0dpDNjmCUZGjlNZk=
 20261230125517_drop_link_email_verification.sql h1:fz9Ip7qdTa08UfMS7fBeTIEhhc5/f2NOdX2SP6DAKe4=
+20261231041558_drop_user_name.sql h1:O34ezFqBMdIHbat18cAYJJVuIrD4aH3LPCOHYEHXqTg=
