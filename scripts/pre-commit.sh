@@ -10,7 +10,7 @@
 # runs the whole `make check` before the push, and CI checks everything.
 #
 # Expects GOLANGCI_LINT (the pinned binary) and the environment the Makefile
-# exports; run it through `make pre-commit`.
+# exports; run it through `make pre-commit`. GATE_LOCK is described there.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -49,6 +49,11 @@ if ((${#pkgs[@]} == 0)); then
   echo "pre-commit: no Go package changed"
   exit 0
 fi
+# The rest is heavy: run this script again under the lock, which sets
+# GATE_EXCLUSIVE. A commit without a Go package has ended above without waiting.
+if [[ -n "${GATE_LOCK:-}" && "${GATE_EXCLUSIVE:-}" != 1 ]]; then
+  exec $GATE_LOCK "$PWD/scripts/pre-commit.sh"
+fi
 echo "==> Packages: ${pkgs[*]}"
 
 echo "==> Checking gofmt..."
@@ -64,7 +69,7 @@ echo "==> Running go vet..."
 go vet -tags=integration "${pkgs[@]}"
 
 echo "==> Running golangci-lint..."
-"$GOLANGCI_LINT" run --timeout=3m --build-tags=integration "${pkgs[@]}"
+"$GOLANGCI_LINT" run --allow-serial-runners --timeout=3m --build-tags=integration "${pkgs[@]}"
 
 # Start the shared test PostgreSQL only when a test needs it: the database
 # tests reach it through internal/testutil.

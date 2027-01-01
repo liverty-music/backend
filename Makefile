@@ -7,6 +7,14 @@
 # the DI graph need it too.
 export GOLANG_PROTOBUF_REGISTRATION_CONFLICT := ignore
 
+# GATE_LOCK: in a commit or push gate, the local hooks pass a command here that
+# runs its arguments while no other gate runs a heavy command (dotfiles
+# .claude/hooks/gate-lock.sh). Elsewhere it is empty. Nearly every command of a
+# gate here keeps several CPUs busy, so `pre-push` takes the lock once for all of
+# them, and scripts/pre-commit.sh once it knows that a Go package changed. With
+# one turn for each command, a push queued behind the other gates five times and
+# took 15 minutes (2027-01-02).
+
 # golangci-lint is installed as the official release binary, the method its
 # docs recommend (https://golangci-lint.run/docs/welcome/install/local/); a
 # go.mod `tool` install is unsupported upstream. This is the single version pin
@@ -17,13 +25,15 @@ GOLANGCI_LINT_VERSION := v2.16.0
 GOLANGCI_LINT := bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 
 ## lint: format check + static analysis (matches CI)
+## --allow-serial-runners: wait for a golangci-lint of another worktree; by default
+## it fails with "parallel golangci-lint is running".
 lint: $(GOLANGCI_LINT)
 	@echo "==> Checking gofmt..."
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	@echo "==> Running go vet..."
 	go vet -tags=integration ./...
 	@echo "==> Running golangci-lint..."
-	$(GOLANGCI_LINT) run --timeout=3m --build-tags=integration ./...
+	$(GOLANGCI_LINT) run --allow-serial-runners --timeout=3m --build-tags=integration ./...
 
 # The install script is taken from the same tag as the binary, and it verifies
 # the release tarball against the release's checksums. It downloads without a
@@ -50,10 +60,11 @@ lint-schema:
 check-event-catalog:
 	go run ./scripts/check-event-catalog $(if $(EVENT_CATALOG),-catalog $(EVENT_CATALOG))
 
-## modernize: check that code uses modern Go idioms (go fix)
+## modernize: check that code uses modern Go idioms (go fix). Only what go fix
+## prints on stdout is a difference: the go command also writes notices to stderr.
 modernize:
 	@echo "==> Checking go fix modernizers..."
-	@test -z "$$(go fix -diff ./... 2>&1)" || (echo "Run 'go fix ./...' to modernize code"; go fix -diff ./...; exit 1)
+	@out=$$(go fix -diff ./...) && test -z "$$out" || { printf '%s\n' "$$out"; echo "go fix failed, or the code above needs it: run 'go fix ./...'"; exit 1; }
 
 ## mocks: regenerate the testify mocks listed in .mockery.yml (mockery v3)
 mocks:
@@ -120,4 +131,5 @@ pre-commit: $(GOLANGCI_LINT)
 	GOLANGCI_LINT=$(GOLANGCI_LINT) scripts/pre-commit.sh
 
 ## pre-push: the push hook's checks, the whole of `make check`
-pre-push: check
+pre-push:
+	$(GATE_LOCK) $(MAKE) check
