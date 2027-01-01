@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -266,6 +267,7 @@ func TestStartFollowPlan_SlowPaymentProvider(t *testing.T) {
 
 // @spec components/infrastructure/backend/process/database-waits "One fan repeats a call"
 // @spec components/usecase/follow-plan/subscribe "Subscribe twice at once"
+// @spec components/usecase/follow-plan/subscribe "Payment provider answers late"
 func TestStartFollowPlan_OneFanRepeatsACall(t *testing.T) {
 	t.Parallel()
 	s := newSubscribingFans(t)
@@ -291,6 +293,11 @@ func TestStartFollowPlan_OneFanRepeatsACall(t *testing.T) {
 	provider.answer()
 	require.Eventually(t, func() bool { return provider.starts.Load() == 20 }, time.Minute, 200*time.Millisecond)
 	assert.Equal(t, int32(1), provider.customers.Load(), "the later runs start with the customer the first stored")
+
+	assert.ErrorContains(t, errors.Join(errs...), "the follow plan is still being started")
+	secret, err := s.plans.Subscribe(t.Context(), fan.ID, entity.FollowPlanTierHall)
+	require.NoError(t, err)
+	assert.Equal(t, "secret", secret, "a Subscribe after the provider answered goes on with the subscription")
 }
 
 // The fan confirms a new address while Subscribe is writing the old one to the

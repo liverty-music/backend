@@ -26,19 +26,7 @@ const workflowWorker = "workflow-worker"
 // longer does. A migration applies on merge, before the images change, so a
 // privilege is revoked only after the release that stops using it. An entry
 // that is no longer surplus fails the test.
-var waiting = []dbprivilege.Exemption{
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "INSERT", Object: "app.follow_plans"}, Reason: storesFollowPlanInRequest},
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "UPDATE", Object: "app.follow_plans", Column: "next_tier"}, Reason: storesFollowPlanInRequest},
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "UPDATE", Object: "app.follow_plans", Column: "period_end_time"}, Reason: storesFollowPlanInRequest},
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "UPDATE", Object: "app.follow_plans", Column: "provider_customer_id"}, Reason: storesFollowPlanInRequest},
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "UPDATE", Object: "app.follow_plans", Column: "provider_subscription_id"}, Reason: storesFollowPlanInRequest},
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "UPDATE", Object: "app.follow_plans", Column: "status"}, Reason: storesFollowPlanInRequest},
-	{Role: "fan_api", Privilege: dbprivilege.Privilege{Action: "UPDATE", Object: "app.follow_plans", Column: "tier"}, Reason: storesFollowPlanInRequest},
-}
-
-// storesFollowPlanInRequest: Subscribe of the running release stores the
-// FollowPlan in the fan API; since start-follow-plan the workflow worker does.
-const storesFollowPlanInRequest = "Subscribe of the release before start-follow-plan"
+var waiting []dbprivilege.Exemption
 
 // processes returns the roots of every backend process that uses the database,
 // by its name. Its role is the name with underscores. Each job under cmd/job
