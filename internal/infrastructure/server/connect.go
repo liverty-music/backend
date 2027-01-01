@@ -88,15 +88,15 @@ func interceptorChain(logger *logging.Logger, rateLimiter *ratelimit.Limiter, ex
 	// Execution order (outermost → innermost):
 	//
 	//   [1] tracingInterceptor        — Starts OTel span. ALL inner layers get trace_id/span_id.
-	//   [2] rateLimitInterceptor      — Rejects excess requests with CodeResourceExhausted.
-	//                                   After tracing so rejections are traced; before access log
-	//                                   so they are logged with correct status.
-	//   [3] accessLogInterceptor      — Logs after next() returns. Sees *connect.Error (converted
+	//   [2] accessLogInterceptor      — Logs after next() returns. Sees *connect.Error (converted
 	//                                   by [4]) for correct status codes. Outside [5] so it is NOT
 	//                                   bypassed when a panic unwinds the stack.
+	//   [3] rateLimitInterceptor      — Rejects excess requests with CodeResourceExhausted. Inside
+	//                                   [1] and [2] so a rejection is traced and logged; outside
+	//                                   the rest so it costs nothing more.
 	//   [4] errorHandlingInterceptor  — Converts AppErr → *connect.Error. Has trace context from [1].
 	//   [5] recoverInterceptor        — defer recover(). Returns *connect.Error on panic. Has trace
-	//                                   context from [1]. Inside [3] so access log still fires.
+	//                                   context from [1]. Inside [2] so access log still fires.
 	//   [6] claimsBridgeInterceptor        — Reads authn.infoKey (set by HTTP-layer authn.Middleware)
 	//                                        and writes the authctx claims for handlers.
 	//   [6b] extraInterceptors             — Optional per-server layers (e.g. the admin server's
@@ -106,14 +106,14 @@ func interceptorChain(logger *logging.Logger, rateLimiter *ratelimit.Limiter, ex
 	//
 	// Response path (innermost → outermost):
 	//   handler error (AppErr) → [7] pass → [6b] pass → [6] pass → [5] pass (or catch panic) →
-	//   [4] convert to *connect.Error → [3] log with correct status → [2] rate limit pass → [1] end span
+	//   [4] convert to *connect.Error → [3] rate limit pass → [2] log with correct status → [1] end span
 	//
 	// The claims bridge runs first so the bridged claims are visible to any
 	// extraInterceptors; validation runs last so it is innermost.
 	interceptors := []connect.ServerInterceptor{
 		tracingInterceptor,
-		ratelimit.NewInterceptor(rateLimiter, logger),
 		accessLogInterceptor,
+		ratelimit.NewInterceptor(rateLimiter, logger),
 		apperrconnect.NewErrorHandlingInterceptor(logger),
 		newRecoverInterceptor(logger),
 		auth.NewClaimsBridgeInterceptor(),
