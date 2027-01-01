@@ -122,7 +122,7 @@ func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 	// The receivers call only ArtistUseCase.RunVerifyMBID, which needs the
 	// repository, the catalog and the knowledge base; the chart lookups and
 	// their cache belong to the API server.
-	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, nil, catalog, catalog, describer, nil, time.Now, logger)
+	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, nil, catalog, catalog, describer, nil, servesNoCalls, time.Now, logger)
 	artistImageSyncUC := usecase.NewArtistImageSyncUseCase(b.artistRepo, fanart, time.Now, logger)
 
 	concertUC := b.concertUseCase()
@@ -196,7 +196,7 @@ func (b *receiverBuilder) concertUseCase() usecase.ConcertUseCase {
 		b.workflows,
 		infratelemetry.NewBusinessMetrics(),
 		b.analyticsClient,
-		searchFreshness(&cfg.gcp), time.Now,
+		searchFreshness(&cfg.gcp), servesNoCalls, time.Now,
 		logger,
 	)
 }

@@ -15,16 +15,15 @@ import (
 	"github.com/pannpers/go-logging/logging"
 )
 
-// sharedReadTimeout bounds a read that callers share: the time an API gives a
-// call, so that the read does not end before the calls that wait for it.
-const sharedReadTimeout = 30 * time.Second
-
 // recentReads keeps what a read returned for each key, and answers from it
 // until it is age old, counted from when the read was sent. Calls for a key
 // whose read is under way share it. A failed read is not kept. What it returns
 // is shared between callers, which must not write to it.
 type recentReads[V any] struct {
 	age time.Duration
+	// timeout bounds a read: the time the server gives a call, so that a read
+	// does not end before the calls that wait for it.
+	timeout time.Duration
 	// limit bounds the sum of the weights of the values kept; the oldest are
 	// dropped first.
 	limit  int
@@ -54,9 +53,10 @@ type pendingRead[V any] struct {
 	err    error
 }
 
-func newRecentReads[V any](age time.Duration, limit int, weight func(V) int, logger *logging.Logger) *recentReads[V] {
+func newRecentReads[V any](age time.Duration, limit int, timeout time.Duration, weight func(V) int, logger *logging.Logger) *recentReads[V] {
 	return &recentReads[V]{
 		age:     age,
+		timeout: timeout,
 		limit:   limit,
 		weight:  weight,
 		logger:  logger,
@@ -73,7 +73,7 @@ func newRecentReads[V any](age time.Duration, limit int, weight func(V) int, log
 // # Possible errors
 //
 //   - DeadlineExceeded: ctx's time ended while a read went on.
-//   - Unavailable: the read ran over [sharedReadTimeout].
+//   - Unavailable: the read ran over its timeout.
 //   - Internal: read panicked.
 //   - Any other error of read.
 func (r *recentReads[V]) of(ctx context.Context, keys []string, now Clock, read func(context.Context, []string) (map[string]V, error)) (map[string]V, error) {
@@ -128,7 +128,7 @@ func (r *recentReads[V]) of(ctx context.Context, keys []string, now Clock, read 
 // run reads the keys for every call waiting on pending.
 func (r *recentReads[V]) run(ctx context.Context, pending *pendingRead[V], keys []string, now Clock, read func(context.Context, []string) (map[string]V, error)) {
 	// One caller's end must not fail the others sharing the read.
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedReadTimeout)
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeout)
 	defer cancel()
 	sendTime := now()
 

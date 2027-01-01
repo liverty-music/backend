@@ -54,7 +54,7 @@ func newArtistTestDeps(t *testing.T) *artistTestDeps {
 	c := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { assert.NoError(t, c.Close()) })
 	d.uc = usecase.NewArtistUseCase(d.repo, mocks.NewMockOrganizerRepository(t), d.searcher, d.similar, d.idManager,
-		d.namesakes, d.describer, c, time.Now, logger)
+		d.namesakes, d.describer, c, testCallTimeout, time.Now, logger)
 	return d
 }
 

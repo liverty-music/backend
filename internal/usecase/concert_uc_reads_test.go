@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -301,7 +302,7 @@ func TestConcertUseCase_SharedReadLimits(t *testing.T) {
 		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 		require.NoError(t, err)
 		d := newConcertTestDeps(t)
-		uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, time.Now, logger)
+		uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, testCallTimeout, time.Now, logger)
 		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
 			RunAndReturn(func(context.Context, string) ([]*entity.Concert, error) { panic("broken row") }).Once()
 
@@ -310,5 +311,64 @@ func TestConcertUseCase_SharedReadLimits(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 		assert.Contains(t, logs.String(), `"level":"ERROR"`)
 		assert.Contains(t, logs.String(), "broken row")
+	})
+}
+
+// A shared read gets the time the server gives a call, whatever it is set to.
+func TestUseCases_SharedReadTakesTheCallTimeout(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const callTimeout = 45 * time.Second
+
+	newConcerts := func(t *testing.T) (usecase.ConcertUseCase, *concertTestDeps) {
+		t.Helper()
+		d := newConcertTestDeps(t)
+		return usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, callTimeout, time.Now, newTestLogger(t)), d
+	}
+
+	t.Run("a list by artist succeeds after more than 30 seconds", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			uc, d := newConcerts(t)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").RunAndReturn(endsWithItsContext(40*time.Second, concertOf("c1", 1, "a1"))).Once()
+
+			got, err := uc.ListByArtist(ctx, "a1")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"c1"}, concertIDs(got))
+		})
+	})
+
+	t.Run("a list by artist answers Unavailable when the time ends", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			uc, d := newConcerts(t)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").RunAndReturn(endsWithItsContext(time.Hour)).Once()
+			start := time.Now()
+
+			_, err := uc.ListByArtist(ctx, "a1")
+
+			assert.ErrorIs(t, err, apperr.ErrUnavailable)
+			assert.Equal(t, callTimeout, time.Since(start))
+		})
+	})
+
+	t.Run("the top artists answer Unavailable when the time ends", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			repo := mocks.NewMockArtistRepository(t)
+			uc := usecase.NewArtistUseCase(repo, nil, nil, nil, nil, nil, nil, nil, callTimeout, time.Now, newTestLogger(t))
+			repo.EXPECT().ListTop(mock.Anything, "Japan").
+				RunAndReturn(func(ctx context.Context, _ string) ([]*entity.Artist, error) {
+					<-ctx.Done()
+					return nil, apperr.Wrap(ctx.Err(), codes.DeadlineExceeded, "failed to list top artists")
+				}).Once()
+			start := time.Now()
+
+			_, err := uc.ListTop(ctx, "Japan", "", 50)
+
+			assert.ErrorIs(t, err, apperr.ErrUnavailable)
+			assert.Equal(t, callTimeout, time.Since(start))
+		})
 	})
 }

@@ -66,10 +66,10 @@ func newOneEventStory(t *testing.T, db *rdb.Database) *oneEventStory {
 
 	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(db, testAnnouncer), concertRepo, venueRepo, seriesRepo, organizerRepo,
 		nil, rdb.NewConcertCandidateRepository(db), rdb.NewRejectedConcertRepository(db), nil, rdb.NewAreaRepository(db),
-		&storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
+		&storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, 30*time.Second, time.Now, logger)
 	// The fans' reads are their own, each made after the last one's reuse passed.
 	fanConcerts := usecase.NewConcertUseCase(nil, concertRepo, venueRepo, seriesRepo, organizerRepo,
-		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, laterClock(), logger)
+		nil, nil, nil, nil, nil, &storyWorkflows{}, nil, nil, usecase.SearchFreshness{}, 30*time.Second, laterClock(), logger)
 	series := usecase.NewSeriesUseCase(seriesRepo, rdb.NewSeriesImageRepository(db, testAnnouncer), venueRepo, nil, organizerRepo,
 		rdb.NewTicketSaleRepository(db, testAnnouncer), nil, usecase.StorageBuckets{}, rdb.NewTransactor(db), logger, time.Now)
 	organizers := usecase.NewOrganizerUseCase(organizerRepo, nil, nil, nil, rdb.NewArtistRepository(db, testAnnouncer), nil,

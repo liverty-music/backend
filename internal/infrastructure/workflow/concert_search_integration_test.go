@@ -72,7 +72,7 @@ func startSearchWorker(t *testing.T, period time.Duration, search func(ctx conte
 
 	logger, _ := newLogger(t)
 	uc := usecase.NewConcertUseCase(artists, concerts, nil, nil, nil, searches, candidates, rejected, searcher, nil, nil,
-		metrics, nil, usecase.SearchFreshness{CacheTTL: 24 * time.Hour, DiscoveryWindow: 14 * 24 * time.Hour}, time.Now, logger)
+		metrics, nil, usecase.SearchFreshness{CacheTTL: 24 * time.Hour, DiscoveryWindow: 14 * 24 * time.Hour}, 30*time.Second, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		require.NoError(t, rt.RegisterRateLimitedQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueStarts, period))
 		workflow.Register(rt, usecase.WorkflowSearchConcerts, uc.RunSearch)

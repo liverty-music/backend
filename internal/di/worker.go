@@ -255,7 +255,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		workflows,
 		infratelemetry.NewBusinessMetrics(),
 		analyticsClient,
-		searchFreshness(&cfg.GCP), time.Now,
+		searchFreshness(&cfg.GCP), servesNoCalls, time.Now,
 		logger,
 	)
 	if err := rt.RegisterRateLimitedQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueStarts, usecase.ConcertSearchQueuePeriod); err != nil {

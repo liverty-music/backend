@@ -16,15 +16,15 @@ import (
 	"github.com/liverty-music/backend/pkg/config"
 )
 
-// newAPIPool returns a pool of one connection with an API server's limits.
-func newAPIPool(t *testing.T) *rdb.Database {
+// newAPIPool returns a pool of conns connections with an API server's limits.
+func newAPIPool(t *testing.T, conns int) *rdb.Database {
 	t.Helper()
 	database := testutil.NewDatabase(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
 	db, err := rdb.New(context.Background(), config.DatabaseConfig{
 		Host: "localhost", Port: database.Port, Name: database.Name, User: "test-user", SSLMode: "disable", Schema: "app",
-		MaxOpenConns: 1, MaxIdleConns: 1, ConnMaxLifetime: 1800, MaxConnIdleTime: 600, HealthCheckPeriod: 60,
+		MaxOpenConns: conns, MaxIdleConns: conns, ConnMaxLifetime: 1800, MaxConnIdleTime: 600, HealthCheckPeriod: 60,
 	}, true, logger, di.APIPoolOptions()...)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
@@ -36,7 +36,7 @@ func newAPIPool(t *testing.T) *rdb.Database {
 func TestAPIPoolOptions_ConnectionWaitLimit(t *testing.T) {
 	t.Parallel()
 	// @spec components/infrastructure/backend/process/request-time-limits "No connection becomes free"
-	db := newAPIPool(t)
+	db := newAPIPool(t, 1)
 	// The call's own time, far over the limit on the wait.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -57,7 +57,7 @@ func TestAPIPoolOptions_ConnectionWaitLimit(t *testing.T) {
 func TestAPIPoolOptions_LockWaitLimit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	db := newAPIPool(t)
+	db := newAPIPool(t, 1)
 
 	var limit string
 	require.NoError(t, db.Pool.QueryRow(ctx, `SELECT current_setting('lock_timeout')`).Scan(&limit))
