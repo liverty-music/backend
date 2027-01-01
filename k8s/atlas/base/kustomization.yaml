@@ -238,3 +238,4 @@ configMapGenerator:
   - reference-data/20261124120000_baseline.sql
   - reference-data/20261124120100_seed_areas.sql
   - reference-data/20261125010300_seed_areas.sql
+  - reference-data/20270101094500_seed_areas.sql

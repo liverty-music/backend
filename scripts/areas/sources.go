@@ -34,6 +34,7 @@ var cldrFiles = []string{
 	"common/subdivisions/ja.xml",
 	"common/main/en.xml",
 	"common/main/ja.xml",
+	"common/bcp47/timezone.xml",
 }
 
 const naturalEarthAdmin1 = "10m_cultural/ne_10m_admin_1_states_provinces.dbf"
@@ -104,6 +105,9 @@ func readInputs(srcDir, manualDir string) (Inputs, error) {
 		if in.TerritoryNames[lang], in.ExemplarCities[lang], err = readLocale(cldr("common/main/" + lang + ".xml")); err != nil {
 			return in, err
 		}
+	}
+	if in.CLDRZoneIDs, err = readCLDRZoneIDs(cldr("common/bcp47/timezone.xml")); err != nil {
+		return in, err
 	}
 	if in.ZoneTab, err = readZoneTab(filepath.Join(srcDir, "tzdata.tar.gz")); err != nil {
 		return in, err
@@ -217,6 +221,29 @@ func readLocale(path string) (map[string]string, map[string]string, error) {
 		}
 	}
 	return territories, cities, nil
+}
+
+// readCLDRZoneIDs reads which ID CLDR keys a zone by when that is not the
+// zone's current IANA name. CLDR never changes an ID it has published, so a
+// zone IANA renamed keeps its old name there: the first of the zone's aliases,
+// with the current name in the attribute iana.
+func readCLDRZoneIDs(path string) (map[string]string, error) {
+	var doc struct {
+		Types []struct {
+			Alias string `xml:"alias,attr"`
+			IANA  string `xml:"iana,attr"`
+		} `xml:"keyword>key>type"`
+	}
+	if err := readXML(path, &doc); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, t := range doc.Types {
+		if ids := strings.Fields(t.Alias); t.IANA != "" && len(ids) > 0 {
+			out[t.IANA] = ids[0]
+		}
+	}
+	return out, nil
 }
 
 // readZoneTab reads zone.tab from the tzdata archive: one line per country
