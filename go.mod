@@ -45,27 +45,27 @@ require (
 	connectrpc.com/otelconnect v0.12.1
 	connectrpc.com/validate v0.9.0
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/cenkalti/backoff/v7 v7.1.1
+	github.com/cenkalti/backoff/v7 v7.1.5
 	github.com/davidbyttow/govips/v2 v2.20.0
 	github.com/dbos-inc/dbos-transact-golang v1.11.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/jackc/pgx/v5 v5.13.1-0.20261212160350-e2af963a22ae
-	github.com/jwx-go/jwkfetch/v4 v4.0.4
+	github.com/jwx-go/jwkfetch/v4 v4.1.0
 	github.com/kelseyhightower/envconfig v1.4.0
 	github.com/klauspost/compress v1.21.0
-	github.com/lestrrat-go/httprc/v3 v3.0.6
-	github.com/lestrrat-go/jwx/v4 v4.8.0
+	github.com/lestrrat-go/httprc/v3 v3.0.7
+	github.com/lestrrat-go/jwx/v4 v4.9.0
 	github.com/pannpers/go-apperr v1.3.1
 	github.com/pannpers/go-logging v1.3.0
 	github.com/peterldowns/pgtestdb v0.1.1
 	github.com/peterldowns/pgtestdb/migrators/atlasmigrator v0.1.1
-	github.com/posthog/posthog-go/v2 v2.24.1
+	github.com/posthog/posthog-go/v2 v2.24.2
 	github.com/rs/cors v1.11.1
 	github.com/stretchr/testify v1.12.1
 	github.com/stripe/stripe-go/v87 v87.3.0
-	github.com/zitadel/oidc/v3 v3.56.0
+	github.com/zitadel/oidc/v3 v3.57.1
 	github.com/zitadel/zitadel-go/v3 v3.30.1
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.73.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
@@ -181,8 +181,8 @@ require (
 	github.com/knadh/koanf/providers/structs v1.0.0 // indirect
 	github.com/knadh/koanf/v2 v2.3.2 // indirect
 	github.com/lestrrat-go/blackmagic v1.0.4 // indirect
-	github.com/lestrrat-go/dsig v1.5.0 // indirect
-	github.com/lestrrat-go/httpcc v1.0.1 // indirect
+	github.com/lestrrat-go/dsig v1.5.1 // indirect
+	github.com/lestrrat-go/httpcc v1.0.2 // indirect
 	github.com/lestrrat-go/option/v2 v2.0.0 // indirect
 	github.com/lestrrat-go/option/v3 v3.0.0-alpha1 // indirect
 	github.com/lib/pq v1.12.3 // indirect
