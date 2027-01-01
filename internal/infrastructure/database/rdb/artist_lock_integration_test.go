@@ -91,7 +91,7 @@ func TestArtistChangedDuringALookup(t *testing.T) {
 				described = append(described, &entity.NamesakeDescription{MBID: mbid})
 			}
 			describer.EXPECT().DescribeNamesakes(mock.Anything, mock.Anything).Return(described, nil).Once()
-			uc := usecase.NewArtistUseCase(repo, nil, nil, nil, catalog, namesakes, describer, nil, 30*time.Second, time.Now, logger)
+			uc := usecase.NewArtistUseCase(repo, nil, nil, nil, catalog, namesakes, describer, nil, 30*time.Second, 1500, time.Now, logger)
 
 			require.NoError(t, uc.RunVerifyMBID(ctx, inlineFlow{}, id))
 

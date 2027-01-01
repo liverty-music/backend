@@ -140,7 +140,7 @@ func newAPIRepos(db *rdb.Database, cfg *config.ServerConfig, logger *logging.Log
 		concertSearchRepo:         rdb.NewConcertSearchRepository(db),
 		concertCandidateRepo:      rdb.NewConcertCandidateRepository(db),
 		rejectedConcertRepo:       rdb.NewRejectedConcertRepository(db),
-		pushSubRepo:               rdb.NewPushSubscriptionRepository(db, newAnnouncer()),
+		pushSubRepo:               rdb.NewPushSubscriptionRepository(db, newAnnouncer(), cfg.Limits.PushSubscriptionsPerUser),
 		ticketJourneyRepo:         rdb.NewTicketJourneyRepository(db, newAnnouncer()),
 		organizerRepo:             rdb.NewOrganizerRepository(db, newAnnouncer()),
 		identityVerificationRepo:  rdb.NewIdentityVerificationRepository(db),
@@ -273,10 +273,14 @@ func (w *apiWiring) buildCatalogue() error {
 	// The API stores and confirms EmailVerifications; the workflow worker
 	// sends their emails.
 	w.emailVerificationUC = usecase.NewEmailVerificationUseCase(w.userRepo, rdb.NewEmailVerificationRepository(db, newAnnouncer()), codeKey,
-		nil, nil, w.workflows, rdb.NewTransactor(w.db), time.Now, logger)
+		nil, nil, w.workflows, rdb.NewTransactor(w.db), time.Now, usecase.EmailVerificationLimits{
+			PerUser:    cfg.Limits.VerificationEmailsPerUser,
+			PerUserDay: cfg.Limits.VerificationEmailsPerUserDay,
+			PerAddress: cfg.Limits.VerificationEmailsPerAddress,
+		}, logger)
 	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newAnnouncer()), w.userRepo, w.workflows, time.Now, logger)
 
-	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), cfg.Server.HandlerTimeout, time.Now, logger)
+	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), cfg.Server.HandlerTimeout, noFirstFollowSearches, time.Now, logger)
 	w.concertUC = concertUC
 	// Map catalog (Google Maps Places API) that members pick event venues
 	// from, and that gives a Venue made on approval its coordinates.
@@ -285,7 +289,7 @@ func (w *apiWiring) buildCatalogue() error {
 		return err
 	}
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog, rdb.NewTransactor(w.db))
-	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, rdb.NewSimilarArtistRepository(db), catalog, catalog, wikidataClient, w.artistCache, cfg.Server.HandlerTimeout, time.Now, logger)
+	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, rdb.NewSimilarArtistRepository(db), catalog, catalog, wikidataClient, w.artistCache, cfg.Server.HandlerTimeout, cfg.Limits.NewArtistsPerHour, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
 	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, rdb.NewTransactor(w.db), w.businessMetrics, logger)
 	return nil
@@ -872,6 +876,7 @@ func (w *apiWiring) adminServer() *server.ConnectServer {
 	// consumer server's w.authFunc, and shares the rate limiter and health
 	// checker with the consumer server.
 	adminServerCfg := cfg.Server
+	adminServerCfg.MaxRequestBytes = 0
 	adminServerCfg.Port = cfg.Server.AdminPort
 	adminServerCfg.AllowedOrigins = cfg.Server.AdminAllowedOrigins
 	adminInterceptors := []connect.ServerInterceptor{auth.NewRequireRoleInterceptor("admin")}
@@ -947,6 +952,7 @@ func (w *apiWiring) organizerServer() *server.ConnectServer {
 	// signInLinksClientWindow. No fan, admin or reception services are
 	// registered here.
 	organizerServerCfg := cfg.Server
+	organizerServerCfg.MaxRequestBytes = 0
 	organizerServerCfg.Port = cfg.Server.OrganizerPort
 	organizerServerCfg.AllowedOrigins = cfg.Server.OrganizerAllowedOrigins
 	organizerInterceptors := []connect.ServerInterceptor{
@@ -973,6 +979,7 @@ func (w *apiWiring) receptionServer() *server.ConnectServer {
 	// reception-api workload, apart from the organizer console's workload and
 	// database role.
 	receptionServerCfg := cfg.Server
+	receptionServerCfg.MaxRequestBytes = 0
 	receptionServerCfg.Port = cfg.Server.ReceptionPort
 	receptionServerCfg.AllowedOrigins = cfg.Server.ReceptionAllowedOrigins
 	receptionInterceptors := []connect.ServerInterceptor{

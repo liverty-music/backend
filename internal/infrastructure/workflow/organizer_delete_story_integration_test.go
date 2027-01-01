@@ -118,7 +118,7 @@ func TestRetireAnOrganizerStory_DiscoveredConcertOutlivesIt(t *testing.T) {
 	_, err = admin.Get(ctx, &organizerv1.GetRequest{OrganizerId: id})
 	assert.ErrorIs(t, err, apperr.ErrNotFound, "the Organizer is gone")
 	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(db, announcer), rdb.NewConcertRepository(db, announcer), venueRepo,
-		seriesRepo, organizerRepo, nil, nil, nil, nil, nil, nil, nil, nil, usecase.SearchFreshness{}, 30*time.Second, time.Now, logger)
+		seriesRepo, organizerRepo, nil, nil, nil, nil, nil, nil, nil, nil, usecase.SearchFreshness{}, 30*time.Second, 70, time.Now, logger)
 	got, err := handler.NewConcertHandler(concerts, nil, nil, nil, logger).ListByArtist(ctx,
 		&concertv1.ListByArtistRequest{ArtistId: &entityv1.ArtistId{Value: artistID}})
 	require.NoError(t, err)

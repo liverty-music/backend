@@ -160,7 +160,7 @@ func storyFan(t *testing.T, db *rdb.Database, name, lang, tz string) string {
 	id := seedUser(t, db, name+"@test.com", "ext-"+name)
 	_, err := db.Pool.Exec(ctx, `UPDATE users SET preferred_language = $2, time_zone = $3 WHERE id = $1`, id, lang, tz)
 	require.NoError(t, err)
-	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer).Create(ctx, &entity.PushSubscription{
+	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10).Create(ctx, &entity.PushSubscription{
 		UserID: id, Endpoint: "https://push.example/" + name, P256dh: "p256dh", Auth: "auth",
 	}))
 	return id
@@ -238,7 +238,7 @@ func newStoryDeps(t *testing.T, db *rdb.Database) *storyDeps {
 		users:  rdb.NewUserRepository(db, testAnnouncer),
 		logger: logger,
 	}
-	pushSubs := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
+	pushSubs := rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10)
 	subjects := usecase.SubjectDeps{
 		Now:           time.Now,
 		Users:         d.users,
@@ -514,7 +514,7 @@ func TestStory_GetRemindedOfTicketSaleMilestones(t *testing.T) {
 
 	// The next scan sends nothing again, including to the fan without a
 	// browser who registers one later.
-	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer).Create(ctx, &entity.PushSubscription{
+	require.NoError(t, rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10).Create(ctx, &entity.PushSubscription{
 		UserID: noBrowser, Endpoint: "https://push.example/nobrowser", P256dh: "p256dh", Auth: "auth",
 	}))
 	requested, err = scan.ScanDueReminders(ctx)

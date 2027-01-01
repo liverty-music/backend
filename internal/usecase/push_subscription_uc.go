@@ -20,8 +20,13 @@ type PushSubscriptionUseCase interface {
 	// userID; the previous owner no longer has it. PushSubscription.Create
 	// announces a new or changed subscription (PUSH_SUBSCRIPTION.subscribed).
 	//
+	// The endpoint has to be the push address of a browser's push service
+	// ([entity.ParsePushEndpoint]).
+	//
 	// # Possible errors
 	//
+	//   - InvalidArgument: the endpoint is not such a push address; nothing is
+	//     stored.
 	//   - Unavailable: the announcement could not be recorded; nothing is
 	//     stored.
 	//   - Internal: subscription persistence failure.
@@ -70,6 +75,9 @@ func NewPushSubscriptionUseCase(
 
 // Create registers or updates the push subscription for the given (userID, endpoint) pair.
 func (uc *pushSubscriptionUseCase) Create(ctx context.Context, userID, endpoint, p256dh, auth string) (*entity.PushSubscription, error) {
+	if _, err := entity.ParsePushEndpoint(endpoint); err != nil {
+		return nil, err
+	}
 	sub := &entity.PushSubscription{
 		UserID:   userID,
 		Endpoint: endpoint,

@@ -48,9 +48,9 @@ func newOfficialSiteRefreshTestDeps(t *testing.T) *officialSiteRefreshTestDeps {
 	// was looked up.
 	d.artistRepo.EXPECT().Get(mock.Anything, mock.Anything).
 		RunAndReturn(func(_ context.Context, id string) (*entity.Artist, error) {
-			for _, a := range followedArtists(19) {
-				if a.ID == id {
-					return a, nil
+			for _, f := range followedArtists(19) {
+				if f.Artist.ID == id {
+					return f.Artist, nil
 				}
 			}
 			return &entity.Artist{ID: id, MBID: d.mbidNow}, nil
@@ -309,14 +309,23 @@ func TestOfficialSiteRefreshBatchSize(t *testing.T) {
 }
 
 // followedArtists returns n distinct followed artists.
-func followedArtists(n int) []*entity.Artist {
-	artists := make([]*entity.Artist, n)
+func followedArtists(n int) []*entity.AnyFollowedArtist {
+	artists := make([]*entity.AnyFollowedArtist, n)
 	for i := range n {
-		artists[i] = &entity.Artist{
+		artists[i] = &entity.AnyFollowedArtist{Artist: &entity.Artist{
 			ID:   fmt.Sprintf("artist-%03d", i),
 			Name: fmt.Sprintf("Artist %03d", i),
 			MBID: fmt.Sprintf("00000000-0000-0000-0000-000000000%03d", i),
-		}
+		}}
+	}
+	return artists
+}
+
+// artistsOf returns the artists of the followed artists, in order.
+func artistsOf(followed []*entity.AnyFollowedArtist) []*entity.Artist {
+	artists := make([]*entity.Artist, len(followed))
+	for i, f := range followed {
+		artists[i] = f.Artist
 	}
 	return artists
 }
@@ -333,7 +342,7 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 		d := newOfficialSiteRefreshTestDeps(t)
 		// 40 artists are due; ListStaleOfficialSite returns the first 19 of
 		// them because the run asks for ceil(133 / 7) = 19.
-		due := followedArtists(19)
+		due := artistsOf(followedArtists(19))
 
 		d.followRepo.EXPECT().ListAll(ctx).Return(followedArtists(133), nil).Once()
 		d.artistRepo.EXPECT().ListStaleOfficialSite(ctx, mock.Anything, age, 19).Return(due, nil).Once()
@@ -363,7 +372,7 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 		t.Parallel()
 		d := newOfficialSiteRefreshTestDeps(t)
 
-		d.followRepo.EXPECT().ListAll(ctx).Return([]*entity.Artist{}, nil).Once()
+		d.followRepo.EXPECT().ListAll(ctx).Return([]*entity.AnyFollowedArtist{}, nil).Once()
 
 		got, err := d.uc.RefreshDueOfficialSites(ctx)
 
@@ -377,7 +386,7 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 	t.Run("Consecutive failures", func(t *testing.T) {
 		t.Parallel()
 		d := newOfficialSiteRefreshTestDeps(t)
-		due := followedArtists(5)
+		due := artistsOf(followedArtists(5))
 
 		d.followRepo.EXPECT().ListAll(ctx).Return(followedArtists(35), nil).Once()
 		d.artistRepo.EXPECT().ListStaleOfficialSite(ctx, mock.Anything, age, 5).Return(due, nil).Once()
@@ -397,7 +406,7 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 	t.Run("a single failure does not stop the run", func(t *testing.T) {
 		t.Parallel()
 		d := newOfficialSiteRefreshTestDeps(t)
-		due := followedArtists(3)
+		due := artistsOf(followedArtists(3))
 
 		d.followRepo.EXPECT().ListAll(ctx).Return(followedArtists(21), nil).Once()
 		d.artistRepo.EXPECT().ListStaleOfficialSite(ctx, mock.Anything, age, 3).Return(due, nil).Once()
@@ -419,7 +428,7 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 		t.Parallel()
 		d := newOfficialSiteRefreshTestDeps(t)
 		runCtx, cancel := context.WithCancel(ctx)
-		due := followedArtists(3)
+		due := artistsOf(followedArtists(3))
 
 		d.followRepo.EXPECT().ListAll(runCtx).Return(followedArtists(21), nil).Once()
 		d.artistRepo.EXPECT().ListStaleOfficialSite(runCtx, mock.Anything, age, 3).Return(due, nil).Once()
@@ -440,7 +449,7 @@ func TestOfficialSiteRefreshUseCase_RefreshDueOfficialSites(t *testing.T) {
 		t.Parallel()
 		d := newOfficialSiteRefreshTestDeps(t)
 		runCtx, cancel := context.WithCancel(ctx)
-		due := followedArtists(3)
+		due := artistsOf(followedArtists(3))
 		d.followRepo.EXPECT().ListAll(runCtx).Return(followedArtists(21), nil).Once()
 		d.artistRepo.EXPECT().ListStaleOfficialSite(runCtx, mock.Anything, age, 3).Return(due, nil).Once()
 		d.siteCatalog.EXPECT().ListOfficialSiteRelations(runCtx, due[0].MBID).

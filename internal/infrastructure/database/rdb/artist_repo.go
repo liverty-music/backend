@@ -267,6 +267,19 @@ func scanArtist(scan func(dest ...any) error, extra ...any) (*entity.Artist, err
 	return &a, nil
 }
 
+// countArtistsRegisteredSinceQuery counts by the primary key: a UUIDv7 id
+// starts with the time it was made.
+const countArtistsRegisteredSinceQuery = `SELECT count(*) FROM artists WHERE id >= $1`
+
+// CountRegisteredSince implements [entity.ArtistRepository].
+func (r *ArtistRepository) CountRegisteredSince(ctx context.Context, since time.Time) (int, error) {
+	var count int
+	if err := r.db.Pool.QueryRow(ctx, countArtistsRegisteredSinceQuery, entity.FirstIDAt(since)).Scan(&count); err != nil {
+		return 0, toAppErr(err, "failed to count the new artists")
+	}
+	return count, nil
+}
+
 // Create registers the given artists neither of whose MBIDs is the mbid or
 // listening_mbid of a registered artist, with an unnest bulk insert, under the
 // lock UpdateMBID and UpdateMergedMBID share. An MBID of such an artist that

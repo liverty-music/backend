@@ -19,6 +19,7 @@ func validWebhookSettings() WebhookSettings {
 	return WebhookSettings{
 		Port:                   9090,
 		PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
+		MaxRequestBytes:        1048576,
 	}
 }
 
@@ -29,6 +30,7 @@ func TestLoad_ServerConfig(t *testing.T) {
 		want    *ServerConfig
 		wantErr bool
 	}{
+		// @spec components/infrastructure/fan/api/server/rate-limiting "Default values when not configured"
 		{
 			name: "load with default values",
 			envVars: map[string]string{
@@ -85,7 +87,8 @@ func TestLoad_ServerConfig(t *testing.T) {
 					OrganizerPort:           8091,
 					ReceptionPort:           8092,
 					OrganizerAllowedOrigins: nil,
-					RateLimit:               RateLimitConfig{AuthRPS: 100, AuthBurst: 200, AnonRPS: 30, AnonBurst: 60},
+					RateLimit:               RateLimitConfig{AuthRPS: 10, AuthBurst: 100, AnonRPS: 30, AnonBurst: 60},
+					MaxRequestBytes:         262144,
 				},
 				Webhook: WebhookSettings{
 					Port:                   9090,
@@ -94,6 +97,7 @@ func TestLoad_ServerConfig(t *testing.T) {
 					ReadTimeout:            5 * time.Second,
 					IdleTimeout:            620 * time.Second,
 					PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
+					MaxRequestBytes:        1048576,
 				},
 				GCP: GCPConfig{
 					ProjectID: "test-project",
@@ -107,6 +111,13 @@ func TestLoad_ServerConfig(t *testing.T) {
 				},
 				VAPID: VAPIDConfig{
 					Contact: "mailto:support@liverty-music.app",
+				},
+				Limits: APILimitsConfig{
+					VerificationEmailsPerAddress: 3,
+					VerificationEmailsPerUser:    3,
+					VerificationEmailsPerUserDay: 10,
+					NewArtistsPerHour:            1500,
+					PushSubscriptionsPerUser:     10,
 				},
 				FanWebBaseURL: "http://localhost:9000",
 				Stripe:        StripeConfig{},
@@ -180,7 +191,8 @@ func TestLoad_ServerConfig(t *testing.T) {
 					OrganizerPort:           8091,
 					ReceptionPort:           8092,
 					OrganizerAllowedOrigins: nil,
-					RateLimit:               RateLimitConfig{AuthRPS: 100, AuthBurst: 200, AnonRPS: 30, AnonBurst: 60},
+					RateLimit:               RateLimitConfig{AuthRPS: 10, AuthBurst: 100, AnonRPS: 30, AnonBurst: 60},
+					MaxRequestBytes:         262144,
 				},
 				Webhook: WebhookSettings{
 					Port:                   9090,
@@ -189,6 +201,7 @@ func TestLoad_ServerConfig(t *testing.T) {
 					ReadTimeout:            5 * time.Second,
 					IdleTimeout:            620 * time.Second,
 					PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
+					MaxRequestBytes:        1048576,
 				},
 				GCP: GCPConfig{
 					ProjectID: "custom-project",
@@ -202,6 +215,13 @@ func TestLoad_ServerConfig(t *testing.T) {
 				},
 				VAPID: VAPIDConfig{
 					Contact: "mailto:support@liverty-music.app",
+				},
+				Limits: APILimitsConfig{
+					VerificationEmailsPerAddress: 3,
+					VerificationEmailsPerUser:    3,
+					VerificationEmailsPerUserDay: 10,
+					NewArtistsPerHour:            1500,
+					PushSubscriptionsPerUser:     10,
 				},
 				FanWebBaseURL: "https://liverty-music.app",
 				Stripe:        StripeConfig{},
@@ -786,6 +806,13 @@ func TestServerConfig_Validate_StripePropagation(t *testing.T) {
 			Issuer:              "https://test-issuer.com",
 			JWKSRefreshInterval: 15 * time.Minute,
 		},
+		Limits: APILimitsConfig{
+			VerificationEmailsPerAddress: 3,
+			VerificationEmailsPerUser:    3,
+			VerificationEmailsPerUserDay: 10,
+			NewArtistsPerHour:            1500,
+			PushSubscriptionsPerUser:     10,
+		},
 		FanWebBaseURL: "https://liverty-music.app",
 		Stripe: StripeConfig{
 			SecretKey: "sk_test_x",
@@ -873,6 +900,7 @@ func validNonLocalServerConfig(workload string) *ServerConfig {
 		Webhook: WebhookSettings{
 			Port:                   9090,
 			PreAccessTokenAudience: "urn:liverty-music:webhook:pre-access-token",
+			MaxRequestBytes:        1048576,
 			LoginEventSigningKey:   "login-key",
 		},
 		JWT: JWTConfig{
@@ -1622,4 +1650,26 @@ func TestSeriesImageProcessorConfig_ReadsNoDatabaseStorageOrSecret(t *testing.T)
 		}
 		assert.Contains(t, own, name)
 	}
+}
+
+// @spec components/infrastructure/fan/api/server/rate-limiting "Custom authenticated rate limit"
+func TestLoad_CustomRateLimit(t *testing.T) {
+	for k, v := range map[string]string{
+		"ENVIRONMENT":           "local",
+		"DATABASE_NAME":         "defaultdb",
+		"DATABASE_USER":         "defaultuser",
+		"GCP_PROJECT_ID":        "test-project",
+		"OIDC_ISSUER_URL":       "https://test-issuer.com",
+		"FAN_WEB_BASE_URL":      "http://localhost:9000",
+		"RATE_LIMIT_AUTH_RPS":   "50",
+		"RATE_LIMIT_AUTH_BURST": "100",
+	} {
+		t.Setenv(k, v)
+	}
+
+	cfg, err := Load[ServerConfig]()
+
+	require.NoError(t, err)
+	assert.InDelta(t, 50, cfg.Server.RateLimit.AuthRPS, 0)
+	assert.Equal(t, 100, cfg.Server.RateLimit.AuthBurst)
 }

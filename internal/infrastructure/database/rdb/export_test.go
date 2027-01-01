@@ -52,3 +52,7 @@ var BoundEntryCreation = boundEntryCreation
 
 // ListSimilarArtistsQuery is exposed for the test of its plan.
 const ListSimilarArtistsQuery = listSimilarArtistsQuery
+
+// CountArtistsRegisteredSinceQuery is the query of
+// ArtistRepository.CountRegisteredSince, for its plan.
+const CountArtistsRegisteredSinceQuery = countArtistsRegisteredSinceQuery

@@ -41,7 +41,7 @@ func TestEmailVerification_StrangerAtTheMistypedAddress(t *testing.T) {
 	workflows := ucmocks.NewMockWorkflows(t)
 	workflows.EXPECT().Start(mock.Anything, usecase.WorkflowSendEmailVerification, mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 	uc := usecase.NewEmailVerificationUseCase(users, verifications, key, entitymocks.NewMockEmailVerificationMailer(t), nil,
-		workflows, rdb.NewTransactor(db), time.Now, logger)
+		workflows, rdb.NewTransactor(db), time.Now, usecase.EmailVerificationLimits{PerUser: 3, PerUserDay: 10, PerAddress: 3}, logger)
 
 	fan := newVerificationFan(t, users, "")
 	stranger := newVerificationFan(t, users, "")

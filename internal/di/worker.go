@@ -138,6 +138,7 @@ func registerDeliveries(ctx context.Context, rt *workflow.Runtime, cfg *config.W
 	}
 	b := newReceiverBuilder(ctx, receiverSettings{
 		local: cfg.IsLocal(), fanartTVAPIKey: cfg.FanartTVAPIKey, vapid: cfg.VAPID, gcp: cfg.GCP,
+		firstFollowSearchLimit: cfg.FirstFollowSearchLimit,
 	}, db, workflows, analyticsClient, logger)
 	handlers, externals, err := b.handlers()
 	if err != nil {
@@ -255,7 +256,7 @@ func registerSearchConcerts(ctx context.Context, rt *workflow.Runtime, cfg *conf
 		workflows,
 		infratelemetry.NewBusinessMetrics(),
 		analyticsClient,
-		searchFreshness(&cfg.GCP), servesNoCalls, time.Now,
+		searchFreshness(&cfg.GCP), servesNoCalls, noFirstFollowSearches, time.Now,
 		logger,
 	)
 	if err := rt.RegisterRateLimitedQueue(usecase.ConcertSearchQueue, usecase.ConcertSearchQueueStarts, usecase.ConcertSearchQueuePeriod); err != nil {
@@ -371,7 +372,7 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 	}
 	notifications := usecase.NewNotificationUseCase(
 		rdb.NewNotificationRepository(db),
-		rdb.NewPushSubscriptionRepository(db, announcer),
+		rdb.NewPushSubscriptionRepository(db, announcer, storesNoSubscriptions),
 		infrawebpush.NewSender(cfg.VAPID.PublicKey, cfg.VAPID.PrivateKey, cfg.VAPID.Contact),
 		workflows, infratelemetry.NewBusinessMetrics(), logger,
 		workerNotificationDeps(cfg, db, announcer, japanTime, logger, orderRepo, subjects),
@@ -389,7 +390,7 @@ func registerNotificationWorkflows(ctx context.Context, rt *workflow.Runtime, cf
 	reminders := usecase.NewTicketSaleReminderDeliveryUseCase(
 		rdb.NewTicketSaleReminderRepository(db),
 		rdb.NewNotificationRepository(db),
-		rdb.NewPushSubscriptionRepository(db, announcer),
+		rdb.NewPushSubscriptionRepository(db, announcer, storesNoSubscriptions),
 		subjects, workflows,
 		infratelemetry.NewBusinessMetrics(), logger,
 	)
@@ -463,7 +464,7 @@ func registerEmailVerificationWorkflows(rt *workflow.Runtime, cfg *config.Worker
 	verifications := rdb.NewEmailVerificationRepository(db, announcer)
 	emailVerifications := usecase.NewEmailVerificationUseCase(rdb.NewUserRepository(db, announcer), verifications, codeKey,
 		newEmailVerificationMailer(verifications, codeKey, &cfg.AccountEmailConfig, logger), newEmailUseCase(db, cfg.Postmark, logger),
-		nil, rdb.NewTransactor(db), time.Now, logger)
+		nil, rdb.NewTransactor(db), time.Now, usecase.EmailVerificationLimits{}, logger)
 	workflow.Register(rt, usecase.WorkflowSendEmailVerification, emailVerifications.RunSend)
 }
 

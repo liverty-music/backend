@@ -58,9 +58,13 @@ func run(ctx context.Context, bootLogger *logging.Logger) error {
 	ctx, runSpan := telemetry.StartJobRun(ctx, "sales-phase-discovery")
 	defer runSpan.End()
 
-	artists, err := app.FollowRepo.ListAll(ctx)
+	followed, err := app.FollowRepo.ListAll(ctx)
 	if err != nil {
 		return err
+	}
+	artists := make([]*entity.Artist, len(followed))
+	for i, f := range followed {
+		artists[i] = f.Artist
 	}
 
 	app.Logger.Info(ctx, "sales-phase-discovery: artists loaded",

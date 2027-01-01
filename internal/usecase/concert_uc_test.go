@@ -87,7 +87,7 @@ func newConcertTestDeps(t *testing.T) *concertTestDeps {
 	}
 	d.starts = captureStarts(d.workflows)
 	d.signals = captureAnalytics(d.analytics, nil)
-	uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo, d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), d.analytics, testFreshness, testCallTimeout, time.Now, logger)
+	uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo, d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), d.analytics, testFreshness, testCallTimeout, 70, time.Now, logger)
 	d.uc = uc
 	return d
 }

@@ -67,13 +67,13 @@ func TestPushSubscriptionUseCase_Create(t *testing.T) {
 		// @spec components/usecase/push-subscription/create "Fan enables push on a new browser"
 		d := newPushNotificationTestDeps(t)
 		d.pushSubRepo.EXPECT().Create(ctx, mock.MatchedBy(func(s *entity.PushSubscription) bool {
-			return s.UserID == "user-1" && s.Endpoint == "https://push/1" && s.P256dh == "k" && s.Auth == "a"
+			return s.UserID == "user-1" && s.Endpoint == "https://fcm.googleapis.com/fcm/send/1" && s.P256dh == "k" && s.Auth == "a"
 		})).RunAndReturn(func(_ context.Context, s *entity.PushSubscription) error {
 			s.ID = "sub-new"
 			return nil
 		}).Once()
 
-		got, err := d.uc.Create(ctx, "user-1", "https://push/1", "k", "a")
+		got, err := d.uc.Create(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1", "k", "a")
 
 		require.NoError(t, err)
 		assert.Equal(t, "sub-new", got.ID)
@@ -88,7 +88,7 @@ func TestPushSubscriptionUseCase_Create(t *testing.T) {
 			return nil
 		}).Once()
 
-		got, err := d.uc.Create(ctx, "user-1", "https://push/1", "k2", "a2")
+		got, err := d.uc.Create(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1", "k2", "a2")
 
 		require.NoError(t, err)
 		assert.Equal(t, "sub-existing", got.ID)
@@ -100,7 +100,7 @@ func TestPushSubscriptionUseCase_Create(t *testing.T) {
 		d := newPushNotificationTestDeps(t)
 		d.pushSubRepo.EXPECT().Create(ctx, mock.Anything).Return(apperr.ErrUnavailable).Once()
 
-		_, err := d.uc.Create(ctx, "user-1", "https://push/1", "k", "a")
+		_, err := d.uc.Create(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1", "k", "a")
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -191,9 +191,9 @@ func TestPushSubscriptionUseCase_Delete(t *testing.T) {
 		// @spec components/usecase/push-subscription/delete "Fan disables push on one browser"
 		d := newPushNotificationTestDeps(t)
 		// Only the named browser is removed; the repository keeps the other.
-		d.pushSubRepo.EXPECT().Delete(ctx, "user-1", "https://push/1").Return(nil).Once()
+		d.pushSubRepo.EXPECT().Delete(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1").Return(nil).Once()
 
-		assert.NoError(t, d.uc.Delete(ctx, "user-1", "https://push/1"))
+		assert.NoError(t, d.uc.Delete(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1"))
 	})
 
 	t.Run("browser not registered", func(t *testing.T) {
@@ -209,9 +209,9 @@ func TestPushSubscriptionUseCase_Delete(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/push-subscription/delete "Removal fails"
 		d := newPushNotificationTestDeps(t)
-		d.pushSubRepo.EXPECT().Delete(ctx, "user-1", "https://push/1").Return(apperr.ErrUnavailable).Once()
+		d.pushSubRepo.EXPECT().Delete(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1").Return(apperr.ErrUnavailable).Once()
 
-		assert.ErrorIs(t, d.uc.Delete(ctx, "user-1", "https://push/1"), apperr.ErrUnavailable)
+		assert.ErrorIs(t, d.uc.Delete(ctx, "user-1", "https://fcm.googleapis.com/fcm/send/1"), apperr.ErrUnavailable)
 	})
 }
 

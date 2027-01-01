@@ -192,6 +192,16 @@ type FollowedArtist struct {
 	CreateTime time.Time
 }
 
+// AnyFollowedArtist is an artist at least one fan follows, as
+// [FollowRepository.ListAll] lists it.
+type AnyFollowedArtist struct {
+	// Artist is the followed artist, with its id, name, MBID and ActivityEnded.
+	Artist *Artist
+	// OldestFollowCreateTime is the create time of the oldest Follow of the
+	// artist that is still there.
+	OldestFollowCreateTime time.Time
+}
+
 // Follower is the artist-perspective read model for a user following an artist.
 // Used by ListFollowers to return followers with hype for notification filtering.
 type Follower struct {
@@ -293,12 +303,13 @@ type FollowRepository interface {
 	ListByUser(ctx context.Context, userID string) ([]*FollowedArtist, error)
 
 	// ListAll retrieves all distinct artists followed by any user, each with
-	// its id, name, MBID and ActivityEnded.
+	// its id, name, MBID and ActivityEnded, and the create time of its oldest
+	// present Follow. The artists are in no particular order.
 	//
 	// # Possible errors:
 	//
 	//   - Internal: database query failure.
-	ListAll(ctx context.Context) ([]*Artist, error)
+	ListAll(ctx context.Context) ([]*AnyFollowedArtist, error)
 
 	// ListFollowers retrieves all users following the given artist along with
 	// their hype level. User entities are partially populated with ID, Home, and

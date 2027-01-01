@@ -158,7 +158,7 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 	s.mailer = &storyMailer{}
 	notifications := func(workflows usecase.Workflows) usecase.NotificationUseCase {
 		return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db),
-			rdb.NewPushSubscriptionRepository(db, testAnnouncer), nil, workflows, noStoryMetrics{}, logger,
+			rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10), nil, workflows, noStoryMetrics{}, logger,
 			usecase.OrderConfirmationDeps{
 				Now:            time.Now,
 				Orders:         orderRepo,

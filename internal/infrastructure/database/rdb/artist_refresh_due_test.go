@@ -56,7 +56,7 @@ func TestArtistUseCase_RefreshDue_DueArtists(t *testing.T) {
 		cleanArtistsAndMerges(t, db)
 		mb := newStoryMusicBrainz()
 		day := slot7Day
-		uc := usecase.NewArtistUseCase(repo, nil, nil, nil, mb, mb, nil, nil, 30*time.Second, func() time.Time { return day }, logger)
+		uc := usecase.NewArtistUseCase(repo, nil, nil, nil, mb, mb, nil, nil, 30*time.Second, 1500, func() time.Time { return day }, logger)
 		return mb, func(days int) usecase.ArtistRefreshSummary {
 			t.Helper()
 			day = slot7Day.AddDate(0, 0, days)

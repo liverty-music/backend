@@ -22,7 +22,7 @@ import (
 // against the given mocks and clock.
 func newRefreshUseCase(t *testing.T, repo *mocks.MockArtistRepository, idManager *mocks.MockArtistIdentityManager, clock usecase.Clock) usecase.ArtistUseCase {
 	t.Helper()
-	return usecase.NewArtistUseCase(repo, nil, nil, nil, idManager, nil, nil, nil, testCallTimeout, clock, newTestLogger(t))
+	return usecase.NewArtistUseCase(repo, nil, nil, nil, idManager, nil, nil, nil, testCallTimeout, 1500, clock, newTestLogger(t))
 }
 
 func TestArtistUseCase_Refresh(t *testing.T) {
@@ -192,7 +192,7 @@ func TestArtistUseCase_Refresh_MergedMBID(t *testing.T) {
 		logs := &bytes.Buffer{}
 		logger, err := logging.New(logging.WithFormat(logging.FormatJSON), logging.WithWriter(logs))
 		require.NoError(t, err)
-		uc := usecase.NewArtistUseCase(repo, nil, nil, nil, idManager, nil, nil, nil, testCallTimeout, time.Now, logger)
+		uc := usecase.NewArtistUseCase(repo, nil, nil, nil, idManager, nil, nil, nil, testCallTimeout, 1500, time.Now, logger)
 
 		idManager.EXPECT().GetArtist(anyCtx, oldMBID).Return(&entity.Artist{Name: "New Name", MBID: answer, ActivityEnded: true}, nil).Once()
 		name := repo.EXPECT().UpdateName(anyCtx, artistID, oldMBID, "New Name").Return(true, nil).Once()

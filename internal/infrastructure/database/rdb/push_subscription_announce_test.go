@@ -18,7 +18,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
+	repo := rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10)
 
 	newFan := func(t *testing.T) string {
 		t.Helper()
@@ -107,7 +107,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		// @spec components/entity/push-subscription/create "Announcement cannot be recorded"
 		fan, endpoint := newFan(t), newEndpoint()
 
-		err := rdb.NewPushSubscriptionRepository(db, failingAnnouncer{}).Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"})
+		err := rdb.NewPushSubscriptionRepository(db, failingAnnouncer{}, 10).Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"})
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		_, n := stored(t, endpoint)
@@ -146,7 +146,7 @@ func TestPushSubscriptionRepository_Announces(t *testing.T) {
 		fan, endpoint := newFan(t), newEndpoint()
 		require.NoError(t, repo.Create(ctx, &entity.PushSubscription{UserID: fan, Endpoint: endpoint, P256dh: "k1", Auth: "a1"}))
 
-		err := rdb.NewPushSubscriptionRepository(db, failingAnnouncer{}).Delete(ctx, fan, endpoint)
+		err := rdb.NewPushSubscriptionRepository(db, failingAnnouncer{}, 10).Delete(ctx, fan, endpoint)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		_, n := stored(t, endpoint)

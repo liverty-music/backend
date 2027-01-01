@@ -3,7 +3,11 @@ package entity
 
 import (
 	"context"
+	"net/url"
 	"strings"
+
+	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
 )
 
 // PushSubscription represents a browser Web Push API subscription registered by a user.
@@ -42,6 +46,11 @@ type PushSubscriptionRepository interface {
 	// always writes the row's actual stored id back into sub.ID, so the
 	// caller never sees an id that was never stored — including on update,
 	// where sub.ID may differ from the row's id on entry.
+	//
+	// A user keeps at most a fixed number of subscriptions (10 by default).
+	// When Create stores one that gives the user more, it removes the user's
+	// oldest ones together with the change, keeping the one just stored. The
+	// removal is announced to nobody, because the fan did not turn it off.
 	//
 	// # Possible errors:
 	//
@@ -117,23 +126,58 @@ const (
 	PushDeviceFamilyFirefox PushDeviceFamily = "firefox"
 	// PushDeviceFamilyWindows is Windows Push Notification Services.
 	PushDeviceFamilyWindows PushDeviceFamily = "windows"
-	// PushDeviceFamilyOther is any other push service.
+	// PushDeviceFamilyOther is a push address that is none of a known push
+	// service, which no new subscription has.
 	PushDeviceFamilyOther PushDeviceFamily = "other"
 )
 
-// DeviceFamily tells the subscription's device family from the host of its
-// push address; a host not listed is Other.
-func (s *PushSubscription) DeviceFamily() PushDeviceFamily {
+// The hosts of the push services of the browsers the product sends to. A
+// suffix starts with a dot and stands for every host under the domain, as
+// Apple documents *.push.apple.com and Microsoft *.notify.windows.com.
+const (
+	pushHostFCM     = "fcm.googleapis.com"
+	pushHostApple   = ".push.apple.com"
+	pushHostMozilla = "updates.push.services.mozilla.com"
+	pushHostWindows = ".notify.windows.com"
+)
+
+// ParsePushEndpoint tells which browser's push service a push address belongs
+// to. A push address is an https address whose host is the push service of
+// Chrome and Android, of Apple, of Firefox or of Windows; the host alone
+// decides.
+//
+// # Possible errors
+//
+//   - InvalidArgument: the address is not such a push address. The error does
+//     not carry the address, which identifies a browser.
+func ParsePushEndpoint(endpoint string) (PushDeviceFamily, error) {
+	invalid := apperr.New(codes.InvalidArgument, "the push address is not one of a browser's push service")
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" {
+		return "", invalid
+	}
+	host := strings.ToLower(u.Hostname())
 	switch {
-	case strings.Contains(s.Endpoint, "fcm.googleapis.com"):
-		return PushDeviceFamilyAndroid
-	case strings.Contains(s.Endpoint, "web.push.apple.com"):
-		return PushDeviceFamilyApple
-	case strings.Contains(s.Endpoint, "updates.push.services.mozilla.com"):
-		return PushDeviceFamilyFirefox
-	case strings.Contains(s.Endpoint, ".notify.windows.com"):
-		return PushDeviceFamilyWindows
+	case host == pushHostFCM:
+		return PushDeviceFamilyAndroid, nil
+	case strings.HasSuffix(host, pushHostApple):
+		return PushDeviceFamilyApple, nil
+	case host == pushHostMozilla:
+		return PushDeviceFamilyFirefox, nil
+	case strings.HasSuffix(host, pushHostWindows):
+		return PushDeviceFamilyWindows, nil
 	default:
+		return "", invalid
+	}
+}
+
+// DeviceFamily tells the subscription's device family from the host of its
+// push address. An address [ParsePushEndpoint] refuses, which only a
+// subscription stored before the check can have, is Other.
+func (s *PushSubscription) DeviceFamily() PushDeviceFamily {
+	family, err := ParsePushEndpoint(s.Endpoint)
+	if err != nil {
 		return PushDeviceFamilyOther
 	}
+	return family
 }

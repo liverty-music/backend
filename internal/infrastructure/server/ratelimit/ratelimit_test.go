@@ -128,6 +128,19 @@ func TestLimiter_Allow(t *testing.T) {
 	})
 }
 
+// A fan who signs up has their guest data sent in one go, under the limit of
+// production: 10 requests a second with a burst of 100.
+// @spec components/infrastructure/fan/api/server/rate-limiting "Guest data merged at sign-up"
+func TestLimiter_ServesAGuestsDataAtSignUp(t *testing.T) {
+	t.Parallel()
+	l := ratelimit.NewLimiter(ratelimit.Config{AuthRPS: 10, AuthBurst: 100, AnonRPS: 30, AnonBurst: 60}, time.Hour, newFakeClock().Now)
+	defer func() { _ = l.Close() }()
+
+	for i := range 80 {
+		require.True(t, l.Allow("user:new-fan", true), "call %d", i+1)
+	}
+}
+
 func TestLimiter_NewKeyGetsFullBurst(t *testing.T) {
 	t.Parallel()
 

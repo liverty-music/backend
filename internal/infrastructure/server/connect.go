@@ -127,11 +127,11 @@ func interceptorChain(logger *logging.Logger, rateLimiter *ratelimit.Limiter, ex
 // Kubernetes probes. It has no access log, tracing, error-handling, auth
 // bridge or validation; health checks are called every few seconds and those
 // layers add noise without operational value.
-func newHealthMux(logger *logging.Logger, healthHandler HealthHandlerFunc) *http.ServeMux {
+func newHealthMux(logger *logging.Logger, healthHandler HealthHandlerFunc, mountOptions ...connecthttp.Option) *http.ServeMux {
 	healthServer := connect.NewServer(newRecoverInterceptor(logger))
 	healthHandler(healthServer)
 	healthMux := http.NewServeMux()
-	connecthttp.Mount(healthMux, healthServer)
+	connecthttp.Mount(healthMux, healthServer, mountOptions...)
 	return healthMux
 }
 
@@ -160,15 +160,21 @@ func NewConnectServer(
 	interceptors := interceptorChain(logger, rateLimiter, extraInterceptors)
 
 	// RPC services share one connect.Server, mounted on the protected mux.
-	// connecthttp.Mount keeps v2's default 4 MiB per-message read limit.
+	// A message larger than the read limit, after any compression is undone,
+	// fails with ResourceExhausted before the rest of it is read. Without a
+	// configured limit, connect's default of 4 MiB applies.
+	var mountOptions []connecthttp.Option
+	if serverCfg.MaxRequestBytes > 0 {
+		mountOptions = append(mountOptions, connecthttp.WithReadMaxBytes(serverCfg.MaxRequestBytes))
+	}
 	rpcServer := connect.NewServer(interceptors...)
 	for _, handlerFunc := range handlerFuncs {
 		handlerFunc(rpcServer)
 	}
 	protectedMux := http.NewServeMux()
-	connecthttp.Mount(protectedMux, rpcServer)
+	connecthttp.Mount(protectedMux, rpcServer, mountOptions...)
 
-	healthMux := newHealthMux(logger, healthHandler)
+	healthMux := newHealthMux(logger, healthHandler, mountOptions...)
 
 	// Wrap protected mux with authn middleware (default-deny)
 	authMiddleware := authn.NewMiddleware(authFunc)

@@ -29,6 +29,9 @@ type receiverSettings struct {
 	fanartTVAPIKey string
 	vapid          config.VAPIDConfig
 	gcp            config.GCPConfig
+	// firstFollowSearchLimit is how many artists may have been searched in the
+	// last 24 hours for a first follow still to start a search.
+	firstFollowSearchLimit int
 }
 
 // receiverBuilder builds the usecases and the handlers of the receivers, and
@@ -122,7 +125,7 @@ func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 	// The receivers call only ArtistUseCase.RunVerifyMBID, which needs the
 	// repository, the catalog and the knowledge base; the chart lookups and
 	// their cache belong to the API server.
-	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, nil, catalog, catalog, describer, nil, servesNoCalls, time.Now, logger)
+	artistUC := usecase.NewArtistUseCase(b.artistRepo, nil, nil, nil, catalog, catalog, describer, nil, servesNoCalls, registersNoMatches, time.Now, logger)
 	artistImageSyncUC := usecase.NewArtistImageSyncUseCase(b.artistRepo, fanart, time.Now, logger)
 
 	concertUC := b.concertUseCase()
@@ -157,7 +160,7 @@ func (b *receiverBuilder) useCases(catalog musicCatalog, describer entity.Namesa
 // emails of purchases, sold listings, lost entries and ended entries.
 func (b *receiverBuilder) notificationUseCase() (usecase.NotificationUseCase, error) {
 	cfg, db, logger := b.cfg, b.db, b.logger
-	return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db), rdb.NewPushSubscriptionRepository(db, newAnnouncer()),
+	return usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db), rdb.NewPushSubscriptionRepository(db, newAnnouncer(), storesNoSubscriptions),
 		infrawebpush.NewSender(cfg.vapid.PublicKey, cfg.vapid.PrivateKey, cfg.vapid.Contact), b.workflows, infratelemetry.NewBusinessMetrics(), logger,
 		// SendEventCancelled lists the Orders of the event; the rest is read by
 		// the workflows.
@@ -196,7 +199,7 @@ func (b *receiverBuilder) concertUseCase() usecase.ConcertUseCase {
 		b.workflows,
 		infratelemetry.NewBusinessMetrics(),
 		b.analyticsClient,
-		searchFreshness(&cfg.gcp), servesNoCalls, time.Now,
+		searchFreshness(&cfg.gcp), servesNoCalls, cfg.firstFollowSearchLimit, time.Now,
 		logger,
 	)
 }

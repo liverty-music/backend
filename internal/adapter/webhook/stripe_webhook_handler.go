@@ -88,7 +88,7 @@ func (h *StripeWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		h.logger.Warn(ctx, "stripe webhook: failed to read request body",
 			slog.String("error", err.Error()))
-		http.Error(w, "bad request", http.StatusBadRequest)
+		answerUnreadableBody(w, err)
 		return
 	}
 
