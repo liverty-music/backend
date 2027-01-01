@@ -198,8 +198,9 @@ func newSeriesImageReceiver(ctx context.Context, cfg *config.WorkerConfig, db *r
 		usecase.StorageBuckets{Internal: cfg.StorageInternalBucket, Served: cfg.StorageBucket}, logger)), nil
 }
 
-// registerFollowPlanWorkflows registers the change of a fan's tier and the Sync
-// of a FollowPlan with its subscription. The worker's use case only runs them:
+// registerFollowPlanWorkflows registers the start of a paid plan, the change of
+// a fan's tier and the Sync of a FollowPlan with its subscription. The worker's
+// use case only runs them:
 // it starts none, sells no tier and opens no billing page.
 func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.FollowPlanSubscriptions, db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) {
 	plans := usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
@@ -211,6 +212,7 @@ func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.Foll
 		Now:           time.Now,
 		Logger:        logger,
 	})
+	workflow.Register(rt, usecase.WorkflowStartFollowPlan, plans.RunStart)
 	workflow.Register(rt, usecase.WorkflowChangeFollowPlan, plans.RunChange)
 	workflow.Register(rt, usecase.WorkflowSyncFollowPlan, plans.RunSync)
 }

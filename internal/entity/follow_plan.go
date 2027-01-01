@@ -241,9 +241,10 @@ type FollowPlanSubscription struct {
 	// PeriodEndTime is when the current period ends; set while Active or
 	// PaymentFailed.
 	PeriodEndTime *time.Time
-	// PaymentConfirmationSecret is what the fan's app completes the charge of an
-	// upgrade with while that charge waits for the fan; empty otherwise. It is
-	// never stored.
+	// PaymentConfirmationSecret is what the fan's app completes a charge with
+	// while that charge waits for the fan: the first payment of a Pending
+	// subscription that can still be made, or the charge of an upgrade; empty
+	// otherwise. It is never stored.
 	PaymentConfirmationSecret string
 }
 

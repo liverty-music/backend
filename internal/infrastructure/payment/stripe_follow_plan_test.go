@@ -1421,6 +1421,31 @@ func TestStripeFollowPlanSubscriptions_GetSubscription_WaitingUpgrade(t *testing
 		assert.Equal(t, "pi_1_secret_x", got.PaymentConfirmationSecret)
 	})
 
+	// @spec components/entity/follow-plan/get-subscription "First payment waiting"
+	t.Run("First payment waiting", func(t *testing.T) {
+		t.Parallel()
+		body := subscriptionBody("incomplete", hallPrice, map[string]any{"latest_invoice": invoiceWithSecret("open")})
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(body)}))
+
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		require.NoError(t, err)
+		assert.Equal(t, entity.FollowPlanSubscriptionPending, got.State)
+		assert.Equal(t, "pi_1_secret_x", got.PaymentConfirmationSecret)
+	})
+
+	// @spec components/entity/follow-plan/get-subscription "First payment lapsed"
+	t.Run("First payment lapsed", func(t *testing.T) {
+		t.Parallel()
+		body := subscriptionBody("incomplete_expired", hallPrice, map[string]any{"latest_invoice": invoiceWithSecret("void")})
+		plans := newFollowPlans(t, newFollowPlanStub(map[string]*stubResponse{getSub: ok(body)}))
+
+		got, err := plans.GetSubscription(context.Background(), "sub_1")
+
+		require.NoError(t, err)
+		assert.Empty(t, got.PaymentConfirmationSecret)
+	})
+
 	// @spec components/entity/follow-plan/get-subscription "Upgrade paid"
 	t.Run("Upgrade paid", func(t *testing.T) {
 		t.Parallel()
