@@ -517,7 +517,7 @@ COMMENT ON TABLE concert_searches IS 'Tracks when each artist was last searched 
 COMMENT ON COLUMN concert_searches.artist_id IS 'Reference to the artist that was searched';
 COMMENT ON COLUMN concert_searches.search_time IS 'Timestamp of the most recent external search';
 COMMENT ON COLUMN concert_searches.status IS 'Search job status: pending, completed, or failed';
-COMMENT ON COLUMN concert_searches.last_find_time IS 'Timestamp of the most recent search that discovered at least one new concert; NULL if none ever found';
+COMMENT ON COLUMN concert_searches.last_find_time IS 'When a batch of found concerts last completed: each of them was then stored or staged for review; NULL if never';
 
 -- Ticket journeys table (per-fan ticket acquisition tracking)
 CREATE TABLE IF NOT EXISTS ticket_journeys (

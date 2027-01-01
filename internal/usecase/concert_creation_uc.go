@@ -33,6 +33,10 @@ type ConcertCreationUseCase interface {
 	//   - otherwise → published. The events of one series are stored in one
 	//     Concert.Create call, which announces CONCERT.created so follower
 	//     notifications fire immediately.
+	//
+	// At the end it records the find of the Artist (ConcertSearch.MarkFound),
+	// also when every event was staged or already stored. A batch that fails
+	// records none.
 	CreateFromDiscovered(ctx context.Context, data entity.ConcertDiscoveredData) error
 
 	// RunCreateFromDiscovered is the create-from-discovered workflow a concert
@@ -71,6 +75,7 @@ type concertCreationUseCase struct {
 	venueRepo            entity.VenueRepository
 	concertRepo          entity.ConcertRepository
 	seriesRepo           entity.SeriesRepository
+	concertSearchRepo    entity.ConcertSearchRepository
 	placeSearcher        entity.VenuePlaceSearcher
 	analytics            AnalyticsClient
 	clock                Clock
@@ -88,6 +93,7 @@ func NewConcertCreationUseCase(
 	venueRepo entity.VenueRepository,
 	concertRepo entity.ConcertRepository,
 	seriesRepo entity.SeriesRepository,
+	concertSearchRepo entity.ConcertSearchRepository,
 	placeSearcher entity.VenuePlaceSearcher,
 	analytics AnalyticsClient,
 	clock Clock,
@@ -101,6 +107,7 @@ func NewConcertCreationUseCase(
 		venueRepo:            venueRepo,
 		concertRepo:          concertRepo,
 		seriesRepo:           seriesRepo,
+		concertSearchRepo:    concertSearchRepo,
 		placeSearcher:        placeSearcher,
 		analytics:            analytics,
 		clock:                clock,
@@ -175,8 +182,9 @@ func (uc *concertCreationUseCase) reportIngest(ctx context.Context, artistID str
 	sendSystemSignalAs(ctx, uc.analytics, uc.logger, EventConcertIngestCompleted, mark.ID, mark.Time, props)
 }
 
-// ingest stores the batch and returns what it did, which is what it had done
-// before failing when it fails. places holds the places looked up so far.
+// ingest stores the batch, records the find of its Artist and returns what it
+// did, which is what it had done before failing when it fails. places holds the
+// places looked up so far.
 func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.ConcertDiscoveredData, places map[string]pickedPlace) (ingestTally, error) {
 	// Unknown-start events the batch has filled or matched, across all its
 	// series, so each takes at most one found start time.
@@ -200,6 +208,11 @@ func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.Concer
 		if err := uc.createSeriesFromDiscovered(ctx, data.ArtistID, series, listing, places, claimed, named, tally); err != nil {
 			return *tally, err
 		}
+	}
+	// The find keeps the Artist from being searched for the discovery window,
+	// so it is recorded only with the concerts it stands for.
+	if err := uc.concertSearchRepo.MarkFound(ctx, data.ArtistID); err != nil {
+		return *tally, fmt.Errorf("record the find of artist %s: %w", data.ArtistID, err)
 	}
 	return *tally, nil
 }

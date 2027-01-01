@@ -26,8 +26,9 @@ type ConcertSearch struct {
 	SearchTime time.Time
 	// Status is the current state of the search job.
 	Status ConcertSearchStatus
-	// LastFindTime is the timestamp of the most recent search that discovered
-	// at least one new concert. Zero means no discovery has ever been recorded.
+	// LastFindTime is when a batch of found concerts last completed: each of
+	// them was then stored or staged for review. Zero means no find has ever
+	// been recorded.
 	LastFindTime time.Time
 }
 
@@ -43,10 +44,10 @@ func (sl *ConcertSearch) IsPending(now time.Time, timeout time.Duration) bool {
 	return sl.Status == ConcertSearchStatusPending && now.Sub(sl.SearchTime) < timeout
 }
 
-// WasRecentlyDiscovered reports whether a new concert was discovered for this
-// artist within the given window. Returns false when no discovery has ever been
-// recorded (LastFindTime is zero), so an artist that never yielded a concert is
-// never skipped on this basis.
+// WasRecentlyDiscovered reports whether the last find of this artist is within
+// the given window. Returns false when no find has ever been recorded
+// (LastFindTime is zero), so an artist that never yielded a concert is never
+// skipped on this basis.
 func (sl *ConcertSearch) WasRecentlyDiscovered(now time.Time, window time.Duration) bool {
 	if sl.LastFindTime.IsZero() {
 		return false
@@ -125,9 +126,9 @@ type ConcertSearchRepository interface {
 	//  - Internal: If the update fails.
 	UpdateStatus(ctx context.Context, artistID string, searchTime time.Time, status ConcertSearchStatus) error
 
-	// MarkFound records that a search discovered at least one new concert by
-	// setting the artist's last_find_time to the current time. It assumes the
-	// row already exists (created by the pending Upsert before the search).
+	// MarkFound records a find by setting the artist's last find time to the
+	// current time. For an artist without a concert search it changes nothing
+	// and succeeds.
 	//
 	// # Possible errors
 	//

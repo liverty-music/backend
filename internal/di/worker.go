@@ -519,6 +519,7 @@ func registerCreateFromDiscovered(ctx context.Context, rt *workflow.Runtime, cfg
 		rdb.NewVenueRepository(db),
 		rdb.NewConcertRepository(db, announcer),
 		rdb.NewSeriesRepository(db, announcer),
+		rdb.NewConcertSearchRepository(db),
 		placeSearcher,
 		analyticsClient, time.Now,
 		logger,
