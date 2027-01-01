@@ -284,8 +284,8 @@ github.com/josharian/native v1.1.0 h1:uuaP0hAbW7Y4l0ZRQ6C9zfb7Mg1mbFKry/xzDAfmtL
 github.com/josharian/native v1.1.0/go.mod h1:7X/raswPFr05uY3HiLlYeyQntB6OO7E/d2Cu7qoaN2w=
 github.com/jsimonetti/rtnetlink/v2 v2.0.1 h1:xda7qaHDSVOsADNouv7ukSuicKZO7GgVUCXxpaIEIlM=
 github.com/jsimonetti/rtnetlink/v2 v2.0.1/go.mod h1:7MoNYNbb3UaDHtF8udiJo/RH6VsTKP1pqKLUTVCvToE=
-github.com/jwx-go/jwkfetch/v4 v4.0.4 h1:fKgCdegz9WTnBAemDCj1QzPZYIuobg9k2qo+HZkXgmA=
-github.com/jwx-go/jwkfetch/v4 v4.0.4/go.mod h1:dTGEkaGuxg9vcCR1F2Dk+TnwmXcZpeUGahNWKtbcKu8=
+github.com/jwx-go/jwkfetch/v4 v4.1.0 h1:YEtpjXJxKcLsfNlQ8z2X1EMfE+7CT1DN1Y+qkpybAXw=
+github.com/jwx-go/jwkfetch/v4 v4.1.0/go.mod h1:IkQAOQ0nzpLNp0YjsJJm18+l1ezvi/D6J60/LaLZOp4=
 github.com/kelseyhightower/envconfig v1.4.0 h1:Im6hONhd3pLkfDFsbRgu68RDNkGF1r3dvMUtDTo2cv8=
 github.com/kelseyhightower/envconfig v1.4.0/go.mod h1:cccZRl6mQpaq41TPp5QxidR+Sa3axMbJDNb//FQX6Gg=
 github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
@@ -314,10 +314,10 @@ github.com/lestrrat-go/blackmagic v1.0.4 h1:IwQibdnf8l2KoO+qC3uT4OaTWsW7tuRQXy9T
 github.com/lestrrat-go/blackmagic v1.0.4/go.mod h1:6AWFyKNNj0zEXQYfTMPfZrAXUWUfTIZ5ECEUEJaijtw=
 github.com/lestrrat-go/dsig v1.5.0 h1:LH1PTowBMbEsPHqEiBoELCvzpnnL35S+CNKC/2D0mF8=
 github.com/lestrrat-go/dsig v1.5.0/go.mod h1:bewaRWYa6Rb68eTvMbJQl88t7loWCZ2/nPMnGRQYmsg=
-github.com/lestrrat-go/httpcc v1.0.1 h1:ydWCStUeJLkpYyjLDHihupbn2tYmZ7m22BGkcvZZrIE=
-github.com/lestrrat-go/httpcc v1.0.1/go.mod h1:qiltp3Mt56+55GPVCbTdM9MlqhvzyuL6W/NMDA8vA5E=
-github.com/lestrrat-go/httprc/v3 v3.0.6 h1:4FpLQ18KK/ypPbVU3NLWJNRvH3kcYiqKqWfKGqNWxxI=
-github.com/lestrrat-go/httprc/v3 v3.0.6/go.mod h1:mSMtkZW92Z98M5YoNNztbRGxbXHql7tSitCvaxvo9l0=
+github.com/lestrrat-go/httpcc v1.0.2 h1:1J20DLLFhBEU9Gf3E30LPY/TKn/cOTzDDxhX+QfvD3c=
+github.com/lestrrat-go/httpcc v1.0.2/go.mod h1:qiltp3Mt56+55GPVCbTdM9MlqhvzyuL6W/NMDA8vA5E=
+github.com/lestrrat-go/httprc/v3 v3.0.7 h1:1NdHGWhAzibo5HH55HDcR/+AyddIFac6c4POzMc3vS4=
+github.com/lestrrat-go/httprc/v3 v3.0.7/go.mod h1:5NmXvlVmq1eDUQjwVjkjCxFHAFig5LuC2Aa2dL/yyEk=
 github.com/lestrrat-go/jwx/v4 v4.8.0 h1:V/fvJfPMZtdpEcMkkWYitPGgugZ6JI2a/D6uEKI5dFU=
 github.com/lestrrat-go/jwx/v4 v4.8.0/go.mod h1:6g6O9f0Y1U6yAiKK7aLyaXIkYJv8HWnBQKkUnnPGrn0=
 github.com/lestrrat-go/option/v2 v2.0.0 h1:XxrcaJESE1fokHy3FpaQ/cXW8ZsIdWcdFzzLOcID3Ss=
