@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
+	"buf.build/go/protovalidate"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/stretchr/testify/assert"
@@ -59,12 +61,17 @@ func TestValidateDisplayName(t *testing.T) {
 			t.Parallel()
 
 			err := entity.ValidateDisplayName(&tt.value)
+			// The wire contract carries the same rule, so one table holds both.
+			protoErr := protovalidate.Validate(&entityv1.DisplayName{Value: tt.value})
 
 			if tt.valid {
 				assert.NoError(t, err)
+				assert.NoError(t, protoErr)
 				return
 			}
 			assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+			var violation *protovalidate.ValidationError
+			assert.ErrorAs(t, protoErr, &violation)
 		})
 	}
 

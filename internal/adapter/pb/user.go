@@ -121,9 +121,9 @@ func GetExternalUserID(ctx context.Context) (string, error) {
 // preferred_language and display_name fields are client-provided data accepted at signup.
 // No name is taken from the sign-in identity.
 //
-// preferred_language is optional in the proto; an absent field returns an empty string
-// via GetPreferredLanguage(), which is passed through to the entity as-is. The
-// repository treats empty string as a NULL preferred_language in the database.
+// preferred_language is required: the proto's validation rejects a request
+// without an ISO 639-1 two-letter code, and the repository refuses a User
+// without one.
 func NewUserFromCreateRequest(claims *authctx.Claims, req *userv1.CreateRequest) *entity.NewUser {
 	if claims == nil {
 		return nil
