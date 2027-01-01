@@ -55,11 +55,15 @@ func newChainTestServer(t *testing.T, handlerErr func() error) *httptest.Server 
 func newChainServer(t *testing.T, cfg config.ServerSettings, handlerErr func() error) *server.ConnectServer {
 	t.Helper()
 
+	return newLimitedChainServer(t, cfg, newTestRateLimiter(t), handlerErr)
+}
+
+// newLimitedChainServer is newChainServer with the given rate limiter.
+func newLimitedChainServer(t *testing.T, cfg config.ServerSettings, rateLimiter *ratelimit.Limiter, handlerErr func() error) *server.ConnectServer {
+	t.Helper()
+
 	logger, err := logging.New()
 	require.NoError(t, err)
-
-	rateLimiter := ratelimit.NewLimiter(ratelimit.Config{AuthRPS: 100, AuthBurst: 100, AnonRPS: 100, AnonBurst: 100}, time.Minute, time.Now)
-	t.Cleanup(func() { _ = rateLimiter.Close() })
 
 	authFunc := auth.NewAuthFunc(authmocks.NewMockTokenValidator(t), map[string]bool{chainPublicProcedure: true})
 
@@ -182,4 +186,25 @@ func TestConnectServer_ServesHealthCheckWithoutSignIn(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, grpchealth.StatusServing, resp.Status)
+}
+
+// @spec components/infrastructure/fan/api/server/rate-limiting "Health check endpoints are exempt"
+func TestConnectServer_NeverRefusesAHealthCheck(t *testing.T) {
+	t.Parallel()
+	// One call, and no other for longer than the test runs.
+	rateLimiter := ratelimit.NewLimiter(ratelimit.Config{AuthRPS: 0.001, AuthBurst: 1, AnonRPS: 0.001, AnonBurst: 1}, time.Minute, time.Now)
+	t.Cleanup(func() { _ = rateLimiter.Close() })
+	srv := newLimitedChainServer(t, testServerSettings(fanOrigin), rateLimiter, func() error { return nil })
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	require.NoError(t, callChain(t, ts, chainPublicProcedure))
+	require.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(callChain(t, ts, chainPublicProcedure)), "the caller has used up its limit")
+
+	client := grpchealth.NewClient(connect.NewClient(connecthttp.NewTransport(ts.Client(), ts.URL, connecthttp.WithGRPC())))
+	for range 3 {
+		resp, err := client.Check(context.Background(), &grpchealth.CheckRequest{})
+
+		require.NoError(t, err)
+		assert.Equal(t, grpchealth.StatusServing, resp.Status)
+	}
 }

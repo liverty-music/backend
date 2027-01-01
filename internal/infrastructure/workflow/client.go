@@ -202,13 +202,7 @@ func (c *Client) Resume(ctx context.Context, id string) error {
 		return apperr.New(codes.FailedPrecondition,
 			"workflow "+id+" ended in "+string(s)+" and cannot be resumed; fork it from the step to run again")
 	}
-	var opts []dbos.ResumeWorkflowOption
-	if queue := found[0].QueueName; queue != "" {
-		// Without it DBOS resumes the run on its internal queue, outside the
-		// queue's concurrency.
-		opts = append(opts, dbos.WithResumeQueue(queue))
-	}
-	_, err = dbos.ResumeWorkflow[json.RawMessage](c.c, id, opts...)
+	_, err = dbos.ResumeWorkflow[json.RawMessage](c.c, id)
 	return toAppErr(err, "resume workflow "+id)
 }
 

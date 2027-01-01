@@ -55,6 +55,9 @@ func SendSignal(c *Client, id, topic, message string) error {
 	return dbos.Send(c.c, id, raw, topic)
 }
 
+// Cancel cancels the workflow id, as an admin does with the DBOS tools.
+func Cancel(c *Client, id string) error { return dbos.CancelWorkflow(c.c, id) }
+
 // TriggerSchedule runs the named schedule now instead of at its next tick and
 // returns the run's workflow id.
 func TriggerSchedule(c *Client, name string) (string, error) {

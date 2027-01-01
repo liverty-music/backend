@@ -1369,6 +1369,8 @@ func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
 
 	// The workflow is cancelled 24 hours after it starts and then writes nothing,
 	// so a search still trying to read by then would stay pending.
+	//
+	// @spec components/usecase/concert/search-new-concerts "Read fails for a whole day"
 	t.Run("fails when a read before the call still fails once the window has passed", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
