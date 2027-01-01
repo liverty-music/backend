@@ -452,6 +452,29 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("resumed after the subscription was started", func(t *testing.T) {
+		t.Parallel()
+		// A run that stops before the customer id is stored goes on with the
+		// customer it has: no second one is created.
+		d := newFollowPlanTestDeps(t)
+		d.lockRuns("user-1")
+		d.users.EXPECT().Get(mock.Anything, "user-1").Return(&entity.User{ID: "user-1", Email: "fan@example.com"}, nil)
+		d.plans.EXPECT().GetByUserID(mock.Anything, "user-1").Return(nil, apperr.ErrNotFound)
+		d.subscriptions.EXPECT().StartSubscription(mock.Anything, "user-1", entity.FollowPlanTierHall, (*string)(nil)).Return(started, nil).Once()
+		d.plans.EXPECT().Upsert(mock.Anything, mock.Anything).Return(apperr.New(codes.Internal, "the worker stops")).Once()
+		d.plans.EXPECT().Upsert(mock.Anything, mock.Anything).Return(nil).Once()
+		d.fanEmailSet("cus_new", 1)
+		flow := newReplayFlow()
+		in := usecase.StartFollowPlanRequest{UserID: "user-1", Tier: entity.FollowPlanTierHall}
+
+		_, err := d.uc.RunStart(ctx, flow, in)
+		require.Error(t, err)
+		result, err := d.uc.RunStart(ctx, flow, in)
+
+		require.NoError(t, err)
+		assert.Equal(t, usecase.StartFollowPlanResult{ProviderSubscriptionID: "sub_new"}, result)
+	})
+
 	t.Run("paid before the secret is read", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)

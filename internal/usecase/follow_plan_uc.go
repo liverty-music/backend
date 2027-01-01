@@ -380,51 +380,92 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	return sub.PaymentConfirmationSecret, nil
 }
 
-// RunStart implements FollowPlanUseCase.
+// RunStart implements FollowPlanUseCase. The call to the payment provider, the
+// store of the customer id and the email are steps of their own, so a run that
+// is resumed goes on with the customer it already has.
 func (uc *followPlanUseCase) RunStart(ctx context.Context, f Flow, in StartFollowPlanRequest) (StartFollowPlanResult, error) {
-	return Step(ctx, f, "start", func(ctx context.Context) (StartFollowPlanResult, error) {
-		subscriptionID, err := uc.startSubscription(ctx, in)
-		if errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) ||
-			errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
-			return StartFollowPlanResult{Refusal: newRefusal(err)}, nil
-		}
-		return StartFollowPlanResult{ProviderSubscriptionID: subscriptionID}, err
+	started, err := Step(ctx, f, "start", func(ctx context.Context) (startedFollowPlan, error) {
+		started, err := uc.startSubscription(ctx, in)
+		started.Refusal, err = startRefusal(err)
+		return started, err
 	}, WithMaxTries(1))
-}
-
-// startSubscription makes a subscription of in.Tier wait for the fan's first
-// payment and returns its id.
-func (uc *followPlanUseCase) startSubscription(ctx context.Context, in StartFollowPlanRequest) (string, error) {
-	// The plan can have become active while this run waited for its turn.
-	plan, err := uc.unpaidPlan(ctx, in.UserID)
-	if err != nil {
-		return "", err
+	if err != nil || started.Refusal != nil {
+		return StartFollowPlanResult{Refusal: started.Refusal}, err
 	}
-	started, err := uc.subscriptions.StartSubscription(ctx, in.UserID, in.Tier, plan.ProviderCustomerID)
-	if err != nil {
-		return "", err
-	}
-	if plan.ProviderCustomerID == nil {
-		if err := uc.storeCustomer(ctx, in.UserID, started.ProviderCustomerID); err != nil {
-			return "", err
+	if started.NewCustomer {
+		refusal, err := Step(ctx, f, "store-customer", func(ctx context.Context) (*Refusal, error) {
+			return startRefusal(uc.storeCustomer(ctx, in.UserID, started.ProviderCustomerID))
+		}, WithMaxTries(1))
+		if err != nil || refusal != nil {
+			return StartFollowPlanResult{Refusal: refusal}, err
 		}
 	}
 	// Only now is the customer id stored for certain. An address on a customer
 	// that no FollowPlan names would stay at the payment provider after the
 	// fan's account is deleted.
-	fan, err := uc.users.Get(ctx, in.UserID)
-	if err != nil {
-		return "", err
-	}
-	emailCtx, cancel := context.WithTimeout(ctx, customerEmailTimeout)
-	defer cancel()
-	if err := uc.subscriptions.SetCustomerEmail(emailCtx, started.ProviderCustomerID, fan.Email); err != nil {
-		return "", err
+	refusal, err := Step(ctx, f, "set-customer-email", func(ctx context.Context) (*Refusal, error) {
+		return startRefusal(uc.setNewCustomerEmail(ctx, in.UserID, started.ProviderCustomerID))
+	}, WithMaxTries(1))
+	if err != nil || refusal != nil {
+		return StartFollowPlanResult{Refusal: refusal}, err
 	}
 	uc.logger.Info(ctx, "follow plan subscription started",
 		slog.String("user_id", in.UserID), slog.String("tier", string(in.Tier)),
 		slog.String("provider_subscription_id", started.ProviderSubscriptionID))
-	return started.ProviderSubscriptionID, nil
+	return StartFollowPlanResult{ProviderSubscriptionID: started.ProviderSubscriptionID}, nil
+}
+
+// startedFollowPlan is what the step "start" of RunStart did, as it is
+// recorded. It has no field for the payment secret.
+type startedFollowPlan struct {
+	ProviderCustomerID     string `json:"provider_customer_id,omitempty"`
+	ProviderSubscriptionID string `json:"provider_subscription_id,omitempty"`
+	// NewCustomer is true when the FollowPlan had no customer id, which is then
+	// still to be stored.
+	NewCustomer bool     `json:"new_customer,omitempty"`
+	Refusal     *Refusal `json:"refusal,omitempty"`
+}
+
+// startRefusal turns an expected failure of a step of RunStart into its
+// refusal, so the caller gets its code and no admin is told; any other error,
+// and nil, are returned as they are.
+func startRefusal(err error) (*Refusal, error) {
+	if errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) ||
+		errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
+		return newRefusal(err), nil
+	}
+	return nil, err
+}
+
+// startSubscription makes a subscription of in.Tier wait for the fan's first
+// payment.
+func (uc *followPlanUseCase) startSubscription(ctx context.Context, in StartFollowPlanRequest) (startedFollowPlan, error) {
+	// The plan can have become active while this run waited for its turn.
+	plan, err := uc.unpaidPlan(ctx, in.UserID)
+	if err != nil {
+		return startedFollowPlan{}, err
+	}
+	started, err := uc.subscriptions.StartSubscription(ctx, in.UserID, in.Tier, plan.ProviderCustomerID)
+	if err != nil {
+		return startedFollowPlan{}, err
+	}
+	return startedFollowPlan{
+		ProviderCustomerID:     started.ProviderCustomerID,
+		ProviderSubscriptionID: started.ProviderSubscriptionID,
+		NewCustomer:            plan.ProviderCustomerID == nil,
+	}, nil
+}
+
+// setNewCustomerEmail gives the fan's current email to the customer record of
+// the subscription RunStart started.
+func (uc *followPlanUseCase) setNewCustomerEmail(ctx context.Context, userID, providerCustomerID string) error {
+	fan, err := uc.users.Get(ctx, userID)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, customerEmailTimeout)
+	defer cancel()
+	return uc.subscriptions.SetCustomerEmail(ctx, providerCustomerID, fan.Email)
 }
 
 // unpaidPlan returns the fan's FollowPlan, failing with FailedPrecondition
