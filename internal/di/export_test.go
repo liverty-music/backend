@@ -7,6 +7,7 @@ import (
 
 	"github.com/liverty-music/backend/internal/adapter/event"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	"github.com/liverty-music/backend/internal/infrastructure/server"
 	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/usecase"
@@ -35,8 +36,18 @@ func Receivers() []usecase.Receiver {
 // ListenersOf is listenersOf.
 var ListenersOf = listenersOf
 
-// APIPoolOptions is apiPoolOptions.
-var APIPoolOptions = apiPoolOptions
+// NewAPIDatabase is newAPIDatabase.
+var NewAPIDatabase = newAPIDatabase
+
+// APIWebhookServer builds the webhook server of an API server from cfg and db
+// as InitializeApp does.
+func APIWebhookServer(ctx context.Context, cfg *config.ServerConfig, db *rdb.Database, logger *logging.Logger) (*server.WebhookServer, error) {
+	w, err := newAPIWiring(ctx, cfg, db, logger)
+	if err != nil {
+		return nil, err
+	}
+	return w.webhookServer(), nil
+}
 
 // APICatalogue builds the use cases of an API server's catalogue from cfg as
 // InitializeApp does. close stops what they started.

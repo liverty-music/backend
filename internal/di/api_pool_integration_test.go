@@ -16,16 +16,16 @@ import (
 	"github.com/liverty-music/backend/pkg/config"
 )
 
-// newAPIPool returns a pool of conns connections with an API server's limits.
+// newAPIPool returns an API server's pool of conns connections.
 func newAPIPool(t *testing.T, conns int) *rdb.Database {
 	t.Helper()
 	database := testutil.NewDatabase(t)
 	logger, err := logging.New()
 	require.NoError(t, err)
-	db, err := rdb.New(context.Background(), config.DatabaseConfig{
+	db, err := di.NewAPIDatabase(context.Background(), config.DatabaseConfig{
 		Host: "localhost", Port: database.Port, Name: database.Name, User: "test-user", SSLMode: "disable", Schema: "app",
 		MaxOpenConns: conns, MaxIdleConns: conns, ConnMaxLifetime: 1800, MaxConnIdleTime: 600, HealthCheckPeriod: 60,
-	}, true, logger, di.APIPoolOptions()...)
+	}, true, logger)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	return db
