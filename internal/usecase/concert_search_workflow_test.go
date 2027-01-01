@@ -1367,6 +1367,59 @@ func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
 		})
 	})
 
+	// The workflow is cancelled 24 hours after it starts and then writes nothing,
+	// so a search still trying to read by then would stay pending.
+	t.Run("fails when a read before the call still fails once the window has passed", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			artist := searchedArtist()
+			in := firstAttempt(artist, usecase.SearchTriggerDaily)
+			d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, artist.ID).Return(&entity.ConcertSearch{
+				ArtistID: artist.ID, SearchTime: in.SearchTime, Status: entity.ConcertSearchStatusPending,
+			}, nil)
+			d.artistRepo.EXPECT().Get(mock.Anything, artist.ID).Return(artist, nil)
+			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, artist.ID).Return(nil, apperr.ErrNotFound)
+			d.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, artist.ID, mock.Anything).Return(nil, busy)
+			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
+			f := &backoffFlow{}
+
+			_, err := d.uc.RunSearch(context.Background(), f, in)
+
+			assert.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
+			assert.Less(t, time.Since(in.SearchTime), 24*time.Hour, "ended before the workflow is cancelled")
+			assert.Empty(t, d.signals.sent(usecase.EventConcertSearchCompleted), "Concert.Search was never called")
+		})
+	})
+
+	t.Run("reports the last call's error kind when reads fail after it until the window has passed", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			artist := searchedArtist()
+			in := firstAttempt(artist, usecase.SearchTriggerDaily)
+			d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, artist.ID).Return(&entity.ConcertSearch{
+				ArtistID: artist.ID, SearchTime: in.SearchTime, Status: entity.ConcertSearchStatusPending,
+			}, nil)
+			d.artistRepo.EXPECT().Get(mock.Anything, artist.ID).Return(artist, nil)
+			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, artist.ID).Return(nil, apperr.ErrNotFound)
+			d.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, artist.ID, mock.Anything).Return(nil, nil).Once()
+			d.concertRepo.EXPECT().ListUpcomingByArtist(mock.Anything, artist.ID, mock.Anything).Return(nil, busy)
+			d.concertCandidateRepo.EXPECT().ListPendingDedupKeysByArtist(mock.Anything, artist.ID).Return(nil, nil)
+			d.rejectedConcertRepo.EXPECT().ListByArtist(mock.Anything, artist.ID).Return(nil, nil)
+			d.searcher.EXPECT().Search(mock.Anything, artist, (*entity.OfficialSite)(nil), mock.Anything).
+				Return(nil, apperr.New(codes.DeadlineExceeded, "too slow")).Once()
+			expectStatus(d, artist.ID, entity.ConcertSearchStatusFailed)
+
+			_, err := d.uc.RunSearch(context.Background(), &backoffFlow{}, in)
+
+			assert.ErrorIs(t, err, apperr.ErrInternal, "a search that failed is reported")
+			sent := d.signals.sent(usecase.EventConcertSearchCompleted)
+			require.Len(t, sent, 1)
+			assert.Equal(t, "deadline_exceeded", sent[0]["error_code"])
+		})
+	})
+
 	// @spec components/usecase/concert/search-new-concerts "Permanent failure is reported"
 	t.Run("a permanent failure fails the search and is reported", func(t *testing.T) {
 		t.Parallel()

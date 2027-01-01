@@ -180,9 +180,9 @@ func (uc *concertUseCase) checkSearch(ctx context.Context, in ConcertSearchAttem
 // searchOnce reads what the search needs, calls the external search once and
 // returns the series left after leaving out the events already published or
 // pending review. It does not call the search once the search window has
-// passed. A read that fails with Unavailable or DeadlineExceeded is returned
-// as an error, so the step is tried again before anything was called; every
-// other failure is part of the result.
+// passed. A read that fails with Unavailable or DeadlineExceeded within the
+// window is returned as an error, so the step is tried again before anything
+// was called; every other failure is part of the result.
 //
 // Deduplication uses `(local_event_date, listed_venue_name)` matching via
 // `entity.FilterNewSeries`, aligned with the DB-level natural key
@@ -226,7 +226,7 @@ func (uc *concertUseCase) searchOnce(ctx context.Context, in ConcertSearchAttemp
 		return uc.readFailed(ctx, in, fmt.Errorf("failed to list rejected concerts: %w", err))
 	}
 
-	if !uc.clock().Before(in.SearchTime.Add(searchWindow)) {
+	if uc.searchWindowPassed(in) {
 		return searchCall{Busy: true, ErrorKind: in.LastErrorKind, EndTime: uc.clock()}, nil
 	}
 
@@ -271,17 +271,27 @@ func (uc *concertUseCase) logSearchFailure(ctx context.Context, in ConcertSearch
 	uc.logger.Error(ctx, "concert search failed", err, attrs...)
 }
 
+// searchWindowPassed reports whether it is too late for an attempt to call the
+// external search.
+func (uc *concertUseCase) searchWindowPassed(in ConcertSearchAttempt) bool {
+	return !uc.clock().Before(in.SearchTime.Add(searchWindow))
+}
+
 // readFailed turns the failure of a read before the external search into the
-// search step's outcome: a transient one, and any failure of a cancelled run,
-// is the step's error; any other fails the search.
+// search step's outcome. Any failure of a cancelled run, and a transient one
+// while the external search may still be called, is the step's error. Any other
+// fails the search: once the window has passed, more tries could end in no
+// call, and the run would be cancelled at its timeout with the ConcertSearch
+// left pending.
 func (uc *concertUseCase) readFailed(ctx context.Context, in ConcertSearchAttempt, err error) (searchCall, error) {
-	if isTransient(err) || ctx.Err() != nil {
+	transient := isTransient(err)
+	if ctx.Err() != nil || transient && !uc.searchWindowPassed(in) {
 		return searchCall{}, err
 	}
 	uc.logger.Error(ctx, "concert search could not read what it needs", err,
 		slog.String("artist_id", in.ArtistID),
 	)
-	return searchCall{ErrorKind: errorCode(err), EndTime: uc.clock()}, nil
+	return searchCall{Busy: transient, ErrorKind: errorCode(err), EndTime: uc.clock()}, nil
 }
 
 // filterNewSeries leaves out of scraped the events already published
@@ -532,8 +542,8 @@ func (uc *concertUseCase) searchWithRetries(ctx context.Context, f Flow, in Conc
 		}
 		if c.Busy {
 			// Too late to call again: the search ends as failed with what the
-			// last call said.
-			c.ErrorKind = cmp.Or(lastKind, in.LastErrorKind)
+			// last call said, or with why it was never called.
+			c.ErrorKind = cmp.Or(lastKind, in.LastErrorKind, c.ErrorKind)
 		}
 		c.Called = c.Called || called
 		return c, nil
