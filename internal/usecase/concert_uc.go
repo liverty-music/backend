@@ -97,6 +97,9 @@ type ConcertUseCase interface {
 	// # Possible errors
 	//
 	//  - InvalidArgument: no artist id is given.
+	//  - DeadlineExceeded: ctx's time ended while the store was read.
+	//  - Unavailable: the store cannot be reached, or the shared read ran
+	//    over its time.
 	//  - Internal: database query failure.
 	ListByArtist(ctx context.Context, artistID string) ([]*entity.Concert, error)
 
@@ -119,6 +122,9 @@ type ConcertUseCase interface {
 	//
 	// # Possible errors
 	//
+	//  - DeadlineExceeded: ctx's time ended while the store was read.
+	//  - Unavailable: the store cannot be reached, or the shared read ran
+	//    over its time.
 	//  - Internal: database query failure.
 	ListByArtists(ctx context.Context, artistIDs []string, home *entity.Home) ([]*entity.ProximityGroup, error)
 
@@ -320,7 +326,7 @@ func NewConcertUseCase(
 		freshness:            freshness,
 		clock:                clock,
 		logger:               logger,
-		artistConcerts:       newRecentReads(ArtistConcertsReuse, artistConcertsKept, func(c []*entity.Concert) int { return 1 + len(c) }),
+		artistConcerts:       newRecentReads(ArtistConcertsReuse, artistConcertsKept, func(c []*entity.Concert) int { return 1 + len(c) }, logger),
 	}
 }
 

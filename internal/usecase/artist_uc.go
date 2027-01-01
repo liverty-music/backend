@@ -101,7 +101,8 @@ type ArtistUseCase interface {
 	// # Possible errors:
 	//
 	//   - DeadlineExceeded: ctx's time ended while the store was read.
-	//   - Unavailable: the store cannot be reached.
+	//   - Unavailable: the store cannot be reached, or the shared read ran
+	//     over its time.
 	//   - Internal: database query failure.
 	ListTop(ctx context.Context, country string, tag string, limit int32) ([]*entity.Artist, error)
 
@@ -322,7 +323,7 @@ func NewArtistUseCase(
 		namesakes:      namesakes,
 		describer:      describer,
 		cache:          cache,
-		topArtists:     newRecentReads(TopArtistsReuse, topArtistsKept, func([]*entity.Artist) int { return 1 }),
+		topArtists:     newRecentReads(TopArtistsReuse, topArtistsKept, func([]*entity.Artist) int { return 1 }, logger),
 		clock:          clock,
 		logger:         logger,
 	}

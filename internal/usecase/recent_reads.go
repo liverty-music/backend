@@ -4,15 +4,20 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
 	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 )
 
-// sharedReadTimeout bounds a read that callers share.
-const sharedReadTimeout = 10 * time.Second
+// sharedReadTimeout bounds a read that callers share: the time an API gives a
+// call, so that the read does not end before the calls that wait for it.
+const sharedReadTimeout = 30 * time.Second
 
 // recentReads keeps what a read returned for each key, and answers from it
 // until it is age old, counted from when the read was sent. Calls for a key
@@ -24,6 +29,7 @@ type recentReads[V any] struct {
 	// dropped first.
 	limit  int
 	weight func(V) int
+	logger *logging.Logger
 
 	mu      sync.Mutex
 	kept    map[string]*list.Element // of *keptRead[V]
@@ -48,11 +54,12 @@ type pendingRead[V any] struct {
 	err    error
 }
 
-func newRecentReads[V any](age time.Duration, limit int, weight func(V) int) *recentReads[V] {
+func newRecentReads[V any](age time.Duration, limit int, weight func(V) int, logger *logging.Logger) *recentReads[V] {
 	return &recentReads[V]{
 		age:     age,
 		limit:   limit,
 		weight:  weight,
+		logger:  logger,
 		kept:    make(map[string]*list.Element),
 		pending: make(map[string]*pendingRead[V]),
 	}
@@ -66,7 +73,9 @@ func newRecentReads[V any](age time.Duration, limit int, weight func(V) int) *re
 // # Possible errors
 //
 //   - DeadlineExceeded: ctx's time ended while a read went on.
-//   - Any error of read.
+//   - Unavailable: the read ran over [sharedReadTimeout].
+//   - Internal: read panicked.
+//   - Any other error of read.
 func (r *recentReads[V]) of(ctx context.Context, keys []string, now Clock, read func(context.Context, []string) (map[string]V, error)) (map[string]V, error) {
 	values := make(map[string]V, len(keys))
 	own := &pendingRead[V]{done: make(chan struct{})}
@@ -124,9 +133,16 @@ func (r *recentReads[V]) run(ctx context.Context, pending *pendingRead[V], keys 
 	sendTime := now()
 
 	// Deferred, so that no waiter is left waiting when read ends the goroutine
-	// instead of returning (a test's mock does).
+	// instead of returning (a test's mock does), or panics. This goroutine is
+	// outside the RPC's recovery, so a panic not recovered here ends the
+	// process.
 	pending.err = apperr.New(codes.Internal, "the shared read did not return")
 	defer func() {
+		if p := recover(); p != nil {
+			r.logger.Error(readCtx, "Panic recovered in a shared read", fmt.Errorf("panic: %v", p),
+				slog.String("stack", string(debug.Stack())),
+			)
+		}
 		r.mu.Lock()
 		for _, key := range keys {
 			delete(r.pending, key)
@@ -138,7 +154,12 @@ func (r *recentReads[V]) run(ctx context.Context, pending *pendingRead[V], keys 
 		close(pending.done)
 	}()
 
-	pending.values, pending.err = read(readCtx, keys)
+	values, err := read(readCtx, keys)
+	// The read's own time ended, not the time of the calls that wait for it.
+	if err != nil && errors.Is(readCtx.Err(), context.DeadlineExceeded) {
+		err = apperr.Wrap(err, codes.Unavailable, "the shared read ran over its time")
+	}
+	pending.values, pending.err = values, err
 }
 
 // keep stores the value of the key, then drops the oldest values while they are

@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"bytes"
 	"context"
 	"slices"
 	"sync"
@@ -9,11 +10,14 @@ import (
 	"time"
 
 	"github.com/pannpers/go-apperr/apperr"
+	"github.com/pannpers/go-apperr/apperr/codes"
+	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 )
 
 // concertOf returns a concert of the performers on a day of October 2027.
@@ -235,5 +239,76 @@ func TestConcertUseCase_ListByArtists_ReusesReads(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, []string{"c1"}, groupedIDs(groups))
+	})
+}
+
+// endsWithItsContext answers as a repository whose query ends with ctx after
+// wait at the latest.
+func endsWithItsContext(wait time.Duration, concerts ...*entity.Concert) func(context.Context, string) ([]*entity.Concert, error) {
+	return func(ctx context.Context, _ string) ([]*entity.Concert, error) {
+		select {
+		case <-ctx.Done():
+			return nil, apperr.Wrap(ctx.Err(), codes.DeadlineExceeded, "failed to list concerts by artist")
+		case <-time.After(wait):
+			return concerts, nil
+		}
+	}
+}
+
+func TestConcertUseCase_SharedReadLimits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("gives a shared read the time an API gives a call", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").RunAndReturn(endsWithItsContext(29*time.Second, concertOf("c1", 1, "a1"))).Once()
+
+			got, err := d.uc.ListByArtist(ctx, "a1")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"c1"}, concertIDs(got))
+		})
+	})
+
+	// @spec components/infrastructure/backend/process/request-time-limits "Concert call over the limit"
+	t.Run("answers Unavailable to every waiting call when the shared read runs over it", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			d := newConcertTestDeps(t)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").RunAndReturn(endsWithItsContext(time.Hour)).Once()
+			start := time.Now()
+			first := make(chan error, 1)
+			go func() {
+				_, err := d.uc.ListByArtist(ctx, "a1")
+				first <- err
+			}()
+			time.Sleep(25 * time.Second)
+
+			// Its own time has only begun.
+			_, err := d.uc.ListByArtist(ctx, "a1")
+
+			assert.ErrorIs(t, err, apperr.ErrUnavailable)
+			assert.ErrorIs(t, <-first, apperr.ErrUnavailable)
+			assert.Equal(t, 30*time.Second, time.Since(start))
+		})
+	})
+
+	t.Run("answers Internal and logs a panic inside a shared read", func(t *testing.T) {
+		t.Parallel()
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+		require.NoError(t, err)
+		d := newConcertTestDeps(t)
+		uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, time.Now, logger)
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
+			RunAndReturn(func(context.Context, string) ([]*entity.Concert, error) { panic("broken row") }).Once()
+
+		_, err = uc.ListByArtist(ctx, "a1")
+
+		assert.ErrorIs(t, err, apperr.ErrInternal)
+		assert.Contains(t, logs.String(), `"level":"ERROR"`)
+		assert.Contains(t, logs.String(), "broken row")
 	})
 }
