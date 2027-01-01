@@ -49,6 +49,11 @@ if ((${#pkgs[@]} == 0)); then
   echo "pre-commit: no Go package changed"
   exit 0
 fi
+# The rest is heavy: run this script again under the lock, which sets
+# GATE_EXCLUSIVE. A commit without a Go package has ended above without waiting.
+if [[ -n "${GATE_LOCK:-}" && "${GATE_EXCLUSIVE:-}" != 1 ]]; then
+  exec $GATE_LOCK "$PWD/scripts/pre-commit.sh"
+fi
 echo "==> Packages: ${pkgs[*]}"
 
 echo "==> Checking gofmt..."
@@ -61,16 +66,16 @@ if ((${#gofiles[@]} > 0)); then
 fi
 
 echo "==> Running go vet..."
-${GATE_LOCK:-} go vet -tags=integration "${pkgs[@]}"
+go vet -tags=integration "${pkgs[@]}"
 
 echo "==> Running golangci-lint..."
-${GATE_LOCK:-} "$GOLANGCI_LINT" run --allow-serial-runners --timeout=3m --build-tags=integration "${pkgs[@]}"
+"$GOLANGCI_LINT" run --allow-serial-runners --timeout=3m --build-tags=integration "${pkgs[@]}"
 
 # Start the shared test PostgreSQL only when a test needs it: the database
 # tests reach it through internal/testutil.
 if go list -test -deps "${pkgs[@]}" | grep -qx 'github.com/liverty-music/backend/internal/testutil'; then
-  ${GATE_LOCK:-} scripts/test-postgres.sh up
+  scripts/test-postgres.sh up
 fi
 
 echo "==> Running go test..."
-${GATE_LOCK:-} go test "${pkgs[@]}"
+go test "${pkgs[@]}"

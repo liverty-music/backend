@@ -9,10 +9,11 @@ export GOLANG_PROTOBUF_REGISTRATION_CONFLICT := ignore
 
 # GATE_LOCK: in a commit or push gate, the local hooks pass a command here that
 # runs its arguments while no other gate runs a heavy command (dotfiles
-# .claude/hooks/gate-lock.sh). It goes before every command that keeps several
-# CPUs busy for more than a few seconds, and before the start of the shared test
-# PostgreSQL: two gates that create its container together conflict on the name.
-# Elsewhere it is empty.
+# .claude/hooks/gate-lock.sh). Elsewhere it is empty. Nearly every command of a
+# gate here keeps several CPUs busy, so `pre-push` takes the lock once for all of
+# them, and scripts/pre-commit.sh once it knows that a Go package changed. With
+# one turn for each command, a push queued behind the other gates five times and
+# took 15 minutes (2027-01-02).
 
 # golangci-lint is installed as the official release binary, the method its
 # docs recommend (https://golangci-lint.run/docs/welcome/install/local/); a
@@ -30,9 +31,9 @@ lint: $(GOLANGCI_LINT)
 	@echo "==> Checking gofmt..."
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	@echo "==> Running go vet..."
-	$(GATE_LOCK) go vet -tags=integration ./...
+	go vet -tags=integration ./...
 	@echo "==> Running golangci-lint..."
-	$(GATE_LOCK) $(GOLANGCI_LINT) run --allow-serial-runners --timeout=3m --build-tags=integration ./...
+	$(GOLANGCI_LINT) run --allow-serial-runners --timeout=3m --build-tags=integration ./...
 
 # The install script is taken from the same tag as the binary, and it verifies
 # the release tarball against the release's checksums. It downloads without a
@@ -63,7 +64,7 @@ check-event-catalog:
 ## prints on stdout is a difference: the go command also writes notices to stderr.
 modernize:
 	@echo "==> Checking go fix modernizers..."
-	@out=$$($(GATE_LOCK) go fix -diff ./...) && test -z "$$out" || { printf '%s\n' "$$out"; echo "go fix failed, or the code above needs it: run 'go fix ./...'"; exit 1; }
+	@out=$$(go fix -diff ./...) && test -z "$$out" || { printf '%s\n' "$$out"; echo "go fix failed, or the code above needs it: run 'go fix ./...'"; exit 1; }
 
 ## mocks: regenerate the testify mocks listed in .mockery.yml (mockery v3)
 mocks:
@@ -87,8 +88,8 @@ fix:
 ## shared by every checkout: it is started when it is not running and never
 ## recreated (scripts/test-postgres.sh).
 test:
-	$(GATE_LOCK) scripts/test-postgres.sh up
-	$(GATE_LOCK) go test ./...
+	scripts/test-postgres.sh up
+	go test ./...
 
 ## test-db-clean: drop the test templates and the databases that failed or killed
 ## tests left, unused for a day (run it when no test is running)
@@ -130,4 +131,5 @@ pre-commit: $(GOLANGCI_LINT)
 	GOLANGCI_LINT=$(GOLANGCI_LINT) scripts/pre-commit.sh
 
 ## pre-push: the push hook's checks, the whole of `make check`
-pre-push: check
+pre-push:
+	$(GATE_LOCK) $(MAKE) check
