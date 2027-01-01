@@ -274,6 +274,7 @@ func TestConcertUseCase_SharedReadLimits(t *testing.T) {
 	})
 
 	// @spec components/infrastructure/backend/process/request-time-limits "Concert call over the limit"
+	// @spec components/infrastructure/backend/process/request-time-limits "Shared read over the limit"
 	t.Run("answers Unavailable to every waiting call when the shared read runs over it", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -296,21 +297,41 @@ func TestConcertUseCase_SharedReadLimits(t *testing.T) {
 		})
 	})
 
-	t.Run("answers Internal and logs a panic inside a shared read", func(t *testing.T) {
+	// @spec components/infrastructure/backend/process/request-time-limits "Fault inside a shared read"
+	t.Run("answers Internal to every waiting call, logs the panic and goes on answering", func(t *testing.T) {
 		t.Parallel()
-		var logs bytes.Buffer
-		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
-		require.NoError(t, err)
-		d := newConcertTestDeps(t)
-		uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, testCallTimeout, time.Now, logger)
-		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
-			RunAndReturn(func(context.Context, string) ([]*entity.Concert, error) { panic("broken row") }).Once()
+		synctest.Test(t, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+			require.NoError(t, err)
+			d := newConcertTestDeps(t)
+			uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, testCallTimeout, time.Now, logger)
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
+				RunAndReturn(func(context.Context, string) ([]*entity.Concert, error) {
+					time.Sleep(time.Second)
+					panic("broken row")
+				}).Once()
+			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
+				Return([]*entity.Concert{concertOf("c1", 1, "a1")}, nil).Once()
+			first := make(chan error, 1)
+			go func() {
+				_, err := uc.ListByArtist(ctx, "a1")
+				first <- err
+			}()
+			synctest.Wait() // the read is under way
 
-		_, err = uc.ListByArtist(ctx, "a1")
+			_, err = uc.ListByArtist(ctx, "a1")
 
-		assert.ErrorIs(t, err, apperr.ErrInternal)
-		assert.Contains(t, logs.String(), `"level":"ERROR"`)
-		assert.Contains(t, logs.String(), "broken row")
+			assert.ErrorIs(t, err, apperr.ErrInternal)
+			assert.ErrorIs(t, <-first, apperr.ErrInternal)
+			assert.Contains(t, logs.String(), `"level":"ERROR"`)
+			assert.Contains(t, logs.String(), "broken row")
+
+			got, err := uc.ListByArtist(ctx, "a1")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"c1"}, concertIDs(got))
+		})
 	})
 }
 
