@@ -87,9 +87,10 @@ func discoveryWorkflowID(artistID string, searchTime time.Time) string {
 
 // RunCreateFromDiscovered is the create-from-discovered workflow. It stores
 // the search's batch in steps of one effect each: it looks the venues up at
-// the place catalog, stores everything in one transaction step, and sends the
-// signal of the batch under an id recorded before. A step that fails with
-// Unavailable is tried again with the same batch.
+// the place catalog, stores everything and the find of the Artist in one
+// transaction step, and sends the signal of the batch under an id recorded
+// before. A step that fails with Unavailable is tried again with the same
+// batch.
 func (uc *concertCreationUseCase) RunCreateFromDiscovered(ctx context.Context, f Flow, in entity.ConcertDiscoveredData) (struct{}, error) {
 	answers, err := Step(ctx, f, "look up the places", func(ctx context.Context) ([]placeAnswer, error) {
 		// A spent request limit of the place catalog passes.

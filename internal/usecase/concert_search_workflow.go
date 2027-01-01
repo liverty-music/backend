@@ -329,8 +329,9 @@ func (uc *concertUseCase) filterNewSeries(
 }
 
 // handOn starts create-from-discovered with the new concerts of a successful
-// search, once per search, records the discovery and ends the search. With no
-// new concert it starts nothing.
+// search, once per search, and ends the search. With no new concert it starts
+// nothing. The find is recorded by create-from-discovered, with the concerts it
+// stores.
 func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAttempt, call searchCall, called bool) (struct{}, error) {
 	events := entity.SumSeriesEvents(call.Series)
 	if events == 0 {
@@ -367,17 +368,24 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 		slog.Int("concert_count", events),
 	)
 
-	// Record the discovery so the discoveryWindow skip suppresses redundant
-	// re-searches until the next announcement cycle is likely.
-	_, markErr := Step(ctx, f, "hand-on", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.markSearchFound(ctx, in.ArtistID)
-	})
-	if errors.Is(markErr, apperr.ErrAborted) || errors.Is(markErr, apperr.ErrCanceled) {
-		return struct{}{}, markErr
+	recorded, err := f.Patched(ctx, "find-recorded-with-the-batch")
+	if err != nil {
+		return struct{}{}, err
+	}
+	var markErr error
+	if !recorded {
+		// A run that recorded this step before the find moved to the batch
+		// replays it.
+		_, markErr = Step(ctx, f, "hand-on", func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, uc.concertSearchRepo.MarkFound(ctx, in.ArtistID)
+		})
+		if errors.Is(markErr, apperr.ErrAborted) || errors.Is(markErr, apperr.ErrCanceled) {
+			return struct{}{}, markErr
+		}
 	}
 	// The concerts are handed on, so the search is completed even when its
-	// discovery could not be recorded: left pending, it would keep the Artist
-	// from being searched.
+	// find could not be recorded: left pending, it would keep the Artist from
+	// being searched.
 	if _, err := uc.endSearch(ctx, f, in, searchEnd{SeriesCount: len(call.Series), EventCount: events, Called: called}); err != nil {
 		return struct{}{}, err
 	}

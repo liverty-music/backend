@@ -129,9 +129,8 @@ func (r *ConcertSearchRepository) UpdateStatus(ctx context.Context, artistID str
 	return nil
 }
 
-// MarkFound records that a search for the artist discovered at least one new
-// concert by setting last_find_time to the current time. It assumes a row
-// already exists (the pending Upsert creates it before the search runs).
+// MarkFound sets the last find time of the artist's concert search to the
+// current time.
 func (r *ConcertSearchRepository) MarkFound(ctx context.Context, artistID string) error {
 	_, err := r.db.Pool.Exec(ctx, markConcertSearchFoundQuery, artistID)
 	if err != nil {

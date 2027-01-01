@@ -65,6 +65,7 @@ func TestCreateFromDiscovered_ProcessedAgain(t *testing.T) {
 		rdb.NewVenueRepository(db),
 		rdb.NewConcertRepository(db, testAnnouncer),
 		rdb.NewSeriesRepository(db, testAnnouncer),
+		rdb.NewConcertSearchRepository(db),
 		places, nil, time.Now, logger,
 	)
 	day := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -125,6 +126,7 @@ func TestCreateFromDiscovered_StagedAtVenueFoundByName(t *testing.T) {
 		candidates, venues,
 		rdb.NewConcertRepository(db, testAnnouncer),
 		rdb.NewSeriesRepository(db, testAnnouncer),
+		rdb.NewConcertSearchRepository(db),
 		unsearchable{t}, nil, time.Now, logger,
 	)
 	day := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
