@@ -923,7 +923,8 @@ type ConcertSearcher interface {
 	//    (a spend cap, depleted credits).
 	//  - InvalidArgument: the service rejects the request.
 	//  - Internal: the answer holds no usable result (no candidate, a response
-	//    not completed, broken or empty), or processing failed.
+	//    not completed, or two in a row that are broken or empty), or
+	//    processing failed.
 	Search(ctx context.Context, artist *Artist, officialSite *OfficialSite, from time.Time) ([]*DiscoveredSeries, error)
 }
 

@@ -2,7 +2,6 @@ package gemini
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -206,29 +205,6 @@ func NewTicketSaleSearcher(
 	}, nil
 }
 
-// callWithFallback sends the request. When it is rejected as invalid, it
-// sends it once more without the tool-invocation report, and the returned
-// attributes then say so.
-func (s *TicketSaleSearcher) callWithFallback(
-	ctx context.Context,
-	prompt string,
-	cfg *genai.GenerateContentConfig,
-	base posthog.LLMGeneration,
-	gens *[]posthog.LLMGeneration,
-	attrs []slog.Attr,
-) (*genai.GenerateContentResponse, []slog.Attr, error) {
-	resp, err := s.call(ctx, prompt, cfg, base, gens)
-	if err != nil && cfg.ToolConfig != nil && isInvalidRequest(err) {
-		s.logger.Warn(ctx, "TicketSaleSearcher: request rejected as invalid, retrying once without the tool-invocation report",
-			append(attrs, slog.String("error", err.Error()))...)
-		reduced := *cfg
-		reduced.ToolConfig = nil
-		attrs = append(attrs, slog.Bool("tool_report_dropped", true))
-		resp, err = s.call(ctx, prompt, &reduced, base, gens)
-	}
-	return resp, attrs, err
-}
-
 // baseGeneration returns the report every request of the search starts from.
 func (s *TicketSaleSearcher) baseGeneration(in *entity.PublishedSaleSearchInput, seriesIDs []string) posthog.LLMGeneration {
 	return posthog.LLMGeneration{
@@ -340,11 +316,9 @@ func (s *TicketSaleSearcher) keepValidSales(
 // SearchPublishedSales implements [entity.TicketSaleSearcher]. It makes one
 // grounded call (GoogleSearch limited to the last 30 days, plus URL context)
 // that returns JSON, then drops every sale that fails the deterministic checks
-// in validatePublishedSale. Any failure of the call fails the search; there is no
-// retry, because a failed grounded call is still billed. The one exception is
-// a request rejected as invalid: some pages break the Preview tool-invocation
-// report after URL context reads them (backend #542), so the request is sent
-// once more without the report.
+// in validatePublishedSale. Any failure of the call fails the search, because a
+// failed grounded call can still be billed; [sendUntilRead] says in which two
+// cases the request is sent once more.
 func (s *TicketSaleSearcher) SearchPublishedSales(
 	ctx context.Context,
 	in *entity.PublishedSaleSearchInput,
@@ -368,43 +342,60 @@ func (s *TicketSaleSearcher) SearchPublishedSales(
 	cfg := s.buildConfig(now, seriesIDs, eventIDsOf(series, seriesIDs))
 	prompt := publishedSalesUserPrompt(now, in, seriesIDs, series)
 
-	// Every request sent below is reported once, after the response is
-	// read so the last one carries what was kept.
+	// Every request sent below is reported once, after the sales are
+	// checked, so the last one carries what was kept.
 	var gens []posthog.LLMGeneration
 	defer func() { reportAll(ctx, s.config.Reporter, gens) }()
-	// fail marks the last request with errorKind.
-	fail := func(errorKind string) {
-		if len(gens) > 0 {
-			gens[len(gens)-1].ErrorKind = errorKind
-		}
-	}
 
-	resp, attrs, err := s.callWithFallback(ctx, prompt, cfg, base, &gens, attrs)
+	var phases []*publishedSaleJSON
+	err := sendUntilRead(ctx, s.logger, attrs, cfg, func(cfg *genai.GenerateContentConfig, sentAttrs []slog.Attr) error {
+		attrs = sentAttrs
+		var err error
+		phases, err = s.ask(ctx, prompt, cfg, base, &gens, attrs)
+		return err
+	})
 	if err != nil {
-		return nil, publishedSalesCallErr(err, attrs...)
-	}
-
-	text, errorKind, err := s.readResponse(ctx, resp, attrs)
-	if err != nil {
-		fail(errorKind)
 		return nil, err
 	}
 
-	var out publishedSalesResponse
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		fail(errorKindInvalidJSON)
-		return nil, apperr.Wrap(err, codes.Internal, "TicketSaleSearcher: response is not valid JSON", attrs...)
-	}
-
-	candidates, result := s.keepValidSales(ctx, out.Phases, now, series, attrs)
+	candidates, result := s.keepValidSales(ctx, phases, now, series, attrs)
 	gens[len(gens)-1].Sales = result
 
 	s.logger.Info(ctx, "TicketSaleSearcher: search complete",
 		append(attrs,
-			slog.Int("returned_count", len(out.Phases)),
+			slog.Int("returned_count", len(phases)),
 			slog.Int("kept_count", len(candidates)),
 		)...)
 	return candidates, nil
+}
+
+// ask makes one grounded call and returns the sales of its response, before
+// any check of them. It sets the error kind of the call's generation.
+func (s *TicketSaleSearcher) ask(
+	ctx context.Context,
+	prompt string,
+	cfg *genai.GenerateContentConfig,
+	base posthog.LLMGeneration,
+	gens *[]posthog.LLMGeneration,
+	attrs []slog.Attr,
+) ([]*publishedSaleJSON, error) {
+	resp, err := s.call(ctx, prompt, cfg, base, gens)
+	if err != nil {
+		return nil, publishedSalesCallErr(err, attrs...)
+	}
+	gen := &(*gens)[len(*gens)-1]
+	text, errorKind, err := s.readResponse(ctx, resp, attrs)
+	if err != nil {
+		gen.ErrorKind = errorKind
+		return nil, err
+	}
+	var out publishedSalesResponse
+	if unreadable := decodeAnswer(text, &out); unreadable != nil {
+		gen.ErrorKind = unreadable.kind
+		logUnreadable(ctx, s.logger, resp, unreadable, attrs)
+		return nil, unreadable.appErr(attrs...)
+	}
+	return out.Phases, nil
 }
 
 // call makes one grounded call within publishedSalesCallTimeout and appends
@@ -489,43 +480,35 @@ func publishedSalesUserPrompt(
 // textAndToolQueries returns the answer text of the parts (thought parts
 // left out) and the Google Search queries of their server-side tool calls.
 func textAndToolQueries(parts []*genai.Part) (string, []string) {
-	var (
-		text    strings.Builder
-		queries []string
-	)
+	var queries []string
 	for _, p := range parts {
-		if p == nil {
-			continue
+		if p != nil && p.ToolCall != nil && p.ToolCall.ToolType == genai.ToolTypeGoogleSearchWeb {
+			queries = append(queries, searchQueriesOf(p.ToolCall.Args)...)
 		}
-		if tc := p.ToolCall; tc != nil {
-			if tc.ToolType == genai.ToolTypeGoogleSearchWeb {
-				queries = append(queries, searchQueriesOf(tc.Args)...)
-			}
-			continue
-		}
-		if p.Thought || p.Text == "" {
-			continue
-		}
-		text.WriteString(p.Text)
 	}
-	return text.String(), queries
+	return strings.Join(answerTexts(parts), ""), queries
 }
 
-// readResponse logs the response metadata and returns the JSON text of the
-// first candidate. An empty or cut-off response is an Internal error, returned
+// readResponse logs the response metadata and returns the text of the first
+// candidate, which is empty when the response ended normally without one. A
+// response with no candidate or a cut-off one is an Internal error, returned
 // with its generation error kind.
 func (s *TicketSaleSearcher) readResponse(
 	ctx context.Context,
 	resp *genai.GenerateContentResponse,
 	attrs []slog.Attr,
 ) (string, string, error) {
-	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0] == nil || resp.Candidates[0].Content == nil {
+	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0] == nil {
 		s.logResponseMetadata(ctx, resp, nil, attrs)
 		return "", errorKindNoCandidates, apperr.New(codes.Internal, "TicketSaleSearcher: response has no candidate", attrs...)
 	}
 	candidate := resp.Candidates[0]
 
-	text, queries := textAndToolQueries(candidate.Content.Parts)
+	var parts []*genai.Part
+	if candidate.Content != nil {
+		parts = candidate.Content.Parts
+	}
+	text, queries := textAndToolQueries(parts)
 	if len(queries) == 0 && candidate.GroundingMetadata != nil {
 		queries = candidate.GroundingMetadata.WebSearchQueries
 	}
@@ -534,9 +517,6 @@ func (s *TicketSaleSearcher) readResponse(
 	if candidate.FinishReason != genai.FinishReasonStop && candidate.FinishReason != "" {
 		return "", errorKindIncomplete, apperr.New(codes.Internal, "TicketSaleSearcher: response did not finish",
 			append(attrs, slog.String("finish_reason", string(candidate.FinishReason)))...)
-	}
-	if strings.TrimSpace(text) == "" {
-		return "", errorKindNoText, apperr.New(codes.Internal, "TicketSaleSearcher: response has no text", attrs...)
 	}
 	return text, "", nil
 }

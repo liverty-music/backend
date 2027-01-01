@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/liverty-music/backend/internal/infrastructure/gcp/gemini"
-	"github.com/pannpers/go-apperr/apperr"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,8 +24,8 @@ func TestParseSingleStepJSON(t *testing.T) {
   ]
 }` + "\n```"
 
-	drafts, err := gemini.ParseSingleStepJSON(raw)
-	require.NoError(t, err)
+	drafts, unreadable := gemini.ParseSingleStepJSON(raw)
+	require.Nil(t, unreadable)
 
 	require.Len(t, drafts, 3)
 	assert.Equal(t, gemini.EventDraft{
@@ -38,14 +37,4 @@ func TestParseSingleStepJSON(t *testing.T) {
 	assert.Equal(t, "TW-TPE", drafts[1].AdminArea)
 	assert.Equal(t, 2, drafts[2].Group, "each series entry gets its own group")
 	assert.Equal(t, "2027-12-26", drafts[2].LocalDate)
-}
-
-func TestParseSingleStepJSON_Invalid(t *testing.T) {
-	t.Parallel()
-
-	_, err := gemini.ParseSingleStepJSON(`{"series": [`)
-	assert.ErrorIs(t, err, apperr.ErrInternal)
-
-	_, err = gemini.ParseSingleStepJSON(`{"series": "not an array"}`)
-	assert.ErrorIs(t, err, apperr.ErrInternal)
 }

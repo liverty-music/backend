@@ -263,6 +263,7 @@ type TicketSaleSearcher interface {
 	//    cap has stopped it.
 	//  - ResourceExhausted: the service refuses for a rate or spending limit.
 	//  - DeadlineExceeded: the call times out.
-	//  - Internal: the response is empty, cut off or not valid JSON.
+	//  - Internal: the service sends no result, cuts it off, or sends two in a
+	//    row that are empty or not valid JSON.
 	SearchPublishedSales(ctx context.Context, in *PublishedSaleSearchInput) ([]*DiscoveredTicketSale, error)
 }

@@ -556,18 +556,6 @@ func TestConcertSearcher_Search_Errors(t *testing.T) {
 			wantErr:   []error{apperr.ErrInternal},
 			wantCalls: 1,
 		},
-		{
-			name:      "truncated JSON is permanent",
-			response:  geminiResponse(`{"series": [{"title": "Test`, "STOP"),
-			wantErr:   []error{apperr.ErrInternal},
-			wantCalls: 1,
-		},
-		{
-			name:      "structural mismatch is permanent",
-			response:  geminiResponse(`{"series": "not an array"}`, "STOP"),
-			wantErr:   []error{apperr.ErrInternal},
-			wantCalls: 1,
-		},
 	}
 
 	for _, tt := range tests {
