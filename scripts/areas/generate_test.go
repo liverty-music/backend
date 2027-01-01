@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,6 +150,38 @@ func TestGenerate_TimeZones(t *testing.T) {
 	}
 	assert.Equal(t, TimeZone{Name: "Asia/Tokyo", NameEN: "Japan", NameJA: "日本"}, names["Asia/Tokyo"], "manual names win")
 	assert.Equal(t, "Los Angeles", names["America/Los_Angeles"].NameEN, "without an exemplar city, the name comes from the zone id")
+}
+
+func TestGenerate_RenamedTimeZone(t *testing.T) {
+	in := fixture()
+	in.ZoneTab = append(in.ZoneTab, ZoneEntry{"JP", "Asia/Ho_Chi_Minh"})
+	in.ExemplarCities["en"]["Asia/Saigon"] = "Ho Chi Minh City"
+	in.ExemplarCities["ja"]["Asia/Saigon"] = "ホーチミン"
+	in.CLDRZoneIDs = map[string]string{"Asia/Ho_Chi_Minh": "Asia/Saigon"}
+
+	seed, _ := generate(t, in, nil)
+
+	assert.Contains(t, seed.TimeZones, TimeZone{Name: "Asia/Ho_Chi_Minh", NameEN: "Ho Chi Minh City", NameJA: "ホーチミン"},
+		"a renamed zone is named by the city of its CLDR id")
+}
+
+func TestReadCLDRZoneIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "timezone.xml")
+	require.NoError(t, os.WriteFile(path, []byte(`<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE ldmlBCP47 SYSTEM "../../common/dtd/ldmlBCP47.dtd">
+<ldmlBCP47>
+  <keyword>
+    <key name="tz" description="Time zone key" alias="timezone">
+      <type name="inccu" description="Kolkata, India" alias="Asia/Calcutta Asia/Kolkata" iana="Asia/Kolkata"/>
+      <type name="jptyo" description="Tokyo, Japan" alias="Asia/Tokyo Japan"/>
+    </key>
+  </keyword>
+</ldmlBCP47>`), 0o600))
+
+	got, err := readCLDRZoneIDs(path)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"Asia/Kolkata": "Asia/Calcutta"}, got, "only a zone CLDR keys by an older id")
 }
 
 func TestGenerate_TerritoryListedAsSubdivision(t *testing.T) {

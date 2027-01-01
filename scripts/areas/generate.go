@@ -91,8 +91,11 @@ type Inputs struct {
 	// TerritoryNames maps a language to territory code to name.
 	TerritoryNames map[string]map[string]string
 	ZoneTab        []ZoneEntry
-	// ExemplarCities maps a language to IANA zone to CLDR exemplar city.
-	ExemplarCities  map[string]map[string]string
+	// ExemplarCities maps a language to CLDR zone ID to exemplar city.
+	ExemplarCities map[string]map[string]string
+	// CLDRZoneIDs maps the IANA name of a renamed zone to the ID CLDR still
+	// keys it by ("Asia/Kolkata" to "Asia/Calcutta").
+	CLDRZoneIDs     map[string]string
 	NaturalEarth    []NEPoint
 	Legacy          map[string]Point
 	Decisions       []Decision
@@ -627,10 +630,14 @@ func (g *generator) seed() *Seed {
 		zones[z.Zone] = true
 	}
 	for name := range zones {
+		id := name
+		if renamed, ok := g.in.CLDRZoneIDs[name]; ok {
+			id = renamed
+		}
 		tz := TimeZone{
 			Name:   name,
-			NameEN: g.in.ExemplarCities["en"][name],
-			NameJA: g.in.ExemplarCities["ja"][name],
+			NameEN: g.in.ExemplarCities["en"][id],
+			NameJA: g.in.ExemplarCities["ja"][id],
 		}
 		if tz.NameEN == "" {
 			tz.NameEN = strings.ReplaceAll(name[strings.LastIndex(name, "/")+1:], "_", " ")
