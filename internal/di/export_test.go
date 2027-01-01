@@ -1,8 +1,16 @@
 package di
 
 import (
+	"context"
+
+	"github.com/pannpers/go-logging/logging"
+
 	"github.com/liverty-music/backend/internal/adapter/event"
+	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
+	infratelemetry "github.com/liverty-music/backend/internal/infrastructure/telemetry"
+	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/usecase"
+	"github.com/liverty-music/backend/pkg/config"
 )
 
 // NewBootstrapLoggerTo exposes newBootstrapLogger for testing.
@@ -29,3 +37,15 @@ var ListenersOf = listenersOf
 
 // APIPoolOptions is apiPoolOptions.
 var APIPoolOptions = apiPoolOptions
+
+// APICatalogue builds the use cases of an API server's catalogue from cfg as
+// InitializeApp does. close stops what they started.
+func APICatalogue(ctx context.Context, cfg *config.ServerConfig, db *rdb.Database, logger *logging.Logger) (artists usecase.ArtistUseCase, concerts usecase.ConcertUseCase, close func() error, err error) {
+	w := &apiWiring{ctx: ctx, cfg: cfg, db: db, logger: logger, apiRepos: newAPIRepos(db, cfg, logger)}
+	w.businessMetrics = infratelemetry.NewBusinessMetrics()
+	w.workflows = workflow.NewProcessClient(db)
+	if err := w.buildCatalogue(); err != nil {
+		return nil, nil, nil, err
+	}
+	return w.artistUC, w.concertUC, w.artistCache.Close, nil
+}

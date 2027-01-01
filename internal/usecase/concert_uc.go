@@ -291,6 +291,9 @@ var _ ConcertUseCase = (*concertUseCase)(nil)
 // NewConcertUseCase creates a new concert use case.
 // It orchestrates concert searching, retrieval, the hand-over of new concerts, and the
 // admin approval/management operations (approve, reject, list, delete).
+// callTimeout is the time the server gives a call, which the reads the calls of
+// ListByArtist and ListByArtists share get too; a process that serves no calls
+// passes 0 and does not call them.
 func NewConcertUseCase(
 	artistRepo entity.ArtistRepository,
 	concertRepo entity.ConcertRepository,
@@ -306,6 +309,7 @@ func NewConcertUseCase(
 	metrics ConcertMetrics,
 	analytics AnalyticsClient,
 	freshness SearchFreshness,
+	callTimeout time.Duration,
 	clock Clock,
 	logger *logging.Logger,
 ) *concertUseCase {
@@ -326,7 +330,7 @@ func NewConcertUseCase(
 		freshness:            freshness,
 		clock:                clock,
 		logger:               logger,
-		artistConcerts:       newRecentReads(ArtistConcertsReuse, artistConcertsKept, func(c []*entity.Concert) int { return 1 + len(c) }, logger),
+		artistConcerts:       newRecentReads(ArtistConcertsReuse, artistConcertsKept, callTimeout, func(c []*entity.Concert) int { return 1 + len(c) }, logger),
 	}
 }
 

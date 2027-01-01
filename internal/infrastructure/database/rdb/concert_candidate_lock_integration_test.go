@@ -22,7 +22,7 @@ func (s *reviewStory) reviewOver(candidates entity.ConcertCandidateRepository) u
 	require.NoError(s.t, err)
 	concerts := usecase.NewConcertUseCase(rdb.NewArtistRepository(s.db, testAnnouncer), rdb.NewConcertRepository(s.db, testAnnouncer),
 		rdb.NewVenueRepository(s.db), rdb.NewSeriesRepository(s.db, testAnnouncer), nil, nil, candidates,
-		rdb.NewRejectedConcertRepository(s.db), nil, rdb.NewAreaRepository(s.db), nil, nil, nil, usecase.SearchFreshness{}, time.Now, logger)
+		rdb.NewRejectedConcertRepository(s.db), nil, rdb.NewAreaRepository(s.db), nil, nil, nil, usecase.SearchFreshness{}, 30*time.Second, time.Now, logger)
 	return usecase.NewConcertCandidateUseCase(concerts, nil, rdb.NewTransactor(s.db))
 }
 

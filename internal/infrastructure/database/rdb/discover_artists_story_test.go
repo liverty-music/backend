@@ -192,7 +192,7 @@ func newDiscoverStory(t *testing.T, db *rdb.Database) *discoverStory {
 	s.found.registered = s.artistRepo
 	results := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { _ = results.Close() })
-	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.found, s.mb, s.mb, s.kb, results, time.Now, logger)
+	s.artists = usecase.NewArtistUseCase(s.artistRepo, nil, s.found, s.found, s.mb, s.mb, s.kb, results, 30*time.Second, time.Now, logger)
 	s.catalogs = usecase.NewCatalogArtistUseCase(s.artistRepo)
 	s.follows = usecase.NewFollowUseCase(rdb.NewFollowRepository(db, testAnnouncer), s.artistRepo, storyNoOfficialSite{}, rdb.NewTransactor(db),
 		storyFollowMetrics{}, logger)
@@ -264,7 +264,7 @@ func (s *discoverStory) follow(artistID string) {
 func (s *discoverStory) runRefreshDays(start time.Time, days int) {
 	s.t.Helper()
 	day := start
-	refresher := usecase.NewArtistUseCase(s.artistRepo, nil, nil, nil, s.mb, s.mb, s.kb, nil, func() time.Time { return day }, s.logger)
+	refresher := usecase.NewArtistUseCase(s.artistRepo, nil, nil, nil, s.mb, s.mb, s.kb, nil, 30*time.Second, func() time.Time { return day }, s.logger)
 	for range days {
 		summary, err := refresher.RefreshDue(s.ctx)
 		require.NoError(s.t, err)
@@ -725,7 +725,7 @@ func TestStory_DiscoverArtists_MergedMBID(t *testing.T) {
 			[]entity.SimilarArtists{{MBID: seed.MBID, SimilarMBIDs: []string{survivor}}}))
 		results := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 		t.Cleanup(func() { _ = results.Close() })
-		artists := usecase.NewArtistUseCase(s.artistRepo, nil, s.found, lists, s.mb, s.mb, s.kb, results, time.Now, s.logger)
+		artists := usecase.NewArtistUseCase(s.artistRepo, nil, s.found, lists, s.mb, s.mb, s.kb, results, 30*time.Second, time.Now, s.logger)
 		s.runRefreshDays(time.Now(), 1)
 		mark := announcementMark(t, db)
 

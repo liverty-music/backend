@@ -301,7 +301,9 @@ var _ ArtistUseCase = (*artistUseCase)(nil)
 // artistRepo.
 // namesakes (the music catalog's artists of a name) and describer (the
 // knowledge base's entries for them) are what RunVerifyMBID decides MBIDs with;
-// clock gives the day RefreshDue refreshes.
+// clock gives the day RefreshDue refreshes. callTimeout is the time the server
+// gives a call, which the read ListTop's calls share gets too; a process that
+// serves no calls passes 0 and does not call ListTop.
 func NewArtistUseCase(
 	artistRepo entity.ArtistRepository,
 	organizerRepo entity.OrganizerRepository,
@@ -311,6 +313,7 @@ func NewArtistUseCase(
 	namesakes entity.NamesakeCatalog,
 	describer entity.NamesakeDescriber,
 	cache entity.Cache,
+	callTimeout time.Duration,
 	clock Clock,
 	logger *logging.Logger,
 ) ArtistUseCase {
@@ -323,7 +326,7 @@ func NewArtistUseCase(
 		namesakes:      namesakes,
 		describer:      describer,
 		cache:          cache,
-		topArtists:     newRecentReads(TopArtistsReuse, topArtistsKept, func([]*entity.Artist) int { return 1 }, logger),
+		topArtists:     newRecentReads(TopArtistsReuse, topArtistsKept, callTimeout, func([]*entity.Artist) int { return 1 }, logger),
 		clock:          clock,
 		logger:         logger,
 	}

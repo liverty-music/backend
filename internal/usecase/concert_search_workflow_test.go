@@ -273,7 +273,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 func newUseCaseWithWorkflows(t *testing.T, d *concertTestDeps, workflows usecase.Workflows, organizers entity.OrganizerRepository) usecase.ConcertUseCase {
 	t.Helper()
 	return usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, organizers, d.concertSearchRepo, d.concertCandidateRepo,
-		d.rejectedConcertRepo, d.searcher, d.areas, workflows, anyConcertMetrics(t), d.analytics, testFreshness, time.Now, newTestLogger(t))
+		d.rejectedConcertRepo, d.searcher, d.areas, workflows, anyConcertMetrics(t), d.analytics, testFreshness, testCallTimeout, time.Now, newTestLogger(t))
 }
 
 // The skip rules, on a fake clock.
@@ -903,7 +903,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 			require.NoError(t, err)
 			uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo,
-				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, time.Now, logger)
+				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, testCallTimeout, time.Now, logger)
 
 			_, err = uc.RunSearch(context.Background(), &inlineFlow{}, in)
 

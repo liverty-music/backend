@@ -61,7 +61,7 @@ func InitializeArtistRefreshJobApp(ctx context.Context) (*ArtistRefreshJobApp, e
 	// Use Cases. The job calls only ArtistUseCase.RefreshDue, which needs the
 	// repository, the catalog (for MBID verification and the refresh) and the
 	// clock; the chart lookups and their cache belong to the API server.
-	artistUC := usecase.NewArtistUseCase(artistRepo, nil, nil, nil, catalog, catalog, wikidataClient, nil, time.Now, logger)
+	artistUC := usecase.NewArtistUseCase(artistRepo, nil, nil, nil, catalog, catalog, wikidataClient, nil, servesNoCalls, time.Now, logger)
 
 	// Register shutdown phases.
 	shutdown.Init(logger)

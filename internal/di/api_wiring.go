@@ -276,7 +276,7 @@ func (w *apiWiring) buildCatalogue() error {
 		nil, nil, w.workflows, rdb.NewTransactor(w.db), time.Now, logger)
 	w.passkeyUC = usecase.NewPasskeyUseCase(rdb.NewPasskeyRepository(db, newAnnouncer()), w.userRepo, w.workflows, time.Now, logger)
 
-	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), time.Now, logger)
+	concertUC := usecase.NewConcertUseCase(w.artistRepo, w.concertRepo, w.venueRepo, w.seriesRepo, w.organizerRepo, w.concertSearchRepo, w.concertCandidateRepo, w.rejectedConcertRepo, nil, w.areaRepo, w.workflows, w.businessMetrics, nil, searchFreshness(&cfg.GCP), cfg.Server.HandlerTimeout, time.Now, logger)
 	w.concertUC = concertUC
 	// Map catalog (Google Maps Places API) that members pick event venues
 	// from, and that gives a Venue made on approval its coordinates.
@@ -285,7 +285,7 @@ func (w *apiWiring) buildCatalogue() error {
 		return err
 	}
 	w.concertCandidateUC = usecase.NewConcertCandidateUseCase(concertUC, w.mapCatalog, rdb.NewTransactor(w.db))
-	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, rdb.NewSimilarArtistRepository(db), catalog, catalog, wikidataClient, w.artistCache, time.Now, logger)
+	w.artistUC = usecase.NewArtistUseCase(w.artistRepo, w.organizerRepo, catalog, rdb.NewSimilarArtistRepository(db), catalog, catalog, wikidataClient, w.artistCache, cfg.Server.HandlerTimeout, time.Now, logger)
 	w.catalogArtistUC = usecase.NewCatalogArtistUseCase(w.artistRepo)
 	w.followUC = usecase.NewFollowUseCase(w.followRepo, w.artistRepo, catalog, rdb.NewTransactor(w.db), w.businessMetrics, logger)
 	return nil

@@ -20,6 +20,10 @@ import (
 // Default skip windows used to construct the use case in tests; they mirror the
 // production defaults so the timing-boundary cases reason about a 24h TTL
 // and a quiet artist's 7-day TTL.
+// testCallTimeout is the time a server gives a call, as the use cases are
+// built with it.
+const testCallTimeout = 30 * time.Second
+
 var testFreshness = usecase.SearchFreshness{
 	CacheTTL:        24 * time.Hour,
 	DiscoveryWindow: 14 * 24 * time.Hour,
@@ -83,7 +87,7 @@ func newConcertTestDeps(t *testing.T) *concertTestDeps {
 	}
 	d.starts = captureStarts(d.workflows)
 	d.signals = captureAnalytics(d.analytics, nil)
-	uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo, d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), d.analytics, testFreshness, time.Now, logger)
+	uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo, d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), d.analytics, testFreshness, testCallTimeout, time.Now, logger)
 	d.uc = uc
 	return d
 }
