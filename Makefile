@@ -10,7 +10,9 @@ export GOLANG_PROTOBUF_REGISTRATION_CONFLICT := ignore
 # GATE_LOCK: in a commit or push gate, the local hooks pass a command here that
 # runs its arguments while no other gate runs a heavy command (dotfiles
 # .claude/hooks/gate-lock.sh). It goes before every command that keeps several
-# CPUs busy for more than a few seconds. Elsewhere it is empty.
+# CPUs busy for more than a few seconds, and before the start of the shared test
+# PostgreSQL: two gates that create its container together conflict on the name.
+# Elsewhere it is empty.
 
 # golangci-lint is installed as the official release binary, the method its
 # docs recommend (https://golangci-lint.run/docs/welcome/install/local/); a
@@ -59,7 +61,7 @@ check-event-catalog:
 ## prints on stdout is a difference: the go command also writes notices to stderr.
 modernize:
 	@echo "==> Checking go fix modernizers..."
-	@out=$$($(GATE_LOCK) go fix -diff ./...) && test -z "$$out" || (echo "Run 'go fix ./...' to modernize code"; go fix -diff ./...; exit 1)
+	@out=$$($(GATE_LOCK) go fix -diff ./...) && test -z "$$out" || { printf '%s\n' "$$out"; echo "go fix failed, or the code above needs it: run 'go fix ./...'"; exit 1; }
 
 ## mocks: regenerate the testify mocks listed in .mockery.yml (mockery v3)
 mocks:
@@ -83,7 +85,7 @@ fix:
 ## shared by every checkout: it is started when it is not running and never
 ## recreated (scripts/test-postgres.sh).
 test:
-	scripts/test-postgres.sh up
+	$(GATE_LOCK) scripts/test-postgres.sh up
 	$(GATE_LOCK) go test ./...
 
 ## test-db-clean: drop the test templates and the databases that failed or killed

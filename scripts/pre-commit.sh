@@ -69,7 +69,7 @@ ${GATE_LOCK:-} "$GOLANGCI_LINT" run --timeout=3m --build-tags=integration "${pkg
 # Start the shared test PostgreSQL only when a test needs it: the database
 # tests reach it through internal/testutil.
 if go list -test -deps "${pkgs[@]}" | grep -qx 'github.com/liverty-music/backend/internal/testutil'; then
-  scripts/test-postgres.sh up
+  ${GATE_LOCK:-} scripts/test-postgres.sh up
 fi
 
 echo "==> Running go test..."
