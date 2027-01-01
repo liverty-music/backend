@@ -65,9 +65,6 @@ type orderNoticeEmail struct {
 // sendOrderNotice reads the notice of the Order and sends its email through
 // [SendEmail], and returns what it read.
 func (uc *notificationUseCase) sendOrderNotice(ctx context.Context, f Flow, n orderNoticeEmail) (orderNoticeMessage, error) {
-	if err := f.DeprecatePatch(ctx, sendThroughEmailPatch); err != nil {
-		return orderNoticeMessage{}, err
-	}
 	out, err := SendEmail(ctx, f, uc.orderConfirmation.Email, EmailRequest[orderNoticeMessage]{
 		Kind: n.kind,
 		Prepare: func(ctx context.Context) (orderNoticeMessage, bool, error) {

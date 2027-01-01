@@ -89,13 +89,6 @@ func ReportUndelivered(ctx context.Context, logger *logging.Logger, pool *pgxpoo
 // OldestDeliveryQuery is oldestDeliveryQuery, for a test of its plan.
 const OldestDeliveryQuery = oldestDeliveryQuery
 
-// ReadOwnStatusAsBefore makes runs read their status as they did before it
-// stopped being a step.
-func ReadOwnStatusAsBefore() (restore func()) {
-	ownStatusAsBefore = true
-	return func() { ownStatusAsBefore = false }
-}
-
 // StoredMessage returns the text DBOS would store for err.
 func StoredMessage(err error) string { return storable(err).Error() }
 

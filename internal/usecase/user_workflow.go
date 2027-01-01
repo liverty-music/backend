@@ -47,9 +47,6 @@ func requestWorkflowID(workflow, requestID string) string {
 // RunSendPasskeyRecoveryLink is the send-passkey-recovery-link workflow: it
 // sends the registration link through [SendEmail].
 func (uc *userUseCase) RunSendPasskeyRecoveryLink(ctx context.Context, f Flow, in UserRequest) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, sendThroughEmailPatch); err != nil {
-		return struct{}{}, err
-	}
 	return struct{}{}, uc.sendPasskeyRecoveryLink(ctx, f, in.UserID)
 }
 
@@ -65,9 +62,6 @@ func (uc *userUseCase) StartNotifyPasskeyChange(ctx context.Context, announcemen
 
 // RunNotifyPasskeyChange implements [UserUseCase].
 func (uc *userUseCase) RunNotifyPasskeyChange(ctx context.Context, f Flow, in PasskeyChangeNotice) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, sendThroughEmailPatch); err != nil {
-		return struct{}{}, err
-	}
 	return struct{}{}, uc.notifyPasskeyChange(ctx, f, in)
 }
 

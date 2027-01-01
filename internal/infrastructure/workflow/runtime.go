@@ -281,14 +281,6 @@ func (w *registered[In, Out]) run(ctx dbos.Context, in In) (Out, error) {
 	return out, storable(err)
 }
 
-// ownStatusPatch guards the unrecorded status read: a run started before it
-// holds the listing as its first step, and keeps reading that record.
-const ownStatusPatch = "own-status-unrecorded"
-
-// ownStatusAsBefore makes a run read its status as before [ownStatusPatch].
-// It is a variable only so that a test can make such a run (export_test.go).
-var ownStatusAsBefore = false
-
 // ownStatus reads the status of the running workflow: its trace attributes
 // and how many times it has been run. The read is made through root, so it is
 // not a step and a resumed run sees its current attempt count.
@@ -297,17 +289,10 @@ func ownStatus(ctx, root dbos.Context) (dbos.WorkflowStatus, error) {
 	if err != nil {
 		return dbos.WorkflowStatus{}, toAppErr(err, "read the workflow id")
 	}
-	reader := ctx
-	if !ownStatusAsBefore {
-		unrecorded, err := dbos.Patch(ctx, ownStatusPatch)
-		if err != nil {
-			return dbos.WorkflowStatus{}, toAppErr(err, "workflow patch "+ownStatusPatch)
-		}
-		if unrecorded {
-			reader = root
-		}
+	if err := dbos.DeprecatePatch(ctx, "own-status-unrecorded"); err != nil {
+		return dbos.WorkflowStatus{}, toAppErr(err, "workflow deprecate patch own-status-unrecorded")
 	}
-	statuses, err := dbos.ListWorkflows(reader,
+	statuses, err := dbos.ListWorkflows(root,
 		dbos.WithFilterWorkflowIDs(id),
 		dbos.WithFilterLoadInput(false),
 		dbos.WithFilterLoadOutput(false),

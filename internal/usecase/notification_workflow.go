@@ -43,9 +43,6 @@ func deliverWorkflowID(typ entity.NotificationType, parts ...string) string {
 // exists. A step that fails with Unavailable (the Notification cannot be
 // recorded) is tried again.
 func (uc *notificationUseCase) RunDeliver(ctx context.Context, f Flow, in DeliverRequest) (string, error) {
-	if err := f.DeprecatePatch(ctx, "deliver-to-each-browser"); err != nil {
-		return "", err
-	}
 	return uc.deliverToEachBrowser(ctx, f, in)
 }
 

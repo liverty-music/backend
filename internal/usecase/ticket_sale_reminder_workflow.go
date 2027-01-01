@@ -25,9 +25,6 @@ func reminderWorkflowID(data entity.TicketSaleReminderDueData) string {
 // reached the fan or cannot (step, tried again until it is recorded) and
 // reports the outcome (step).
 func (uc *ticketSaleReminderDeliveryUseCase) RunDeliverReminder(ctx context.Context, f Flow, in entity.TicketSaleReminderDueData) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, "deliver-reminder-steps"); err != nil {
-		return struct{}{}, err
-	}
 	stage := entity.ReminderStage(in.Stage)
 	saleID := entity.TicketSaleID(in.TicketSaleID)
 

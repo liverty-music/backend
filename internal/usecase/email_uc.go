@@ -144,11 +144,6 @@ func SendEmail[C any](ctx context.Context, f Flow, uc *EmailUseCase, req EmailRe
 	return EmailOutcome[C]{Content: created.Content, Sent: true, MessageID: messageID}, nil
 }
 
-// sendThroughEmailPatch is the patch under which a workflow that sent its email
-// in a step of its own sends it through [SendEmail]. A run that started before
-// it keeps its steps.
-const sendThroughEmailPatch = "send-through-email-usecase"
-
 // renderedEmail is what the create step of an email records for an email that
 // is about an Order, an entry or a listing: the address, the finished subject
 // and body, and the push that follows the email. It holds no code or link.

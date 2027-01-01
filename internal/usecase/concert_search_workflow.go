@@ -133,9 +133,6 @@ func (uc *concertUseCase) RunSearch(ctx context.Context, f Flow, in ConcertSearc
 		return uc.endSearch(ctx, f, in, searchEnd{Called: calledBefore})
 	}
 
-	if err := f.DeprecatePatch(ctx, "search-step-retry"); err != nil {
-		return struct{}{}, err
-	}
 	call, err := uc.searchWithRetries(ctx, f, in)
 	if err != nil {
 		return struct{}{}, err
@@ -343,19 +340,12 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 		return uc.endSearch(ctx, f, in, searchEnd{Called: called})
 	}
 
-	// A run started before the discovery queue replays without its deadline
-	// step and starts the batch as it did then, on the default queue.
-	patched, err := f.Patched(ctx, "discovery-queue")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "discovery-queue"); err != nil {
 		return struct{}{}, err
 	}
-	// The default queue and a timeout of a day: Start refuses a workflow with
-	// no deadline, and a timeout adds no step to the replay.
-	opts := []StartOption{WithTimeout(messageTimeout)}
-	if patched {
-		if opts, err = discoveryQueueStart(ctx, f, uc.clock); err != nil {
-			return struct{}{}, err
-		}
+	opts, err := discoveryQueueStart(ctx, f, uc.clock)
+	if err != nil {
+		return struct{}{}, err
 	}
 	err = f.Start(ctx, WorkflowCreateFromDiscovered, discoveryWorkflowID(in.ArtistID, in.SearchTime),
 		entity.ConcertDiscoveredData{ArtistID: in.ArtistID, ArtistName: call.ArtistName, Series: call.Series}, opts...)
@@ -405,9 +395,6 @@ func (uc *concertUseCase) handOn(ctx context.Context, f Flow, in ConcertSearchAt
 // searched for the whole search window. Nothing else is recorded until then.
 // A search that ended as failed ends the run with an error.
 func (uc *concertUseCase) endSearch(ctx context.Context, f Flow, in ConcertSearchAttempt, end searchEnd) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, "search-end-steps"); err != nil {
-		return struct{}{}, err
-	}
 	if err := uc.recordEnd(ctx, f, in, end); err != nil || !end.Failed {
 		return struct{}{}, err
 	}
