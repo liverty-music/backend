@@ -52,7 +52,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/jackc/pgx/v5 v5.13.1-0.20261212160350-e2af963a22ae
-	github.com/jwx-go/jwkfetch/v4 v4.0.4
+	github.com/jwx-go/jwkfetch/v4 v4.1.0
 	github.com/kelseyhightower/envconfig v1.4.0
 	github.com/klauspost/compress v1.21.0
 	github.com/lestrrat-go/httprc/v3 v3.0.7
