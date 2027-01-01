@@ -21,6 +21,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/payment"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/testutil"
+	"github.com/liverty-music/backend/internal/testutil/patientworkflows"
 	"github.com/liverty-music/backend/internal/testutil/stripesandbox"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/config"
@@ -335,7 +336,7 @@ func (f *storyFan) startWorkflows(clone testutil.TestDatabase, deps usecase.Foll
 	f.workflows, err = workflow.NewClient(ctx, newPool(), deps.Logger)
 	require.NoError(f.t, err)
 	f.t.Cleanup(func() { _ = f.workflows.Close() })
-	deps.Workflows = f.workflows
+	deps.Workflows = patientworkflows.New(f.workflows)
 	f.plans = usecase.NewFollowPlanUseCase(deps)
 }
 

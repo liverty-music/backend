@@ -17,6 +17,7 @@ import (
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil/patientworkflows"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -71,7 +72,7 @@ func TestLotteryEntryConfirm_FanAndNoticeAtTheSameTime(t *testing.T) {
 	client, err := workflow.NewClient(ctx, storyPool(t, db), logger)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
-	deps.Workflows = client
+	deps.Workflows = patientworkflows.New(client)
 	uc := usecase.NewLotteryEntryUseCase(deps)
 
 	entries := rdb.NewLotteryEntryRepository(db, testAnnouncer)
