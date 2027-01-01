@@ -10,12 +10,10 @@ import (
 
 // inlineFlow runs a workflow's steps at once, in the test's goroutine, as a
 // first run with no recorded step does. Starts are recorded in started, and
-// with their input and options in starts. A run marked beforePatch started
-// before every patch, so Patched reports false.
+// with their input and options in starts.
 type inlineFlow struct {
-	started     []string
-	starts      []startCall
-	beforePatch bool
+	started []string
+	starts  []startCall
 	// resumed makes Resumed report a run taken up again after a stop.
 	resumed bool
 }
@@ -47,7 +45,7 @@ func (f *inlineFlow) Transaction(ctx context.Context, name string, fn func(conte
 	return f.Step(ctx, name, fn, opts...)
 }
 
-func (f *inlineFlow) Patched(context.Context, string) (bool, error) { return !f.beforePatch, nil }
+func (f *inlineFlow) Patched(context.Context, string) (bool, error) { return true, nil }
 
 func (f *inlineFlow) DeprecatePatch(context.Context, string) error { return nil }
 
@@ -62,10 +60,9 @@ var errStopped = errors.New("test: the worker stopped")
 // the step named stopAt, before running it; clear stopAt and run the workflow
 // again with the same flow to resume it. Starts are recorded in started.
 type replayFlow struct {
-	recorded    map[string][]byte
-	stopAt      string
-	started     []string
-	beforePatch bool
+	recorded map[string][]byte
+	stopAt   string
+	started  []string
 	// resumed makes Resumed report a run taken up again after a stop.
 	resumed bool
 }
@@ -102,7 +99,7 @@ func (f *replayFlow) Transaction(ctx context.Context, name string, fn func(conte
 	return f.Step(ctx, name, fn, opts...)
 }
 
-func (f *replayFlow) Patched(context.Context, string) (bool, error) { return !f.beforePatch, nil }
+func (f *replayFlow) Patched(context.Context, string) (bool, error) { return true, nil }
 
 func (f *replayFlow) DeprecatePatch(context.Context, string) error { return nil }
 

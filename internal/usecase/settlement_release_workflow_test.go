@@ -38,19 +38,6 @@ func TestReleaseDueSettlementsWorkflow(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrInternal, "the code must reach the runtime unchanged")
 	})
 
-	t.Run("a run started before the sweep ran in steps sweeps in one step", func(t *testing.T) {
-		t.Parallel()
-		uc := ucmocks.NewMockSettlementUseCase(t)
-		uc.EXPECT().ReleaseDueSettlementsInOneStep(mock.Anything).Return(nil).Once()
-		f := newReplayFlow()
-		f.beforePatch = true
-
-		_, err := usecase.ReleaseDueSettlementsWorkflow(uc)(t.Context(), f, at)
-
-		require.NoError(t, err)
-		assert.Contains(t, f.recorded, "release due settlements")
-	})
-
 	t.Run("the schedule is a cron expression with a seconds field every five minutes", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "0 */5 * * * *", usecase.ReleaseDueSettlementsSchedule)

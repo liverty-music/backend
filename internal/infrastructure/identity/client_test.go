@@ -304,6 +304,8 @@ func (f inlineSteps) Transaction(ctx context.Context, name string, fn func(conte
 
 func (inlineSteps) Patched(context.Context, string) (bool, error) { return true, nil }
 
+func (inlineSteps) DeprecatePatch(context.Context, string) error { return nil }
+
 func (inlineSteps) Start(context.Context, string, string, any, ...usecase.StartOption) error {
 	return nil
 }

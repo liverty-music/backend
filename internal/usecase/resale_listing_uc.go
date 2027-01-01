@@ -231,9 +231,6 @@ func (uc *resaleListingUseCase) StartRefundSold(ctx context.Context, listingID e
 		WithQueue(PaymentQueue), WithDeadline(uc.Clock().Add(paymentWorkflowDeadline)))
 }
 
-// refundSoldPatch guards the split of the refund step into three.
-const refundSoldPatch = "refund-sold-split"
-
 // refundPlan is what the read step of RefundSold records: whether the listing
 // needs a refund and what to refund.
 type refundPlan struct {
@@ -247,9 +244,6 @@ type refundPlan struct {
 // each with one effect: read what to refund, create the refund at the payment
 // provider, and record it in one transaction with the step.
 func (uc *resaleListingUseCase) RefundSold(ctx context.Context, f Flow, listingID entity.ResaleListingID) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, refundSoldPatch); err != nil {
-		return struct{}{}, err
-	}
 	plan, err := Step(ctx, f, "read", func(ctx context.Context) (refundPlan, error) {
 		return uc.planRefund(ctx, listingID)
 	})

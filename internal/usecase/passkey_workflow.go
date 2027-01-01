@@ -88,9 +88,6 @@ func (uc *passkeyUseCase) RunRecordChange(ctx context.Context, f Flow, in entity
 // recordRemoval removes the removed passkey once the run of its addition has
 // ended.
 func (uc *passkeyUseCase) recordRemoval(ctx context.Context, f Flow, in entity.UserPasskeyChangedData) (struct{}, error) {
-	if err := f.DeprecatePatch(ctx, "passkey-await-in-body"); err != nil {
-		return struct{}{}, err
-	}
 	// Waiting for a run is an operation of the engine, which a step must
 	// not make. It records nothing, so a resumed run waits again for a
 	// run that has already ended.

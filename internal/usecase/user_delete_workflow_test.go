@@ -493,21 +493,6 @@ func TestUserUseCase_ForgetRemovedIdentity(t *testing.T) {
 		assert.Empty(t, f.starts, "nothing is forgotten")
 	})
 
-	t.Run("a run started before the forgetting existed ends after the identity", func(t *testing.T) {
-		t.Parallel()
-		d := newUserTestDeps(t)
-		d.found(2)
-		deletionReads{}.expect(ctx, d, 1)
-		d.serialized(1)
-		d.removes()
-		f := &inlineFlow{beforePatch: true}
-
-		_, err := d.uc.RunDeleteUser(ctx, f, request)
-
-		require.NoError(t, err)
-		assert.Empty(t, f.starts)
-	})
-
 	t.Run("forgetting fails with the store's code, for the engine to try again", func(t *testing.T) {
 		t.Parallel()
 		d := newUserTestDeps(t)

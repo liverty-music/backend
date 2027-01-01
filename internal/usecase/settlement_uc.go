@@ -36,14 +36,6 @@ type SettlementUseCase interface {
 	//  - Errors of listing the held or releasing settlements, unchanged.
 	//  - Internal: the release of at least one Settlement failed.
 	ReleaseDueSettlements(ctx context.Context, f Flow) error
-	// ReleaseDueSettlementsInOneStep is the sweep of a run started before
-	// ReleaseDueSettlements ran in steps: it starts the releases itself and
-	// skips a Settlement that fails.
-	//
-	// # Possible errors
-	//
-	//  - Errors of listing the held or releasing settlements, unchanged.
-	ReleaseDueSettlementsInOneStep(ctx context.Context) error
 	// Release is the workflow that pays out one claimed Settlement: it pays
 	// each split, once, and records the release. It ends without paying when
 	// the Settlement is no longer Releasing under the claim. A refusal before
@@ -188,50 +180,6 @@ func (uc *settlementUseCase) listDueSettlements(ctx context.Context) (dueSettlem
 		due.Held = append(due.Held, *s)
 	}
 	return due, nil
-}
-
-// ReleaseDueSettlementsInOneStep implements [SettlementUseCase].
-func (uc *settlementUseCase) ReleaseDueSettlementsInOneStep(ctx context.Context) error {
-	releasing, err := uc.Settlements.ListReleasing(ctx)
-	if err != nil {
-		return err
-	}
-	// A claim whose release never started is started now; starting one that
-	// ran starts nothing.
-	for _, s := range releasing {
-		if err := uc.startRelease(ctx, s.OrderID, s.ReleaseClaim); err != nil {
-			uc.logSkipped(ctx, s, err)
-		}
-	}
-
-	held, err := uc.Settlements.ListHeld(ctx)
-	if err != nil {
-		return err
-	}
-	for _, s := range held {
-		claim, err := uc.claimOne(ctx, s)
-		if err == nil && claim != "" {
-			err = uc.startRelease(ctx, s.OrderID, claim)
-		}
-		if err != nil {
-			uc.logSkipped(ctx, s, err)
-		}
-	}
-	return nil
-}
-
-func (uc *settlementUseCase) logSkipped(ctx context.Context, s *entity.Settlement, err error) {
-	uc.Logger.Warn(ctx, "payout sweep: failed to release settlement; skipping",
-		slog.String("settlement_id", string(s.ID)),
-		slog.String("order_id", string(s.OrderID)),
-		slog.Any("error", err),
-	)
-}
-
-func (uc *settlementUseCase) startRelease(ctx context.Context, orderID entity.OrderID, claim string) error {
-	return uc.Workflows.Start(ctx, WorkflowReleaseSettlement, releaseWorkflowID(claim),
-		ReleaseSettlementRequest{OrderID: orderID, ReleaseClaim: claim},
-		WithQueue(PaymentQueue), WithDeadline(uc.Clock().Add(releaseDeadline)))
 }
 
 // claimOne claims one held settlement when it is eligible and its Organizer

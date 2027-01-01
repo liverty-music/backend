@@ -553,15 +553,12 @@ func (uc *disputeUseCase) resoldCount(ctx context.Context, orderID entity.OrderI
 // was stored as an inquiry before the sync and no longer is (its step run
 // again).
 func (uc *disputeUseCase) syncBeforeSubmit(ctx context.Context, f Flow, req SubmitDisputeEvidenceRequest) (entity.Dispute, bool, error) {
-	patched, err := f.Patched(ctx, "submit-reads-stored-inquiry")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "submit-reads-stored-inquiry"); err != nil {
 		return entity.Dispute{}, false, err
 	}
-	var wasInquiry bool
-	if patched {
-		if wasInquiry, err = uc.storedInquiry(ctx, f, req.OrderID, req.ProviderDisputeID); err != nil {
-			return entity.Dispute{}, false, err
-		}
+	wasInquiry, err := uc.storedInquiry(ctx, f, req.OrderID, req.ProviderDisputeID)
+	if err != nil {
+		return entity.Dispute{}, false, err
 	}
 	synced, err := uc.sync(ctx, f, "sync", req.OrderID, req.ProviderDisputeID)
 	if err != nil {
@@ -748,17 +745,10 @@ func (uc *disputeUseCase) evidenceRefunds(ctx context.Context, orderID entity.Or
 	return out, nil
 }
 
-// disputeSplitPatch guards the split of the accept and submit steps into a
-// provider call and a database write.
-const disputeSplitPatch = "dispute-provider-and-database-steps"
-
 // recordAccepted concedes the chargeback at the provider and records the
 // dispute Accepted, as two steps: a worker stopped after the concession
 // repeats only the cheap read of the second.
 func (uc *disputeUseCase) recordAccepted(ctx context.Context, f Flow, d entity.Dispute, round int) error {
-	if err := f.DeprecatePatch(ctx, disputeSplitPatch); err != nil {
-		return err
-	}
 	name := fmt.Sprintf("accept %d", round)
 	if _, err := disputeStep(ctx, f, fmt.Sprintf("concede %d", round), func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.Disputes.Concede(ctx, d.ID)
@@ -774,9 +764,6 @@ func (uc *disputeUseCase) recordAccepted(ctx context.Context, f Flow, d entity.D
 // submit sends the evidence to the provider and records the dispute Contested,
 // as two steps.
 func (uc *disputeUseCase) submit(ctx context.Context, f Flow, orderID entity.OrderID, d entity.Dispute) error {
-	if err := f.DeprecatePatch(ctx, disputeSplitPatch); err != nil {
-		return err
-	}
 	inquiry, err := disputeStep(ctx, f, "send evidence", func(ctx context.Context) (bool, error) {
 		evidence, err := uc.evidence(ctx, orderID)
 		if err != nil {

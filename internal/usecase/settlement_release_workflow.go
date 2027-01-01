@@ -14,14 +14,10 @@ const WorkflowReleaseDueSettlements = "release-due-settlements"
 // 0 of every fifth minute (a cron expression with seconds).
 const ReleaseDueSettlementsSchedule = "0 */5 * * * *"
 
-// releaseDueSettlementsPatch is the patch under which the sweep runs in steps.
-const releaseDueSettlementsPatch = "settlement-step-per-settlement"
-
 // ReleaseDueSettlementsWorkflow returns the workflow method the worker
 // schedules as [WorkflowReleaseDueSettlements]: it runs
 // [SettlementUseCase.ReleaseDueSettlements], a step for the work lists and one
-// for each held Settlement. A run started before that runs
-// [SettlementUseCase.ReleaseDueSettlementsInOneStep].
+// for each held Settlement.
 //
 // Running a step again is safe: a Settlement is claimed once
 // ([entity.SettlementRepository.Claim]) and a release runs once per claim, so
@@ -33,14 +29,8 @@ const releaseDueSettlementsPatch = "settlement-step-per-settlement"
 // runs schedules.
 func ReleaseDueSettlementsWorkflow(uc SettlementUseCase) func(context.Context, Flow, time.Time) (struct{}, error) {
 	return func(ctx context.Context, f Flow, _ time.Time) (struct{}, error) {
-		patched, err := f.Patched(ctx, releaseDueSettlementsPatch)
-		if err != nil {
+		if err := f.DeprecatePatch(ctx, "settlement-step-per-settlement"); err != nil {
 			return struct{}{}, err
-		}
-		if !patched {
-			return Step(ctx, f, "release due settlements", func(ctx context.Context) (struct{}, error) {
-				return struct{}{}, uc.ReleaseDueSettlementsInOneStep(ctx)
-			})
 		}
 		return struct{}{}, uc.ReleaseDueSettlements(ctx, f)
 	}

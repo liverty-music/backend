@@ -94,19 +94,15 @@ func (uc *userUseCase) Delete(ctx context.Context, id string) error {
 // RunDeleteUser implements [UserUseCase]. The User goes first: nothing can
 // block what follows, because every record that blocks a deletion needs the
 // User, and the removed identity gets no new one (User.Delete) until it is
-// forgotten. A run that started before the forgetting existed (the patch
-// `forget-removed-identity`) ends after the identity, as it did.
+// forgotten.
 func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletion) (struct{}, error) {
-	patched, err := f.Patched(ctx, "end-follow-plan")
-	if err != nil {
+	if err := f.DeprecatePatch(ctx, "end-follow-plan"); err != nil {
 		return struct{}{}, err
 	}
-	if patched {
-		if _, err := Step(ctx, f, "end-follow-plan", func(ctx context.Context) (struct{}, error) {
-			return struct{}{}, uc.endFollowPlan(ctx, in.UserID)
-		}); err != nil {
-			return struct{}{}, err
-		}
+	if _, err := Step(ctx, f, "end-follow-plan", func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, uc.endFollowPlan(ctx, in.UserID)
+	}); err != nil {
+		return struct{}{}, err
 	}
 	if _, err := Transaction(ctx, f, "remove-user", func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, uc.removeUser(ctx, in.UserID)
@@ -118,8 +114,7 @@ func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletio
 	}); err != nil {
 		return struct{}{}, err
 	}
-	patched, err = f.Patched(ctx, "forget-removed-identity")
-	if err != nil || !patched {
+	if err := f.DeprecatePatch(ctx, "forget-removed-identity"); err != nil {
 		return struct{}{}, err
 	}
 	// The forgetting outlives this workflow, which ends right after starting
