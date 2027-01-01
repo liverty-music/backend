@@ -617,15 +617,15 @@ func TestRunSearch_ChecksAgain(t *testing.T) {
 func TestRunSearch_Outcome(t *testing.T) {
 	t.Parallel()
 
+	// The strict ConcertSearch mock fails the test if a find is recorded.
 	// @spec components/usecase/concert/search-new-concerts "Two series found"
 	// @spec components/usecase/concert/search-new-concerts "Productive search"
-	t.Run("hands both series on once and records the find", func(t *testing.T) {
+	t.Run("hands both series on once and records no find", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
 		artist := searchedArtist()
 		in := firstAttempt(artist, usecase.SearchTriggerFirstFollow)
 		expectSearch(d, artist, in, newShows(), nil)
-		d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
 		expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
 
 		f := runAttempt(t, d, in)
@@ -657,6 +657,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 
 	// The strict ConcertSearch mock fails the test if a find is recorded.
 	// @spec components/usecase/concert/search-new-concerts "Nothing new"
+	// @spec components/usecase/concert/search-new-concerts "Only known concerts"
 	t.Run("starts nothing and completes when every event is known", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
@@ -918,7 +919,6 @@ func TestRunSearch_Outcome(t *testing.T) {
 		artist := searchedArtist()
 		in := firstAttempt(artist, usecase.SearchTriggerDaily)
 		expectSearch(d, artist, in, newShows(), nil)
-		d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
 		expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
 		f := newReplayFlow()
 		f.stopAt = "record-end"
@@ -931,22 +931,6 @@ func TestRunSearch_Outcome(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, d.signals.sent(usecase.EventConcertSearchCompleted), 1)
 	})
-}
-
-func TestRunSearch_DiscoveryNotRecorded(t *testing.T) {
-	t.Parallel()
-	d := newConcertTestDeps(t)
-	artist := searchedArtist()
-	in := firstAttempt(artist, usecase.SearchTriggerDaily)
-	expectSearch(d, artist, in, newShows(), nil)
-	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(apperr.ErrUnavailable).Once()
-
-	// The search still ends, so it does not stay pending.
-	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
-
-	_, err := d.uc.RunSearch(context.Background(), &inlineFlow{}, in)
-
-	assert.ErrorIs(t, err, apperr.ErrUnavailable)
 }
 
 // handOnCase runs one attempt whose search answers scraped, against existing
@@ -976,10 +960,6 @@ func handOnRejectedCase(t *testing.T, existing []*entity.Concert, pending []enti
 	d.searcher.EXPECT().Search(mock.Anything, artist, (*entity.OfficialSite)(nil),
 		mock.MatchedBy(func(now time.Time) bool { return !listedAt.IsZero() && now.Equal(listedAt) })).Return(scraped, nil).Once()
 	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
-	// A hand-on records last_find_time; nothing handed on records none.
-	if want > 0 {
-		d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
-	}
 
 	f := runAttempt(t, d, in)
 
@@ -1236,7 +1216,6 @@ func TestRunSearch_SignalKeepsItsID(t *testing.T) {
 	artist := searchedArtist()
 	in := firstAttempt(artist, usecase.SearchTriggerFirstFollow)
 	expectSearch(d, artist, in, newShows(), nil)
-	d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
 	expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
 	f := newReplayFlow()
 	f.stopAt = "report the outcome"
@@ -1320,7 +1299,6 @@ func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
 				return newShows(), nil
 			})
 			expectStatus(d, artist.ID, entity.ConcertSearchStatusCompleted)
-			d.concertSearchRepo.EXPECT().MarkFound(mock.Anything, artist.ID).Return(nil).Once()
 			f := &backoffFlow{}
 
 			_, err := d.uc.RunSearch(context.Background(), f, in)

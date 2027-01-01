@@ -64,6 +64,7 @@ type creationHarness struct {
 	venue     *entitymocks.MockVenueRepository
 	concert   *entitymocks.MockConcertRepository
 	series    *entitymocks.MockSeriesRepository
+	search    *entitymocks.MockConcertSearchRepository
 	place     *entitymocks.MockVenuePlaceSearcher
 
 	createdSeries   []*entity.Series
@@ -73,6 +74,8 @@ type creationHarness struct {
 	createCalls [][]*entity.Concert
 	staged      []*entity.ConcertCandidate
 	signals     []ingestSignal
+	// finds are the Artists whose find was recorded.
+	finds []string
 	// logs holds what the usecase logged.
 	logs *bytes.Buffer
 	// upcomingTours are the Artist's upcoming discovered tours
@@ -87,6 +90,7 @@ func newCreationHarness(t *testing.T) *creationHarness {
 		venue:     entitymocks.NewMockVenueRepository(t),
 		concert:   entitymocks.NewMockConcertRepository(t),
 		series:    entitymocks.NewMockSeriesRepository(t),
+		search:    entitymocks.NewMockConcertSearchRepository(t),
 		place:     entitymocks.NewMockVenuePlaceSearcher(t),
 	}
 	analytics := ucmocks.NewMockAnalyticsClient(t)
@@ -99,10 +103,15 @@ func newCreationHarness(t *testing.T) *creationHarness {
 		RunAndReturn(func(context.Context, string, time.Time) ([]*entity.Series, error) {
 			return h.upcomingTours, nil
 		}).Maybe()
+	h.search.EXPECT().MarkFound(mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, artistID string) error {
+			h.finds = append(h.finds, artistID)
+			return nil
+		}).Maybe()
 	logger, logs := newCaptureLogger(t)
 	h.logs = logs
 	h.uc = usecase.NewConcertCreationUseCase(
-		h.candidate, h.venue, h.concert, h.series,
+		h.candidate, h.venue, h.concert, h.series, h.search,
 		h.place, analytics, time.Now, logger,
 	)
 	return h
@@ -779,7 +788,7 @@ func TestNewConcertCreationUseCase_PanicsOnNilPlaceSearcher(t *testing.T) {
 		usecase.NewConcertCreationUseCase(
 			entitymocks.NewMockConcertCandidateRepository(t), entitymocks.NewMockVenueRepository(t),
 			entitymocks.NewMockConcertRepository(t), entitymocks.NewMockSeriesRepository(t),
-			nil, nil, time.Now, newTestLogger(t),
+			entitymocks.NewMockConcertSearchRepository(t), nil, nil, time.Now, newTestLogger(t),
 		)
 	})
 }
@@ -1073,6 +1082,49 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		_, err := h.uc.RunCreateFromDiscovered(ctx, &inlineFlow{}, oneSeries())
 
 		require.NoError(t, err)
+	})
+}
+
+// A batch that publishes nothing is a find too: the next search would find the
+// same concerts again.
+func TestCreateFromDiscovered_FindWithoutAPublishedEvent(t *testing.T) {
+	t.Parallel()
+	day := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	batch := entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{{
+		Title: "Show", Type: entity.SeriesTypeSingle,
+		Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day}},
+	}}}
+
+	// @spec components/usecase/concert/create-from-discovered "Everything is staged for review"
+	t.Run("everything is staged for review", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(2)
+		h.cannotResolvePlace("Venue A")
+		h.createsSeries(1)
+		h.stages(1)
+
+		_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, batch)
+
+		require.NoError(t, err)
+		assert.Len(t, h.staged, 1)
+		assert.Equal(t, []string{"artist-1"}, h.finds)
+	})
+
+	// @spec components/usecase/concert/create-from-discovered "Everything is already stored"
+	t.Run("everything is already stored", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		stored := &entity.Concert{ID: "event-1", SeriesID: "series-1", LocalDate: day, ListedVenueName: new("Venue A"), VenueID: "venue-1", Artists: []*entity.Artist{{ID: "artist-1"}}}
+		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return([]*entity.Concert{stored}, nil).Times(2)
+		h.artistSlotHolds("artist-1", "venue-1", day, &entity.Event{ID: "event-1", VenueID: "venue-1", LocalDate: day, ListedVenueName: new("Venue A")})
+
+		_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, batch)
+
+		require.NoError(t, err)
+		assert.Empty(t, h.createdConcerts)
+		assert.Empty(t, h.staged)
+		assert.Equal(t, []string{"artist-1"}, h.finds)
 	})
 }
 

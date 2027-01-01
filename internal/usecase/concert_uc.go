@@ -277,8 +277,9 @@ type SearchFreshness struct {
 	// CacheTTL is how long a completed search is reused before a repeat
 	// external call is allowed.
 	CacheTTL time.Duration
-	// DiscoveryWindow is how long after a successful discovery the external
-	// search is skipped, since announcements arrive in batches then go quiet.
+	// DiscoveryWindow is how long after a find (a completed batch of found
+	// concerts) the external search is skipped, since announcements arrive in
+	// batches then go quiet.
 	DiscoveryWindow time.Duration
 	// QuietAfter makes an Artist quiet when its last find is longer ago than
 	// this, or when it was never found; zero makes no Artist quiet.
@@ -318,11 +319,6 @@ const firstFollowWindow = 24 * time.Hour
 // progress: the time its attempts may keep calling the external search. An
 // older one is searched again (self-healing for a search that never ended).
 const pendingTimeout = searchWindow
-
-// statusUpdateTimeout is the context timeout for recording a search's find.
-// Uses a fresh context.Background() to ensure updates succeed even when the
-// parent context (Gemini API call) has expired.
-const statusUpdateTimeout = 5 * time.Second
 
 // Compile-time interface compliance check
 var _ ConcertUseCase = (*concertUseCase)(nil)
@@ -792,19 +788,6 @@ func (uc *concertUseCase) SearchNewConcertsOnFirstFollow(ctx context.Context, ar
 	)
 	if _, err := uc.SearchNewConcerts(ctx, artistID, SearchTriggerFirstFollow); err != nil {
 		return fmt.Errorf("search new concerts for first follow: %w", err)
-	}
-	return nil
-}
-
-// markSearchFound records that the search discovered at least one new concert.
-// The new concerts are already handed on; without the record, the Artist is
-// searched again sooner than the discoveryWindow would otherwise allow.
-func (uc *concertUseCase) markSearchFound(ctx context.Context, artistID string) error {
-	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusUpdateTimeout)
-	defer cancel()
-
-	if err := uc.concertSearchRepo.MarkFound(updateCtx, artistID); err != nil {
-		return fmt.Errorf("mark the concert search of artist %s as found: %w", artistID, err)
 	}
 	return nil
 }

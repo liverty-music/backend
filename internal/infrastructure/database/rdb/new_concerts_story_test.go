@@ -77,6 +77,7 @@ func (s *newConcertsStory) discover(artistID, artistName, tour string, count int
 		rdb.NewVenueRepository(s.db),
 		rdb.NewConcertRepository(s.db, testAnnouncer),
 		rdb.NewSeriesRepository(s.db, testAnnouncer),
+		rdb.NewConcertSearchRepository(s.db),
 		places, nil, time.Now, s.d.logger,
 	)
 	require.NoError(s.t, uc.CreateFromDiscovered(s.ctx, entity.ConcertDiscoveredData{
