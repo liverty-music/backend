@@ -10,7 +10,7 @@
 # runs the whole `make check` before the push, and CI checks everything.
 #
 # Expects GOLANGCI_LINT (the pinned binary) and the environment the Makefile
-# exports; run it through `make pre-commit`.
+# exports; run it through `make pre-commit`. GATE_LOCK is described there.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -61,10 +61,10 @@ if ((${#gofiles[@]} > 0)); then
 fi
 
 echo "==> Running go vet..."
-go vet -tags=integration "${pkgs[@]}"
+${GATE_LOCK:-} go vet -tags=integration "${pkgs[@]}"
 
 echo "==> Running golangci-lint..."
-"$GOLANGCI_LINT" run --timeout=3m --build-tags=integration "${pkgs[@]}"
+${GATE_LOCK:-} "$GOLANGCI_LINT" run --timeout=3m --build-tags=integration "${pkgs[@]}"
 
 # Start the shared test PostgreSQL only when a test needs it: the database
 # tests reach it through internal/testutil.
@@ -73,4 +73,4 @@ if go list -test -deps "${pkgs[@]}" | grep -qx 'github.com/liverty-music/backend
 fi
 
 echo "==> Running go test..."
-go test "${pkgs[@]}"
+${GATE_LOCK:-} go test "${pkgs[@]}"
