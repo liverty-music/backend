@@ -1187,6 +1187,42 @@ func setReceiverSettings(cfg *WorkerConfig) {
 	cfg.StorageBucket = "public"
 }
 
+// validNonLocalWorkerConfig returns a WorkerConfig that passes Validate
+// outside local.
+func validNonLocalWorkerConfig() *WorkerConfig {
+	cfg := &WorkerConfig{
+		Environment: "production",
+		Database: DatabaseConfig{
+			Port:                   5432,
+			InstanceConnectionName: "project:region:instance",
+		},
+		Logging:            LoggingConfig{Level: "info", Format: "json"},
+		Telemetry:          TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
+		GCP:                GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"},
+		IdentityServiceURL: "http://identity:9100",
+		ZitadelDomain:      "https://auth.liverty-music.app",
+		Postmark:           PostmarkConfig{ReplyToAddress: "support@liverty-music.app", ServerToken: "server-token"},
+		VAPID:              VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
+		StripeSecretKey:    "sk_test_x",
+		StripeMode:         "test",
+		StripeFollowPlan:   validFollowPlanConfig(),
+	}
+	setReceiverSettings(cfg)
+	return cfg
+}
+
+// @spec components/infrastructure/backend/process/durable-workflows "Key missing in the workflow worker"
+func TestWorkerConfig_Validate_RequiresCodeKeyInProduction(t *testing.T) {
+	t.Parallel()
+
+	cfg := validNonLocalWorkerConfig()
+	require.NoError(t, cfg.Validate())
+
+	cfg.EmailVerification.CodeKey = ""
+
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: EMAIL_VERIFICATION_CODE_KEY")
+}
+
 // The workflow worker runs the concert searcher, so it needs the Gemini key.
 func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	t.Parallel()
@@ -1457,23 +1493,8 @@ func TestConfig_Validate_StripeMode(t *testing.T) {
 			return cfg.Validate()
 		},
 		"workflow worker": func(key, mode string) error {
-			cfg := &WorkerConfig{
-				Environment: "production",
-				Database: DatabaseConfig{
-					Port:                   5432,
-					InstanceConnectionName: "project:region:instance",
-				},
-				Logging:            LoggingConfig{Level: "info", Format: "json"},
-				Telemetry:          TelemetryConfig{OTLPEndpoint: "otel-collector:4318"},
-				GCP:                GCPConfig{ProjectID: "project", GeminiSearchAPIKey: "gemini-key"},
-				IdentityServiceURL: "http://identity:9100", ZitadelDomain: "https://auth.liverty-music.app", Postmark: PostmarkConfig{ReplyToAddress: "support@liverty-music.app", ServerToken: "server-token"},
-				VAPID:           VAPIDConfig{PublicKey: "vapid-pub", PrivateKey: "vapid-priv"},
-				StripeSecretKey: key,
-				StripeMode:      mode,
-
-				StripeFollowPlan: validFollowPlanConfig(),
-			}
-			setReceiverSettings(cfg)
+			cfg := validNonLocalWorkerConfig()
+			cfg.StripeSecretKey, cfg.StripeMode = key, mode
 			return cfg.Validate()
 		},
 	}
