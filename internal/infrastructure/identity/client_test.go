@@ -276,7 +276,8 @@ func TestUserUseCaseThroughIdentityService(t *testing.T) {
 		checkouts := mocks.NewMockCheckoutRepository(t)
 		checkouts.EXPECT().ListByUser(mock.Anything, entity.UserID(fan.ID)).Return(nil, nil).Once()
 		plans := mocks.NewMockFollowPlanRepository(t)
-		plans.EXPECT().GetByUserID(mock.Anything, fan.ID).Return(nil, apperr.ErrNotFound).Once()
+		// Read to end its subscriptions, and again under the lock of the removal.
+		plans.EXPECT().GetByUserID(mock.Anything, fan.ID).Return(nil, apperr.ErrNotFound).Times(2)
 		client := identity.NewUserClient(startIdentityService(t, f))
 		uc := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{
 			Tickets: tickets, ResaleListings: listings, LotteryEntries: entries, ResaleEntries: resaleEntries, Checkouts: checkouts, Now: time.Now,

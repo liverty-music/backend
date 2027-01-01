@@ -19,6 +19,10 @@ const WorkflowDeleteUser = "delete-user"
 // UserUseCase.RunForgetRemovedIdentity.
 const WorkflowForgetRemovedIdentity = "forget-removed-identity"
 
+// WorkflowForgetRemovedCustomer is the registered name of
+// UserUseCase.RunForgetRemovedCustomer.
+const WorkflowForgetRemovedCustomer = "forget-removed-customer"
+
 const (
 	// deleteUserWait is how long Delete waits for the removal. The apps give up
 	// on a call after 10 seconds, so the answer must reach them before that.
@@ -45,6 +49,23 @@ type UserDeletion struct {
 	UserID string `json:"user_id"`
 	// ProviderUserID is the identity provider's ID for that User.
 	ProviderUserID string `json:"provider_user_id"`
+}
+
+// RemovedCustomer is the input of the forget-removed-customer workflow: a
+// removed User and their customer at the payment provider.
+type RemovedCustomer struct {
+	// UserID is the removed User, in whose order the workflow runs.
+	UserID string `json:"user_id"`
+	// ProviderCustomerID is the payment provider's customer of that User.
+	ProviderCustomerID string `json:"provider_customer_id"`
+}
+
+// removal is what the step "remove-user" of RunDeleteUser did, as it is
+// recorded.
+type removal struct {
+	// ProviderCustomerID is the customer on the removed User's FollowPlan; empty
+	// when the User had none, or was already gone.
+	ProviderCustomerID string `json:"provider_customer_id,omitempty"`
 }
 
 // Delete implements [UserUseCase]. It refuses a user with a deletion blocker,
@@ -104,9 +125,13 @@ func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletio
 	}); err != nil {
 		return struct{}{}, err
 	}
-	if _, err := Transaction(ctx, f, "remove-user", func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, uc.removeUser(ctx, in.UserID)
-	}); err != nil {
+	removed, err := Transaction(ctx, f, "remove-user", func(ctx context.Context) (removal, error) {
+		return uc.removeUser(ctx, in.UserID)
+	})
+	if err != nil {
+		return struct{}{}, err
+	}
+	if err := uc.startForgetRemovedCustomer(ctx, f, in.UserID, removed.ProviderCustomerID); err != nil {
 		return struct{}{}, err
 	}
 	if _, err := Step(ctx, f, "remove-identity", func(ctx context.Context) (struct{}, error) {
@@ -128,6 +153,30 @@ func (uc *userUseCase) RunDeleteUser(ctx context.Context, f Flow, in UserDeletio
 	return struct{}{}, f.Start(context.WithoutCancel(ctx), WorkflowForgetRemovedIdentity,
 		WorkflowForgetRemovedIdentity+":"+in.ProviderUserID, in.ProviderUserID,
 		WithDelay(forgetRemovedIdentityDelay), WithDeadline(deadline))
+}
+
+// startForgetRemovedCustomer starts forget-removed-customer for the customer
+// of a removed User, in the order of the User: a run that gives that customer
+// record the User's email may be under way, and what it writes is unset only
+// by a run after it. The removal does not wait for it.
+func (uc *userUseCase) startForgetRemovedCustomer(ctx context.Context, f Flow, userID, providerCustomerID string) error {
+	patched, err := f.Patched(ctx, "forget-removed-customer")
+	if err != nil || !patched || providerCustomerID == "" {
+		return err
+	}
+	return f.Start(context.WithoutCancel(ctx), WorkflowForgetRemovedCustomer,
+		WorkflowForgetRemovedCustomer+":"+userID, RemovedCustomer{UserID: userID, ProviderCustomerID: providerCustomerID},
+		InOrderOf(userID), WithTimeout(messageTimeout))
+}
+
+// RunForgetRemovedCustomer implements [UserUseCase].
+func (uc *userUseCase) RunForgetRemovedCustomer(ctx context.Context, f Flow, in RemovedCustomer) (struct{}, error) {
+	return Step(ctx, f, "end-subscriptions", func(ctx context.Context) (struct{}, error) {
+		if uc.followPlans.Subscriptions == nil {
+			return struct{}{}, apperr.New(codes.Internal, "ending a follow plan is not configured", slog.String("user_id", in.UserID))
+		}
+		return struct{}{}, uc.followPlans.Subscriptions.EndSubscriptions(ctx, in.ProviderCustomerID)
+	})
 }
 
 // RunForgetRemovedIdentity implements [UserUseCase].
@@ -168,11 +217,16 @@ func (uc *userUseCase) endFollowPlan(ctx context.Context, userID string) error {
 // User has no deletion blocker, so none is created in between. A User already
 // gone counts as removed, and is read first: reading the blockers of a removed
 // User fails. Without identity removal configured it removes nothing.
-func (uc *userUseCase) removeUser(ctx context.Context, userID string) error {
-	if uc.identityRemover == nil {
-		return apperr.New(codes.Internal, "identity removal is not configured")
+//
+// The customer of the FollowPlan is read under that lock, which also holds the
+// User's row, so a Subscribe that is storing a new customer id has either
+// stored it or cannot store it anymore.
+func (uc *userUseCase) removeUser(ctx context.Context, userID string) (removal, error) {
+	var removed removal
+	if uc.identityRemover == nil || uc.followPlans.Plans == nil {
+		return removed, apperr.New(codes.Internal, "identity removal is not configured")
 	}
-	return uc.userRepo.SerializeDeletion(ctx, userID, func(ctx context.Context) error {
+	err := uc.userRepo.SerializeDeletion(ctx, userID, func(ctx context.Context) error {
 		_, err := uc.userRepo.Get(ctx, userID)
 		if errors.Is(err, apperr.ErrNotFound) {
 			return nil
@@ -187,12 +241,21 @@ func (uc *userUseCase) removeUser(ctx context.Context, userID string) error {
 		if err := checkNoDeletionBlocker(userID, blockers); err != nil {
 			return err
 		}
+		plan, err := uc.followPlans.Plans.GetByUserID(ctx, userID)
+		switch {
+		case errors.Is(err, apperr.ErrNotFound):
+		case err != nil:
+			return err
+		case plan.ProviderCustomerID != nil:
+			removed.ProviderCustomerID = *plan.ProviderCustomerID
+		}
 		if err := uc.userRepo.Delete(ctx, userID); err != nil {
 			return err
 		}
 		uc.logger.Info(ctx, "User deleted successfully", slog.String("user_id", userID))
 		return nil
 	})
+	return removed, err
 }
 
 // checkNoDeletionBlocker fails with FailedPrecondition when blockers is not

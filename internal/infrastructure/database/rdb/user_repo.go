@@ -595,6 +595,12 @@ func (r *UserRepository) SerializeDeletion(ctx context.Context, id string, fn fu
 	if _, err := tx.Exec(ctx, userDeletionLockQuery, id); err != nil {
 		return toAppErr(err, "failed to lock user deletion", attrs)
 	}
+	// The User's row too, which Transactor.LockUser takes, so that a change of
+	// the User is either complete before fn or starts after it. A User already
+	// gone has no row.
+	if _, err := tx.Exec(ctx, lockUserQuery, id); err != nil {
+		return toAppErr(err, "failed to lock the user", attrs)
+	}
 	if err := fn(withBoundTx(ctx, tx)); err != nil {
 		return err
 	}
