@@ -2,12 +2,10 @@ package gemini
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,14 +17,6 @@ import (
 	"github.com/pannpers/go-logging/logging"
 	"google.golang.org/genai"
 )
-
-// errInvalidJSON returns the Internal error of a grounded call's response
-// that is not JSON of the singleStepResponseSchema shape. It is not retried:
-// the model produced a structurally broken response and the same prompt is
-// unlikely to fix it.
-func errInvalidJSON(cause error) error {
-	return apperr.Wrap(cause, codes.Internal, "gemini returned invalid JSON")
-}
 
 // errNoCandidates returns the Internal error of an API answer that
 // succeeded with no candidate, which the API does only when something was
@@ -52,15 +42,6 @@ func errTooManyToolCalls() error {
 func errIncomplete(reason genai.FinishReason) error {
 	return apperr.New(codes.Internal, "gemini response not completed normally",
 		slog.String("finish_reason", string(reason)))
-}
-
-// errNoText returns the Internal error of a response that ends normally
-// (STOP) but carries no text. It is not retried: like errInvalidJSON it is a
-// structurally broken response, since even a search that found no concerts
-// answers with JSON text. Failing the Search keeps it from being recorded as
-// "no concerts".
-func errNoText() error {
-	return apperr.New(codes.Internal, "gemini response ended normally without text")
 }
 
 // Config holds the configuration for Gemini searcher.
@@ -207,8 +188,6 @@ Official site: %[3]s
 	// billed.
 	maxOutputTokens = int32(65536)
 
-	maxRawTextLogLen = 1000
-
 	// standardCallTimeout bounds one request at the standard tier.
 	standardCallTimeout = 120 * time.Second
 	// flexCallTimeout bounds one request at the flex tier, whose target
@@ -282,8 +261,8 @@ type PassMetadata struct {
 	FinishReason     string
 	FinishMessage    string
 	AvgLogprobs      float64
-	// RetryCount is the number of requests sent: 2 when the request was
-	// re-sent without the tool-invocation report, otherwise 1.
+	// RetryCount is the number of requests the search sent, at most 3 (see
+	// sendUntilRead). The other fields describe the last one.
 	RetryCount      int
 	PartsTotal      int
 	ThoughtParts    int
@@ -334,7 +313,9 @@ type SearchMetadata struct {
 
 	// DraftCount is the number of events in the JSON response before the
 	// past-date filter and repeat removal.
-	DraftCount  int
+	DraftCount int
+	// InvalidJSON is true when the search failed because its last response
+	// was not the JSON asked for.
 	InvalidJSON bool
 
 	ToursCount       int
@@ -429,8 +410,8 @@ func (s *ConcertSearcher) SearchExt(
 	linkURLs := pageLinkURLs(links)
 	attrs = append(attrs, slog.Int("linked_pages", len(links)), slog.Any("linked_page_urls", linkURLs))
 
-	// Every request sent below is reported once, after the response is
-	// parsed so the last one carries the parse result.
+	// Every request sent below is reported once, after the search has read
+	// its result, so the last one carries what was found.
 	base := posthog.LLMGeneration{
 		Model:       s.config.Model,
 		ServiceTier: s.config.requestedTier(),
@@ -444,22 +425,17 @@ func (s *ConcertSearcher) SearchExt(
 	var gens []posthog.LLMGeneration
 	defer func() { reportAll(ctx, s.config.Reporter, gens) }()
 
-	pm, rawText, transient, err := s.groundedPass(ctx, artist.Name, promptSiteURL, links, attrs, base, &gens)
+	pm, drafts, err := s.groundedPass(ctx, artist.Name, promptSiteURL, links, attrs, base, &gens)
 	pm.LinkedPageURLs = linkURLs
 	md.Grounded = pm
 	recordDiscoveredURLs(md, pm)
-	if err := checkGroundedPass(ctx, pm, transient, err, attrs, s.logger); err != nil {
+	if err := checkGroundedPass(ctx, pm, err, attrs, s.logger); err != nil {
+		unreadable, ok := errors.AsType[*unreadableError](err)
+		md.InvalidJSON = ok && unreadable.kind == errorKindInvalidJSON
 		return nil, md, err
 	}
-
-	drafts, err := parseSingleStepJSON(rawText)
 	md.DraftCount = len(drafts)
 	last := &gens[len(gens)-1]
-	if err != nil {
-		md.InvalidJSON = true
-		last.ErrorKind = errorKindInvalidJSON
-		return nil, md, invalidJSONError(err, rawText, attrs)
-	}
 	if len(drafts) == 0 {
 		s.logger.Info(ctx, "grounded call returned 0 events", attrs...)
 		last.Concerts = &posthog.ConcertParseResult{}
@@ -580,14 +556,13 @@ func (s *ConcertSearcher) searchAttrs(artist *entity.Artist, officialSiteURL str
 // failed transiently (so the caller can try again later, instead of reading it
 // as "no concerts"), or the end of the caller's context. A call that succeeds
 // just as ctx ends must still fail the search: the caller has given up on it.
-func checkGroundedPass(ctx context.Context, pm *PassMetadata, transient bool, err error, attrs []slog.Attr, logger *logging.Logger) error {
+func checkGroundedPass(ctx context.Context, pm *PassMetadata, err error, attrs []slog.Attr, logger *logging.Logger) error {
 	if err != nil {
 		logger.Warn(ctx, "grounded call failed permanently, aborting Search",
 			append(attrs, slog.String("error", err.Error()))...)
 		return err
 	}
-	if transient {
-		pm.Transient = true
+	if pm.Transient {
 		return apperr.New(codes.Unavailable, "gemini concert search failed transiently", attrs...)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -596,8 +571,9 @@ func checkGroundedPass(ctx context.Context, pm *PassMetadata, transient bool, er
 	return nil
 }
 
-// groundedPass runs the grounded search call. When the call is rejected as an
-// invalid request, it re-sends it once without the tool-invocation report.
+// groundedPass runs the grounded search call and returns the metadata of its
+// last request with the events of the response. [sendUntilRead] says when it
+// sends the request again.
 func (s *ConcertSearcher) groundedPass(
 	ctx context.Context,
 	artistName, officialSiteURL string,
@@ -605,24 +581,22 @@ func (s *ConcertSearcher) groundedPass(
 	attrs []slog.Attr,
 	base posthog.LLMGeneration,
 	gens *[]posthog.LLMGeneration,
-) (*PassMetadata, string, bool, error) {
+) (*PassMetadata, []EventDraft, error) {
 	prompt, cfg := s.buildRequest(artistName, officialSiteURL, links, time.Now().UTC())
-	pm, rawText, transient, err := s.executePass(ctx, s.config.Model, prompt, cfg, attrs, base, gens)
-	if err != nil && cfg.ToolConfig != nil && isInvalidRequest(err) {
-		// Some pages break the Preview tool-invocation report after URL
-		// context reads them, and the request fails with 400 (backend #542).
-		// Re-send it once without the report.
-		s.logger.Warn(ctx, "grounded call rejected as invalid, sending it once more without the tool-invocation report",
-			append(attrs, slog.String("error", err.Error()))...)
-		reduced := *cfg
-		reduced.ToolConfig = nil
-		first := pm
-		pm, rawText, transient, err = s.executePass(ctx, s.config.Model, prompt, &reduced,
-			append(slices.Clone(attrs), slog.Bool("tool_report_dropped", true)), base, gens)
-		pm.RetryCount += first.RetryCount
-		pm.ToolReportDropped = true
-	}
-	return pm, rawText, transient, err
+	var (
+		pm       *PassMetadata
+		drafts   []EventDraft
+		requests int
+	)
+	err := sendUntilRead(ctx, s.logger, attrs, cfg, func(sent *genai.GenerateContentConfig, attrs []slog.Attr) error {
+		var err error
+		pm, drafts, err = s.executePass(ctx, s.config.Model, prompt, sent, attrs, base, gens)
+		requests++
+		pm.RetryCount = requests
+		pm.ToolReportDropped = cfg.ToolConfig != nil && sent.ToolConfig == nil
+		return err
+	})
+	return pm, drafts, err
 }
 
 // recordDiscoveredURLs sets the URLs the grounded pass retrieved on md.
@@ -638,31 +612,17 @@ func recordDiscoveredURLs(md *SearchMetadata, pm *PassMetadata) {
 	md.DiscoveredURLCount = len(urls)
 }
 
-// invalidJSONError wraps err, the failure to parse rawText, with the start of
-// the text for the log.
-func invalidJSONError(err error, rawText string, attrs []slog.Attr) error {
-	truncated := rawText
-	if len(truncated) > maxRawTextLogLen {
-		truncated = truncated[:maxRawTextLogLen]
-	}
-	return toAppErr(err, "gemini returned invalid JSON",
-		append(attrs,
-			slog.String("raw_text_truncated", truncated),
-			slog.Int("raw_text_len", len(rawText)),
-		)...)
-}
-
-// executePass sends one request to the model and captures all observable
-// metadata into a fresh PassMetadata. It sends no retry: a caller that can
-// wait tries the whole Search again later. Returns:
-//   - (pm, rawText, false, nil) on success
-//   - (pm, "", true, nil) on a transient failure: an error status that
-//     [isRetryable] accepts, a lost connection, or no answer within the
-//     request's budget
-//   - (pm, "", false, err) on any other failure, including a response with no
+// executePass sends one request to the model, reads its response and captures
+// all observable metadata into a fresh PassMetadata. It sends no retry. Returns:
+//   - (pm, drafts, nil) on success, with no drafts when the model found none
+//   - (pm, nil, nil) with pm.Transient on a transient failure: an error status
+//     that [isRetryable] accepts, a lost connection, or no answer within the
+//     request's budget. A caller that can wait tries the whole Search again
+//     later
+//   - (pm, nil, err) on any other failure, including a response with no
 //     candidate (errNoCandidates), one not completed normally
-//     (errTooManyToolCalls, errIncomplete), one that ends normally without
-//     text (errNoText), and the end of ctx
+//     (errTooManyToolCalls, errIncomplete), one that cannot be read
+//     ([unreadableError]), and the end of ctx
 //
 // The request is appended to gens as base filled from its response, with its
 // latency and, for a failed one, its error kind.
@@ -674,8 +634,8 @@ func (s *ConcertSearcher) executePass(
 	attrs []slog.Attr,
 	base posthog.LLMGeneration,
 	gens *[]posthog.LLMGeneration,
-) (*PassMetadata, string, bool, error) {
-	pm := &PassMetadata{RetryCount: 1}
+) (*PassMetadata, []EventDraft, error) {
+	pm := &PassMetadata{}
 
 	// The call ends with ctx: Search fails once ctx has ended, whatever the
 	// model answers, and a stopping worker waits only seconds for its steps,
@@ -712,40 +672,53 @@ func (s *ConcertSearcher) executePass(
 			append(attrs, slog.String("error", err.Error()), slog.Bool("transient", transient))...)
 		// The caller's own deadline or cancellation decides over the failure.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return pm, "", false, toAppErr(ctxErr, "caller's context ended during the gemini concert search", attrs...)
+			return pm, nil, toAppErr(ctxErr, "caller's context ended during the gemini concert search", attrs...)
 		}
 		if transient {
-			return pm, "", true, nil
+			pm.Transient = true
+			return pm, nil, nil
 		}
-		return pm, "", false, toAppErr(err, "failed to call Gemini API", attrs...)
+		return pm, nil, toAppErr(err, "failed to call Gemini API", attrs...)
 	}
 
-	text, err := s.readResponse(ctx, pm, resp, attrs, record)
+	drafts, err := s.readResponse(ctx, pm, resp, attrs, record)
 	if err != nil {
-		return pm, "", false, toAppErr(err, "failed to call Gemini API", attrs...)
+		return pm, nil, toAppErr(err, "failed to call Gemini API", attrs...)
 	}
-	return pm, text, false, nil
+	return pm, drafts, nil
 }
 
 // readResponse reads a successful call's response into pm, records the
-// request with record and returns the response's text.
+// request with record and returns the events of the response.
 func (s *ConcertSearcher) readResponse(
 	ctx context.Context,
 	pm *PassMetadata,
 	resp *genai.GenerateContentResponse,
 	attrs []slog.Attr,
 	record func(string),
-) (string, error) {
+) ([]EventDraft, error) {
 	recordUsage(pm, resp)
 
 	respAttrs := usageAttrs(pm, resp)
 	if len(resp.Candidates) == 0 {
-		return "", s.noCandidates(ctx, resp, respAttrs, attrs, record)
+		return nil, s.noCandidates(ctx, resp, respAttrs, attrs, record)
 	}
 	candidate := resp.Candidates[0]
 	joined, candidateAttrs := recordCandidate(pm, candidate, respAttrs)
+	if err := s.judgeFinishReason(ctx, candidate, attrs, candidateAttrs, record); err != nil {
+		return nil, err
+	}
+	s.logger.Info(ctx, "successfully received Gemini response",
+		append(attrs, candidateAttrs...)...)
 
-	return s.judgeCandidate(ctx, candidate, joined, attrs, candidateAttrs, record)
+	drafts, unreadable := parseSingleStepJSON(joined)
+	if unreadable != nil {
+		record(unreadable.kind)
+		logUnreadable(ctx, s.logger, resp, unreadable, attrs)
+		return nil, unreadable.appErr()
+	}
+	record("")
+	return drafts, nil
 }
 
 // usageAttrs returns the log attributes of a response's id and token usage.
@@ -776,43 +749,30 @@ func (s *ConcertSearcher) noCandidates(ctx context.Context, resp *genai.Generate
 	return errNoCandidates()
 }
 
-// judgeCandidate decides what the first candidate's finish reason and text
-// make of the request: a response not completed normally and an empty text
-// are permanent failures, and a text is the result.
-func (s *ConcertSearcher) judgeCandidate(
+// judgeFinishReason returns the error of a response not completed normally,
+// which is a permanent failure, and records it. It is checked before the
+// text: such a response often carries no text at all and must not be read as
+// "no concerts".
+func (s *ConcertSearcher) judgeFinishReason(
 	ctx context.Context,
 	candidate *genai.Candidate,
-	joined string,
 	attrs, candidateAttrs []slog.Attr,
 	record func(string),
-) (string, error) {
-	if candidate.FinishReason == genai.FinishReasonTooManyToolCalls {
+) error {
+	switch candidate.FinishReason {
+	case genai.FinishReasonStop, "":
+		return nil
+	case genai.FinishReasonTooManyToolCalls:
 		record(errorKindTooManyToolCalls)
 		s.logger.Warn(ctx, "gemini stopped after too many tool calls (permanent)",
 			append(attrs, candidateAttrs...)...)
-		return "", errTooManyToolCalls()
-	}
-
-	// The finish reason is checked before the text: an incomplete response
-	// often carries no text at all and must not be read as "no concerts".
-	if candidate.FinishReason != genai.FinishReasonStop && candidate.FinishReason != "" {
+		return errTooManyToolCalls()
+	default:
 		record(errorKindIncomplete)
 		s.logger.Warn(ctx, "gemini response not completed normally (permanent)",
 			append(attrs, candidateAttrs...)...)
-		return "", errIncomplete(candidate.FinishReason)
+		return errIncomplete(candidate.FinishReason)
 	}
-
-	if joined == "" {
-		record(errorKindNoText)
-		s.logger.Warn(ctx, "candidate has no text parts (permanent)",
-			append(attrs, candidateAttrs...)...)
-		return "", errNoText()
-	}
-	record("")
-
-	s.logger.Info(ctx, "successfully received Gemini response",
-		append(attrs, candidateAttrs...)...)
-	return joined, nil
 }
 
 // recordUsage copies the response's token counts into pm.
@@ -898,8 +858,8 @@ func recordGrounding(pm *PassMetadata, candidate *genai.Candidate) {
 // text and the Google Search queries of its server-side tool-call parts
 // (present only with IncludeServerSideToolInvocations).
 func recordParts(pm *PassMetadata, candidate *genai.Candidate) (string, []string) {
-	var textBuf strings.Builder
-	var totalParts, thoughtParts, textParts int
+	var texts []string
+	var totalParts, thoughtParts int
 	var toolQueries []string
 	// Content can be nil when the response was filtered out (SAFETY,
 	// RECITATION, etc.). The FinishReason check below would surface the
@@ -907,6 +867,7 @@ func recordParts(pm *PassMetadata, candidate *genai.Candidate) (string, []string
 	// before that guard runs. Treat nil Content as "no text" and let the
 	// FinishReason / empty-text branches handle the diagnostic.
 	if candidate.Content != nil {
+		texts = answerTexts(candidate.Content.Parts)
 		pm.URLContextCalls, pm.URLContextSucceeded = urlContextCounts(candidate.Content.Parts)
 		for _, p := range candidate.Content.Parts {
 			if p == nil {
@@ -921,19 +882,13 @@ func recordParts(pm *PassMetadata, candidate *genai.Candidate) (string, []string
 			}
 			if p.Thought {
 				thoughtParts++
-				continue
 			}
-			if p.Text == "" {
-				continue
-			}
-			textParts++
-			textBuf.WriteString(p.Text)
 		}
 	}
 	pm.PartsTotal = totalParts
 	pm.ThoughtParts = thoughtParts
-	pm.TextParts = textParts
-	return textBuf.String(), toolQueries
+	pm.TextParts = len(texts)
+	return strings.Join(texts, ""), toolQueries
 }
 
 // classifySeries classifies each series of the buckets, in order, by its
@@ -1276,16 +1231,11 @@ var singleStepResponseSchema = map[string]any{
 }
 
 // parseSingleStepJSON converts the JSON response into a flat list of drafts
-// in response order. Leading/trailing whitespace and a Markdown code fence are
-// tolerated; anything else that does not unmarshal fails with errInvalidJSON.
-func parseSingleStepJSON(raw string) ([]EventDraft, error) {
-	text := strings.TrimSpace(raw)
-	text = strings.TrimPrefix(text, "```json")
-	text = strings.TrimPrefix(text, "```")
-	text = strings.TrimSuffix(text, "```")
+// in response order. See [decodeAnswer] for what it tolerates and returns.
+func parseSingleStepJSON(raw string) ([]EventDraft, *unreadableError) {
 	var resp singleStepResponse
-	if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &resp); err != nil {
-		return nil, errInvalidJSON(err)
+	if err := decodeAnswer(raw, &resp); err != nil {
+		return nil, err
 	}
 	var drafts []EventDraft
 	for i, sr := range resp.Series {

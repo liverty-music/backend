@@ -507,19 +507,34 @@ func TestTicketSaleSearcher_Failures(t *testing.T) {
 			wantCode: codes.DeadlineExceeded,
 		},
 		{
-			name:     "cut-off response",
+			// @spec components/entity/ticket-sale/search-published-sales "Result stopped at the output limit"
+			name:     "Result stopped at the output limit",
 			resp:     textResponse(`{"phases":[{"series_id":`, genai.FinishReasonMaxTokens),
 			wantCode: codes.Internal,
 		},
 		{
-			name:     "invalid JSON",
-			resp:     textResponse(`not json`, genai.FinishReasonStop),
+			name:     "stopped without content",
+			resp:     &genai.GenerateContentResponse{Candidates: []*genai.Candidate{{FinishReason: genai.FinishReasonSafety}}},
 			wantCode: codes.Internal,
 		},
 		{
-			name:     "empty text",
-			resp:     textResponse("", genai.FinishReasonStop),
-			wantCode: codes.Internal,
+			// @spec components/entity/ticket-sale/search-published-sales "Two unreadable results"
+			name:      "Two unreadable results",
+			resp:      textResponse(`not json`, genai.FinishReasonStop),
+			wantCode:  codes.Internal,
+			wantCalls: 2,
+		},
+		{
+			name:      "no text twice",
+			resp:      textResponse("", genai.FinishReasonStop),
+			wantCode:  codes.Internal,
+			wantCalls: 2,
+		},
+		{
+			name:      "no content twice",
+			resp:      &genai.GenerateContentResponse{Candidates: []*genai.Candidate{{FinishReason: genai.FinishReasonStop}}},
+			wantCode:  codes.Internal,
+			wantCalls: 2,
 		},
 	}
 
@@ -714,28 +729,125 @@ func TestTicketSaleSearcher_UsageReportFails(t *testing.T) {
 	assert.Len(t, got, 2)
 }
 
-// The request rejected as invalid and the request sent after it are both
-// reported; a response that is not JSON marks the last one.
-func TestTicketSaleSearcher_ReportsBothRequestsAfterAnInvalidOne(t *testing.T) {
+// Every request is reported once with its own error kind, and the sales go to
+// the one whose result was read.
+func TestTicketSaleSearcher_RepeatsAnUnreadableResult(t *testing.T) {
 	t.Parallel()
 
-	f := &fakeGemini{respond: func(call int) (*genai.GenerateContentResponse, error) {
-		if call == 1 {
-			return nil, genai.APIError{Code: http.StatusBadRequest, Message: "invalid"}
-		}
+	invalid := func() (*genai.GenerateContentResponse, error) {
+		return nil, genai.APIError{Code: http.StatusBadRequest, Message: "invalid"}
+	}
+	broken := func() (*genai.GenerateContentResponse, error) {
+		return textResponse(`{"phases":[{"series_id":"`, genai.FinishReasonStop), nil
+	}
+	oneSale := func() (*genai.GenerateContentResponse, error) {
+		return jsonResponse(t, phase(spTourB, "抽選", "lottery", "2026-10-10T12:00", "2026-10-15T23:59")), nil
+	}
+	tests := []struct {
+		name    string
+		answers []func() (*genai.GenerateContentResponse, error)
+		// toolReports says for each request whether it asked for the tool report.
+		toolReports []bool
+		errorKinds  []string
+		wantErr     bool
+	}{
+		{
+			// @spec components/entity/ticket-sale/search-published-sales "Unreadable result, then a readable one"
+			name:        "Unreadable result, then a readable one",
+			answers:     []func() (*genai.GenerateContentResponse, error){broken, oneSale},
+			toolReports: []bool{true, true},
+			errorKinds:  []string{"invalid_json", ""},
+		},
+		{
+			name:        "unreadable after the tool report was dropped",
+			answers:     []func() (*genai.GenerateContentResponse, error){invalid, broken, oneSale},
+			toolReports: []bool{true, false, false},
+			errorKinds:  []string{"invalid_request", "invalid_json", ""},
+		},
+		{
+			name:        "repeated request rejected as invalid",
+			answers:     []func() (*genai.GenerateContentResponse, error){broken, invalid, oneSale},
+			toolReports: []bool{true, true, false},
+			errorKinds:  []string{"invalid_json", "invalid_request", ""},
+		},
+		{
+			name:        "never more than three requests",
+			answers:     []func() (*genai.GenerateContentResponse, error){invalid, broken, broken, oneSale},
+			toolReports: []bool{true, false, false},
+			errorKinds:  []string{"invalid_request", "invalid_json", "invalid_json"},
+			wantErr:     true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := &fakeGemini{respond: func(call int) (*genai.GenerateContentResponse, error) { return tt.answers[call-1]() }}
+			s := newTestTicketSaleSearcher(t, f, nil)
+			rec := &generationRecorder{}
+			s.config.Reporter = rec
+
+			got, err := s.SearchPublishedSales(context.Background(), spInput())
+
+			if tt.wantErr {
+				assert.ErrorIs(t, err, apperr.ErrInternal)
+				assert.Nil(t, got)
+			} else {
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, spTourB, got[0].SeriesID)
+			}
+			var toolReports []bool
+			for _, cfg := range f.cfgs {
+				toolReports = append(toolReports, cfg.ToolConfig != nil)
+			}
+			assert.Equal(t, tt.toolReports, toolReports)
+			var errorKinds []string
+			for i, g := range rec.gens {
+				errorKinds = append(errorKinds, g.ErrorKind)
+				assert.Equal(t, g.ErrorKind == "", g.Sales != nil, "request %d", i+1)
+			}
+			assert.Equal(t, tt.errorKinds, errorKinds)
+		})
+	}
+}
+
+// A caller that has given up gets no second request and its own error, not
+// the lasting one of a broken result.
+func TestTicketSaleSearcher_NoRepeatAfterTheCallerStopped(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &fakeGemini{respond: func(int) (*genai.GenerateContentResponse, error) {
+		cancel()
 		return textResponse("not json", genai.FinishReasonStop), nil
 	}}
 	s := newTestTicketSaleSearcher(t, f, nil)
-	rec := &generationRecorder{}
-	s.config.Reporter = rec
+
+	_, err := s.SearchPublishedSales(ctx, spInput())
+
+	assert.ErrorIs(t, err, apperr.ErrCanceled)
+	assert.Equal(t, 1, f.calls)
+}
+
+// @spec components/entity/ticket-sale/search-published-sales "Broken in the middle"
+func TestTicketSaleSearcher_LogsWhereAResultBreaks(t *testing.T) {
+	t.Parallel()
+
+	text := brokenText(t, 3000, 2000)
+	var logs bytes.Buffer
+	s := newTestTicketSaleSearcher(t, &fakeGemini{resp: textResponse(text, genai.FinishReasonStop)}, &logs)
 
 	_, err := s.SearchPublishedSales(context.Background(), spInput())
 	require.Error(t, err)
 
-	require.Len(t, rec.gens, 2)
-	assert.Equal(t, "invalid_request", rec.gens[0].ErrorKind)
-	assert.Equal(t, "invalid_json", rec.gens[1].ErrorKind)
-	assert.Nil(t, rec.gens[1].Sales)
+	lines := unreadableLogs(t, logs.Bytes())
+	require.Len(t, lines, 2, "one for each request")
+	for _, line := range lines {
+		assert.Equal(t, "WARN", line["level"])
+		assert.EqualValues(t, 3000, line["text_length"])
+		assert.EqualValues(t, 2000, line["break_position"])
+		assert.Equal(t, string([]rune(text)[1499:2500]), line["text_around_break"])
+	}
 }
 
 // withResultDate returns the phase with the given result_date.
