@@ -65,3 +65,29 @@ func TestStripeWebhook_NoticeSize(t *testing.T) {
 		assert.Equal(t, 1, handled)
 	})
 }
+
+// Every path of the webhook server answers a body over its limit the same way,
+// before it looks at a signature.
+func TestWebhookServer_RefusesATooLargeBodyOnEveryPath(t *testing.T) {
+	t.Parallel()
+	logger := newTestLoggerWH(t)
+	handlers := map[string]http.Handler{
+		"/pre-access-token":      webhook.NewPreAccessTokenHandler(nil, logger),
+		"/account-login-event":   webhook.NewLoginEventHandler("key", nil, logger),
+		"/passkey-event":         webhook.NewPasskeyEventHandler("key", "org", nil, logger),
+		"/refuse-password-setup": webhook.NewPasswordSetupRefusalHandler("key", logger),
+		"/stripe-webhook":        webhook.NewStripeWebhookHandler("whsec_key", &stubWebhookSvc{}, logger),
+	}
+	srv := server.NewWebhookServer(config.WebhookSettings{MaxRequestBytes: 1 << 20}, logger, handlers)
+
+	for path := range handlers {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			w := httptest.NewRecorder()
+
+			srv.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(strings.Repeat("a", 2<<20))))
+
+			assert.Equal(t, http.StatusTooManyRequests, w.Code)
+		})
+	}
+}

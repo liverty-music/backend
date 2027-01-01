@@ -66,8 +66,8 @@ func (h *PasswordSetupRefusalHandler) ServeHTTP(w http.ResponseWriter, r *http.R
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil || len(body) == 0 {
-		h.logger.Warn(ctx, "refuse-password-setup: missing or unreadable body")
-		http.Error(w, "bad request", http.StatusBadRequest)
+		h.logger.Warn(ctx, "refuse-password-setup: missing, unreadable or too large body")
+		answerUnreadableBody(w, err)
 		return
 	}
 	if err := actions.ValidateRequestPayload(body, &r.Header, h.signingKey); err != nil {
