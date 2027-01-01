@@ -91,7 +91,7 @@ func (h *PreAccessTokenHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		h.logger.Warn(ctx, "pre-access-token: failed to read body", slog.String("error", err.Error()))
-		http.Error(w, "bad request", http.StatusBadRequest)
+		answerUnreadableBody(w, err)
 		return
 	}
 	if len(body) == 0 {

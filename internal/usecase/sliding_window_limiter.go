@@ -41,13 +41,18 @@ func (l *slidingWindowLimiter) allow(key string) bool {
 	if len(recent) >= l.limit {
 		return false
 	}
-	l.events[key] = append(recent, now)
+	l.recordLocked(key, now)
+	return true
+}
+
+// recordLocked records an event of key at now. The caller holds l.mu.
+func (l *slidingWindowLimiter) recordLocked(key string, now time.Time) {
+	l.events[key] = append(l.events[key], now)
 	if len(l.events) > slidingWindowSweepThreshold {
 		for k := range l.events {
 			l.recentLocked(k, now)
 		}
 	}
-	return true
 }
 
 // recentLocked drops key's events older than the window and returns the rest.
@@ -65,4 +70,24 @@ func (l *slidingWindowLimiter) recentLocked(key string, now time.Time) []time.Ti
 	}
 	l.events[key] = events
 	return events
+}
+
+// allowEach reports whether every one of limiters still allows an event of key
+// and records it in all of them when they do, in none when one refuses. Callers
+// that share limiters pass them in the same order, which is the order they are
+// locked in.
+func allowEach(key string, limiters ...*slidingWindowLimiter) bool {
+	for _, l := range limiters {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+	}
+	for _, l := range limiters {
+		if len(l.recentLocked(key, l.now())) >= l.limit {
+			return false
+		}
+	}
+	for _, l := range limiters {
+		l.recordLocked(key, l.now())
+	}
+	return true
 }

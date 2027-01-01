@@ -391,6 +391,14 @@ func NewOfficialSite(artistID, url string, by OfficialSiteDecider) *OfficialSite
 
 // ArtistRepository defines the persistence layer operations for artist entities.
 type ArtistRepository interface {
+	// CountRegisteredSince returns how many artists were registered at or after
+	// since, by the time in their ids, whoever or whatever registered them.
+	//
+	// # Possible errors:
+	//
+	//   - Internal: database query failure.
+	CountRegisteredSince(ctx context.Context, since time.Time) (int, error)
+
 	// Create registers every given artist none of whose MBIDs (MBID and, when
 	// it has one, ListeningMBID) is the MBID or listening MBID of a registered artist, and
 	// returns, for each given artist in input order, the registered artist

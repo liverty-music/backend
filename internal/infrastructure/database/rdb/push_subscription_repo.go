@@ -14,6 +14,8 @@ import (
 type PushSubscriptionRepository struct {
 	db        *Database
 	announcer Announcer
+	// maxPerUser is how many subscriptions a user keeps.
+	maxPerUser int
 }
 
 // Compile-time interface compliance check.
@@ -30,6 +32,21 @@ const (
 		WHERE (push_subscriptions.user_id, push_subscriptions.p256dh, push_subscriptions.auth)
 			IS DISTINCT FROM (EXCLUDED.user_id, EXCLUDED.p256dh, EXCLUDED.auth)
 		RETURNING id
+	`
+	// lockPushSubscriptionUserQuery makes the Creates of one user run one after
+	// the other, so that each counts what the other stored.
+	lockPushSubscriptionUserQuery = `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`
+	// deleteOldestPushSubscriptionsQuery removes the subscriptions of user $1
+	// beyond the newest $3 besides $2, the one just stored, which stays even
+	// when it keeps the id of an old row.
+	deleteOldestPushSubscriptionsQuery = `
+		DELETE FROM push_subscriptions
+		WHERE id IN (
+			SELECT id FROM push_subscriptions
+			WHERE user_id = $1 AND id <> $2
+			ORDER BY id DESC
+			OFFSET $3
+		)
 	`
 	// getPushSubscriptionIDByEndpointQuery reads the id of the subscription
 	// an unchanged upsert left as it was.
@@ -54,13 +71,19 @@ const (
 )
 
 // NewPushSubscriptionRepository creates a new push subscription repository instance.
-func NewPushSubscriptionRepository(db *Database, announcer Announcer) *PushSubscriptionRepository {
-	return &PushSubscriptionRepository{db: db, announcer: announcer}
+//
+// maxPerUser is how many subscriptions Create lets a user keep; a process that
+// does not call Create passes 0.
+func NewPushSubscriptionRepository(db *Database, announcer Announcer, maxPerUser int) *PushSubscriptionRepository {
+	return &PushSubscriptionRepository{db: db, announcer: announcer, maxPerUser: maxPerUser}
 }
 
 // Create stores the subscription, or updates the one with the same endpoint
 // in place (its keys and owner replaced, its id kept); one that already has
 // the given owner and keys is left unchanged. sub.ID is set to the stored id.
+//
+// The user keeps at most maxPerUser subscriptions: the oldest beyond that are
+// removed in the same transaction, which holds the user's row lock.
 //
 // # Announces
 //
@@ -79,6 +102,9 @@ func (r *PushSubscriptionRepository) Create(ctx context.Context, sub *entity.Pus
 	// Rollback is a no-op after a successful Commit.
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if _, err := tx.Exec(ctx, lockPushSubscriptionUserQuery, sub.UserID); err != nil {
+		return toAppErr(err, "failed to lock the user", attrs...)
+	}
 	err = tx.QueryRow(ctx, upsertPushSubscriptionQuery, sub.ID, sub.UserID, sub.Endpoint, sub.P256dh, sub.Auth).Scan(&sub.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.QueryRow(ctx, getPushSubscriptionIDByEndpointQuery, sub.Endpoint).Scan(&sub.ID); err != nil {
@@ -88,6 +114,9 @@ func (r *PushSubscriptionRepository) Create(ctx context.Context, sub *entity.Pus
 	}
 	if err != nil {
 		return toAppErr(err, "failed to upsert push subscription", attrs...)
+	}
+	if _, err := tx.Exec(ctx, deleteOldestPushSubscriptionsQuery, sub.UserID, sub.ID, max(r.maxPerUser-1, 0)); err != nil {
+		return toAppErr(err, "failed to remove the oldest push subscriptions", attrs...)
 	}
 	if err := announce(ctx, r.announcer, tx, entity.SubjectPushSubscriptionSubscribed, sub); err != nil {
 		return err

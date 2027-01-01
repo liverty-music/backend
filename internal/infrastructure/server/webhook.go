@@ -39,7 +39,7 @@ func NewWebhookServer(
 ) *WebhookServer {
 	mux := http.NewServeMux()
 	for path, handler := range handlers {
-		mux.Handle(path, handler)
+		mux.Handle(path, limitBody(handler, cfg.MaxRequestBytes))
 	}
 
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
@@ -54,6 +54,20 @@ func NewWebhookServer(
 		logger:  logger,
 		address: address,
 	}
+}
+
+// limitBody lets next read at most limit bytes of a call's body: reading past
+// it fails with an [http.MaxBytesError], which the handlers answer with 429
+// (ResourceExhausted), and the rest is not read. Without a configured limit the
+// body is not limited.
+func limitBody(next http.Handler, limit int64) http.Handler {
+	if limit <= 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Handler returns what serves the requests of the server: the handlers on

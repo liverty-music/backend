@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
+	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/telemetry"
 	"github.com/pannpers/go-logging/logging"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +23,18 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// noLimit is a limit of searches no test run reaches.
+const noLimit = 1000
+
+// dueOf returns the artists as due for a search, in the given order.
+func dueOf(artists ...*entity.Artist) []*usecase.SearchDue {
+	due := make([]*usecase.SearchDue, len(artists))
+	for i, a := range artists {
+		due[i] = &usecase.SearchDue{Artist: a}
+	}
+	return due
+}
 
 // @spec components/infrastructure/backend/process/trace-propagation "One trace per artist"
 //
@@ -35,16 +49,16 @@ func TestSearchArtists_OneTracePerArtist(t *testing.T) {
 	artists := []*entity.Artist{{ID: "a1", Name: "A1"}, {ID: "a2", Name: "A2"}, {ID: "a3", Name: "A3"}}
 	seen := map[string]trace.TraceID{}
 	runCtx, run := telemetry.StartJobRun(context.Background(), "concert-discovery")
-	result := searchArtists(runCtx, logger, artists, func(ctx context.Context, artist *entity.Artist) error {
+	result := searchArtists(runCtx, logger, dueOf(artists...), noLimit, func(ctx context.Context, artist *entity.Artist) (bool, error) {
 		seen[artist.ID] = trace.SpanContextFromContext(ctx).TraceID()
 		if artist.ID == "a2" {
-			return errors.New("search failed")
+			return false, errors.New("search failed")
 		}
-		return nil
+		return true, nil
 	})
 	run.End()
 
-	assert.Equal(t, searchResult{Attempted: 3, Failed: 1}, result)
+	assert.Equal(t, searchResult{Attempted: 3, Started: 2, Failed: 1}, result)
 	var items []sdktrace.ReadOnlySpan
 	for _, s := range recorder.Ended() {
 		if s.Name() == "concert_search.artist" {
@@ -85,7 +99,7 @@ func TestLogSummary_MarkedAsJobResult(t *testing.T) {
 	logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 	require.NoError(t, err)
 
-	logSummary(context.Background(), logger, 5, searchResult{Attempted: 5, Failed: 2})
+	logSummary(context.Background(), logger, 5, searchResult{Attempted: 5, Failed: 2}, time.Now())
 
 	var line map[string]any
 	require.NoError(t, json.Unmarshal(logs.Bytes(), &line), "logs: %s", logs.String())
@@ -111,13 +125,13 @@ func runAndSummarize(t *testing.T, followed int, failAt map[int]bool) map[string
 		artists[i] = &entity.Artist{ID: fmt.Sprintf("a%d", i)}
 		position[artists[i].ID] = i
 	}
-	result := searchArtists(context.Background(), quiet, artists, func(_ context.Context, artist *entity.Artist) error {
+	result := searchArtists(context.Background(), quiet, dueOf(artists...), noLimit, func(_ context.Context, artist *entity.Artist) (bool, error) {
 		if failAt[position[artist.ID]] {
-			return errors.New("search failed")
+			return false, errors.New("search failed")
 		}
-		return nil
+		return true, nil
 	})
-	logSummary(context.Background(), logger, followed, result)
+	logSummary(context.Background(), logger, followed, result, time.Now())
 
 	var line map[string]any
 	require.NoError(t, json.Unmarshal(logs.Bytes(), &line), "logs: %s", logs.String())
@@ -125,6 +139,7 @@ func runAndSummarize(t *testing.T, followed int, failAt map[int]bool) map[string
 }
 
 // @spec components/infrastructure/backend/process/structured-logging "Run stops after consecutive failures"
+// @spec components/usecase/concert/search-new-concerts "Three failures in a row"
 func TestLogSummary_RunStopsAfterConsecutiveFailures(t *testing.T) {
 	t.Parallel()
 
@@ -139,6 +154,7 @@ func TestLogSummary_RunStopsAfterConsecutiveFailures(t *testing.T) {
 }
 
 // @spec components/infrastructure/backend/process/structured-logging "Run reaches every item"
+// @spec components/usecase/concert/search-new-concerts "Isolated failure"
 func TestLogSummary_RunReachesEveryItem(t *testing.T) {
 	t.Parallel()
 
@@ -159,13 +175,13 @@ func TestSearchArtists_AskedToStop(t *testing.T) {
 	require.NoError(t, err)
 	ctx, stop := context.WithCancel(context.Background())
 
-	result := searchArtists(ctx, logger, []*entity.Artist{{ID: "a1"}, {ID: "a2"}, {ID: "a3"}}, func(ctx context.Context, artist *entity.Artist) error {
+	result := searchArtists(ctx, logger, dueOf(&entity.Artist{ID: "a1"}, &entity.Artist{ID: "a2"}, &entity.Artist{ID: "a3"}), noLimit, func(ctx context.Context, artist *entity.Artist) (bool, error) {
 		if artist.ID == "a2" {
 			stop()
 		}
-		return ctx.Err()
+		return ctx.Err() == nil, ctx.Err()
 	})
 
-	assert.Equal(t, searchResult{Attempted: 1}, result, "the search the stop cut off is left to the next run")
+	assert.Equal(t, searchResult{Attempted: 1, Started: 1}, result, "the search the stop cut off is left to the next run")
 	assert.Empty(t, logs.String())
 }

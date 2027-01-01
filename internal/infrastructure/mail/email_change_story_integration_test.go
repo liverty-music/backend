@@ -90,7 +90,7 @@ func TestEmailChange_NotTheFan(t *testing.T) {
 		})
 
 	verificationUC := usecase.NewEmailVerificationUseCase(users, verifications, key,
-		entitymocks.NewMockEmailVerificationMailer(t), nil, workflows, transactor, time.Now, logger)
+		entitymocks.NewMockEmailVerificationMailer(t), nil, workflows, transactor, time.Now, usecase.EmailVerificationLimits{PerUser: 3, PerUserDay: 10, PerAddress: 3}, logger)
 	userUC := usecase.NewUserUseCase(users, nil, usecase.DeletionBlockerReads{}, workflows, nil,
 		usecase.PasskeyMailers{Email: emails}, usecase.FollowPlanEnding{},
 		usecase.EmailChangePorts{Notices: notices}, transactor, time.Now, logger)

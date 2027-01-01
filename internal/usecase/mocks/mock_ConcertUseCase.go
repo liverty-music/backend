@@ -878,6 +878,74 @@ func (_c *MockConcertUseCase_ListPublished_Call) RunAndReturn(run func(ctx conte
 	return _c
 }
 
+// ListSearchDue provides a mock function for the type MockConcertUseCase
+func (_mock *MockConcertUseCase) ListSearchDue(ctx context.Context, followed []*entity.AnyFollowedArtist) ([]*usecase.SearchDue, error) {
+	ret := _mock.Called(ctx, followed)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListSearchDue")
+	}
+
+	var r0 []*usecase.SearchDue
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []*entity.AnyFollowedArtist) ([]*usecase.SearchDue, error)); ok {
+		return returnFunc(ctx, followed)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []*entity.AnyFollowedArtist) []*usecase.SearchDue); ok {
+		r0 = returnFunc(ctx, followed)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*usecase.SearchDue)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []*entity.AnyFollowedArtist) error); ok {
+		r1 = returnFunc(ctx, followed)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockConcertUseCase_ListSearchDue_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListSearchDue'
+type MockConcertUseCase_ListSearchDue_Call struct {
+	*mock.Call
+}
+
+// ListSearchDue is a helper method to define mock.On call
+//   - ctx context.Context
+//   - followed []*entity.AnyFollowedArtist
+func (_e *MockConcertUseCase_Expecter) ListSearchDue(ctx any, followed any) *MockConcertUseCase_ListSearchDue_Call {
+	return &MockConcertUseCase_ListSearchDue_Call{Call: _e.mock.On("ListSearchDue", ctx, followed)}
+}
+
+func (_c *MockConcertUseCase_ListSearchDue_Call) Run(run func(ctx context.Context, followed []*entity.AnyFollowedArtist)) *MockConcertUseCase_ListSearchDue_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []*entity.AnyFollowedArtist
+		if args[1] != nil {
+			arg1 = args[1].([]*entity.AnyFollowedArtist)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListSearchDue_Call) Return(searchDues []*usecase.SearchDue, err error) *MockConcertUseCase_ListSearchDue_Call {
+	_c.Call.Return(searchDues, err)
+	return _c
+}
+
+func (_c *MockConcertUseCase_ListSearchDue_Call) RunAndReturn(run func(ctx context.Context, followed []*entity.AnyFollowedArtist) ([]*usecase.SearchDue, error)) *MockConcertUseCase_ListSearchDue_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Merge provides a mock function for the type MockConcertUseCase
 func (_mock *MockConcertUseCase) Merge(ctx context.Context, sourceID string, targetID string) error {
 	ret := _mock.Called(ctx, sourceID, targetID)
@@ -1014,20 +1082,29 @@ func (_c *MockConcertUseCase_RunSearch_Call) RunAndReturn(run func(ctx context.C
 }
 
 // SearchNewConcerts provides a mock function for the type MockConcertUseCase
-func (_mock *MockConcertUseCase) SearchNewConcerts(ctx context.Context, artistID string, trigger usecase.SearchTrigger) error {
+func (_mock *MockConcertUseCase) SearchNewConcerts(ctx context.Context, artistID string, trigger usecase.SearchTrigger) (bool, error) {
 	ret := _mock.Called(ctx, artistID, trigger)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SearchNewConcerts")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, usecase.SearchTrigger) error); ok {
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, usecase.SearchTrigger) (bool, error)); ok {
+		return returnFunc(ctx, artistID, trigger)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, usecase.SearchTrigger) bool); ok {
 		r0 = returnFunc(ctx, artistID, trigger)
 	} else {
-		r0 = ret.Error(0)
+		r0 = ret.Get(0).(bool)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, usecase.SearchTrigger) error); ok {
+		r1 = returnFunc(ctx, artistID, trigger)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockConcertUseCase_SearchNewConcerts_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SearchNewConcerts'
@@ -1066,12 +1143,12 @@ func (_c *MockConcertUseCase_SearchNewConcerts_Call) Run(run func(ctx context.Co
 	return _c
 }
 
-func (_c *MockConcertUseCase_SearchNewConcerts_Call) Return(err error) *MockConcertUseCase_SearchNewConcerts_Call {
-	_c.Call.Return(err)
+func (_c *MockConcertUseCase_SearchNewConcerts_Call) Return(started bool, err error) *MockConcertUseCase_SearchNewConcerts_Call {
+	_c.Call.Return(started, err)
 	return _c
 }
 
-func (_c *MockConcertUseCase_SearchNewConcerts_Call) RunAndReturn(run func(ctx context.Context, artistID string, trigger usecase.SearchTrigger) error) *MockConcertUseCase_SearchNewConcerts_Call {
+func (_c *MockConcertUseCase_SearchNewConcerts_Call) RunAndReturn(run func(ctx context.Context, artistID string, trigger usecase.SearchTrigger) (bool, error)) *MockConcertUseCase_SearchNewConcerts_Call {
 	_c.Call.Return(run)
 	return _c
 }

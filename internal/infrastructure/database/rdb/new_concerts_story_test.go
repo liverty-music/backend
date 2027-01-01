@@ -189,7 +189,7 @@ func TestStory_GetNotifiedOfNewConcerts(t *testing.T) {
 		s := newNewConcertsStory(t, db)
 		s.follow(fan, artistID, entity.HypeAway)
 		s.d.push.goneEndpoints = map[string]bool{"https://push.example/gone": true}
-		pushSubs := rdb.NewPushSubscriptionRepository(db, testAnnouncer)
+		pushSubs := rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10)
 		before, err := pushSubs.ListByUserIDs(s.ctx, []string{fan})
 		require.NoError(t, err)
 		require.Len(t, before, 1)

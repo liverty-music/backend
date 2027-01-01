@@ -48,6 +48,72 @@ func (_m *MockConcertSearchRepository) EXPECT() *MockConcertSearchRepository_Exp
 	return &MockConcertSearchRepository_Expecter{mock: &_m.Mock}
 }
 
+// CountSince provides a mock function for the type MockConcertSearchRepository
+func (_mock *MockConcertSearchRepository) CountSince(ctx context.Context, since time.Time) (int, error) {
+	ret := _mock.Called(ctx, since)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountSince")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time) (int, error)); ok {
+		return returnFunc(ctx, since)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time) int); ok {
+		r0 = returnFunc(ctx, since)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, time.Time) error); ok {
+		r1 = returnFunc(ctx, since)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockConcertSearchRepository_CountSince_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountSince'
+type MockConcertSearchRepository_CountSince_Call struct {
+	*mock.Call
+}
+
+// CountSince is a helper method to define mock.On call
+//   - ctx context.Context
+//   - since time.Time
+func (_e *MockConcertSearchRepository_Expecter) CountSince(ctx any, since any) *MockConcertSearchRepository_CountSince_Call {
+	return &MockConcertSearchRepository_CountSince_Call{Call: _e.mock.On("CountSince", ctx, since)}
+}
+
+func (_c *MockConcertSearchRepository_CountSince_Call) Run(run func(ctx context.Context, since time.Time)) *MockConcertSearchRepository_CountSince_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 time.Time
+		if args[1] != nil {
+			arg1 = args[1].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertSearchRepository_CountSince_Call) Return(n int, err error) *MockConcertSearchRepository_CountSince_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockConcertSearchRepository_CountSince_Call) RunAndReturn(run func(ctx context.Context, since time.Time) (int, error)) *MockConcertSearchRepository_CountSince_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Delete provides a mock function for the type MockConcertSearchRepository
 func (_mock *MockConcertSearchRepository) Delete(ctx context.Context, artistID string) error {
 	ret := _mock.Called(ctx, artistID)
@@ -169,6 +235,74 @@ func (_c *MockConcertSearchRepository_GetByArtistID_Call) Return(concertSearch *
 }
 
 func (_c *MockConcertSearchRepository_GetByArtistID_Call) RunAndReturn(run func(ctx context.Context, artistID string) (*entity.ConcertSearch, error)) *MockConcertSearchRepository_GetByArtistID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByArtists provides a mock function for the type MockConcertSearchRepository
+func (_mock *MockConcertSearchRepository) ListByArtists(ctx context.Context, artistIDs []string) ([]*entity.ConcertSearch, error) {
+	ret := _mock.Called(ctx, artistIDs)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByArtists")
+	}
+
+	var r0 []*entity.ConcertSearch
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string) ([]*entity.ConcertSearch, error)); ok {
+		return returnFunc(ctx, artistIDs)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string) []*entity.ConcertSearch); ok {
+		r0 = returnFunc(ctx, artistIDs)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*entity.ConcertSearch)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []string) error); ok {
+		r1 = returnFunc(ctx, artistIDs)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockConcertSearchRepository_ListByArtists_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByArtists'
+type MockConcertSearchRepository_ListByArtists_Call struct {
+	*mock.Call
+}
+
+// ListByArtists is a helper method to define mock.On call
+//   - ctx context.Context
+//   - artistIDs []string
+func (_e *MockConcertSearchRepository_Expecter) ListByArtists(ctx any, artistIDs any) *MockConcertSearchRepository_ListByArtists_Call {
+	return &MockConcertSearchRepository_ListByArtists_Call{Call: _e.mock.On("ListByArtists", ctx, artistIDs)}
+}
+
+func (_c *MockConcertSearchRepository_ListByArtists_Call) Run(run func(ctx context.Context, artistIDs []string)) *MockConcertSearchRepository_ListByArtists_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []string
+		if args[1] != nil {
+			arg1 = args[1].([]string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockConcertSearchRepository_ListByArtists_Call) Return(concertSearchs []*entity.ConcertSearch, err error) *MockConcertSearchRepository_ListByArtists_Call {
+	_c.Call.Return(concertSearchs, err)
+	return _c
+}
+
+func (_c *MockConcertSearchRepository_ListByArtists_Call) RunAndReturn(run func(ctx context.Context, artistIDs []string) ([]*entity.ConcertSearch, error)) *MockConcertSearchRepository_ListByArtists_Call {
 	_c.Call.Return(run)
 	return _c
 }

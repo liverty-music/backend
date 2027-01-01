@@ -64,6 +64,10 @@ func expectSearch(d *concertTestDeps, artist *entity.Artist, in usecase.ConcertS
 	d.searcher.EXPECT().Search(mock.Anything, artist, (*entity.OfficialSite)(nil), mock.Anything).Return(found, err).Once()
 }
 
+// searchErr is the error of a SearchNewConcerts whose answer the test does not
+// look at.
+func searchErr(_ bool, err error) error { return err }
+
 // expectStatus expects the search to end with status.
 func expectStatus(d *concertTestDeps, artistID string, status entity.ConcertSearchStatus) {
 	d.concertSearchRepo.EXPECT().UpdateStatus(mock.Anything, artistID, mock.Anything, status).Return(nil).Once()
@@ -136,7 +140,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 
 		// The searcher mock has no expectation: no external search runs here.
 		for _, id := range ids {
-			require.NoError(t, d.uc.SearchNewConcerts(ctx, id, usecase.SearchTriggerDaily))
+			require.NoError(t, searchErr(d.uc.SearchNewConcerts(ctx, id, usecase.SearchTriggerDaily)))
 		}
 
 		started := d.starts()
@@ -162,7 +166,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Once()
 		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(testSearchTime, nil).Once()
 
-		require.NoError(t, newUseCaseWithWorkflows(t, d, workflows, nil).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+		require.NoError(t, searchErr(newUseCaseWithWorkflows(t, d, workflows, nil).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)))
 
 		assert.Equal(t, usecase.StartOptions{Queue: usecase.ConcertSearchQueue, Timeout: 24 * time.Hour}, options)
 	})
@@ -184,8 +188,8 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(testSearchTime, nil).Twice()
 		uc := newUseCaseWithWorkflows(t, d, workflows, nil)
 
-		require.NoError(t, uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
-		require.NoError(t, uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+		require.NoError(t, searchErr(uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)))
+		require.NoError(t, searchErr(uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)))
 
 		require.Len(t, ids, 2)
 		assert.Equal(t, ids[0], ids[1], "the engine runs one workflow for one id")
@@ -203,7 +207,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Once()
 		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(testSearchTime, nil).Once()
 
-		err := newUseCaseWithWorkflows(t, d, workflows, nil).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
+		_, err := newUseCaseWithWorkflows(t, d, workflows, nil).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -217,7 +221,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Once()
 		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(time.Time{}, apperr.ErrInternal).Once()
 
-		err := d.uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
+		_, err := d.uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 		assert.Empty(t, d.starts())
@@ -233,7 +237,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Once()
 
-		err := d.uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
+		_, err := d.uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 
 		assert.ErrorIs(t, err, apperr.ErrInternal)
 		assert.Empty(t, d.starts())
@@ -248,7 +252,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(true, nil).Once()
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
 
-		require.NoError(t, newUseCaseWithWorkflows(t, d, d.workflows, organizers).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+		require.NoError(t, searchErr(newUseCaseWithWorkflows(t, d, d.workflows, organizers).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)))
 
 		assert.Empty(t, d.starts())
 	})
@@ -262,7 +266,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 		organizers.EXPECT().IsArtistRepresentedByActiveOrganizer(mock.Anything, artist.ID).Return(false, apperr.ErrUnavailable).Once()
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
 
-		err := newUseCaseWithWorkflows(t, d, d.workflows, organizers).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
+		_, err := newUseCaseWithWorkflows(t, d, d.workflows, organizers).SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 		assert.Empty(t, d.starts())
@@ -273,7 +277,7 @@ func TestConcertUseCase_SearchNewConcerts_Starts(t *testing.T) {
 func newUseCaseWithWorkflows(t *testing.T, d *concertTestDeps, workflows usecase.Workflows, organizers entity.OrganizerRepository) usecase.ConcertUseCase {
 	t.Helper()
 	return usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, organizers, d.concertSearchRepo, d.concertCandidateRepo,
-		d.rejectedConcertRepo, d.searcher, d.areas, workflows, anyConcertMetrics(t), d.analytics, testFreshness, testCallTimeout, time.Now, newTestLogger(t))
+		d.rejectedConcertRepo, d.searcher, d.areas, workflows, anyConcertMetrics(t), d.analytics, testFreshness, testCallTimeout, 70, time.Now, newTestLogger(t))
 }
 
 // The skip rules, on a fake clock.
@@ -329,7 +333,7 @@ func TestConcertUseCase_SearchNewConcerts_SkipRules(t *testing.T) {
 					d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(now, nil).Once()
 				}
 
-				require.NoError(t, d.uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily))
+				require.NoError(t, searchErr(d.uc.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)))
 
 				if tt.wantSearch {
 					assert.Len(t, d.starts(), 1)
@@ -354,6 +358,7 @@ func TestConcertUseCase_SearchNewConcertsOnFirstFollow(t *testing.T) {
 	t.Run("starts a search of an artist never searched", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
+		d.concertSearchRepo.EXPECT().CountSince(mock.Anything, mock.Anything).Return(21, nil).Once()
 		// Read once for the never-searched check and once by SearchNewConcerts.
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Twice()
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
@@ -392,6 +397,7 @@ func TestConcertUseCase_SearchNewConcertsOnFirstFollow(t *testing.T) {
 	t.Run("fails when SearchNewConcerts fails", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
+		d.concertSearchRepo.EXPECT().CountSince(mock.Anything, mock.Anything).Return(21, nil).Once()
 		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Twice()
 		d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
 		d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(time.Time{}, apperr.ErrInternal).Once()
@@ -414,7 +420,7 @@ func TestSearchNewConcerts_EndedArtist(t *testing.T) {
 		d := newConcertTestDeps(t)
 		d.artistRepo.EXPECT().Get(mock.Anything, ended.ID).Return(ended, nil).Once()
 
-		require.NoError(t, d.uc.SearchNewConcerts(ctx, ended.ID, usecase.SearchTriggerManual))
+		require.NoError(t, searchErr(d.uc.SearchNewConcerts(ctx, ended.ID, usecase.SearchTriggerManual)))
 
 		assert.Empty(t, d.starts())
 	})
@@ -427,13 +433,14 @@ func TestSearchNewConcerts_EndedArtist(t *testing.T) {
 
 		// No error: the daily run (cmd/job/concert-discovery) counts a failure
 		// only for an error, so it moves on to the next artist.
-		require.NoError(t, d.uc.SearchNewConcerts(ctx, ended.ID, usecase.SearchTriggerDaily))
+		require.NoError(t, searchErr(d.uc.SearchNewConcerts(ctx, ended.ID, usecase.SearchTriggerDaily)))
 	})
 
 	// @spec components/usecase/concert/search-new-concerts "Ended artist followed for the first time"
 	t.Run("Ended artist followed for the first time", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
+		d.concertSearchRepo.EXPECT().CountSince(mock.Anything, mock.Anything).Return(21, nil).Once()
 		d.concertSearchRepo.EXPECT().GetByArtistID(mock.Anything, ended.ID).Return(nil, apperr.ErrNotFound).Once()
 		d.artistRepo.EXPECT().Get(mock.Anything, ended.ID).Return(ended, nil).Once()
 
@@ -886,7 +893,7 @@ func TestRunSearch_Outcome(t *testing.T) {
 			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 			require.NoError(t, err)
 			uc := usecase.NewConcertUseCase(d.artistRepo, d.concertRepo, d.venueRepo, d.seriesRepo, nil, d.concertSearchRepo, d.concertCandidateRepo,
-				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, testCallTimeout, time.Now, logger)
+				d.rejectedConcertRepo, d.searcher, d.areas, d.workflows, anyConcertMetrics(t), nil, testFreshness, testCallTimeout, 70, time.Now, logger)
 
 			_, err = uc.RunSearch(context.Background(), &inlineFlow{}, in)
 
@@ -1449,5 +1456,58 @@ func TestRunSearch_StepRetriesABusySearch(t *testing.T) {
 				assert.NotContains(t, fmt.Sprint(value), "caller's context", "property %s carries the message", key)
 			}
 		})
+	})
+}
+
+// A follow starts a search only while fewer than 70 Artists were searched in
+// the last 24 hours.
+func TestConcertUseCase_SearchNewConcertsOnFirstFollow_Limit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/usecase/concert/search-new-concerts-on-first-follow "New fan"
+	t.Run("every follow of a new fan starts its search", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		searched := 21
+		d.concertSearchRepo.EXPECT().CountSince(mock.Anything, mock.MatchedBy(func(since time.Time) bool {
+			return time.Since(since) >= 24*time.Hour && time.Since(since) < 25*time.Hour
+		})).RunAndReturn(func(context.Context, time.Time) (int, error) { return searched, nil }).Times(25)
+		for i := range 25 {
+			artist := searchedArtist()
+			artist.ID = fmt.Sprintf("artist-%d", i)
+			d.concertSearchRepo.EXPECT().GetByArtistID(ctx, artist.ID).Return(nil, apperr.ErrNotFound).Twice()
+			d.artistRepo.EXPECT().Get(ctx, artist.ID).Return(artist, nil).Once()
+			d.concertSearchRepo.EXPECT().Upsert(ctx, artist.ID, entity.ConcertSearchStatusPending).Return(testSearchTime, nil).Once()
+
+			require.NoError(t, d.uc.SearchNewConcertsOnFirstFollow(ctx, artist.ID))
+			searched++
+		}
+
+		assert.Len(t, d.starts(), 25)
+	})
+
+	// @spec components/usecase/concert/search-new-concerts-on-first-follow "Many searches already"
+	t.Run("leaves the artist to the daily run after 70 searches", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, "artist-1").Return(nil, apperr.ErrNotFound).Once()
+		d.concertSearchRepo.EXPECT().CountSince(mock.Anything, mock.Anything).Return(70, nil).Once()
+		// No Upsert expectation: the artist stays never searched.
+
+		require.NoError(t, d.uc.SearchNewConcertsOnFirstFollow(ctx, "artist-1"))
+
+		assert.Empty(t, d.starts())
+	})
+
+	// @spec components/usecase/concert/search-new-concerts-on-first-follow "Number of searches unreadable"
+	t.Run("fails when the searches cannot be counted", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertSearchRepo.EXPECT().GetByArtistID(ctx, "artist-1").Return(nil, apperr.ErrNotFound).Once()
+		d.concertSearchRepo.EXPECT().CountSince(mock.Anything, mock.Anything).Return(0, apperr.ErrInternal).Once()
+
+		assert.ErrorIs(t, d.uc.SearchNewConcertsOnFirstFollow(ctx, "artist-1"), apperr.ErrInternal)
+		assert.Empty(t, d.starts())
 	})
 }

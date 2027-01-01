@@ -35,6 +35,9 @@ type artistTestDeps struct {
 	uc        usecase.ArtistUseCase
 	// logs holds what the use case logged, as JSON lines.
 	logs *bytes.Buffer
+	// registered is how many artists the store counts as registered in the
+	// last 60 minutes.
+	registered int
 }
 
 func newArtistTestDeps(t *testing.T) *artistTestDeps {
@@ -49,12 +52,14 @@ func newArtistTestDeps(t *testing.T) *artistTestDeps {
 		describer: mocks.NewMockNamesakeDescriber(t),
 		logs:      logs,
 	}
+	d.repo.EXPECT().CountRegisteredSince(anyCtx, mock.Anything).RunAndReturn(
+		func(context.Context, time.Time) (int, error) { return d.registered, nil }).Maybe()
 	// The cache uses the production TTL so the expiry scenarios exercise the
 	// real value; tests that cross it run inside a synctest bubble.
 	c := cache.NewMemoryCache(usecase.ArtistCacheTTL)
 	t.Cleanup(func() { assert.NoError(t, c.Close()) })
 	d.uc = usecase.NewArtistUseCase(d.repo, mocks.NewMockOrganizerRepository(t), d.searcher, d.similar, d.idManager,
-		d.namesakes, d.describer, c, testCallTimeout, time.Now, logger)
+		d.namesakes, d.describer, c, testCallTimeout, 1500, time.Now, logger)
 	return d
 }
 
@@ -1158,5 +1163,72 @@ func TestArtistUseCase_Get(t *testing.T) {
 		_, err := d.uc.Get(context.Background(), "artist-unknown")
 
 		assert.ErrorIs(t, err, apperr.ErrNotFound)
+	})
+}
+
+func TestArtistUseCase_NewArtistLimit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/usecase/artist/search "Many new artists already"
+	// @spec components/usecase/artist/search "Room again"
+	t.Run("search holds new matches back until there is room", func(t *testing.T) {
+		t.Parallel()
+
+		synctest.Test(t, func(t *testing.T) {
+			d := newArtistTestDeps(t)
+			d.registered = 1500
+			known := verifiedArtist("id-known", "Known", "mbid-known")
+			found := func() []*entity.Artist {
+				return []*entity.Artist{entity.NewArtist("Known", "mbid-known"), entity.NewArtist("New", "mbid-new")}
+			}
+			mbids := []string{"mbid-known", "mbid-new"}
+			d.searcher.EXPECT().Search(ctx, "n").Return(found(), nil).Once()
+			d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return([]*entity.Artist{known}, nil).Once()
+
+			first, err := d.uc.Search(ctx, "n")
+
+			require.NoError(t, err)
+			assert.Equal(t, []*entity.Artist{known}, first)
+			assert.Contains(t, d.logs.String(), usecase.LogNewArtistLimitReached)
+			assert.Contains(t, d.logs.String(), `"level":"ERROR"`, "an ERROR entry alerts an admin")
+
+			time.Sleep(time.Hour)
+			d.registered = 0
+			d.searcher.EXPECT().Search(ctx, "n").Return(found(), nil).Once()
+			d.repo.EXPECT().ListByMBIDs(mock.Anything, mbids).Return([]*entity.Artist{known}, nil).Once()
+			d.repo.EXPECT().Create(mock.Anything, withStatus("mbid-new", "mbid-new", entity.MBIDStatusUnverified)).
+				Return([]*entity.Artist{unverifiedArtist("id-new", "New", "mbid-new")}, nil).Once()
+
+			_, err = d.uc.Search(ctx, "n")
+
+			require.NoError(t, err)
+		})
+	})
+
+	// @spec components/usecase/artist/list-similar "Many new artists already"
+	t.Run("list similar registers none and returns the registered ones", func(t *testing.T) {
+		t.Parallel()
+		d := newArtistTestDeps(t)
+		d.registered = 1500
+		seed := verifiedArtist("seed-id", "Seed", "seed-mbid")
+		_, registered, _ := registeredArtists(t, 45)
+		similar := slices.Clone(registered)
+		var unregistered []string
+		for i := range 5 {
+			mbid := fmt.Sprintf("sim-%d", i)
+			unregistered = append(unregistered, mbid)
+			similar = append(similar, unregisteredArtist(mbid, mbid))
+		}
+		d.repo.EXPECT().Get(ctx, "seed-id").Return(seed, nil).Once()
+		d.similar.EXPECT().ListSimilar(ctx, seed, int32(50)).Return(similar, nil).Once()
+		d.repo.EXPECT().ListByMBIDs(mock.Anything, unregistered).Return([]*entity.Artist{}, nil).Once()
+		// No Create expectation: the mock fails on a registration.
+
+		result, err := d.uc.ListSimilar(ctx, "seed-id", 0)
+
+		require.NoError(t, err)
+		assert.Equal(t, registered, result)
+		assert.Contains(t, d.logs.String(), usecase.LogNewArtistLimitReached)
 	})
 }

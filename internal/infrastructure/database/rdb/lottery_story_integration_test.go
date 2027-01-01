@@ -252,7 +252,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	japanTime, err := time.LoadLocation("Asia/Tokyo")
 	require.NoError(t, err)
 	s.notifications = usecase.NewNotificationUseCase(rdb.NewNotificationRepository(db),
-		rdb.NewPushSubscriptionRepository(db, testAnnouncer), nil, s.pushes, nil, logger,
+		rdb.NewPushSubscriptionRepository(db, testAnnouncer, 10), nil, s.pushes, nil, logger,
 		usecase.OrderConfirmationDeps{
 			Now:               time.Now,
 			Orders:            s.orderRepo,

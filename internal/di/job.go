@@ -24,6 +24,8 @@ type JobApp struct {
 	ConcertUC       usecase.ConcertUseCase
 	Logger          *logging.Logger
 	ShutdownTimeout time.Duration
+	// DailySearchLimit is how many searches one run starts.
+	DailySearchLimit int
 }
 
 // provideJobConcertUseCase builds the ConcertUseCase of the discovery job:
@@ -43,7 +45,7 @@ func provideJobConcertUseCase(ctx context.Context, cfg *config.JobConfig, db *rd
 	// Each search is started as a search-concerts workflow.
 	workflows := workflow.NewProcessClient(db)
 
-	return usecase.NewConcertUseCase(artistRepo, concertRepo, venueRepo, seriesRepo, organizerRepo, concertSearchRepo, concertCandidateRepo, rejectedConcertRepo, nil, rdb.NewAreaRepository(db), workflows, infratelemetry.NewBusinessMetrics(), nil, searchFreshness(&cfg.GCP), servesNoCalls, time.Now, logger), nil
+	return usecase.NewConcertUseCase(artistRepo, concertRepo, venueRepo, seriesRepo, organizerRepo, concertSearchRepo, concertCandidateRepo, rejectedConcertRepo, nil, rdb.NewAreaRepository(db), workflows, infratelemetry.NewBusinessMetrics(), nil, searchFreshness(&cfg.GCP), servesNoCalls, noFirstFollowSearches, time.Now, logger), nil
 }
 
 // InitializeJobApp creates a JobApp with only the dependencies needed for batch processing.
@@ -84,9 +86,10 @@ func InitializeJobApp(ctx context.Context) (*JobApp, error) {
 	shutdown.AddDatastorePhase(db)
 
 	return &JobApp{
-		FollowRepo:      followRepo,
-		ConcertUC:       concertUC,
-		Logger:          logger,
-		ShutdownTimeout: cfg.ShutdownTimeout,
+		FollowRepo:       followRepo,
+		ConcertUC:        concertUC,
+		Logger:           logger,
+		ShutdownTimeout:  cfg.ShutdownTimeout,
+		DailySearchLimit: cfg.DailyConcertSearchLimit,
 	}, nil
 }

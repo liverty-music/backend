@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/liverty-music/backend/internal/entity"
 )
 
@@ -18,6 +20,14 @@ const (
 		SELECT artist_id, search_time, status, last_find_time
 		FROM concert_searches
 		WHERE artist_id = $1
+	`
+	listConcertSearchesByArtistsQuery = `
+		SELECT artist_id, search_time, status, last_find_time
+		FROM concert_searches
+		WHERE artist_id = ANY($1::uuid[])
+	`
+	countConcertSearchesSinceQuery = `
+		SELECT count(*) FROM concert_searches WHERE search_time >= $1
 	`
 	upsertConcertSearchQuery = `
 		INSERT INTO concert_searches (artist_id, search_time, status)
@@ -61,6 +71,42 @@ func (r *ConcertSearchRepository) GetByArtistID(ctx context.Context, artistID st
 		log.LastFindTime = *lastFound
 	}
 	return &log, nil
+}
+
+// ListByArtists implements [entity.ConcertSearchRepository].
+func (r *ConcertSearchRepository) ListByArtists(ctx context.Context, artistIDs []string) ([]*entity.ConcertSearch, error) {
+	if len(artistIDs) == 0 {
+		return []*entity.ConcertSearch{}, nil
+	}
+	attrs := slog.Int("artist_count", len(artistIDs))
+	rows, err := r.db.Pool.Query(ctx, listConcertSearchesByArtistsQuery, artistIDs)
+	if err != nil {
+		return nil, toAppErr(err, "failed to list concert searches", attrs)
+	}
+	searches, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*entity.ConcertSearch, error) {
+		var s entity.ConcertSearch
+		var lastFound *time.Time
+		if err := row.Scan(&s.ArtistID, &s.SearchTime, &s.Status, &lastFound); err != nil {
+			return nil, err
+		}
+		if lastFound != nil {
+			s.LastFindTime = *lastFound
+		}
+		return &s, nil
+	})
+	if err != nil {
+		return nil, toAppErr(err, "failed to read concert searches", attrs)
+	}
+	return searches, nil
+}
+
+// CountSince implements [entity.ConcertSearchRepository].
+func (r *ConcertSearchRepository) CountSince(ctx context.Context, since time.Time) (int, error) {
+	var count int
+	if err := r.db.Pool.QueryRow(ctx, countConcertSearchesSinceQuery, since).Scan(&count); err != nil {
+		return 0, toAppErr(err, "failed to count concert searches")
+	}
+	return count, nil
 }
 
 // Upsert creates or updates the concert search for an artist with the given status.

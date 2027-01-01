@@ -314,7 +314,7 @@ func TestConcertUseCase_SharedReadLimits(t *testing.T) {
 			logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 			require.NoError(t, err)
 			d := newConcertTestDeps(t)
-			uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, testCallTimeout, time.Now, logger)
+			uc := usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, testCallTimeout, 70, time.Now, logger)
 			d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
 				RunAndReturn(func(context.Context, string) ([]*entity.Concert, error) {
 					time.Sleep(time.Second)
@@ -353,7 +353,7 @@ func TestUseCases_SharedReadTakesTheCallTimeout(t *testing.T) {
 	newConcerts := func(t *testing.T) (usecase.ConcertUseCase, *concertTestDeps) {
 		t.Helper()
 		d := newConcertTestDeps(t)
-		return usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, callTimeout, time.Now, newTestLogger(t)), d
+		return usecase.NewConcertUseCase(nil, d.concertRepo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, testFreshness, callTimeout, 70, time.Now, newTestLogger(t)), d
 	}
 
 	t.Run("a list by artist succeeds after more than 30 seconds", func(t *testing.T) {
@@ -387,7 +387,7 @@ func TestUseCases_SharedReadTakesTheCallTimeout(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			repo := mocks.NewMockArtistRepository(t)
-			uc := usecase.NewArtistUseCase(repo, nil, nil, nil, nil, nil, nil, nil, callTimeout, time.Now, newTestLogger(t))
+			uc := usecase.NewArtistUseCase(repo, nil, nil, nil, nil, nil, nil, nil, callTimeout, 1500, time.Now, newTestLogger(t))
 			repo.EXPECT().ListTop(mock.Anything, "Japan").
 				RunAndReturn(func(ctx context.Context, _ string) ([]*entity.Artist, error) {
 					<-ctx.Done()

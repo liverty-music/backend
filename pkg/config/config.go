@@ -141,6 +141,10 @@ type WorkerConfig struct {
 	// characterisation (the gate matters, not a bright-line duration). Default
 	// 7 days.
 	SettlementDisputeBufferDays int `envconfig:"STRIPE_SETTLEMENT_DISPUTE_BUFFER_DAYS" default:"7"`
+
+	// FirstFollowSearchLimit is how many artists may have been searched in the
+	// last 24 hours for the first follow of an artist still to start a search.
+	FirstFollowSearchLimit int `envconfig:"LIMIT_SEARCHES_BEFORE_FOLLOW_WAITS" default:"70"`
 }
 
 // Validate checks the worker configuration: the base and GCP settings, and
@@ -195,6 +199,9 @@ type ServerConfig struct {
 
 	// EmailVerification holds the key of the email verification codes.
 	EmailVerification EmailVerificationConfig `envconfig:""`
+
+	// Limits holds the limits on what one caller can set off through the API.
+	Limits APILimitsConfig `envconfig:""`
 
 	// Workload names the API deployment this process runs as: fan, admin,
 	// organizer or reception. Every deployment runs the same binary, so this,
@@ -285,6 +292,23 @@ type ServerConfig struct {
 	Stripe StripeConfig `envconfig:""`
 }
 
+// APILimitsConfig holds how much the calls of the API may set off. Each number
+// is configurable per environment.
+type APILimitsConfig struct {
+	// VerificationEmailsPerAddress is how many verification emails one address
+	// is asked for in any 60 minutes.
+	VerificationEmailsPerAddress int `envconfig:"LIMIT_VERIFICATION_EMAILS_PER_ADDRESS_HOUR" default:"3"`
+	// VerificationEmailsPerUser is how many one User asks for in any 10 minutes.
+	VerificationEmailsPerUser int `envconfig:"LIMIT_VERIFICATION_EMAILS_PER_USER_10M" default:"3"`
+	// VerificationEmailsPerUserDay is how many one User asks for in any 24 hours.
+	VerificationEmailsPerUserDay int `envconfig:"LIMIT_VERIFICATION_EMAILS_PER_USER_DAY" default:"10"`
+	// NewArtistsPerHour is how many artists may be registered in 60 minutes
+	// before name search and similar artists register no more.
+	NewArtistsPerHour int `envconfig:"LIMIT_NEW_ARTISTS_PER_HOUR" default:"1500"`
+	// PushSubscriptionsPerUser is how many PushSubscriptions one User keeps.
+	PushSubscriptionsPerUser int `envconfig:"LIMIT_PUSH_SUBSCRIPTIONS_PER_USER" default:"10"`
+}
+
 // JobConfig is the configuration for batch job workloads (e.g., concert-discovery CronJob).
 type JobConfig struct {
 	BaseConfig
@@ -299,6 +323,10 @@ type JobConfig struct {
 	// sales-phase-discovery job (search outcomes and external model usage).
 	// Optional: with no project API key the jobs report nothing.
 	PostHog PostHogConfig `envconfig:""`
+
+	// DailyConcertSearchLimit is how many searches one daily run of the
+	// concert-discovery job starts.
+	DailyConcertSearchLimit int `envconfig:"LIMIT_DAILY_CONCERT_SEARCHES" default:"40"`
 }
 
 // AccountEmailConfig is what a workload needs to email a fan about their
@@ -437,14 +465,19 @@ type ServerSettings struct {
 
 	// Rate limiting configuration
 	RateLimit RateLimitConfig `envconfig:""`
+
+	// MaxRequestBytes is the largest request message the server reads, after any
+	// compression is undone; 0 keeps connect's default of 4 MiB. It limits the
+	// fan API: the servers of the other workloads set it to 0.
+	MaxRequestBytes int `envconfig:"LIMIT_FAN_API_REQUEST_BYTES" default:"262144"`
 }
 
 // RateLimitConfig holds rate limiting parameters for the API server.
 type RateLimitConfig struct {
 	// AuthRPS is the sustained request rate for authenticated users (per second).
-	AuthRPS float64 `envconfig:"RATE_LIMIT_AUTH_RPS" default:"100"`
+	AuthRPS float64 `envconfig:"RATE_LIMIT_AUTH_RPS" default:"10"`
 	// AuthBurst is the maximum burst size for authenticated users.
-	AuthBurst int `envconfig:"RATE_LIMIT_AUTH_BURST" default:"200"`
+	AuthBurst int `envconfig:"RATE_LIMIT_AUTH_BURST" default:"100"`
 	// AnonRPS is the sustained request rate for unauthenticated clients (per second).
 	AnonRPS float64 `envconfig:"RATE_LIMIT_ANON_RPS" default:"30"`
 	// AnonBurst is the maximum burst size for unauthenticated clients.
@@ -834,6 +867,9 @@ type GoroutineLeakConfig struct {
 // Target in Pulumi, otherwise every webhook call fails 401 (signature OK,
 // audience mismatch).
 type WebhookSettings struct {
+	// MaxRequestBytes is the largest call the webhook server reads.
+	MaxRequestBytes int64 `envconfig:"LIMIT_WEBHOOK_REQUEST_BYTES" default:"1048576"`
+
 	// Port to listen on for webhook traffic.
 	Port int `envconfig:"WEBHOOK_PORT" default:"9090"`
 

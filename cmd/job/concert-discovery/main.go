@@ -119,24 +119,29 @@ func runSearch(ctx context.Context, bootLogger *logging.Logger) error {
 	ctx, runSpan := telemetry.StartJobRun(ctx, "concert-discovery")
 	defer runSpan.End()
 
-	artists, err := app.FollowRepo.ListAll(ctx)
+	followed, err := app.FollowRepo.ListAll(ctx)
 	if err != nil {
 		return err
 	}
 
 	app.Logger.Info(ctx, "followed artists loaded for processing",
-		slog.Int("count", len(artists)),
+		slog.Int("count", len(followed)),
 	)
+
+	due, err := app.ConcertUC.ListSearchDue(ctx, followed)
+	if err != nil {
+		return err
+	}
 
 	// SearchNewConcerts records the search and starts it as a workflow, which
 	// the workflow worker runs; the job does not wait for the search.
-	result := searchArtists(ctx, app.Logger, artists, func(ctx context.Context, artist *entity.Artist) error {
+	result := searchArtists(ctx, app.Logger, due, app.DailySearchLimit, func(ctx context.Context, artist *entity.Artist) (bool, error) {
 		return app.ConcertUC.SearchNewConcerts(ctx, artist.ID, usecase.SearchTriggerDaily)
 	})
 
 	unfinished := jobrun.Unfinished(ctx, result.CircuitBroken)
 
-	logSummary(ctx, app.Logger, len(artists), result)
+	logSummary(ctx, app.Logger, len(followed), result, time.Now())
 	return unfinished
 }
 
@@ -162,9 +167,13 @@ func runOfficialPageCheck(ctx context.Context, bootLogger *logging.Logger) error
 	ctx, runSpan := telemetry.StartJobRun(ctx, "official-page-check")
 	defer runSpan.End()
 
-	artists, err := app.FollowRepo.ListAll(ctx)
+	followed, err := app.FollowRepo.ListAll(ctx)
 	if err != nil {
 		return err
+	}
+	artists := make([]*entity.Artist, len(followed))
+	for i, f := range followed {
+		artists[i] = f.Artist
 	}
 
 	checker := &pageChecker{
@@ -182,35 +191,53 @@ func runOfficialPageCheck(ctx context.Context, bootLogger *logging.Logger) error
 	return unfinished
 }
 
-// searchResult is how far a run got: the artists it reached, the searches
-// that failed, and whether it stopped after consecutive failures.
+// searchResult is how far a run got: the artists it reached, the searches it
+// started and those that failed, whether it stopped after consecutive
+// failures, and the due artists it left for a later run because it reached the
+// limit.
 type searchResult struct {
 	Attempted     int
+	Started       int
 	Failed        int
 	CircuitBroken bool
+	Left          []*usecase.SearchDue
 }
 
 // logSummary writes the run's summary line, marked for analytics. Artists the
-// run did not reach are not counted as succeeded.
-func logSummary(ctx context.Context, logger *logging.Logger, followed int, result searchResult) {
-	logger.Info(ctx, "concert discovery job complete", analyticslog.Attrs(analyticslog.TopicJobResult,
+// run did not reach are not counted as succeeded. artists_left is how many due
+// artists the limit left for a later run, and first_left_due_days for how many
+// whole days the first of them has been due at now.
+func logSummary(ctx context.Context, logger *logging.Logger, followed int, result searchResult, now time.Time) {
+	attrs := []slog.Attr{
 		slog.Int("followed_artists", followed),
 		slog.Int("artists_attempted", result.Attempted),
 		slog.Int("artists_succeeded", result.Attempted-result.Failed),
+		slog.Int("searches_started", result.Started),
 		slog.Int("failures", result.Failed),
 		slog.Bool("circuit_broken", result.CircuitBroken),
-	)...)
+		slog.Int("artists_left", len(result.Left)),
+	}
+	if len(result.Left) > 0 {
+		attrs = append(attrs, slog.Int("first_left_due_days", int(now.Sub(result.Left[0].DueTime)/(24*time.Hour))))
+	}
+	logger.Info(ctx, "concert discovery job complete", analyticslog.Attrs(analyticslog.TopicJobResult, attrs...)...)
 }
 
-// searchArtists runs search for each artist in its own trace, linked to the
-// run span in ctx, so the search's log lines and the events it publishes
-// carry that artist's trace id. It stops on cancellation or after
-// maxConsecutiveErrors failures in a row, and returns how far it got.
-func searchArtists(ctx context.Context, logger *logging.Logger, artists []*entity.Artist, search func(context.Context, *entity.Artist) error) searchResult {
+// searchArtists runs search for each due artist, in the given order, until it
+// has started limit searches. Each runs in its own trace, linked to the run
+// span in ctx, so the search's log lines and the events it publishes carry that
+// artist's trace id. It stops on cancellation or after maxConsecutiveErrors
+// failures in a row, and returns how far it got.
+func searchArtists(ctx context.Context, logger *logging.Logger, due []*usecase.SearchDue, limit int, search func(context.Context, *entity.Artist) (bool, error)) searchResult {
 	var result searchResult
 	var consecutiveErrors int
 
-	for _, artist := range artists {
+	for i, d := range due {
+		if result.Started >= limit {
+			result.Left = due[i:]
+			break
+		}
+		artist := d.Artist
 		// Stop immediately on SIGTERM instead of waiting for the circuit
 		// breaker to trip after maxConsecutiveErrors cancelled API calls.
 		if ctx.Err() != nil {
@@ -221,7 +248,7 @@ func searchArtists(ctx context.Context, logger *logging.Logger, artists []*entit
 		itemCtx, span := telemetry.StartJobItem(ctx, "concert_search.artist",
 			attribute.String("artist.id", artist.ID),
 		)
-		err := search(itemCtx, artist)
+		started, err := search(itemCtx, artist)
 		if err != nil && ctx.Err() != nil {
 			// Asked to stop: no failure of this artist; it is left to the next run.
 			span.End()
@@ -252,6 +279,9 @@ func searchArtists(ctx context.Context, logger *logging.Logger, artists []*entit
 		}
 
 		consecutiveErrors = 0
+		if started {
+			result.Started++
+		}
 	}
 
 	return result

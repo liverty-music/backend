@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -50,7 +51,7 @@ func newVerificationDeps(t *testing.T) *verificationDeps {
 			return record(workflow, id, input, opts)
 		}).Maybe()
 	d.uc = usecase.NewEmailVerificationUseCase(d.users, d.verifications, verificationKey, d.mailer, d.emails.uc,
-		workflows, runsAnyLock(t), func() time.Time { return d.now }, newTestLogger(t))
+		workflows, runsAnyLock(t), func() time.Time { return d.now }, usecase.EmailVerificationLimits{PerUser: 3, PerUserDay: 10, PerAddress: 3}, newTestLogger(t))
 	return d
 }
 
@@ -203,11 +204,12 @@ func TestEmailVerificationUseCase_Create(t *testing.T) {
 		assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
 		assert.Len(t, d.startedWorkflows(), 3, "nothing more stored or started")
 
-		// The refused call did not count.
+		// The refused call did not count. The first address has had its three
+		// emails of the hour, so this one names another.
 		d.now = d.now.Add(10*time.Minute + time.Second)
 		d.inProgress(nil)
-		d.stores("fan@example.com")
-		_, err = d.uc.Create(ctx, "user-1", nil)
+		d.stores("other@example.com")
+		_, err = d.uc.Create(ctx, "user-1", new("other@example.com"))
 		assert.NoError(t, err)
 	})
 
@@ -231,7 +233,7 @@ func TestEmailVerificationUseCase_Create(t *testing.T) {
 				return rolledBack
 			})
 		uc := usecase.NewEmailVerificationUseCase(d.users, d.verifications, verificationKey, nil, nil,
-			workflows, transactor, func() time.Time { return d.now }, newTestLogger(t))
+			workflows, transactor, func() time.Time { return d.now }, usecase.EmailVerificationLimits{PerUser: 3, PerUserDay: 10, PerAddress: 3}, newTestLogger(t))
 
 		_, err := uc.Create(ctx, "user-1", nil)
 
@@ -470,6 +472,86 @@ func TestEmailVerificationUseCase_RunSend(t *testing.T) {
 		_, err := d.uc.RunSend(ctx, flow, in)
 		require.ErrorIs(t, err, apperr.ErrUnavailable)
 		_, err = d.uc.RunSend(ctx, flow, in)
+
+		assert.NoError(t, err)
+	})
+}
+
+// anyUsers lets every User ask for a verification of any address: the limits
+// are all that can refuse a call.
+func (d *verificationDeps) anyUsers() {
+	d.users.EXPECT().Get(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, id string) (*entity.User, error) {
+			return &entity.User{ID: id, Email: id + "@example.com", PreferredLanguage: "en"}, nil
+		})
+	d.verifications.EXPECT().GetByUserID(mock.Anything, mock.Anything).Return(nil, apperr.New(codes.NotFound, "none"))
+	d.verifications.EXPECT().Create(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, userID, email string) (*entity.EmailVerification, error) {
+			return &entity.EmailVerification{ID: "ev-new", UserID: userID, Email: email, CreateTime: d.now}, nil
+		})
+}
+
+func TestEmailVerificationUseCase_Create_Limits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// @spec components/usecase/email-verification/create "Several Users name one address"
+	// @spec components/usecase/email-verification/create "Another address"
+	t.Run("one address gets 3 emails whoever asks", func(t *testing.T) {
+		t.Parallel()
+		d := newVerificationDeps(t)
+		d.anyUsers()
+		for _, ask := range []struct{ userID, email string }{
+			{"user-1", "new@example.com"}, {"user-2", "New@Example.com"}, {"user-3", "new@example.com"},
+		} {
+			_, err := d.uc.Create(ctx, ask.userID, new(ask.email))
+			require.NoError(t, err)
+		}
+
+		_, err := d.uc.Create(ctx, "user-4", new("new@example.com"))
+
+		assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
+		assert.Len(t, d.startedWorkflows(), 3, "no fourth email")
+
+		_, err = d.uc.Create(ctx, "user-4", new("other@example.com"))
+
+		require.NoError(t, err)
+		assert.Len(t, d.startedWorkflows(), 4)
+	})
+
+	// @spec components/usecase/email-verification/create "Eleventh code in a day"
+	t.Run("a user gets 10 codes in 24 hours", func(t *testing.T) {
+		t.Parallel()
+		d := newVerificationDeps(t)
+		d.anyUsers()
+		for i := range 10 {
+			d.now = d.now.Add(11 * time.Minute)
+			_, err := d.uc.Create(ctx, "user-1", new(fmt.Sprintf("a%d@example.com", i)))
+			require.NoError(t, err)
+		}
+		d.now = d.now.Add(11 * time.Minute)
+
+		_, err := d.uc.Create(ctx, "user-1", new("eleventh@example.com"))
+
+		assert.ErrorIs(t, err, apperr.ErrResourceExhausted)
+		assert.Len(t, d.startedWorkflows(), 10)
+	})
+
+	// @spec components/usecase/email-verification/create "User over the limit names an address"
+	t.Run("a refused user does not use up the limit of an address", func(t *testing.T) {
+		t.Parallel()
+		d := newVerificationDeps(t)
+		d.anyUsers()
+		for i := range 3 {
+			_, err := d.uc.Create(ctx, "user-1", new(fmt.Sprintf("a%d@example.com", i)))
+			require.NoError(t, err)
+		}
+		for range 5 {
+			_, err := d.uc.Create(ctx, "user-1", new("new@example.com"))
+			require.ErrorIs(t, err, apperr.ErrResourceExhausted)
+		}
+
+		_, err := d.uc.Create(ctx, "user-2", new("new@example.com"))
 
 		assert.NoError(t, err)
 	})

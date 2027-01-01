@@ -415,10 +415,10 @@ func TestFollowRepository_ListAll(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.Equal(t, artistID, got[0].ID)
-		assert.Equal(t, "ListAll Artist 1", got[0].Name)
-		assert.Equal(t, "a4000000-0000-0000-0000-000000000001", got[0].MBID)
-		assert.False(t, got[0].ActivityEnded)
+		assert.Equal(t, artistID, got[0].Artist.ID)
+		assert.Equal(t, "ListAll Artist 1", got[0].Artist.Name)
+		assert.Equal(t, "a4000000-0000-0000-0000-000000000001", got[0].Artist.MBID)
+		assert.False(t, got[0].Artist.ActivityEnded)
 	})
 
 	// @spec components/entity/follow/list-all "Unfollowed artist"
@@ -435,7 +435,7 @@ func TestFollowRepository_ListAll(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.Equal(t, keptID, got[0].ID)
+		assert.Equal(t, keptID, got[0].Artist.ID)
 	})
 
 	// @spec components/entity/follow/list-all "No follows"
@@ -461,8 +461,8 @@ func TestFollowRepository_ListAll(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		assert.Equal(t, artistID, got[0].ID)
-		assert.True(t, got[0].ActivityEnded)
+		assert.Equal(t, artistID, got[0].Artist.ID)
+		assert.True(t, got[0].Artist.ActivityEnded)
 	})
 }
 

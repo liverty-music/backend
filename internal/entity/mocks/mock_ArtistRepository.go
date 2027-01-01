@@ -48,6 +48,72 @@ func (_m *MockArtistRepository) EXPECT() *MockArtistRepository_Expecter {
 	return &MockArtistRepository_Expecter{mock: &_m.Mock}
 }
 
+// CountRegisteredSince provides a mock function for the type MockArtistRepository
+func (_mock *MockArtistRepository) CountRegisteredSince(ctx context.Context, since time.Time) (int, error) {
+	ret := _mock.Called(ctx, since)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountRegisteredSince")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time) (int, error)); ok {
+		return returnFunc(ctx, since)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, time.Time) int); ok {
+		r0 = returnFunc(ctx, since)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, time.Time) error); ok {
+		r1 = returnFunc(ctx, since)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockArtistRepository_CountRegisteredSince_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountRegisteredSince'
+type MockArtistRepository_CountRegisteredSince_Call struct {
+	*mock.Call
+}
+
+// CountRegisteredSince is a helper method to define mock.On call
+//   - ctx context.Context
+//   - since time.Time
+func (_e *MockArtistRepository_Expecter) CountRegisteredSince(ctx any, since any) *MockArtistRepository_CountRegisteredSince_Call {
+	return &MockArtistRepository_CountRegisteredSince_Call{Call: _e.mock.On("CountRegisteredSince", ctx, since)}
+}
+
+func (_c *MockArtistRepository_CountRegisteredSince_Call) Run(run func(ctx context.Context, since time.Time)) *MockArtistRepository_CountRegisteredSince_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 time.Time
+		if args[1] != nil {
+			arg1 = args[1].(time.Time)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockArtistRepository_CountRegisteredSince_Call) Return(n int, err error) *MockArtistRepository_CountRegisteredSince_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockArtistRepository_CountRegisteredSince_Call) RunAndReturn(run func(ctx context.Context, since time.Time) (int, error)) *MockArtistRepository_CountRegisteredSince_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Create provides a mock function for the type MockArtistRepository
 func (_mock *MockArtistRepository) Create(ctx context.Context, artists ...*entity.Artist) ([]*entity.Artist, error) {
 	// *entity.Artist

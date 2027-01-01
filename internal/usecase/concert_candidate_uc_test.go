@@ -111,7 +111,7 @@ func newApprovalTestDeps(t *testing.T, artist *entity.Artist) *approvalTestDeps 
 		anyConcertMetrics(t),
 		nil,                       // analytics — not used by admin methods
 		usecase.SearchFreshness{}, // not used by admin methods
-		testCallTimeout,
+		testCallTimeout, 70,
 		time.Now,
 		logger,
 	)

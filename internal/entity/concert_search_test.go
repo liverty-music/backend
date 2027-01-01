@@ -178,3 +178,51 @@ func TestConcertSearch_WasRecentlyDiscovered(t *testing.T) {
 		})
 	}
 }
+
+func TestConcertSearch_DueTime(t *testing.T) {
+	t.Parallel()
+	searched := time.Date(2027, 1, 10, 18, 0, 0, 0, time.UTC)
+	const (
+		freshFor        = 96 * time.Hour
+		pendingTimeout  = 20 * time.Hour
+		discoveryWindow = 14 * 24 * time.Hour
+	)
+
+	tests := []struct {
+		name   string
+		search entity.ConcertSearch
+		want   time.Time
+	}{
+		// @spec components/entity/concert-search "Active Artist"
+		{
+			name:   "completed",
+			search: entity.ConcertSearch{SearchTime: searched, Status: entity.ConcertSearchStatusCompleted},
+			want:   time.Date(2027, 1, 14, 18, 0, 0, 0, time.UTC),
+		},
+		// @spec components/entity/concert-search "Concert found recently"
+		{
+			name:   "found a concert",
+			search: entity.ConcertSearch{SearchTime: searched, Status: entity.ConcertSearchStatusCompleted, LastFindTime: searched},
+			want:   time.Date(2027, 1, 24, 18, 0, 0, 0, time.UTC),
+		},
+		// @spec components/entity/concert-search "Failed search"
+		{
+			name:   "failed",
+			search: entity.ConcertSearch{SearchTime: searched, Status: entity.ConcertSearchStatusFailed},
+			want:   searched,
+		},
+		// @spec components/entity/concert-search "Pending search"
+		{
+			name:   "pending",
+			search: entity.ConcertSearch{SearchTime: searched, Status: entity.ConcertSearchStatusPending},
+			want:   time.Date(2027, 1, 11, 14, 0, 0, 0, time.UTC),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, tt.search.DueTime(freshFor, pendingTimeout, discoveryWindow))
+		})
+	}
+}

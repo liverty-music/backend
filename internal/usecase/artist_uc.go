@@ -255,10 +255,19 @@ type ArtistRefreshSummary struct {
 	CircuitBroken bool
 }
 
+// LogNewArtistLimitReached is the message of the error line that tells an admin
+// that new artists are no longer registered, so fans cannot find artists that
+// are new to the product.
+const LogNewArtistLimitReached = "no new artist is registered: too many were registered in the last 60 minutes"
+
 // ArtistCacheTTL is how long ArtistUseCase reuses a Search result before
 // consulting the catalog again. Catalog matches do not change materially
 // within hours.
 const ArtistCacheTTL = 6 * time.Hour
+
+// newArtistsWindow is the time whose new artists count against the limit on
+// registrations.
+const newArtistsWindow = time.Hour
 
 // similarLookupLimit is the number of similar artists ListSimilar reads,
 // whatever limit the caller requested: more than the caller asked for are
@@ -288,8 +297,11 @@ type artistUseCase struct {
 	// ListTop recognizes, and one for none, so its size does not follow what
 	// callers send.
 	topArtists *recentReads[[]*entity.Artist]
-	clock      Clock
-	logger     *logging.Logger
+	// maxNewPerHour is how many artists may be registered in newArtistsWindow
+	// before Search and ListSimilar register no more.
+	maxNewPerHour int
+	clock         Clock
+	logger        *logging.Logger
 }
 
 // Compile-time interface compliance check
@@ -303,7 +315,9 @@ var _ ArtistUseCase = (*artistUseCase)(nil)
 // knowledge base's entries for them) are what RunVerifyMBID decides MBIDs with;
 // clock gives the day RefreshDue refreshes. callTimeout is the time the server
 // gives a call, which the read ListTop's calls share gets too; a process that
-// serves no calls passes 0 and does not call ListTop.
+// serves no calls passes 0 and does not call ListTop. maxNewPerHour is the limit
+// on the artists Search and ListSimilar register: none once that many were
+// registered in the last 60 minutes; a process that calls neither passes 0.
 func NewArtistUseCase(
 	artistRepo entity.ArtistRepository,
 	organizerRepo entity.OrganizerRepository,
@@ -314,6 +328,7 @@ func NewArtistUseCase(
 	describer entity.NamesakeDescriber,
 	cache entity.Cache,
 	callTimeout time.Duration,
+	maxNewPerHour int,
 	clock Clock,
 	logger *logging.Logger,
 ) ArtistUseCase {
@@ -327,6 +342,7 @@ func NewArtistUseCase(
 		describer:      describer,
 		cache:          cache,
 		topArtists:     newRecentReads(TopArtistsReuse, topArtistsKept, callTimeout, func([]*entity.Artist) int { return 1 }, logger),
+		maxNewPerHour:  maxNewPerHour,
 		clock:          clock,
 		logger:         logger,
 	}
@@ -425,14 +441,17 @@ func (uc *artistUseCase) Search(ctx context.Context, query string) ([]*entity.Ar
 	// Persist artists to ensure stable database IDs. A new match is
 	// registered Unverified and its ARTIST.created announcement verifies its
 	// MBID: deciding it here took longer than a fan waits for the answer.
-	persisted, err := uc.persistArtists(ctx, filtered)
+	persisted, heldBack, err := uc.persistArtists(ctx, filtered)
 	if err != nil {
 		return nil, err
 	}
 
 	// The cache keeps the artists not offered to fans: a later call reads
-	// their status again.
-	uc.cache.Set(cacheKey, persisted)
+	// their status again. A result with matches held back by the limit on new
+	// artists is not kept, so a later call registers them.
+	if !heldBack {
+		uc.cache.Set(cacheKey, persisted)
+	}
 
 	return offered(persisted, (*entity.Artist).IsOfferedInSearch), nil
 }
@@ -463,7 +482,7 @@ func (uc *artistUseCase) ListSimilar(ctx context.Context, artistID string, limit
 			isUnregistered[a] = true
 		}
 	}
-	byMBID, err := uc.registerArtists(ctx, unregistered)
+	byMBID, _, err := uc.registerArtists(ctx, unregistered)
 	if err != nil {
 		return nil, err
 	}
@@ -554,25 +573,28 @@ func (uc *artistUseCase) offeredNow(ctx context.Context, artists []*entity.Artis
 }
 
 // persistArtists registers the artists as registerArtists does and returns the
-// registered artists in the original input order, each once.
-func (uc *artistUseCase) persistArtists(ctx context.Context, artists []*entity.Artist) ([]*entity.Artist, error) {
-	byMBID, err := uc.registerArtists(ctx, artists)
+// registered artists in the original input order, each once, and whether the
+// limit on new artists held some back.
+func (uc *artistUseCase) persistArtists(ctx context.Context, artists []*entity.Artist) ([]*entity.Artist, bool, error) {
+	byMBID, heldBack, err := uc.registerArtists(ctx, artists)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	return listedOnce(artists, func(a *entity.Artist) *entity.Artist {
 		return registeredAs(byMBID, a)
-	}), nil
+	}), heldBack, nil
 }
 
 // registerArtists looks up existing artists by MBID (an artist's MBID or its
 // listening MBID), creates only missing ones, and returns the registered
 // artists indexed by their MBIDs. New artists are registered as given
-// (Unverified). All input
+// (Unverified), unless maxNewPerHour or more artists were registered in the
+// last 60 minutes: then it registers none, reports that it held some back and
+// logs an error, which alerts an admin. All input
 // artists must have a non-empty listening MBID (caller responsibility).
-func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.Artist) (map[string]*entity.Artist, error) {
+func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.Artist) (map[string]*entity.Artist, bool, error) {
 	if len(artists) == 0 {
-		return map[string]*entity.Artist{}, nil
+		return map[string]*entity.Artist{}, false, nil
 	}
 
 	ctx, span := otel.Tracer("usecase/artist").Start(ctx, "PersistArtists")
@@ -590,7 +612,7 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 	// Step 2: Read existing.
 	existing, err := uc.artistRepo.ListByMBIDs(ctx, mbids)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	existingSet := make(map[string]*entity.Artist, len(existing))
@@ -604,11 +626,25 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 		}
 	}
 
-	// Step 4: Create missing.
+	// Step 4: Create missing, unless too many artists are new already. The
+	// count is read without a lock: calls at the same moment may all pass, which
+	// the limit leaves room for.
 	if len(missing) > 0 {
+		recent, err := uc.artistRepo.CountRegisteredSince(ctx, uc.clock().Add(-newArtistsWindow))
+		if err != nil {
+			return nil, false, err
+		}
+		if recent >= uc.maxNewPerHour {
+			uc.logger.Error(ctx, LogNewArtistLimitReached, nil,
+				slog.Int("registered_last_hour", recent),
+				slog.Int("limit", uc.maxNewPerHour),
+				slog.Int("held_back", len(missing)),
+			)
+			return existingSet, true, nil
+		}
 		created, err := uc.artistRepo.Create(ctx, missing...)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		// Artist.Create announces each artist it registered (ARTIST.created).
 		indexByMBIDs(existingSet, created)
@@ -616,7 +652,7 @@ func (uc *artistUseCase) registerArtists(ctx context.Context, artists []*entity.
 
 	span.SetAttributes(attribute.Int("persist.created_count", len(missing)))
 
-	return existingSet, nil
+	return existingSet, false, nil
 }
 
 // registeredAs returns the registered artist a match stands for in index, or

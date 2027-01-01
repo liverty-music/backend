@@ -111,23 +111,23 @@ func (_c *MockFollowRepository_Follow_Call) RunAndReturn(run func(ctx context.Co
 }
 
 // ListAll provides a mock function for the type MockFollowRepository
-func (_mock *MockFollowRepository) ListAll(ctx context.Context) ([]*entity.Artist, error) {
+func (_mock *MockFollowRepository) ListAll(ctx context.Context) ([]*entity.AnyFollowedArtist, error) {
 	ret := _mock.Called(ctx)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListAll")
 	}
 
-	var r0 []*entity.Artist
+	var r0 []*entity.AnyFollowedArtist
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*entity.Artist, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*entity.AnyFollowedArtist, error)); ok {
 		return returnFunc(ctx)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) []*entity.Artist); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []*entity.AnyFollowedArtist); ok {
 		r0 = returnFunc(ctx)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*entity.Artist)
+			r0 = ret.Get(0).([]*entity.AnyFollowedArtist)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
@@ -162,12 +162,12 @@ func (_c *MockFollowRepository_ListAll_Call) Run(run func(ctx context.Context)) 
 	return _c
 }
 
-func (_c *MockFollowRepository_ListAll_Call) Return(artists []*entity.Artist, err error) *MockFollowRepository_ListAll_Call {
-	_c.Call.Return(artists, err)
+func (_c *MockFollowRepository_ListAll_Call) Return(anyFollowedArtists []*entity.AnyFollowedArtist, err error) *MockFollowRepository_ListAll_Call {
+	_c.Call.Return(anyFollowedArtists, err)
 	return _c
 }
 
-func (_c *MockFollowRepository_ListAll_Call) RunAndReturn(run func(ctx context.Context) ([]*entity.Artist, error)) *MockFollowRepository_ListAll_Call {
+func (_c *MockFollowRepository_ListAll_Call) RunAndReturn(run func(ctx context.Context) ([]*entity.AnyFollowedArtist, error)) *MockFollowRepository_ListAll_Call {
 	_c.Call.Return(run)
 	return _c
 }

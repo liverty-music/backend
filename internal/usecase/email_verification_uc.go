@@ -22,13 +22,26 @@ const WorkflowSendEmailVerification = "send-email-verification"
 // which email it sends.
 const emailVerificationReadStep = "read email verification"
 
-// createVerificationLimit and createVerificationWindow limit the
-// EmailVerifications of one User, so a signed-in caller cannot use the service
-// to flood an address with email.
+// The windows of [EmailVerificationLimits].
 const (
-	createVerificationLimit  = 3
-	createVerificationWindow = 10 * time.Minute
+	createVerificationWindow        = 10 * time.Minute
+	createVerificationDayWindow     = 24 * time.Hour
+	createVerificationAddressWindow = time.Hour
 )
+
+// EmailVerificationLimits is how many verification emails may be asked for, so
+// a signed-in caller cannot use the service to flood an address with email.
+// Each running process counts for itself. A process that does not call Create
+// passes the zero value.
+type EmailVerificationLimits struct {
+	// PerUser is how many calls one User may make in any 10 minutes.
+	PerUser int
+	// PerUserDay is how many calls one User may make in any 24 hours.
+	PerUserDay int
+	// PerAddress is how many calls may name one address, letter case ignored,
+	// in any 60 minutes, whoever asks.
+	PerAddress int
+}
 
 // EmailVerificationSend is the input of the send-email-verification workflow.
 type EmailVerificationSend struct {
@@ -52,8 +65,11 @@ type EmailVerificationUseCase interface {
 	//   - InvalidArgument: the address is longer than 165 characters.
 	//   - FailedPrecondition: the address is the User's email, letter case
 	//     ignored, and already verified; nothing is stored.
-	//   - ResourceExhausted: the User's 4th call within 10 minutes; nothing is
-	//     stored or started, and the call does not count.
+	//   - ResourceExhausted: the User's call beyond [EmailVerificationLimits]
+	//     of the User (a 4th within 10 minutes, an 11th within 24 hours), or
+	//     one beyond the limit of the address (a 4th within 60 minutes);
+	//     nothing is stored or started. The limits of the User are checked
+	//     first, and a call they refuse counts for none of the limits.
 	//   - Unavailable: the work cannot be stored or started; the User's earlier
 	//     EmailVerification stays.
 	Create(ctx context.Context, userID string, address *string) (*entity.EmailVerification, error)
@@ -96,8 +112,12 @@ type emailVerificationUseCase struct {
 	workflows     Workflows
 	transactor    Transactor
 	clock         func() time.Time
-	createLimiter *slidingWindowLimiter
-	logger        *logging.Logger
+	// userLimiter and userDayLimiter count the calls of each User,
+	// addressLimiter those that name each address.
+	userLimiter    *slidingWindowLimiter
+	userDayLimiter *slidingWindowLimiter
+	addressLimiter *slidingWindowLimiter
+	logger         *logging.Logger
 }
 
 var _ EmailVerificationUseCase = (*emailVerificationUseCase)(nil)
@@ -114,19 +134,22 @@ func NewEmailVerificationUseCase(
 	workflows Workflows,
 	transactor Transactor,
 	clock func() time.Time,
+	limits EmailVerificationLimits,
 	logger *logging.Logger,
 ) EmailVerificationUseCase {
 	return &emailVerificationUseCase{
-		users:         users,
-		verifications: verifications,
-		codeKey:       codeKey,
-		mailer:        mailer,
-		emails:        emails,
-		workflows:     workflows,
-		transactor:    transactor,
-		clock:         clock,
-		createLimiter: newSlidingWindowLimiter(createVerificationLimit, createVerificationWindow, clock),
-		logger:        logger,
+		users:          users,
+		verifications:  verifications,
+		codeKey:        codeKey,
+		mailer:         mailer,
+		emails:         emails,
+		workflows:      workflows,
+		transactor:     transactor,
+		clock:          clock,
+		userLimiter:    newSlidingWindowLimiter(limits.PerUser, createVerificationWindow, clock),
+		userDayLimiter: newSlidingWindowLimiter(limits.PerUserDay, createVerificationDayWindow, clock),
+		addressLimiter: newSlidingWindowLimiter(limits.PerAddress, createVerificationAddressWindow, clock),
+		logger:         logger,
 	}
 }
 
@@ -136,7 +159,7 @@ func (uc *emailVerificationUseCase) Create(ctx context.Context, userID string, a
 	if userID == "" {
 		return nil, apperr.New(codes.InvalidArgument, "user ID cannot be empty")
 	}
-	if !uc.createLimiter.allow(userID) {
+	if !allowEach(userID, uc.userLimiter, uc.userDayLimiter) {
 		return nil, apperr.New(codes.ResourceExhausted, "too many verification codes were asked for", attrs...)
 	}
 
@@ -178,6 +201,11 @@ func (uc *emailVerificationUseCase) createLocked(ctx context.Context, userID str
 	}
 	if strings.EqualFold(email, user.Email) && user.EmailVerified {
 		return nil, apperr.New(codes.FailedPrecondition, "the email is already verified", attrs...)
+	}
+	// Last, after the limits of the User: a User whose limit is used up cannot
+	// use up the limit of an address.
+	if !uc.addressLimiter.allow(strings.ToLower(email)) {
+		return nil, apperr.New(codes.ResourceExhausted, "too many verification codes were asked for", attrs...)
 	}
 	v, err := uc.verifications.Create(ctx, userID, email)
 	if err != nil {

@@ -90,9 +90,10 @@ const (
 		WHERE fa.user_id = $1
 	`
 	followListAllQuery = `
-		SELECT DISTINCT a.id, a.name, COALESCE(a.mbid, ''), a.activity_ended
+		SELECT a.id, a.name, COALESCE(a.mbid, ''), a.activity_ended, MIN(fa.create_time)
 		FROM artists a
 		JOIN followed_artists fa ON a.id = fa.artist_id
+		GROUP BY a.id
 	`
 	followListFollowersQuery = `
 		SELECT fa.user_id, fa.hype, ` + homeColumns + `, COALESCE(u.preferred_language, '')
@@ -352,17 +353,17 @@ func (r *FollowRepository) ListByUser(ctx context.Context, userID string) ([]*en
 }
 
 // ListAll retrieves all distinct artists followed by any user.
-func (r *FollowRepository) ListAll(ctx context.Context) ([]*entity.Artist, error) {
+func (r *FollowRepository) ListAll(ctx context.Context) ([]*entity.AnyFollowedArtist, error) {
 	rows, err := r.db.Pool.Query(ctx, followListAllQuery)
 	if err != nil {
 		return nil, toAppErr(err, "failed to list all followed artists")
 	}
 	defer rows.Close()
 
-	var artists []*entity.Artist
+	var artists []*entity.AnyFollowedArtist
 	for rows.Next() {
-		var a entity.Artist
-		if err := rows.Scan(&a.ID, &a.Name, &a.MBID, &a.ActivityEnded); err != nil {
+		a := entity.AnyFollowedArtist{Artist: &entity.Artist{}}
+		if err := rows.Scan(&a.Artist.ID, &a.Artist.Name, &a.Artist.MBID, &a.Artist.ActivityEnded, &a.OldestFollowCreateTime); err != nil {
 			return nil, toAppErr(err, "failed to scan followed artist")
 		}
 		artists = append(artists, &a)

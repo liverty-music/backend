@@ -54,6 +54,32 @@ func (sl *ConcertSearch) WasRecentlyDiscovered(now time.Time, window time.Durati
 	return now.Sub(sl.LastFindTime) < window
 }
 
+// DueTime is the time since when a search for the Artist is due: the latest of
+// the search time, the moment a completed search stops being fresh (freshFor
+// after the search time), the moment the pending timeout of a pending search has
+// passed, and the moment the discovery window after the last find time has
+// passed. A search is due at a moment when DueTime is not after it.
+func (sl *ConcertSearch) DueTime(freshFor, pendingTimeout, discoveryWindow time.Duration) time.Time {
+	due := sl.SearchTime
+	later := func(t time.Time) {
+		if t.After(due) {
+			due = t
+		}
+	}
+	switch sl.Status {
+	case ConcertSearchStatusCompleted:
+		later(sl.SearchTime.Add(freshFor))
+	case ConcertSearchStatusPending:
+		later(sl.SearchTime.Add(pendingTimeout))
+	case ConcertSearchStatusFailed:
+		// A failed search is due again at once.
+	}
+	if !sl.LastFindTime.IsZero() {
+		later(sl.LastFindTime.Add(discoveryWindow))
+	}
+	return due
+}
+
 // ConcertSearchRepository defines the data access interface for concert searches.
 type ConcertSearchRepository interface {
 	// GetByArtistID retrieves the concert search for a specific artist.
@@ -62,6 +88,23 @@ type ConcertSearchRepository interface {
 	//
 	//  - NotFound: If no concert search exists for the artist.
 	GetByArtistID(ctx context.Context, artistID string) (*ConcertSearch, error)
+
+	// ListByArtists returns the concert search of every given artist that has
+	// one, in no guaranteed order. An artist never searched has no entry, and no
+	// artists give an empty list.
+	//
+	// # Possible errors
+	//
+	//  - Internal: If the query fails.
+	ListByArtists(ctx context.Context, artistIDs []string) ([]*ConcertSearch, error)
+
+	// CountSince returns how many concert searches have a search time at or
+	// after since, whatever their status and whatever started them.
+	//
+	// # Possible errors
+	//
+	//  - Internal: If the query fails.
+	CountSince(ctx context.Context, since time.Time) (int, error)
 
 	// Upsert creates or updates the concert search for an artist with the
 	// given status, setting its search time to now, and returns that search

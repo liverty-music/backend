@@ -144,10 +144,11 @@ type ConcertUseCase interface {
 
 	// SearchNewConcerts starts a search for new concerts of the artist and
 	// returns without waiting for it. Unless a rule skips the search (the
-	// artist's activity has ended, an active organizer represents it, or its
-	// ConcertSearch is fresh, recently discovered or pending), it records the
+	// artist's activity has ended, an active organizer represents it, or no
+	// search is due yet (entity.ConcertSearch.DueTime)), it records the
 	// ConcertSearch as pending and starts the search-concerts workflow named
-	// after the artist and that search time (RunSearch).
+	// after the artist and that search time (RunSearch). It reports whether it
+	// started one: a skipped artist is no failure.
 	//
 	// trigger names what started the search; it is reported with the search's
 	// outcome when the external search is called.
@@ -158,7 +159,19 @@ type ConcertUseCase interface {
 	//  - Internal: If the artist is missing the name or MBID a search needs,
 	//    or the database fails.
 	//  - Unavailable: If the search cannot be started.
-	SearchNewConcerts(ctx context.Context, artistID string, trigger SearchTrigger) error
+	SearchNewConcerts(ctx context.Context, artistID string, trigger SearchTrigger) (started bool, err error)
+
+	// ListSearchDue returns, of the followed artists, those a search is due
+	// for now, the one due longest first: an artist searched before is due
+	// since entity.ConcertSearch.DueTime, one never searched since the create
+	// time of its oldest present Follow. An artist whose activity has ended or
+	// that an active organizer represents is left out. One whose representation
+	// cannot be checked stays in, so that SearchNewConcerts reports the failure.
+	//
+	// # Possible errors
+	//
+	//  - Internal: If the concert searches cannot be read.
+	ListSearchDue(ctx context.Context, followed []*entity.AnyFollowedArtist) ([]*SearchDue, error)
 
 	// RunSearch is the search-concerts workflow, one attempt of a search that
 	// SearchNewConcerts started. Only the workflow worker runs it.
@@ -184,9 +197,14 @@ type ConcertUseCase interface {
 	// already-known concerts and pending concert candidates) and the DB natural key
 	// on events guarantee any discovered concerts are stored only once.
 	//
+	// Once as many artists were searched in the last 24 hours as the limit on
+	// searches on a follow, it starts none and succeeds: the artist stays never
+	// searched, and a daily run takes it.
+	//
 	// # Possible errors
 	//
-	//  - Internal: concert search lookup failure.
+	//  - Internal: concert search lookup failure, or the searches of the last
+	//    24 hours cannot be counted; no search starts.
 	//  - Any error of SearchNewConcerts.
 	SearchNewConcertsOnFirstFollow(ctx context.Context, artistID string) error
 
@@ -243,8 +261,11 @@ type concertUseCase struct {
 	// freshness decides how long a search or a find suppresses the next
 	// external search.
 	freshness SearchFreshness
-	clock     Clock
-	logger    *logging.Logger
+	// firstFollowLimit is how many artists may have been searched in the last
+	// 24 hours for a follow still to start a search.
+	firstFollowLimit int
+	clock            Clock
+	logger           *logging.Logger
 	// artistConcerts keeps the fan-visible concerts of each artist read for
 	// ListByArtist and ListByArtists.
 	artistConcerts *recentReads[[]*entity.Concert]
@@ -275,6 +296,24 @@ func (f SearchFreshness) cacheTTL(s *entity.ConcertSearch, now time.Time) time.D
 	return f.CacheTTL
 }
 
+// dueTime is the time since when a search is due under the windows of f. The
+// freshness window is the one of the artist at now.
+func (f SearchFreshness) dueTime(s *entity.ConcertSearch, now time.Time) time.Time {
+	return s.DueTime(f.cacheTTL(s, now), pendingTimeout, f.DiscoveryWindow)
+}
+
+// SearchDue is a followed artist a search is due for.
+type SearchDue struct {
+	// Artist is the followed artist.
+	Artist *entity.Artist
+	// DueTime is since when the search is due.
+	DueTime time.Time
+}
+
+// firstFollowWindow is the time whose searched artists count against the limit
+// on searches on a follow.
+const firstFollowWindow = 24 * time.Hour
+
 // pendingTimeout is the age up to which a pending concert search counts as in
 // progress: the time its attempts may keep calling the external search. An
 // older one is searched again (self-healing for a search that never ended).
@@ -293,7 +332,9 @@ var _ ConcertUseCase = (*concertUseCase)(nil)
 // admin approval/management operations (approve, reject, list, delete).
 // callTimeout is the time the server gives a call, which the reads the calls of
 // ListByArtist and ListByArtists share get too; a process that serves no calls
-// passes 0 and does not call them.
+// passes 0 and does not call them. firstFollowLimit is the number of artists
+// searched in 24 hours from which SearchNewConcertsOnFirstFollow starts no
+// search; a process that does not call it passes 0.
 func NewConcertUseCase(
 	artistRepo entity.ArtistRepository,
 	concertRepo entity.ConcertRepository,
@@ -310,6 +351,7 @@ func NewConcertUseCase(
 	analytics AnalyticsClient,
 	freshness SearchFreshness,
 	callTimeout time.Duration,
+	firstFollowLimit int,
 	clock Clock,
 	logger *logging.Logger,
 ) *concertUseCase {
@@ -328,6 +370,7 @@ func NewConcertUseCase(
 		metrics:              metrics,
 		analytics:            analytics,
 		freshness:            freshness,
+		firstFollowLimit:     firstFollowLimit,
 		clock:                clock,
 		logger:               logger,
 		artistConcerts:       newRecentReads(ArtistConcertsReuse, artistConcertsKept, callTimeout, func(c []*entity.Concert) int { return 1 + len(c) }, logger),
@@ -567,10 +610,10 @@ const (
 
 // SearchNewConcerts records the search of the artist's new concerts and
 // starts it; the search-concerts workflow does the rest.
-func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string, trigger SearchTrigger) error {
+func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string, trigger SearchTrigger) (bool, error) {
 	artist, err := uc.artistRepo.Get(ctx, artistID)
 	if err != nil {
-		return fmt.Errorf("failed to get artist: %w", err)
+		return false, fmt.Errorf("failed to get artist: %w", err)
 	}
 
 	// An artist whose activity has ended (a dissolved group, a solo artist
@@ -580,12 +623,12 @@ func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string
 		uc.logger.Debug(ctx, "skipping discovery for artist whose activity has ended",
 			slog.String("artist_id", artistID),
 		)
-		return nil
+		return false, nil
 	}
 
 	skip, err := uc.skipSearch(ctx, artistID)
 	if err != nil || skip {
-		return err
+		return false, err
 	}
 
 	// An artist row with an empty Name or MBID is a data-integrity problem
@@ -593,14 +636,14 @@ func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string
 	// the concerts it finds. Fail before anything is recorded or spent; only
 	// an admin's fix of the row helps, and the error keeps showing until then.
 	if err := artist.CheckSearchable(); err != nil {
-		return err
+		return false, err
 	}
 
 	// Mark as pending. If this fails, abort: the search only runs for a
 	// pending ConcertSearch.
 	searchTime, err := uc.concertSearchRepo.Upsert(ctx, artistID, entity.ConcertSearchStatusPending)
 	if err != nil {
-		return fmt.Errorf("failed to mark search as pending: %w", err)
+		return false, fmt.Errorf("failed to mark search as pending: %w", err)
 	}
 
 	// No deadline: the engine counts one from the dequeue, so each attempt
@@ -608,9 +651,49 @@ func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string
 	first := ConcertSearchAttempt{ArtistID: artistID, SearchTime: searchTime, Trigger: trigger, Attempt: 1}
 	if err := uc.workflows.Start(ctx, WorkflowSearchConcerts, searchAttemptID(artistID, searchTime, 1), first,
 		WithQueue(ConcertSearchQueue), WithTimeout(messageTimeout)); err != nil {
-		return fmt.Errorf("start the concert search: %w", err)
+		return false, fmt.Errorf("start the concert search: %w", err)
 	}
-	return nil
+	return true, nil
+}
+
+// ListSearchDue implements [ConcertUseCase].
+func (uc *concertUseCase) ListSearchDue(ctx context.Context, followed []*entity.AnyFollowedArtist) ([]*SearchDue, error) {
+	ids := make([]string, len(followed))
+	for i, f := range followed {
+		ids[i] = f.Artist.ID
+	}
+	searches, err := uc.concertSearchRepo.ListByArtists(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list concert searches: %w", err)
+	}
+	searchOf := make(map[string]*entity.ConcertSearch, len(searches))
+	for _, s := range searches {
+		searchOf[s.ArtistID] = s
+	}
+
+	now := uc.clock()
+	due := make([]*SearchDue, 0, len(followed))
+	for _, f := range followed {
+		if !f.Artist.IsActive() {
+			continue
+		}
+		since := f.OldestFollowCreateTime
+		if s, ok := searchOf[f.Artist.ID]; ok {
+			since = uc.freshness.dueTime(s, now)
+		}
+		if since.After(now) {
+			continue
+		}
+		if represented, err := uc.isRepresented(ctx, f.Artist.ID); err == nil && represented {
+			continue
+		}
+		due = append(due, &SearchDue{Artist: f.Artist, DueTime: since})
+	}
+	// The id breaks a tie, so that equal times give one order.
+	slices.SortFunc(due, func(a, b *SearchDue) int {
+		return cmp.Or(a.DueTime.Compare(b.DueTime), cmp.Compare(a.Artist.ID, b.Artist.ID))
+	})
+	return due, nil
 }
 
 // skipSearch reports whether no external search runs for the artist now, and
@@ -624,8 +707,8 @@ func (uc *concertUseCase) SearchNewConcerts(ctx context.Context, artistID string
 // returns false and discovery resumes automatically. A failure to check is an
 // error: no search is made without knowing.
 //
-// Otherwise the stored concert search decides: skip if recently completed,
-// recently found a new concert, or currently pending.
+// Otherwise the stored concert search decides: skip until a search is due
+// (entity.ConcertSearch.DueTime).
 func (uc *concertUseCase) skipSearch(ctx context.Context, artistID string) (bool, error) {
 	represented, err := uc.isRepresented(ctx, artistID)
 	if err != nil || represented {
@@ -640,28 +723,17 @@ func (uc *concertUseCase) skipSearch(ctx context.Context, artistID string) (bool
 		return false, nil
 	}
 	now := uc.clock()
-	// A quiet Artist (no find in QuietAfter, or never) is searched less
-	// often: a fan following it gains little from a daily search.
-	if concertSearch.IsFresh(now, uc.freshness.cacheTTL(concertSearch, now)) {
-		uc.logger.Debug(ctx, "skipping external search, recently searched",
+	// The same time orders the daily run, so the order and the skip cannot
+	// disagree. A quiet Artist (no find in QuietAfter, or never) is searched
+	// less often, and one with a recent find waits, since announcements arrive
+	// in batches and then go quiet.
+	if due := uc.freshness.dueTime(concertSearch, now); due.After(now) {
+		uc.logger.Debug(ctx, "skipping external search, not due yet",
 			slog.String("artist_id", artistID),
+			slog.String("status", string(concertSearch.Status)),
 			slog.Time("search_time", concertSearch.SearchTime),
-		)
-		return true, nil
-	}
-	// Skip even when the last search is stale if a new concert was found
-	// recently: announcements arrive in batches then go quiet, so a repeat
-	// search would just re-find the same events and dedup to nothing.
-	if concertSearch.WasRecentlyDiscovered(now, uc.freshness.DiscoveryWindow) {
-		uc.logger.Debug(ctx, "skipping external search, recently discovered new concert",
-			slog.String("artist_id", artistID),
 			slog.Time("last_find_time", concertSearch.LastFindTime),
-		)
-		return true, nil
-	}
-	if concertSearch.IsPending(now, pendingTimeout) {
-		uc.logger.Debug(ctx, "skipping external search, already pending",
-			slog.String("artist_id", artistID),
+			slog.Time("due_time", due),
 		)
 		return true, nil
 	}
@@ -699,11 +771,26 @@ func (uc *concertUseCase) SearchNewConcertsOnFirstFollow(ctx context.Context, ar
 		return fmt.Errorf("check concert search for first-follow search: %w", err)
 	}
 
-	// No concert search — this is a first follow. Trigger concert discovery.
+	// No concert search: this is a first follow. The count is read without a
+	// lock: follows at the same moment may all pass, which the limit leaves room
+	// for.
+	searched, err := uc.concertSearchRepo.CountSince(ctx, uc.clock().Add(-firstFollowWindow))
+	if err != nil {
+		return fmt.Errorf("count the recent concert searches: %w", err)
+	}
+	if searched >= uc.firstFollowLimit {
+		uc.logger.Info(ctx, "first follow left to the daily run: too many artists were searched in the last 24 hours",
+			slog.String("artist_id", artistID),
+			slog.Int("searched_last_day", searched),
+			slog.Int("limit", uc.firstFollowLimit),
+		)
+		return nil
+	}
+
 	uc.logger.Info(ctx, "first follow detected, triggering concert search",
 		slog.String("artist_id", artistID),
 	)
-	if err := uc.SearchNewConcerts(ctx, artistID, SearchTriggerFirstFollow); err != nil {
+	if _, err := uc.SearchNewConcerts(ctx, artistID, SearchTriggerFirstFollow); err != nil {
 		return fmt.Errorf("search new concerts for first follow: %w", err)
 	}
 	return nil
