@@ -315,7 +315,8 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 	return f
 }
 
-// startWorkflows starts the worker that runs the fan's tier changes and Syncs,
+// startWorkflows starts the worker that runs the fan's subscriptions, tier changes
+// and Syncs,
 // and the API's use case that starts them.
 func (f *storyFan) startWorkflows(clone testutil.TestDatabase, deps usecase.FollowPlanDeps) {
 	f.t.Helper()
@@ -329,6 +330,7 @@ func (f *storyFan) startWorkflows(clone testutil.TestDatabase, deps usecase.Foll
 	rt, err := workflow.NewRuntime(ctx, newPool(), deps.Logger)
 	require.NoError(f.t, err)
 	worker := usecase.NewFollowPlanUseCase(deps)
+	workflow.Register(rt, usecase.WorkflowStartFollowPlan, worker.RunStart)
 	workflow.Register(rt, usecase.WorkflowChangeFollowPlan, worker.RunChange)
 	workflow.Register(rt, usecase.WorkflowSyncFollowPlan, worker.RunSync)
 	require.NoError(f.t, rt.Launch())

@@ -720,6 +720,7 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 	if sub.Customer != nil {
 		out.ProviderCustomerID = sub.Customer.ID
 	}
+	out.PaymentConfirmationSecret = waitingPaymentSecret(sub, out.State)
 	if out.State != entity.FollowPlanSubscriptionActive && out.State != entity.FollowPlanSubscriptionPaymentFailed {
 		return out, nil
 	}
@@ -744,10 +745,23 @@ func (s *StripeFollowPlanSubscriptions) GetSubscription(ctx context.Context, pro
 		out.PeriodEndTime = &end
 	}
 	out.NextTier = s.nextTier(sub, tier)
-	if sub.PendingUpdate != nil && sub.LatestInvoice != nil && sub.LatestInvoice.ConfirmationSecret != nil {
-		out.PaymentConfirmationSecret = sub.LatestInvoice.ConfirmationSecret.ClientSecret
-	}
 	return out, nil
+}
+
+// waitingPaymentSecret is what the fan's app completes a charge of sub with
+// while that charge waits for the fan, and "" otherwise. A first payment can be
+// made while Stripe keeps the Subscription incomplete; unpaid, it becomes
+// incomplete_expired after 23 hours. An upgrade waits while the Subscription
+// has a pending update.
+func waitingPaymentSecret(sub *stripe.Subscription, state entity.FollowPlanSubscriptionState) string {
+	if sub.LatestInvoice == nil || sub.LatestInvoice.ConfirmationSecret == nil {
+		return ""
+	}
+	paid := state == entity.FollowPlanSubscriptionActive || state == entity.FollowPlanSubscriptionPaymentFailed
+	if sub.Status == stripe.SubscriptionStatusIncomplete || (paid && sub.PendingUpdate != nil) {
+		return sub.LatestInvoice.ConfirmationSecret.ClientSecret
+	}
+	return ""
 }
 
 // GetSubscriptionIDByPayment implements [entity.FollowPlanSubscriptions]: a

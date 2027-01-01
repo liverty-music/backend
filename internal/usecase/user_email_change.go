@@ -164,45 +164,37 @@ func (uc *userUseCase) setIdentityEmail(ctx context.Context, userID string) (ide
 	return identitySet, nil
 }
 
-// customerEmailTimeout is how long setCustomerEmail waits for the payment
-// provider under the User's lock, retries of the client included. It is the
-// time a call of an API server has, so the lock is held no longer than by
-// [FollowPlanUseCase] Subscribe, and shorter than the time after which
-// PostgreSQL ends an idle transaction.
+// customerEmailTimeout is how long one call that gives a customer record an
+// email may take, retries of the client included. The fan's other runs in the
+// order of the User wait for it, so it is the time a call of an API server
+// has.
 const customerEmailTimeout = 30 * time.Second
 
 // setCustomerEmail gives the User's current email to the customer record of
-// their FollowPlan, when they have one. The User's lock keeps a concurrent
-// change from being overwritten with the email read before it.
-//
-// The call to the payment provider has a limit, because the lock is held until
-// it ends: past it the step fails and the engine tries it again.
+// their FollowPlan, when they have one. RunApplyEmailChange and
+// [FollowPlanUseCase] RunStart are in the order of the User, so an email read
+// earlier does not overwrite a later one.
 func (uc *userUseCase) setCustomerEmail(ctx context.Context, userID string) error {
-	var locked bool
-	err := uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
-		locked = true
-		user, err := uc.userRepo.Get(ctx, userID)
-		if err != nil {
-			return err
-		}
-		plan, err := uc.emailChanges.Plans.GetByUserID(ctx, userID)
-		if errors.Is(err, apperr.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if plan.ProviderCustomerID == nil {
-			return nil
-		}
-		ctx, cancel := context.WithTimeout(ctx, customerEmailTimeout)
-		defer cancel()
-		return uc.emailChanges.Customers.SetCustomerEmail(ctx, *plan.ProviderCustomerID, user.Email)
-	})
-	if !locked && errors.Is(err, apperr.ErrNotFound) {
+	user, err := uc.userRepo.Get(ctx, userID)
+	if errors.Is(err, apperr.ErrNotFound) {
 		// The User was removed since the identity step. A NotFound of the
 		// payment provider is not this: it is reported.
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	plan, err := uc.emailChanges.Plans.GetByUserID(ctx, userID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if plan.ProviderCustomerID == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, customerEmailTimeout)
+	defer cancel()
+	return uc.emailChanges.Customers.SetCustomerEmail(ctx, *plan.ProviderCustomerID, user.Email)
 }

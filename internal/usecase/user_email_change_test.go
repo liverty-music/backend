@@ -210,7 +210,7 @@ func TestUserUseCase_RunApplyEmailChange(t *testing.T) {
 
 			_, err := d.uc.RunApplyEmailChange(t.Context(), flow, in)
 
-			// The step ends, and the User's lock with it, with an error the
+			// The step ends, so the fan's other runs go on, with an error the
 			// engine tries again.
 			require.ErrorIs(t, err, apperr.ErrUnavailable)
 			assert.Equal(t, 30*time.Second, time.Since(start))

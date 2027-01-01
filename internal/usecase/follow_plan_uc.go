@@ -26,13 +26,11 @@ type FollowPlanUseCase interface {
 	Get(ctx context.Context, userID string) (*entity.FollowPlan, error)
 
 	// Subscribe starts paying for tier for a fan on LiveHouse and returns the
-	// payment confirmation secret, under the lock on the fan's users row.
-	// When the fan had no provider customer id, the FollowPlan is stored at
-	// LiveHouse with the new one before Subscribe answers. The tier changes
-	// only when Sync sees the payment. Once the customer id is stored, the
-	// payment provider gets the fan's email address, to write to the fan about
-	// payments; when that fails, so does Subscribe, and a repeated one goes on
-	// with the same subscription.
+	// payment confirmation secret. It starts [FollowPlanUseCase.RunStart] and
+	// waits for it, then reads the secret from the payment provider, because
+	// the result of a workflow is stored. It holds no lock and no database
+	// connection while the payment provider answers. The tier changes only
+	// when Sync sees the payment.
 	//
 	// # Possible errors
 	//
@@ -42,7 +40,26 @@ type FollowPlanUseCase interface {
 	//     arrived yet, or the fan's email is not verified.
 	//   - each step's own code (Unavailable when the payment provider cannot
 	//     be reached; NotFound when the fan does not exist).
+	//   - Unavailable: RunStart has not ended after 8 seconds; it goes on, and
+	//     a repeated Subscribe continues with its subscription.
 	Subscribe(ctx context.Context, userID string, tier entity.FollowPlanTier) (string, error)
+
+	// RunStart is the workflow of one Subscribe ([WorkflowStartFollowPlan]).
+	// It reads the FollowPlan again, starts the subscription (or finds the one
+	// waiting for its first payment), stores the provider customer id when the
+	// FollowPlan had none, and then gives the customer record the fan's email.
+	// Its result names the subscription and never holds the payment secret.
+	//
+	// The runs of one fan, and [UserUseCase.RunApplyEmailChange] of that fan,
+	// run one after the other ([InOrderOf] the User id), so two Subscribes
+	// create one customer and an earlier read of the email does not overwrite
+	// a later one. Each step of it is tried once, because a caller waits; an
+	// expected failure is its result, not an error.
+	//
+	// # Possible errors
+	//
+	//   - each step's own code, other than the refusals in the result.
+	RunStart(ctx context.Context, f Flow, in StartFollowPlanRequest) (StartFollowPlanResult, error)
 
 	// PreviewTier quotes what SetTier would charge now to move a paying fan to
 	// the bigger tier, and changes nothing.
@@ -153,6 +170,8 @@ type FollowPlanUseCase interface {
 }
 
 const (
+	// WorkflowStartFollowPlan starts paying for a tier.
+	WorkflowStartFollowPlan = "start-follow-plan"
 	// WorkflowChangeFollowPlan changes the tier of a paid subscription.
 	WorkflowChangeFollowPlan = "change-follow-plan"
 	// WorkflowSyncFollowPlan brings a FollowPlan in line with its
@@ -163,6 +182,23 @@ const (
 	// provider being down, before an admin is told.
 	followPlanWorkflowTimeout = 24 * time.Hour
 )
+
+// StartFollowPlanRequest is the input of [FollowPlanUseCase.RunStart].
+type StartFollowPlanRequest struct {
+	// UserID is the fan who subscribes.
+	UserID string `json:"user_id"`
+	// Tier is the paid tier to start.
+	Tier entity.FollowPlanTier `json:"tier"`
+}
+
+// StartFollowPlanResult is the outcome of [FollowPlanUseCase.RunStart].
+type StartFollowPlanResult struct {
+	// ProviderSubscriptionID is the subscription that waits for its first
+	// payment; empty when Refusal is set.
+	ProviderSubscriptionID string `json:"provider_subscription_id,omitempty"`
+	// Refusal is why no subscription can be paid; nil when one can.
+	Refusal *Refusal `json:"refusal,omitempty"`
+}
 
 // ChangeFollowPlanRequest is the input of [FollowPlanUseCase.RunChange]. The
 // tags pin the recorded names, which a resumed run reads.
@@ -214,8 +250,8 @@ type FollowPlanDeps struct {
 	Follows       entity.FollowRepository
 	Users         entity.UserRepository
 	Transactor    Transactor
-	// Workflows starts the changes and Syncs; the worker, which only runs
-	// them, leaves it nil.
+	// Workflows starts the subscriptions, changes and Syncs; the worker,
+	// which only runs them, leaves it nil.
 	Workflows Workflows
 	// ReturnURL is the Plan screen the billing page leads back to; the worker,
 	// which opens no billing page, leaves it empty.
@@ -304,7 +340,7 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 		return "", apperr.New(codes.FailedPrecondition, "paid follow plans are not on sale", attrs...)
 	}
 	// The payment provider writes to the fan's email about payments. A
-	// verified email stays verified, so no lock is needed for this check.
+	// verified email stays verified, so the workflow need not check again.
 	fan, err := uc.users.Get(ctx, userID)
 	if err != nil {
 		return "", err
@@ -312,49 +348,114 @@ func (uc *followPlanUseCase) Subscribe(ctx context.Context, userID string, tier 
 	if err := fan.CheckEmailVerified(); err != nil {
 		return "", err
 	}
-	// The whole call runs under the fan's lock, so a second Subscribe of the
-	// fan (a repeated tap) starts with the customer the first one stored, and
-	// the payment provider, which sees that customer's subscriptions, refuses
-	// a second payment.
-	var started *entity.StartedFollowPlanSubscription
-	err = uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
+	// RunStart reads the plan again; this read refuses a paying fan without a
+	// run.
+	if _, err := uc.unpaidPlan(ctx, userID); err != nil {
+		return "", err
+	}
+
+	// An id per request: a repeated Subscribe goes on with the subscription
+	// that waits, which the payment provider finds.
+	id := WorkflowStartFollowPlan + ":" + entity.NewID()
+	if err := uc.workflows.Start(ctx, WorkflowStartFollowPlan, id, StartFollowPlanRequest{UserID: userID, Tier: tier},
+		InOrderOf(userID), WithTimeout(followPlanWorkflowTimeout)); err != nil {
+		return "", err
+	}
+	started, err := awaitForCaller[StartFollowPlanResult](ctx, uc.workflows, id, "the follow plan is still being started")
+	if err != nil {
+		return "", err
+	}
+	if err := started.Refusal.err(attrs...); err != nil {
+		return "", err
+	}
+	sub, err := uc.subscriptions.GetSubscription(ctx, started.ProviderSubscriptionID)
+	if err != nil {
+		return "", err
+	}
+	if sub.PaymentConfirmationSecret == "" {
+		// Paid or lapsed since the run started it.
+		return "", apperr.New(codes.FailedPrecondition, "the subscription no longer waits for a payment",
+			append(attrs, slog.String("provider_subscription_id", sub.ProviderSubscriptionID))...)
+	}
+	return sub.PaymentConfirmationSecret, nil
+}
+
+// RunStart implements FollowPlanUseCase.
+func (uc *followPlanUseCase) RunStart(ctx context.Context, f Flow, in StartFollowPlanRequest) (StartFollowPlanResult, error) {
+	return Step(ctx, f, "start", func(ctx context.Context) (StartFollowPlanResult, error) {
+		subscriptionID, err := uc.startSubscription(ctx, in)
+		if errors.Is(err, apperr.ErrFailedPrecondition) || errors.Is(err, apperr.ErrNotFound) ||
+			errors.Is(err, apperr.ErrUnavailable) || errors.Is(err, apperr.ErrDeadlineExceeded) {
+			return StartFollowPlanResult{Refusal: newRefusal(err)}, nil
+		}
+		return StartFollowPlanResult{ProviderSubscriptionID: subscriptionID}, err
+	}, WithMaxTries(1))
+}
+
+// startSubscription makes a subscription of in.Tier wait for the fan's first
+// payment and returns its id.
+func (uc *followPlanUseCase) startSubscription(ctx context.Context, in StartFollowPlanRequest) (string, error) {
+	// The plan can have become active while this run waited for its turn.
+	plan, err := uc.unpaidPlan(ctx, in.UserID)
+	if err != nil {
+		return "", err
+	}
+	started, err := uc.subscriptions.StartSubscription(ctx, in.UserID, in.Tier, plan.ProviderCustomerID)
+	if err != nil {
+		return "", err
+	}
+	if plan.ProviderCustomerID == nil {
+		if err := uc.storeCustomer(ctx, in.UserID, started.ProviderCustomerID); err != nil {
+			return "", err
+		}
+	}
+	// Only now is the customer id stored for certain. An address on a customer
+	// that no FollowPlan names would stay at the payment provider after the
+	// fan's account is deleted.
+	fan, err := uc.users.Get(ctx, in.UserID)
+	if err != nil {
+		return "", err
+	}
+	emailCtx, cancel := context.WithTimeout(ctx, customerEmailTimeout)
+	defer cancel()
+	if err := uc.subscriptions.SetCustomerEmail(emailCtx, started.ProviderCustomerID, fan.Email); err != nil {
+		return "", err
+	}
+	uc.logger.Info(ctx, "follow plan subscription started",
+		slog.String("user_id", in.UserID), slog.String("tier", string(in.Tier)),
+		slog.String("provider_subscription_id", started.ProviderSubscriptionID))
+	return started.ProviderSubscriptionID, nil
+}
+
+// unpaidPlan returns the fan's FollowPlan, failing with FailedPrecondition
+// when the fan pays for it.
+func (uc *followPlanUseCase) unpaidPlan(ctx context.Context, userID string) (*entity.FollowPlan, error) {
+	plan, _, err := uc.storedOrNew(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Tier.IsPaid() {
+		return nil, apperr.New(codes.FailedPrecondition, "the fan already pays for a follow plan; change tier instead",
+			slog.String("user_id", userID))
+	}
+	return plan, nil
+}
+
+// storeCustomer stores the provider customer id on the fan's FollowPlan, under
+// the fan's lock. It reads the plan again, so a change made while the payment
+// provider answered is kept.
+func (uc *followPlanUseCase) storeCustomer(ctx context.Context, userID, providerCustomerID string) error {
+	return uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
 		plan, _, err := uc.storedOrNew(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if plan.Tier.IsPaid() {
-			return apperr.New(codes.FailedPrecondition, "the fan already pays for a follow plan; change tier instead", attrs...)
-		}
-		started, err = uc.subscriptions.StartSubscription(ctx, userID, tier, plan.ProviderCustomerID)
 		if err != nil {
 			return err
 		}
 		if plan.ProviderCustomerID != nil {
 			return nil
 		}
-		plan.ProviderCustomerID = &started.ProviderCustomerID
+		plan.ProviderCustomerID = &providerCustomerID
 		return uc.plans.Upsert(ctx, plan)
 	})
-	if err != nil {
-		return "", err
-	}
-	// Only now is the customer id stored for certain. An address on a customer
-	// that no FollowPlan names would stay at the payment provider after the
-	// fan's account is deleted. The fan's lock keeps a concurrent change of the
-	// email (UserUseCase.RunApplyEmailChange) from being overwritten with the
-	// address read before it.
-	if err := uc.transactor.LockUser(ctx, entity.UserID(userID), func(ctx context.Context) error {
-		current, err := uc.users.Get(ctx, userID)
-		if err != nil {
-			return err
-		}
-		return uc.subscriptions.SetCustomerEmail(ctx, started.ProviderCustomerID, current.Email)
-	}); err != nil {
-		return "", err
-	}
-	uc.logger.Info(ctx, "follow plan subscription started", append(attrs,
-		slog.String("provider_subscription_id", started.ProviderSubscriptionID))...)
-	return started.PaymentConfirmationSecret, nil
 }
 
 // quoteLifetime is how long the time of a quote may be used to charge an

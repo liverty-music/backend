@@ -329,6 +329,78 @@ func (_c *MockFollowPlanUseCase_RunChange_Call) RunAndReturn(run func(ctx contex
 	return _c
 }
 
+// RunStart provides a mock function for the type MockFollowPlanUseCase
+func (_mock *MockFollowPlanUseCase) RunStart(ctx context.Context, f usecase.Flow, in usecase.StartFollowPlanRequest) (usecase.StartFollowPlanResult, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunStart")
+	}
+
+	var r0 usecase.StartFollowPlanResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.StartFollowPlanRequest) (usecase.StartFollowPlanResult, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.StartFollowPlanRequest) usecase.StartFollowPlanResult); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(usecase.StartFollowPlanResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.StartFollowPlanRequest) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFollowPlanUseCase_RunStart_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunStart'
+type MockFollowPlanUseCase_RunStart_Call struct {
+	*mock.Call
+}
+
+// RunStart is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.StartFollowPlanRequest
+func (_e *MockFollowPlanUseCase_Expecter) RunStart(ctx any, f any, in any) *MockFollowPlanUseCase_RunStart_Call {
+	return &MockFollowPlanUseCase_RunStart_Call{Call: _e.mock.On("RunStart", ctx, f, in)}
+}
+
+func (_c *MockFollowPlanUseCase_RunStart_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.StartFollowPlanRequest)) *MockFollowPlanUseCase_RunStart_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.StartFollowPlanRequest
+		if args[2] != nil {
+			arg2 = args[2].(usecase.StartFollowPlanRequest)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_RunStart_Call) Return(startFollowPlanResult usecase.StartFollowPlanResult, err error) *MockFollowPlanUseCase_RunStart_Call {
+	_c.Call.Return(startFollowPlanResult, err)
+	return _c
+}
+
+func (_c *MockFollowPlanUseCase_RunStart_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.StartFollowPlanRequest) (usecase.StartFollowPlanResult, error)) *MockFollowPlanUseCase_RunStart_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunSync provides a mock function for the type MockFollowPlanUseCase
 func (_mock *MockFollowPlanUseCase) RunSync(ctx context.Context, f usecase.Flow, in usecase.SyncFollowPlanRequest) (struct{}, error) {
 	ret := _mock.Called(ctx, f, in)
