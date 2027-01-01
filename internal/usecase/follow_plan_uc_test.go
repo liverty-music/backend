@@ -492,6 +492,7 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 
 	t.Run("paid before the secret is read", func(t *testing.T) {
 		t.Parallel()
+		// @spec components/usecase/follow-plan/subscribe "Paid in the meantime"
 		d := newFollowPlanTestDeps(t)
 		d.verifiedFan()
 		d.startsRun(t)
