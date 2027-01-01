@@ -116,10 +116,13 @@ func TestInOrderQueue_ResumeAndForkKeepTheOrder(t *testing.T) {
 	startWorker(t, dsn, func(rt *workflow.Runtime) { workflow.Register(rt, "held", held.run) })
 	client := newClient(t, dsn)
 
-	require.NoError(t, client.Start(ctx, "held", "stopped", "a", usecase.InOrderOf("a"), usecase.WithTimeout(time.Second)))
-	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, "stopped") == "CANCELLED" }, waitLimit, 50*time.Millisecond)
-	require.NoError(t, client.Start(ctx, "held", "next", "a", usecase.InOrderOf("a"), usecase.WithTimeout(time.Hour)))
-	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, "next") == "PENDING" }, waitLimit, 50*time.Millisecond)
+	require.NoError(t, client.Start(ctx, "held", "running", "a", usecase.InOrderOf("a"), usecase.WithTimeout(time.Hour)))
+	testutil.Eventually(t, func() bool { return workflowStatus(t, dsn, "running") == "PENDING" }, waitLimit, 50*time.Millisecond)
+	// Stopped by a cancel and not by a short timeout: a run started again keeps
+	// its timeout, and on a busy machine it could pass before the run begins.
+	require.NoError(t, client.Start(ctx, "held", "stopped", "a", usecase.InOrderOf("a"), usecase.WithTimeout(time.Hour)))
+	require.NoError(t, workflow.Cancel(client, "stopped"))
+	require.Equal(t, "CANCELLED", workflowStatus(t, dsn, "stopped"))
 
 	forked, err := client.Fork(ctx, "stopped", 0)
 	require.NoError(t, err)
