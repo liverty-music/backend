@@ -93,7 +93,8 @@ func TestSearch_RepeatsAnUnreadableResponse(t *testing.T) {
 			errorKinds:  []string{"invalid_request", "invalid_json", ""},
 		},
 		{
-			name:        "repeated request rejected as invalid",
+			// @spec components/entity/concert/search "Repeated request rejected as invalid"
+			name:        "Repeated request rejected as invalid",
 			answers:     []answer{cut, invalid, readable},
 			toolReports: []bool{true, true, false},
 			errorKinds:  []string{"invalid_json", "invalid_request", ""},
@@ -143,6 +144,8 @@ func TestSearch_RepeatsAnUnreadableResponse(t *testing.T) {
 
 // A caller that has given up gets no second request and its own error, not
 // the lasting one of a broken response.
+//
+// @spec components/entity/concert/search "Unreadable response after the caller stopped"
 func TestSearch_NoRepeatAfterTheCallerStopped(t *testing.T) {
 	t.Parallel()
 

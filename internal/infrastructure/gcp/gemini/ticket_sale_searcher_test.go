@@ -765,7 +765,8 @@ func TestTicketSaleSearcher_RepeatsAnUnreadableResult(t *testing.T) {
 			errorKinds:  []string{"invalid_request", "invalid_json", ""},
 		},
 		{
-			name:        "repeated request rejected as invalid",
+			// @spec components/entity/ticket-sale/search-published-sales "Repeated request rejected as invalid"
+			name:        "Repeated request rejected as invalid",
 			answers:     []func() (*genai.GenerateContentResponse, error){broken, invalid, oneSale},
 			toolReports: []bool{true, true, false},
 			errorKinds:  []string{"invalid_json", "invalid_request", ""},
@@ -813,6 +814,8 @@ func TestTicketSaleSearcher_RepeatsAnUnreadableResult(t *testing.T) {
 
 // A caller that has given up gets no second request and its own error, not
 // the lasting one of a broken result.
+//
+// @spec components/entity/ticket-sale/search-published-sales "Unreadable result after the caller stopped"
 func TestTicketSaleSearcher_NoRepeatAfterTheCallerStopped(t *testing.T) {
 	t.Parallel()
 
