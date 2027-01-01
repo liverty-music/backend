@@ -41,8 +41,9 @@ func FromFollowedArtist(fa *entity.FollowedArtist) *entityv1.FollowedArtist {
 		return nil
 	}
 	return &entityv1.FollowedArtist{
-		Artist: FromArtist(fa.Artist),
-		Hype:   hypeToProto[fa.Hype],
+		Artist:    FromArtist(fa.Artist),
+		Hype:      hypeToProto[fa.Hype],
+		HypeSetBy: hypeSetByToProto[fa.HypeSetBy],
 	}
 }
 
