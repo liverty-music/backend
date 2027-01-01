@@ -138,6 +138,7 @@ func registerDeliveries(ctx context.Context, rt *workflow.Runtime, cfg *config.W
 	}
 	b := newReceiverBuilder(ctx, receiverSettings{
 		local: cfg.IsLocal(), fanartTVAPIKey: cfg.FanartTVAPIKey, vapid: cfg.VAPID, gcp: cfg.GCP,
+		internalEmailDomains:   cfg.AnalyticsInternalEmailDomains,
 		firstFollowSearchLimit: cfg.FirstFollowSearchLimit,
 	}, db, workflows, analyticsClient, logger)
 	handlers, externals, err := b.handlers()

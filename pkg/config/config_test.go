@@ -1210,6 +1210,7 @@ func setReceiverSettings(cfg *WorkerConfig) {
 	cfg.EmailVerification.CodeKey = testCodeKey
 	cfg.FanartTVAPIKey = "fanart-key"
 	cfg.PostHog.ProjectAPIKey = "phc_x"
+	cfg.AnalyticsInternalEmailDomains = []string{"team.example"}
 	cfg.SeriesImageServiceURL = "http://series-image-processor:9101"
 	cfg.StorageInternalBucket = "internal"
 	cfg.StorageBucket = "public"
@@ -1281,7 +1282,8 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 		"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID")
 	cfg.StripeFollowPlan = validFollowPlanConfig()
 	// @spec components/infrastructure/backend/process/durable-workflows "Verification key missing in production"
-	assert.EqualError(t, cfg.Validate(), "required outside local but not set: EMAIL_VERIFICATION_CODE_KEY, FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
+	// @spec components/infrastructure/backend/process/product-analytics "Internal email domains missing"
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: ANALYTICS_INTERNAL_EMAIL_DOMAINS, EMAIL_VERIFICATION_CODE_KEY, FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
 		"SERIES_IMAGE_SERVICE_URL, STORAGE_BUCKET, STORAGE_INTERNAL_BUCKET, POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
 
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"

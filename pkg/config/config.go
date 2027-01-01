@@ -104,6 +104,11 @@ type WorkerConfig struct {
 	// announced events of product analytics. Required outside local.
 	PostHog PostHogConfig `envconfig:""`
 
+	// AnalyticsInternalEmailDomains are the email domains of the Users that are
+	// ours: team members and automated tests. Product analytics leaves out what
+	// they do. Required outside local.
+	AnalyticsInternalEmailDomains []string `envconfig:"ANALYTICS_INTERNAL_EMAIL_DOMAINS"`
+
 	// FanartTVAPIKey authenticates the lookups of a new artist's images.
 	// Required outside local.
 	FanartTVAPIKey string `envconfig:"FANARTTV_API_KEY"`
@@ -149,7 +154,8 @@ type WorkerConfig struct {
 
 // Validate checks the worker configuration: the base and GCP settings, and
 // outside local the VAPID keys, the settings of the receivers
-// (fanart.tv, PostHog, the series image process and its two buckets), the identity service, the
+// (fanart.tv, PostHog and the internal email domains, the series image process
+// and its two buckets), the identity service, the
 // issuer, the GCP project, the Gemini key, the Stripe secret key, and the
 // emails' Reply-To address and mail service token, without which no
 // verification email is sent. With a Stripe secret key it needs the follow plan
@@ -175,6 +181,7 @@ func (c *WorkerConfig) Validate() error {
 		return nil
 	}
 	return requireSet(
+		envVar{"ANALYTICS_INTERNAL_EMAIL_DOMAINS", strings.Join(c.AnalyticsInternalEmailDomains, ",")},
 		envVar{"EMAIL_VERIFICATION_CODE_KEY", c.EmailVerification.CodeKey},
 		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
 		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},

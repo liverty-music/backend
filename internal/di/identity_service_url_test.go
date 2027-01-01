@@ -39,12 +39,13 @@ func TestCallersRequireIdentityServiceURLOutsideLocal(t *testing.T) {
 	t.Run("the workflow worker", func(t *testing.T) {
 		setenvAll(t, base)
 		setenvAll(t, map[string]string{
-			"GCP_PROJECT_ID":           "liverty-music-prod",
-			"FANARTTV_API_KEY":         "fanart-key",
-			"POSTHOG_PROJECT_API_KEY":  "phc_x",
-			"SERIES_IMAGE_SERVICE_URL": "http://series-image-processor:9101",
-			"STORAGE_BUCKET":           "public",
-			"STORAGE_INTERNAL_BUCKET":  "internal",
+			"GCP_PROJECT_ID":                   "liverty-music-prod",
+			"ANALYTICS_INTERNAL_EMAIL_DOMAINS": "team.example",
+			"FANARTTV_API_KEY":                 "fanart-key",
+			"POSTHOG_PROJECT_API_KEY":          "phc_x",
+			"SERIES_IMAGE_SERVICE_URL":         "http://series-image-processor:9101",
+			"STORAGE_BUCKET":                   "public",
+			"STORAGE_INTERNAL_BUCKET":          "internal",
 		})
 
 		_, err := di.InitializeWorkerApp(context.Background())

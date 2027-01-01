@@ -53,7 +53,7 @@ func trackOrderPaid(t *testing.T, client usecase.AnalyticsClient, logger *loggin
 	metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Maybe()
 	stocks := entitymocks.NewMockTicketStockRepository(t)
 	stocks.EXPECT().Get(mock.Anything, mock.Anything, mock.Anything).Return(&entity.TicketStock{ID: "stock-1", EventID: "event-1"}, nil).Maybe()
-	c := event.NewAnalyticsConsumer(client, metrics, entitymocks.NewMockOrderRepository(t), stocks, logger)
+	c := event.NewAnalyticsConsumer(client, metrics, entitymocks.NewMockOrderRepository(t), stocks, nil, logger)
 	return usecase.Receiver{Name: "track", Subjects: []string{entity.SubjectOrderPaid}, Queue: usecase.AnalyticsQueue,
 		Receive: usecase.ReceiveInStep(c.HandleOrderPaid)}
 }

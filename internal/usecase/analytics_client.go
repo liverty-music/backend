@@ -101,6 +101,12 @@ type AnalyticsEvent struct {
 	// are added as the `process` and `app_version` properties.
 	Personless bool
 
+	// InternalPerson marks the person behind DistinctID as one of ours (a team
+	// member or an automated test), for good: implementations record it on the
+	// person, not on the event, so that analyses leave out everything that
+	// person did, also before this event. It is ignored for a Personless event.
+	InternalPerson bool
+
 	// Properties is the per-event payload, optional, sanitised per the PII
 	// policy. Implementations MUST NOT mutate it.
 	Properties AnalyticsProperties
