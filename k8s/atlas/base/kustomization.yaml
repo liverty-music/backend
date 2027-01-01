@@ -232,6 +232,7 @@ configMapGenerator:
   - migrations/20261231041558_drop_user_name.sql
   - migrations/20270101163218_create_start_follow_plan_function.sql
   - migrations/20270101173942_describe_last_find_time.sql
+  - migrations/20270101180056_revoke_fan_api_follow_plan_writes.sql
 # The reference data directory (see reference-data-migration.yaml). The keys
 # are the bare file names, as Atlas reads the directory from the ConfigMap.
 - name: atlas-reference-data-dir

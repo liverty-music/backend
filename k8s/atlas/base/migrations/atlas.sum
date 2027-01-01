@@ -1,4 +1,4 @@
-h1:wD6A6ka1TxdmdZkOvhj1bquemXIFFcS6j8sg5QH/mko=
+h1:oGPnv+IFV2hrNXhqNektb7KIug5aCKwOtNaKy11yHjw=
 20250726000000_bootstrap_app_schema.sql h1:nKAFSMmbY+9pdhajenyx25jK6t5SAHc5x/JpNt9EgFM=
 20250726081442_initial_schema.sql h1:cWOx1AMHpgE784lJBtFmEj1oXRBkeqv56bKw1XV8ThI=
 20250726101741_add_foreign_key_to_posts.sql h1:Yq6yocwX7/UQHaMneA16MoHzImLamXDe7PvGYiGWudw=
@@ -217,3 +217,4 @@ h1:wD6A6ka1TxdmdZkOvhj1bquemXIFFcS6j8sg5QH/mko=
 20261231041558_drop_user_name.sql h1:O34ezFqBMdIHbat18cAYJJVuIrD4aH3LPCOHYEHXqTg=
 20270101163218_create_start_follow_plan_function.sql h1:+2JR+hrxk2GxAnK1Pxa9+HeX1iX4jSVFNCKeRI9mOn0=
 20270101173942_describe_last_find_time.sql h1:6lkQ1sWB7Z+zyE9rbH4ohFl9fGYaNA3PPm6CyjQhwkc=
+20270101180056_revoke_fan_api_follow_plan_writes.sql h1:8R+zvAJBaXjCekBeZoko5pcO+af6aUTtxuSWSAKYhJM=
