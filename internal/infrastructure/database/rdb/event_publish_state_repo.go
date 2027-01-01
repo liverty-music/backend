@@ -2,7 +2,6 @@ package rdb
 
 import (
 	"context"
-	"database/sql"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
@@ -97,24 +96,24 @@ func (r *EventPublishStateRepository) IsEventPublished(ctx context.Context, even
 //
 // It returns:
 //   - (organizerID, nil): the event exists; organizerID is the owning
-//     organizer's ID, or "" when the event's series is a discovered
+//     organizer's ID, or nil when the event's series is a discovered
 //     (non-first-party) series with no organizer.
-//   - ("", err): err carries NotFound when the event does not exist, or
+//   - (nil, err): err carries NotFound when the event does not exist, or
 //     Internal for a database failure.
-func (r *EventPublishStateRepository) GetEventOrganizerID(ctx context.Context, eventID string) (string, error) {
+func (r *EventPublishStateRepository) GetEventOrganizerID(ctx context.Context, eventID string) (*string, error) {
 	if eventID == "" {
-		return "", apperr.New(codes.InvalidArgument, "event_id must not be empty")
+		return nil, apperr.New(codes.InvalidArgument, "event_id must not be empty")
 	}
 
-	var organizerID sql.NullString
+	var organizerID *string
 	err := r.db.Pool.QueryRow(ctx, eventOrganizerIDQuery, eventID).Scan(&organizerID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return "", apperr.New(codes.NotFound, "event not found")
+			return nil, apperr.New(codes.NotFound, "event not found")
 		}
-		return "", toAppErr(err, "failed to get event organizer id",
+		return nil, toAppErr(err, "failed to get event organizer id",
 			slog.String("event_id", eventID),
 		)
 	}
-	return organizerID.String, nil
+	return organizerID, nil
 }

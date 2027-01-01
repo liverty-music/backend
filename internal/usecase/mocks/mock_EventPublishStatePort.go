@@ -47,22 +47,24 @@ func (_m *MockEventPublishStatePort) EXPECT() *MockEventPublishStatePort_Expecte
 }
 
 // GetEventOrganizerID provides a mock function for the type MockEventPublishStatePort
-func (_mock *MockEventPublishStatePort) GetEventOrganizerID(ctx context.Context, eventID string) (string, error) {
+func (_mock *MockEventPublishStatePort) GetEventOrganizerID(ctx context.Context, eventID string) (*string, error) {
 	ret := _mock.Called(ctx, eventID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetEventOrganizerID")
 	}
 
-	var r0 string
+	var r0 *string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*string, error)); ok {
 		return returnFunc(ctx, eventID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) string); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *string); ok {
 		r0 = returnFunc(ctx, eventID)
 	} else {
-		r0 = ret.Get(0).(string)
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*string)
+		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
 		r1 = returnFunc(ctx, eventID)
@@ -102,12 +104,12 @@ func (_c *MockEventPublishStatePort_GetEventOrganizerID_Call) Run(run func(ctx c
 	return _c
 }
 
-func (_c *MockEventPublishStatePort_GetEventOrganizerID_Call) Return(s string, err error) *MockEventPublishStatePort_GetEventOrganizerID_Call {
+func (_c *MockEventPublishStatePort_GetEventOrganizerID_Call) Return(s *string, err error) *MockEventPublishStatePort_GetEventOrganizerID_Call {
 	_c.Call.Return(s, err)
 	return _c
 }
 
-func (_c *MockEventPublishStatePort_GetEventOrganizerID_Call) RunAndReturn(run func(ctx context.Context, eventID string) (string, error)) *MockEventPublishStatePort_GetEventOrganizerID_Call {
+func (_c *MockEventPublishStatePort_GetEventOrganizerID_Call) RunAndReturn(run func(ctx context.Context, eventID string) (*string, error)) *MockEventPublishStatePort_GetEventOrganizerID_Call {
 	_c.Call.Return(run)
 	return _c
 }

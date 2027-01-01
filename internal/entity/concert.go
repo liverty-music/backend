@@ -217,13 +217,10 @@ func (s *DiscoveredSeries) ClassifyType() {
 	}
 }
 
-// ToConcertUnderSeries builds a persist-ready Concert for this event under an
-// already-existing series identified by seriesID. Unlike
-// [DiscoveredSeries.ToConcert] it embeds no Series shell: the series row already
-// exists (created when the group's series_id was resolved), and the repository
-// insert reads only SeriesID — so there is no series metadata to carry or risk
-// overwriting. Used by both the discovery auto-publish path and the admin
-// approval path.
+// ToConcertUnderSeries builds a persist-ready Concert for this event under the
+// series identified by seriesID, whose row exists already. The Concert carries
+// no Series: the insert reads only SeriesID. Used by both the discovery
+// auto-publish path and the admin approval path.
 func (e *DiscoveredEvent) ToConcertUnderSeries(artistID, seriesID, eventID, venueID string) *Concert {
 	listedName := e.ListedVenueName
 	c := &Concert{
@@ -279,44 +276,6 @@ type DiscoveredSeries struct {
 	SourceURL string `json:"source_url,omitempty"`
 	// Events are the member events of this series, one per date.
 	Events []*DiscoveredEvent `json:"events"`
-}
-
-// ToConcert converts one member event of a discovered series into a
-// fully-populated Concert entity.
-//
-// The caller supplies the parent seriesID plus the event and venue IDs. The
-// returned Concert embeds the Series shell — with the title, type, and source
-// URL copied from the discovered series — so the caller can pass the same Series
-// instance into SeriesRepository.Create alongside ConcertRepository.Create.
-//
-// Two usage patterns exist:
-//
-//   - Search path (concert_uc): pass empty strings for eventID and venueID. The
-//     returned Concert is for immediate return to callers and is never persisted;
-//     the embedded Series is non-canonical.
-//   - Creation path (concert_creation_uc): pass UUIDs for all IDs. The returned
-//     Concert is bulk-inserted into the database, and the Series row is inserted
-//     in the same use-case run via SeriesRepository.
-func (s *DiscoveredSeries) ToConcert(ev *DiscoveredEvent, artistID, seriesID, eventID, venueID string) *Concert {
-	listedName := ev.ListedVenueName
-	series := &Series{
-		ID:        seriesID,
-		Title:     s.Title,
-		Type:      s.Type,
-		SourceURL: s.SourceURL,
-	}
-	c := &Concert{
-		ID:              eventID,
-		SeriesID:        seriesID,
-		VenueID:         venueID,
-		ListedVenueName: &listedName,
-		LocalDate:       ev.LocalDate,
-		Series:          series,
-		Artists:         []*Artist{{ID: artistID}},
-	}
-	c.StartTime = ev.StartTime
-	c.OpenTime = ev.OpenTime
-	return c
 }
 
 // StartKey returns the canonical dedup key for an optional event start time
@@ -515,12 +474,8 @@ func (k knownSlots) mark(key, start string) {
 func keepNew(events []*DiscoveredEvent, known, batch knownSlots, newDates map[time.Time]bool) []*DiscoveredEvent {
 	var kept []*DiscoveredEvent
 	for _, ev := range events {
-		// Drop blank-venue (TBA) events entirely. They have no natural-key
-		// identity to dedup against on the creation path (CreateFromDiscovered
-		// skips them with a Warn before insert) AND no useful content for the
-		// search path (ToConcert produces an empty VenueID / event ID, so the
-		// client would receive malformed concert rows with empty wrappers).
-		// Dropping here is the single chokepoint for both consumers.
+		// Drop blank-venue (TBA) events: without a venue they have no natural key
+		// to dedup against, and CreateFromDiscovered would skip them anyway.
 		if ev == nil || ev.ListedVenueName == "" {
 			continue
 		}

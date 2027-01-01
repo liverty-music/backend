@@ -512,7 +512,7 @@ func TestTicketSaleUseCase_ListOwnByEvent(t *testing.T) {
 
 	// ownsEvent makes event-1 org-1's.
 	ownsEvent := func(f *ticketSaleFixture) {
-		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "event-1").Return("org-1", nil)
+		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "event-1").Return(new("org-1"), nil)
 	}
 
 	t.Run("discovered sale naming the event is not the Organizer's", func(t *testing.T) {
@@ -603,11 +603,14 @@ func TestTicketSaleUseCase_ListOwnByEvent(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/ticket-sale/list-own-by-event "Another Organizer's event"
 		f := newTicketSaleFixture(t, now)
-		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "event-1").Return("org-2", nil)
-		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "missing").Return("", apperr.ErrNotFound)
+		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "event-1").Return(new("org-2"), nil)
+		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "discovered").Return(nil, nil)
+		f.events.EXPECT().GetEventOrganizerID(mock.Anything, "missing").Return(nil, apperr.ErrNotFound)
 
 		_, err := f.uc.ListOwnByEvent(ctx, "org-1", "event-1")
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied)
+		_, err = f.uc.ListOwnByEvent(ctx, "org-1", "discovered")
+		assert.ErrorIs(t, err, apperr.ErrPermissionDenied, "no Organizer owns a discovered event")
 		_, err = f.uc.ListOwnByEvent(ctx, "org-1", "missing")
 		assert.ErrorIs(t, err, apperr.ErrPermissionDenied, "does not reveal whether it exists")
 	})
