@@ -46,7 +46,7 @@ require (
 	connectrpc.com/validate v0.9.0
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/cenkalti/backoff/v7 v7.1.5
-	github.com/davidbyttow/govips/v2 v2.20.0
+	github.com/davidbyttow/govips/v2 v2.21.0
 	github.com/dbos-inc/dbos-transact-golang v1.11.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
