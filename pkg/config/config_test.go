@@ -1292,6 +1292,36 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
+// A malformed entry would silently mark nobody, or somebody without a domain.
+func TestWorkerConfig_Validate_InternalEmailDomains(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		value   string
+		wantErr string
+	}{
+		{"two domains", "team.example,blackhole.example", ""},
+		{"a trailing comma", "team.example,", `ANALYTICS_INTERNAL_EMAIL_DOMAINS: "" is not an email domain`},
+		{"a space after the comma", "team.example, blackhole.example", `ANALYTICS_INTERNAL_EMAIL_DOMAINS: " blackhole.example" is not an email domain`},
+		{"an address", "someone@team.example", `ANALYTICS_INTERNAL_EMAIL_DOMAINS: "someone@team.example" is not an email domain`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := validNonLocalWorkerConfig()
+			cfg.AnalyticsInternalEmailDomains = strings.Split(tt.value, ",")
+
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
 // validIdentityConfig returns an IdentityConfig that passes Validate outside
 // local.
 func validIdentityConfig() *IdentityConfig {

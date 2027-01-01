@@ -110,8 +110,9 @@ func (c *AnalyticsConsumer) HandleUserCreated(ctx context.Context, a entity.Anno
 // isInternalEmail reports whether email is an address at one of the internal
 // domains. A subdomain is a domain of its own.
 func (c *AnalyticsConsumer) isInternalEmail(email string) bool {
-	domain := email[strings.LastIndex(email, "@")+1:]
-	return slices.ContainsFunc(c.internalEmailDomains, func(internal string) bool {
+	at := strings.LastIndex(email, "@")
+	domain := email[at+1:]
+	return at >= 0 && slices.ContainsFunc(c.internalEmailDomains, func(internal string) bool {
 		return strings.EqualFold(domain, internal)
 	})
 }

@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kelseyhightower/envconfig"
 )
@@ -106,7 +107,7 @@ type WorkerConfig struct {
 
 	// AnalyticsInternalEmailDomains are the email domains of the Users that are
 	// ours: team members and automated tests. Product analytics leaves out what
-	// they do. Required outside local.
+	// they do. Comma-separated, without spaces. Required outside local.
 	AnalyticsInternalEmailDomains []string `envconfig:"ANALYTICS_INTERNAL_EMAIL_DOMAINS"`
 
 	// FanartTVAPIKey authenticates the lookups of a new artist's images.
@@ -175,6 +176,9 @@ func (c *WorkerConfig) Validate() error {
 		return err
 	}
 	if _, err := c.EmailVerification.Key(); err != nil {
+		return err
+	}
+	if err := validateEmailDomains("ANALYTICS_INTERNAL_EMAIL_DOMAINS", c.AnalyticsInternalEmailDomains); err != nil {
 		return err
 	}
 	if c.IsLocal() {
@@ -1211,6 +1215,18 @@ func requireSet(vars ...envVar) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("required outside local but not set: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// validateEmailDomains returns an error naming the variable when one of domains
+// is not a bare domain: an empty entry (a trailing comma), one with a space or
+// an address. Such an entry would match no email, or one without a domain.
+func validateEmailDomains(name string, domains []string) error {
+	for _, d := range domains {
+		if d == "" || strings.ContainsFunc(d, func(r rune) bool { return r == '@' || unicode.IsSpace(r) }) {
+			return fmt.Errorf("%s: %q is not an email domain", name, d)
+		}
 	}
 	return nil
 }

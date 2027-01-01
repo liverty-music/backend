@@ -280,6 +280,7 @@ func TestAnalyticsConsumer_InternalPerson(t *testing.T) {
 		{"a domain that ends like an internal one", "fan@notteam.example", false},
 		{"a subdomain of an internal one", "fan@sub.team.example", false},
 		{"an internal domain before the @", "team.example@example.com", false},
+		{"a domain without an @", "team.example", false},
 		{"no email", "", false},
 	}
 	for _, tt := range tests {
