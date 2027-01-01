@@ -356,7 +356,7 @@ func TestSimilarArtistRepository_ListSimilar(t *testing.T) {
 	// @spec components/entity/artist/list-similar "Registered under the MBID the given artist was merged into"
 	t.Run("a second row under the MBID the given artist was merged into is left out", func(t *testing.T) {
 		t.Parallel()
-		db, repo := stored(t, 3, nil, map[int]int{1: 2}, similar(1, 1, 3))
+		db, repo := stored(t, 3, nil, map[int]int{1: 2}, similar(1, 2, 3))
 		given := register(t, db, "Given", 1, 1, entity.MBIDStatusVerified, false)
 		register(t, db, "Merge survivor", 2, 2, entity.MBIDStatusVerified, false)
 		seed := seedOf(1)

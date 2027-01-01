@@ -415,6 +415,15 @@ func TestConcertRepository_ListByArtist_Visibility(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
+	t.Run("fail with InvalidArgument when no artist is given", func(t *testing.T) {
+		// @spec components/entity/concert/list-by-artist "Missing artist"
+		f := newVisibilityFixture(t, db)
+
+		_, err := f.repo.ListByArtist(f.ctx, "")
+
+		assert.ErrorIs(t, err, apperr.ErrInvalidArgument)
+	})
+
 	t.Run("return an empty list for an artist with no concert", func(t *testing.T) {
 		// @spec components/entity/concert/list-by-artist "No concerts"
 		f := newVisibilityFixture(t, db)

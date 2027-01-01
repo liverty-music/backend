@@ -303,6 +303,34 @@ func TestConcertUseCase_ListByArtists(t *testing.T) {
 		return out
 	}
 
+	// @spec components/usecase/concert/list-by-artists "Concerts across two dates"
+	t.Run("returns a group for each date, the earlier one first", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1", "a2"}).
+			Return([]*entity.Concert{concertOf("earlier", 1, "a2"), concertOf("later", 9, "a1")}, nil).Once()
+
+		groups, err := d.uc.ListByArtists(ctx, []string{"a1", "a2"}, nil)
+
+		require.NoError(t, err)
+		require.Len(t, groups, 2)
+		assert.Equal(t, time.Date(2027, 10, 1, 0, 0, 0, 0, time.UTC), groups[0].Date)
+		assert.Equal(t, time.Date(2027, 10, 9, 0, 0, 0, 0, time.UTC), groups[1].Date)
+		assert.Equal(t, []string{"earlier", "later"}, groupedIDs(groups))
+	})
+
+	// @spec components/usecase/concert/list-by-artists "No concerts"
+	t.Run("returns no group, without an error, when no chosen artist has a concert", func(t *testing.T) {
+		t.Parallel()
+		d := newConcertTestDeps(t)
+		d.concertRepo.EXPECT().ListByArtists(mock.Anything, []string{"a1", "a2"}).Return(nil, nil).Once()
+
+		groups, err := d.uc.ListByArtists(ctx, []string{"a1", "a2"}, nil)
+
+		require.NoError(t, err)
+		assert.Empty(t, groups)
+	})
+
 	t.Run("Home given by prefecture only", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/list-by-artists "Home given by prefecture only"
