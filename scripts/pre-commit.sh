@@ -64,7 +64,7 @@ echo "==> Running go vet..."
 ${GATE_LOCK:-} go vet -tags=integration "${pkgs[@]}"
 
 echo "==> Running golangci-lint..."
-${GATE_LOCK:-} "$GOLANGCI_LINT" run --timeout=3m --build-tags=integration "${pkgs[@]}"
+${GATE_LOCK:-} "$GOLANGCI_LINT" run --allow-serial-runners --timeout=3m --build-tags=integration "${pkgs[@]}"
 
 # Start the shared test PostgreSQL only when a test needs it: the database
 # tests reach it through internal/testutil.

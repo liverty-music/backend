@@ -24,13 +24,15 @@ GOLANGCI_LINT_VERSION := v2.16.0
 GOLANGCI_LINT := bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 
 ## lint: format check + static analysis (matches CI)
+## --allow-serial-runners: wait for a golangci-lint of another worktree; by default
+## it fails with "parallel golangci-lint is running".
 lint: $(GOLANGCI_LINT)
 	@echo "==> Checking gofmt..."
 	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
 	@echo "==> Running go vet..."
 	$(GATE_LOCK) go vet -tags=integration ./...
 	@echo "==> Running golangci-lint..."
-	$(GATE_LOCK) $(GOLANGCI_LINT) run --timeout=3m --build-tags=integration ./...
+	$(GATE_LOCK) $(GOLANGCI_LINT) run --allow-serial-runners --timeout=3m --build-tags=integration ./...
 
 # The install script is taken from the same tag as the binary, and it verifies
 # the release tarball against the release's checksums. It downloads without a
