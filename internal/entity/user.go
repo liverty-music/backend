@@ -360,6 +360,8 @@ type UserRepository interface {
 	// transaction that holds the lock, so fn's database work runs on that one
 	// connection, one query at a time; the transaction commits when fn
 	// returns nil, and fn's writes are rolled back when it fails.
+	// The User's row is locked too, as Transactor.LockUser of the usecase
+	// locks it, so a change of the User under way ends before fn starts.
 	//
 	// # Possible errors
 	//

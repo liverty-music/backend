@@ -767,6 +767,78 @@ func (_c *MockUserUseCase_RunDeleteUser_Call) RunAndReturn(run func(ctx context.
 	return _c
 }
 
+// RunForgetRemovedCustomer provides a mock function for the type MockUserUseCase
+func (_mock *MockUserUseCase) RunForgetRemovedCustomer(ctx context.Context, f usecase.Flow, in usecase.RemovedCustomer) (struct{}, error) {
+	ret := _mock.Called(ctx, f, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunForgetRemovedCustomer")
+	}
+
+	var r0 struct{}
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.RemovedCustomer) (struct{}, error)); ok {
+		return returnFunc(ctx, f, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, usecase.Flow, usecase.RemovedCustomer) struct{}); ok {
+		r0 = returnFunc(ctx, f, in)
+	} else {
+		r0 = ret.Get(0).(struct{})
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, usecase.Flow, usecase.RemovedCustomer) error); ok {
+		r1 = returnFunc(ctx, f, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockUserUseCase_RunForgetRemovedCustomer_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunForgetRemovedCustomer'
+type MockUserUseCase_RunForgetRemovedCustomer_Call struct {
+	*mock.Call
+}
+
+// RunForgetRemovedCustomer is a helper method to define mock.On call
+//   - ctx context.Context
+//   - f usecase.Flow
+//   - in usecase.RemovedCustomer
+func (_e *MockUserUseCase_Expecter) RunForgetRemovedCustomer(ctx any, f any, in any) *MockUserUseCase_RunForgetRemovedCustomer_Call {
+	return &MockUserUseCase_RunForgetRemovedCustomer_Call{Call: _e.mock.On("RunForgetRemovedCustomer", ctx, f, in)}
+}
+
+func (_c *MockUserUseCase_RunForgetRemovedCustomer_Call) Run(run func(ctx context.Context, f usecase.Flow, in usecase.RemovedCustomer)) *MockUserUseCase_RunForgetRemovedCustomer_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 usecase.Flow
+		if args[1] != nil {
+			arg1 = args[1].(usecase.Flow)
+		}
+		var arg2 usecase.RemovedCustomer
+		if args[2] != nil {
+			arg2 = args[2].(usecase.RemovedCustomer)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockUserUseCase_RunForgetRemovedCustomer_Call) Return(val struct{}, err error) *MockUserUseCase_RunForgetRemovedCustomer_Call {
+	_c.Call.Return(val, err)
+	return _c
+}
+
+func (_c *MockUserUseCase_RunForgetRemovedCustomer_Call) RunAndReturn(run func(ctx context.Context, f usecase.Flow, in usecase.RemovedCustomer) (struct{}, error)) *MockUserUseCase_RunForgetRemovedCustomer_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunForgetRemovedIdentity provides a mock function for the type MockUserUseCase
 func (_mock *MockUserUseCase) RunForgetRemovedIdentity(ctx context.Context, f usecase.Flow, providerUserID string) (struct{}, error) {
 	ret := _mock.Called(ctx, f, providerUserID)

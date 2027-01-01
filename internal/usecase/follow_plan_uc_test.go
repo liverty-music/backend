@@ -475,6 +475,21 @@ func TestFollowPlanUseCase_Subscribe(t *testing.T) {
 		assert.Equal(t, usecase.StartFollowPlanResult{ProviderSubscriptionID: "sub_new"}, result)
 	})
 
+	t.Run("waiting behind the deletion of the account", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/user/delete "Subscribe waiting behind the deletion"
+		// Nothing is sent to the payment provider: the strict mocks would fail
+		// the test.
+		d := newFollowPlanTestDeps(t)
+		d.users.EXPECT().Get(mock.Anything, "user-1").Return(nil, apperr.ErrNotFound)
+
+		result, err := d.uc.RunStart(ctx, &inlineFlow{}, usecase.StartFollowPlanRequest{UserID: "user-1", Tier: entity.FollowPlanTierHall})
+
+		require.NoError(t, err)
+		require.NotNil(t, result.Refusal)
+		assert.Equal(t, codes.NotFound, result.Refusal.Code)
+	})
+
 	t.Run("paid before the secret is read", func(t *testing.T) {
 		t.Parallel()
 		d := newFollowPlanTestDeps(t)

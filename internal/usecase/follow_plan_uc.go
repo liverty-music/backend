@@ -440,6 +440,11 @@ func startRefusal(err error) (*Refusal, error) {
 // startSubscription makes a subscription of in.Tier wait for the fan's first
 // payment.
 func (uc *followPlanUseCase) startSubscription(ctx context.Context, in StartFollowPlanRequest) (startedFollowPlan, error) {
+	// The run can have waited behind the removal of the fan's account, which
+	// leaves nothing to start.
+	if _, err := uc.users.Get(ctx, in.UserID); err != nil {
+		return startedFollowPlan{}, err
+	}
 	// The plan can have become active while this run waited for its turn.
 	plan, err := uc.unpaidPlan(ctx, in.UserID)
 	if err != nil {

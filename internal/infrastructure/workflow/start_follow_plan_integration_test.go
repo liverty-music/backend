@@ -14,6 +14,8 @@ import (
 	entitymocks "github.com/liverty-music/backend/internal/entity/mocks"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
+	"github.com/liverty-music/backend/internal/infrastructure/payment"
+	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
 	"github.com/liverty-music/backend/internal/testutil"
 	"github.com/liverty-music/backend/internal/usecase"
@@ -34,6 +36,9 @@ type subscribingFans struct {
 	identities    *entitymocks.MockIdentityEmailSetter
 	plans         usecase.FollowPlanUseCase
 	users         usecase.UserUseCase
+	// accounts deletes accounts through the fan API.
+	accounts usecase.UserUseCase
+	remover  *entitymocks.MockIdentityRemover
 	// fans and verifications read and write outside the API's pool.
 	fans          entity.UserRepository
 	verifications entity.EmailVerificationRepository
@@ -68,6 +73,7 @@ func newSubscribingFans(t *testing.T) *subscribingFans {
 	s := &subscribingFans{
 		subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t),
 		identities:    entitymocks.NewMockIdentityEmailSetter(t),
+		remover:       entitymocks.NewMockIdentityRemover(t),
 		fans:          rdb.NewUserRepository(workerDB, announcer),
 		verifications: rdb.NewEmailVerificationRepository(workerDB, announcer),
 		stored:        rdb.NewFollowPlanRepository(workerDB),
@@ -80,8 +86,17 @@ func newSubscribingFans(t *testing.T) *subscribingFans {
 		}
 	}
 	user := func(db *rdb.Database, workflows usecase.Workflows) usecase.UserUseCase {
-		return usecase.NewUserUseCase(rdb.NewUserRepository(db, announcer), nil, usecase.DeletionBlockerReads{}, workflows, nil,
-			usecase.PasskeyMailers{}, usecase.FollowPlanEnding{},
+		return usecase.NewUserUseCase(rdb.NewUserRepository(db, announcer), nil, usecase.DeletionBlockerReads{
+			Tickets:        rdb.NewTicketRepository(db, announcer),
+			Events:         rdb.NewEventRepository(db),
+			ResaleListings: rdb.NewResaleListingRepository(db, announcer),
+			LotteryEntries: rdb.NewLotteryEntryRepository(db, announcer),
+			ResaleEntries:  rdb.NewResaleEntryRepository(db, announcer),
+			Checkouts:      rdb.NewCheckoutRepository(db, announcer),
+			Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), payment.NewNoopOrderPayments(logger)),
+			Now:            time.Now,
+		}, workflows, s.remover, usecase.PasskeyMailers{},
+			usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: s.subscriptions},
 			usecase.EmailChangePorts{Identities: s.identities, Plans: rdb.NewFollowPlanRepository(db), Customers: s.subscriptions},
 			rdb.NewTransactor(db), time.Now, logger)
 	}
@@ -89,6 +104,9 @@ func newSubscribingFans(t *testing.T) *subscribingFans {
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		workflow.Register(rt, usecase.WorkflowStartFollowPlan, worker.RunStart)
 		workflow.Register(rt, usecase.WorkflowApplyEmailChange, workerUsers.RunApplyEmailChange)
+		workflow.Register(rt, usecase.WorkflowDeleteUser, workerUsers.RunDeleteUser)
+		workflow.Register(rt, usecase.WorkflowForgetRemovedIdentity, workerUsers.RunForgetRemovedIdentity)
+		workflow.Register(rt, usecase.WorkflowForgetRemovedCustomer, workerUsers.RunForgetRemovedCustomer)
 	})
 
 	client := workflow.NewProcessClient(apiDB)
@@ -100,6 +118,7 @@ func newSubscribingFans(t *testing.T) *subscribingFans {
 	consumer, err := workflow.NewClient(ctx, newPool(t, dsn), logger)
 	require.NoError(t, err)
 	s.users = user(workerDB, consumer)
+	s.accounts = user(apiDB, client)
 	return s
 }
 
