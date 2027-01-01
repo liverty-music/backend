@@ -254,7 +254,7 @@ func TestConcertReads_NoDraftOrCancelledLeak(t *testing.T) {
 			for _, id := range all {
 				org, err := eventState.GetEventOrganizerID(f.ctx, id)
 				require.NoError(t, err)
-				if org != "" {
+				if org != nil {
 					ids = append(ids, id)
 				}
 			}

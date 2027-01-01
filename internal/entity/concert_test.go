@@ -270,167 +270,45 @@ func TestGroupByDateAndProximity(t *testing.T) {
 	}
 }
 
-func TestDiscoveredSeries_ToConcert(t *testing.T) {
+func TestDiscoveredEvent_ToConcertUnderSeries(t *testing.T) {
 	t.Parallel()
 
 	localDate := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
-	startTime := tod(19, 0)
-	openTime := tod(18, 0)
-	adminArea := "JP-13"
+	listedName := "Zepp Tokyo"
 
-	tests := []struct {
-		name      string
-		series    *entity.DiscoveredSeries
-		ev        *entity.DiscoveredEvent
-		artistID  string
-		seriesID  string
-		eventID   string
-		venueID   string
-		wantCheck func(t *testing.T, got *entity.Concert)
-	}{
-		{
-			name: "maps all fields including optional times",
-			series: &entity.DiscoveredSeries{
-				Title:     "Live Show",
-				Type:      entity.SeriesTypeSingle,
-				SourceURL: "https://example.com/live",
-			},
-			ev: &entity.DiscoveredEvent{
-				ListedVenueName: "Zepp Tokyo",
-				AdminArea:       &adminArea,
-				LocalDate:       localDate,
-				StartTime:       startTime,
-				OpenTime:        openTime,
-			},
-			artistID: "artist-1",
-			seriesID: "series-1",
-			eventID:  "event-1",
-			venueID:  "venue-1",
-			wantCheck: func(t *testing.T, got *entity.Concert) {
-				t.Helper()
-				require.Len(t, got.Artists, 1)
-				assert.Equal(t, "artist-1", got.Artists[0].ID)
-				assert.Equal(t, "event-1", got.ID)
-				assert.Equal(t, "series-1", got.SeriesID)
-				assert.Equal(t, "venue-1", got.VenueID)
-				require.NotNil(t, got.Series)
-				assert.Equal(t, "series-1", got.Series.ID)
-				assert.Equal(t, "Live Show", got.Series.Title)
-				assert.Equal(t, entity.SeriesTypeSingle, got.Series.Type)
-				assert.Equal(t, "Zepp Tokyo", *got.ListedVenueName)
-				assert.Equal(t, localDate, got.LocalDate)
-				assert.Equal(t, startTime, got.StartTime)
-				assert.Equal(t, openTime, got.OpenTime)
-				assert.Equal(t, "https://example.com/live", got.Series.SourceURL)
-			},
-		},
-		{
-			name: "maps zero optional times to nil",
-			series: &entity.DiscoveredSeries{
-				Title:     "Minimal Show",
-				Type:      entity.SeriesTypeSingle,
-				SourceURL: "https://example.com",
-			},
-			ev: &entity.DiscoveredEvent{
-				ListedVenueName: "Some Venue",
-				LocalDate:       localDate,
-				// StartTime and OpenTime are zero — nil times must stay nil.
-			},
-			artistID: "artist-2",
-			seriesID: "",
-			eventID:  "",
-			venueID:  "",
-			wantCheck: func(t *testing.T, got *entity.Concert) {
-				t.Helper()
-				require.Len(t, got.Artists, 1)
-				assert.Equal(t, "artist-2", got.Artists[0].ID)
-				assert.Empty(t, got.ID)
-				assert.Empty(t, got.VenueID)
-				assert.Nil(t, got.StartTime)
-				assert.Nil(t, got.OpenTime)
-				require.NotNil(t, got.Series)
-				assert.Equal(t, "Minimal Show", got.Series.Title)
-			},
-		},
-		{
-			name: "distinct outputs for different IDs",
-			series: &entity.DiscoveredSeries{
-				Title:     "Same Show",
-				Type:      entity.SeriesTypeSingle,
-				SourceURL: "https://example.com",
-			},
-			ev: &entity.DiscoveredEvent{
-				ListedVenueName: "Same Venue",
-				LocalDate:       localDate,
-			},
-			artistID: "artist-A",
-			seriesID: "series-A",
-			eventID:  "event-A",
-			venueID:  "venue-A",
-			wantCheck: func(t *testing.T, got *entity.Concert) {
-				t.Helper()
-				require.Len(t, got.Artists, 1)
-				assert.Equal(t, "artist-A", got.Artists[0].ID)
-				assert.Equal(t, "event-A", got.ID)
-				assert.Equal(t, "series-A", got.SeriesID)
-				assert.Equal(t, "venue-A", got.VenueID)
-			},
-		},
-		{
-			name: "ListedVenueName is an independent copy",
-			series: &entity.DiscoveredSeries{
-				Title:     "Copy Test",
-				Type:      entity.SeriesTypeSingle,
-				SourceURL: "https://example.com",
-			},
-			ev: &entity.DiscoveredEvent{
-				ListedVenueName: "Original Venue",
-				LocalDate:       localDate,
-			},
-			artistID: "artist-3",
-			seriesID: "series-3",
-			eventID:  "event-3",
-			venueID:  "venue-3",
-			wantCheck: func(t *testing.T, got *entity.Concert) {
-				t.Helper()
-				require.NotNil(t, got.ListedVenueName)
-				assert.Equal(t, "Original Venue", *got.ListedVenueName)
-			},
-		},
-		{
-			name: "tour series type is preserved on the embedded Series",
-			series: &entity.DiscoveredSeries{
-				Title:     "Summer Tour 2026",
-				Type:      entity.SeriesTypeTour,
-				SourceURL: "https://example.com/tour",
-			},
-			ev: &entity.DiscoveredEvent{
-				ListedVenueName: "Zepp Osaka",
-				LocalDate:       localDate,
-			},
-			artistID: "artist-T",
-			seriesID: "series-T",
-			eventID:  "event-T",
-			venueID:  "venue-T",
-			wantCheck: func(t *testing.T, got *entity.Concert) {
-				t.Helper()
-				require.NotNil(t, got.Series)
-				assert.Equal(t, entity.SeriesTypeTour, got.Series.Type)
-				assert.Equal(t, "Summer Tour 2026", got.Series.Title)
-				assert.Equal(t, "https://example.com/tour", got.Series.SourceURL)
-			},
-		},
-	}
+	t.Run("carries every field of the event", func(t *testing.T) {
+		t.Parallel()
+		ev := &entity.DiscoveredEvent{
+			ListedVenueName: listedName,
+			LocalDate:       localDate,
+			StartTime:       tod(19, 0),
+			OpenTime:        tod(18, 0),
+		}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+		got := ev.ToConcertUnderSeries("artist-1", "series-1", "event-1", "venue-1")
 
-			got := tt.series.ToConcert(tt.ev, tt.artistID, tt.seriesID, tt.eventID, tt.venueID)
-			require.NotNil(t, got)
-			tt.wantCheck(t, got)
-		})
-	}
+		want := &entity.Concert{
+			ID:              "event-1",
+			SeriesID:        "series-1",
+			VenueID:         "venue-1",
+			ListedVenueName: &listedName,
+			LocalDate:       localDate,
+			Artists:         []*entity.Artist{{ID: "artist-1"}},
+		}
+		want.StartTime = tod(19, 0)
+		want.OpenTime = tod(18, 0)
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("leaves unknown times unset", func(t *testing.T) {
+		t.Parallel()
+		ev := &entity.DiscoveredEvent{ListedVenueName: listedName, LocalDate: localDate}
+
+		got := ev.ToConcertUnderSeries("artist-1", "series-1", "event-1", "venue-1")
+
+		assert.Nil(t, got.StartTime)
+		assert.Nil(t, got.OpenTime)
+	})
 }
 
 // makeSeries is a convenience helper that builds a []*entity.DiscoveredSeries

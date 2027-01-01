@@ -361,7 +361,7 @@ func (uc *ticketSaleUseCase) ListOwnByEvent(ctx context.Context, organizerID, ev
 		}
 		return nil, err
 	}
-	if owner != organizerID {
+	if owner == nil || *owner != organizerID {
 		return nil, apperr.New(codes.PermissionDenied, "the event is not the organizer's")
 	}
 	stored, err := uc.saleRepo.ListByEvent(ctx, eventID)

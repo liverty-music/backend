@@ -36,7 +36,7 @@ type EventPublishStatePort interface {
 
 	// GetEventOrganizerID returns the ID of the organizer that owns the event's
 	// series, via the series' OrganizerID. Used to enforce that an organizer can
-	// only inspect the sales of events it owns. Returns "" (not an error) when
+	// only inspect the sales of events it owns. Returns nil (not an error) when
 	// the event exists but its series is a discovered (non-first-party) series
 	// with no owning organizer.
 	//
@@ -44,7 +44,7 @@ type EventPublishStatePort interface {
 	//
 	//  - NotFound: no event with the given ID exists.
 	//  - Internal: database query failure.
-	GetEventOrganizerID(ctx context.Context, eventID string) (string, error)
+	GetEventOrganizerID(ctx context.Context, eventID string) (*string, error)
 }
 
 // LotteryEntryUseCase lets a fan enter a Lottery sale for a TicketStock of an

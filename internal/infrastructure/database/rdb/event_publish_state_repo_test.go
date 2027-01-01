@@ -211,16 +211,16 @@ func TestEventPublishStateRepository_GetEventOrganizerID(t *testing.T) {
 
 		got, err := repo.GetEventOrganizerID(ctx, eventID)
 		require.NoError(t, err)
-		assert.Equal(t, organizerID, got)
+		assert.Equal(t, &organizerID, got)
 	})
 
-	t.Run("return empty string for a discovered event with no owning organizer", func(t *testing.T) {
+	t.Run("return nil for a discovered event with no owning organizer", func(t *testing.T) {
 		cleanTables(t, db)
 		eventID := seedDiscoveredEvent(t, db)
 
 		got, err := repo.GetEventOrganizerID(ctx, eventID)
 		require.NoError(t, err)
-		assert.Empty(t, got)
+		assert.Nil(t, got)
 	})
 
 	t.Run("return NotFound for non-existent event", func(t *testing.T) {
@@ -231,7 +231,7 @@ func TestEventPublishStateRepository_GetEventOrganizerID(t *testing.T) {
 		var ae *apperr.AppErr
 		require.ErrorAs(t, err, &ae)
 		assert.Equal(t, codes.NotFound, ae.Code, "got error: %v", err)
-		assert.Empty(t, got)
+		assert.Nil(t, got)
 	})
 
 	t.Run("return InvalidArgument for empty event ID", func(t *testing.T) {
@@ -242,6 +242,6 @@ func TestEventPublishStateRepository_GetEventOrganizerID(t *testing.T) {
 		var ae *apperr.AppErr
 		require.ErrorAs(t, err, &ae)
 		assert.Equal(t, codes.InvalidArgument, ae.Code, "got error: %v", err)
-		assert.Empty(t, got)
+		assert.Nil(t, got)
 	})
 }
