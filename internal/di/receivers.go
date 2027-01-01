@@ -29,6 +29,9 @@ type receiverSettings struct {
 	fanartTVAPIKey string
 	vapid          config.VAPIDConfig
 	gcp            config.GCPConfig
+	// internalEmailDomains are the email domains of our own Users, whose persons
+	// product analytics leaves out.
+	internalEmailDomains []string
 	// firstFollowSearchLimit is how many artists may have been searched in the
 	// last 24 hours for a first follow still to start a search.
 	firstFollowSearchLimit int
@@ -263,7 +266,7 @@ type receiverHandlers struct {
 func (b *receiverBuilder) handlersOf(uc receiverUseCases) *receiverHandlers {
 	logger, workflows, notificationUC := b.logger, b.workflows, uc.notification
 	h := &receiverHandlers{
-		analytics: event.NewAnalyticsConsumer(b.analyticsClient, infratelemetry.NewOTelAnalyticsConsumerMetrics(), b.orderRepo, b.ticketStockRepo, logger),
+		analytics: event.NewAnalyticsConsumer(b.analyticsClient, infratelemetry.NewOTelAnalyticsConsumerMetrics(), b.orderRepo, b.ticketStockRepo, b.cfg.internalEmailDomains, logger),
 	}
 	h.notification = event.NewNotificationConsumer(uc.notification, logger)
 	h.artistRefresh = event.NewArtistRefreshConsumer(uc.artist, logger)

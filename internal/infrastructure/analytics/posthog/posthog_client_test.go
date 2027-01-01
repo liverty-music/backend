@@ -472,6 +472,38 @@ func TestAnalyticsClient_Capture_Identity(t *testing.T) {
 	}
 }
 
+// TestAnalyticsClient_Capture_InternalPerson covers the mark of an internal
+// person: it is set on the person, and the caller's properties stay as they are.
+func TestAnalyticsClient_Capture_InternalPerson(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		internal bool
+		want     posthogsdk.Properties
+	}{
+		{"an internal person", true, posthogsdk.Properties{"signup_month": "2026-11", "$set": map[string]any{"$internal_or_test_user": true}}},
+		{"a fan", false, posthogsdk.Properties{"signup_month": "2026-11"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeEnqueuer{}
+			client := posthog.NewWithEnqueuer(fake, "test-process", "v1.2.3", testLogger(t))
+			props := usecase.AnalyticsProperties{"signup_month": "2026-11"}
+			event := fanEvent(validUUID, usecase.EventUserCreated, props)
+			event.InternalPerson = tt.internal
+
+			require.NoError(t, client.Capture(context.Background(), event))
+
+			captured := fake.Captured()
+			require.Len(t, captured, 1)
+			assert.Equal(t, tt.want, captured[0].Properties)
+			assert.Equal(t, usecase.AnalyticsProperties{"signup_month": "2026-11"}, props)
+		})
+	}
+}
+
 // TestAnalyticsClient_Capture_Personless covers the personless pipeline
 // events: the process as distinct id and the added properties.
 func TestAnalyticsClient_Capture_Personless(t *testing.T) {

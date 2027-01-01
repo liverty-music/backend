@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	entityv1 "buf.build/gen/go/liverty-music/schema/protocolbuffers/go/liverty_music/entity/v1"
@@ -56,11 +58,12 @@ const (
 // metrics is required and MUST NOT be nil; the DI graph constructs a
 // no-op-meter implementation when telemetry is disabled.
 type AnalyticsConsumer struct {
-	client  usecase.AnalyticsClient
-	metrics usecase.AnalyticsConsumerMetrics
-	orders  orderReader
-	stocks  ticketStockReader
-	logger  *logging.Logger
+	client               usecase.AnalyticsClient
+	metrics              usecase.AnalyticsConsumerMetrics
+	orders               orderReader
+	stocks               ticketStockReader
+	internalEmailDomains []string
+	logger               *logging.Logger
 }
 
 // orderReader reads the Order of a LotteryEntry or a Checkout (Order.Get).
@@ -69,29 +72,48 @@ type orderReader interface {
 }
 
 // NewAnalyticsConsumer constructs an AnalyticsConsumer. Passing a nil
-// client puts the consumer into log-and-skip mode.
+// client puts the consumer into log-and-skip mode. internalEmailDomains are the
+// domains whose Users are ours, team members and automated tests.
 func NewAnalyticsConsumer(
 	client usecase.AnalyticsClient,
 	metrics usecase.AnalyticsConsumerMetrics,
 	orders orderReader,
 	stocks ticketStockReader,
+	internalEmailDomains []string,
 	logger *logging.Logger,
 ) *AnalyticsConsumer {
-	return &AnalyticsConsumer{client: client, metrics: metrics, orders: orders, stocks: stocks, logger: logger}
+	return &AnalyticsConsumer{
+		client: client, metrics: metrics, orders: orders, stocks: stocks,
+		internalEmailDomains: internalEmailDomains, logger: logger,
+	}
 }
 
 // HandleUserCreated forwards the USER.created subject as the
 // catalogue event usecase.EventUserCreated. Properties: signup_month (the
 // UTC month of the creation, YYYY-MM) — locale and home_region are absent at
 // user-creation time and added by later catalogue events.
+//
+// It also marks the person of a User with an internal email domain as internal,
+// so that analyses leave them out. The address itself is never forwarded.
 func (c *AnalyticsConsumer) HandleUserCreated(ctx context.Context, a entity.Announcement) error {
 	return c.forward(ctx, a, entity.SubjectUserCreated, usecase.EventUserCreated, func() (fact, error) {
-		signup := func(userID string, at time.Time) fact {
-			return fact{distinctID: userID, at: at, props: usecase.AnalyticsProperties{"signup_month": at.UTC().Format("2006-01")}}
-		}
 		return decodeFact(a, func(u *entityv1.User) (fact, error) {
-			return signup(u.GetId().GetValue(), a.Time), nil
+			return fact{
+				distinctID: u.GetId().GetValue(), at: a.Time,
+				props:          usecase.AnalyticsProperties{"signup_month": a.Time.UTC().Format("2006-01")},
+				internalPerson: c.isInternalEmail(u.GetEmail().GetValue()),
+			}, nil
 		})
+	})
+}
+
+// isInternalEmail reports whether email is an address at one of the internal
+// domains. A subdomain is a domain of its own.
+func (c *AnalyticsConsumer) isInternalEmail(email string) bool {
+	at := strings.LastIndex(email, "@")
+	domain := email[at+1:]
+	return at >= 0 && slices.ContainsFunc(c.internalEmailDomains, func(internal string) bool {
+		return strings.EqualFold(domain, internal)
 	})
 }
 
@@ -366,11 +388,12 @@ func (c *AnalyticsConsumer) HandleTicketAdmitted(ctx context.Context, a entity.A
 }
 
 // fact is what a handler reads from its event data: who it is about, when it
-// happened, and the event properties.
+// happened, the event properties, and whether that person is one of ours.
 type fact struct {
-	distinctID string
-	at         time.Time
-	props      usecase.AnalyticsProperties
+	distinctID     string
+	at             time.Time
+	props          usecase.AnalyticsProperties
+	internalPerson bool
 }
 
 // decodeFact reads the fact of a from its protobuf entity P.
@@ -440,11 +463,12 @@ func (c *AnalyticsConsumer) forward(
 	}
 
 	return c.send(ctx, usecase.AnalyticsEvent{
-		Name:       event,
-		UUID:       a.ID,
-		Time:       f.at.UTC().Truncate(time.Millisecond),
-		DistinctID: f.distinctID,
-		Properties: f.props,
+		Name:           event,
+		UUID:           a.ID,
+		Time:           f.at.UTC().Truncate(time.Millisecond),
+		DistinctID:     f.distinctID,
+		InternalPerson: f.internalPerson,
+		Properties:     f.props,
 	})
 }
 

@@ -251,10 +251,51 @@ func TestAnalyticsConsumer_Forwards(t *testing.T) {
 			metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
 			metrics.EXPECT().RecordMessage(mock.Anything, "forwarded").Twice()
 			metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Twice()
-			c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
+			c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 
 			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.payload, tt.recorded)))
 			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.payload, tt.recorded)))
+		})
+	}
+}
+
+// TestAnalyticsConsumer_InternalPerson verifies that the person of a new User is
+// marked as internal by the domain of their email, and that the address is not
+// forwarded.
+//
+// @spec components/infrastructure/backend/process/product-analytics "Account of the team or of an automated test"
+// @spec components/infrastructure/backend/process/product-analytics "Account of a fan"
+func TestAnalyticsConsumer_InternalPerson(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		email string
+		want  bool
+	}{
+		{"an internal domain", "e2e-signup-1@blackhole.example.com", true},
+		{"another internal domain", "someone+test@team.example", true},
+		{"an internal domain in capitals", "Someone@Team.Example", true},
+		{"a fan's domain", "fan@example.com", false},
+		{"a domain that ends like an internal one", "fan@notteam.example", false},
+		{"a subdomain of an internal one", "fan@sub.team.example", false},
+		{"an internal domain before the @", "team.example@example.com", false},
+		{"a domain without an @", "team.example", false},
+		{"no email", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			client := ucmocks.NewMockAnalyticsClient(t)
+			client.EXPECT().CaptureAndWait(mock.Anything, usecase.AnalyticsEvent{
+				Name: usecase.EventUserCreated, UUID: "announcement-1", Time: factMillis, DistinctID: fanID,
+				InternalPerson: tt.want, Properties: usecase.AnalyticsProperties{"signup_month": "2026-11"},
+			}).Return(nil).Once()
+			c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{},
+				[]string{"blackhole.example.com", "team.example"}, newTestLogger(t))
+			user := &entityv1.User{Id: &entityv1.UserId{Value: fanID}, Email: &entityv1.Email{Value: tt.email}}
+
+			require.NoError(t, c.HandleUserCreated(context.Background(), announcedMsg(t, "USER.created", user, factTime)))
 		})
 	}
 }
@@ -304,7 +345,7 @@ func TestAnalyticsConsumer_SetBy(t *testing.T) {
 			metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
 			metrics.EXPECT().RecordMessage(mock.Anything, "forwarded").Once()
 			metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Once()
-			c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
+			c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 
 			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, "", tt.payload, factTime)))
 		})
@@ -319,13 +360,13 @@ func TestAnalyticsConsumer_Skips(t *testing.T) {
 	for _, tt := range forwardCases() {
 		t.Run(tt.name+": no client", func(t *testing.T) {
 			t.Parallel()
-			c := event.NewAnalyticsConsumer(nil, consumerMetrics(t, "skipped_nil_client"), stubOrders{}, stubStocks{}, newTestLogger(t))
+			c := event.NewAnalyticsConsumer(nil, consumerMetrics(t, "skipped_nil_client"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.payload, tt.recorded)))
 		})
 		if tt.noKey != nil {
 			t.Run(tt.name+": no distinct id", func(t *testing.T) {
 				t.Parallel()
-				c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_empty_user_id"), stubOrders{}, stubStocks{}, newTestLogger(t))
+				c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_empty_user_id"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 				require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.noKey, tt.recorded)))
 			})
 		}
@@ -336,7 +377,7 @@ func TestAnalyticsConsumer_Skips(t *testing.T) {
 			// It has no lag either.
 			metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
 			metrics.EXPECT().RecordMessage(mock.Anything, "skipped_parse_error").Once()
-			c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
+			c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 			require.NoError(t, tt.handle(c, context.Background(), announcedMsg(t, tt.name, tt.noTime, time.Time{})))
 		})
 	}
@@ -347,7 +388,7 @@ func TestAnalyticsConsumer_Failures(t *testing.T) {
 
 	t.Run("bad payload is an error", func(t *testing.T) {
 		t.Parallel()
-		c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_parse_error"), stubOrders{}, stubStocks{}, newTestLogger(t))
+		c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_parse_error"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 		msg := malformedMsg()
 		msg.Time = time.Now()
 		assert.ErrorIs(t, c.HandleUserCreated(context.Background(), msg), apperr.ErrInternal)
@@ -360,7 +401,7 @@ func TestAnalyticsConsumer_Failures(t *testing.T) {
 		var logs bytes.Buffer
 		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
 		require.NoError(t, err)
-		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "enqueue_error"), stubOrders{}, stubStocks{}, logger)
+		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "enqueue_error"), stubOrders{}, stubStocks{}, nil, logger)
 
 		err = c.HandleOrderPaid(context.Background(), announcedMsg(t, entity.SubjectOrderPaid, paidCheckout(), factTime))
 
@@ -373,7 +414,7 @@ func TestAnalyticsConsumer_Failures(t *testing.T) {
 		t.Parallel()
 		client := ucmocks.NewMockAnalyticsClient(t)
 		client.EXPECT().CaptureAndWait(mock.Anything, mock.Anything).Return(errors.New("queue full")).Once()
-		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "enqueue_error"), stubOrders{}, stubStocks{}, newTestLogger(t))
+		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "enqueue_error"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 		follow := &entityv1.Follow{UserId: &entityv1.UserId{Value: fanID}, ArtistId: &entityv1.ArtistId{Value: "a"}, Hype: entityv1.HypeType_HYPE_TYPE_AWAY}
 		err := c.HandleFollowHypeChanged(context.Background(), announcedMsg(t, entity.SubjectFollowHypeChanged, follow, factTime))
 		assert.ErrorIs(t, err, apperr.ErrInternal)
@@ -417,7 +458,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_PaidCheckout(t *testing.T) {
 		Properties: paidCheckoutProps,
 	}).Return(nil).Once()
 
-	c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, newTestLogger(t))
+	c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 	require.NoError(t, c.HandleOrderPaid(context.Background(), announcedMsg(t, entity.SubjectOrderPaid, paidCheckout(), factTime)))
 }
 
@@ -478,7 +519,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_Source(t *testing.T) {
 				},
 			}).Return(nil).Once()
 
-			c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, newTestLogger(t))
+			c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 			require.NoError(t, c.HandleOrderPaid(context.Background(), announcedMsg(t, entity.SubjectOrderPaid, edited(paidCheckout(), tt.source), factTime)))
 		})
 	}
@@ -505,7 +546,7 @@ func TestAnalyticsConsumer_HandleOrderPaid_HandledTwice(t *testing.T) {
 	metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
 	metrics.EXPECT().RecordMessage(mock.Anything, "forwarded").Twice()
 	metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Twice()
-	c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, newTestLogger(t))
+	c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
 
 	require.NoError(t, c.HandleOrderPaid(context.Background(), msg))
 	redelivered := msg

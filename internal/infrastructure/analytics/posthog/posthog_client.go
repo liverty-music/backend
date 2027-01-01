@@ -44,6 +44,14 @@ const (
 	personProfilePropertyKey = "$process_person_profile"
 )
 
+// Marking a person as internal. PostHog defines the person property, and the
+// project's filter of test accounts leaves out the cohort of the persons that
+// have it (cloud-provisioning docs/runbooks/posthog-project-settings.md).
+const (
+	setPersonPropertiesKey    = "$set"
+	internalPersonPropertyKey = "$internal_or_test_user"
+)
+
 // enqueuer is the minimal subset of the posthog SDK Client that this
 // adapter depends on. Declaring it here lets tests inject a fake without
 // implementing the dozen feature-flag methods on the full posthog.Client
@@ -166,6 +174,9 @@ func newWithEnqueuer(client enqueuer, answers *answers, process, appVersion stri
 //   - ctx cancellation does NOT abort the SDK send: posthog-go's public
 //     Client interface does not expose a context-aware Enqueue.
 //
+// An InternalPerson event also sets the person property
+// `$internal_or_test_user` on the person.
+//
 // The supplied properties map is never mutated.
 func (c *AnalyticsClient) Capture(ctx context.Context, event usecase.AnalyticsEvent) error {
 	msg, err := c.newCapture(ctx, event)
@@ -245,6 +256,10 @@ func (c *AnalyticsClient) newCapture(ctx context.Context, event usecase.Analytic
 		props[personProfilePropertyKey] = false
 	} else if err := validateDistinctID(distinctID); err != nil {
 		return posthogsdk.Capture{}, err
+	} else if event.InternalPerson {
+		props = make(usecase.AnalyticsProperties, len(event.Properties)+1)
+		maps.Copy(props, event.Properties)
+		props[setPersonPropertiesKey] = map[string]any{internalPersonPropertyKey: true}
 	}
 
 	return posthogsdk.Capture{

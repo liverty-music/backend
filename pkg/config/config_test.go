@@ -1210,6 +1210,7 @@ func setReceiverSettings(cfg *WorkerConfig) {
 	cfg.EmailVerification.CodeKey = testCodeKey
 	cfg.FanartTVAPIKey = "fanart-key"
 	cfg.PostHog.ProjectAPIKey = "phc_x"
+	cfg.AnalyticsInternalEmailDomains = []string{"team.example"}
 	cfg.SeriesImageServiceURL = "http://series-image-processor:9101"
 	cfg.StorageInternalBucket = "internal"
 	cfg.StorageBucket = "public"
@@ -1281,13 +1282,44 @@ func TestWorkerConfig_Validate_RequiresCredentialsOutsideLocal(t *testing.T) {
 		"STRIPE_FOLLOW_PLAN_ARENA_PRICE_ID, STRIPE_FOLLOW_PLAN_BILLING_PORTAL_CONFIGURATION_ID, STRIPE_FOLLOW_PLAN_HALL_PRICE_ID")
 	cfg.StripeFollowPlan = validFollowPlanConfig()
 	// @spec components/infrastructure/backend/process/durable-workflows "Verification key missing in production"
-	assert.EqualError(t, cfg.Validate(), "required outside local but not set: EMAIL_VERIFICATION_CODE_KEY, FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
+	// @spec components/infrastructure/backend/process/product-analytics "Internal email domains missing"
+	assert.EqualError(t, cfg.Validate(), "required outside local but not set: ANALYTICS_INTERNAL_EMAIL_DOMAINS, EMAIL_VERIFICATION_CODE_KEY, FANARTTV_API_KEY, POSTHOG_PROJECT_API_KEY, "+
 		"SERIES_IMAGE_SERVICE_URL, STORAGE_BUCKET, STORAGE_INTERNAL_BUCKET, POSTMARK_REPLY_TO_ADDRESS, POSTMARK_SERVER_TOKEN")
 
 	cfg.Postmark.ReplyToAddress = "support@liverty-music.app"
 	cfg.Postmark.ServerToken = "server-token"
 	setReceiverSettings(cfg)
 	assert.NoError(t, cfg.Validate())
+}
+
+// A malformed entry would silently mark nobody, or somebody without a domain.
+func TestWorkerConfig_Validate_InternalEmailDomains(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		value   string
+		wantErr string
+	}{
+		{"two domains", "team.example,blackhole.example", ""},
+		{"a trailing comma", "team.example,", `ANALYTICS_INTERNAL_EMAIL_DOMAINS: "" is not an email domain`},
+		{"a space after the comma", "team.example, blackhole.example", `ANALYTICS_INTERNAL_EMAIL_DOMAINS: " blackhole.example" is not an email domain`},
+		{"an address", "someone@team.example", `ANALYTICS_INTERNAL_EMAIL_DOMAINS: "someone@team.example" is not an email domain`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := validNonLocalWorkerConfig()
+			cfg.AnalyticsInternalEmailDomains = strings.Split(tt.value, ",")
+
+			err := cfg.Validate()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
 }
 
 // validIdentityConfig returns an IdentityConfig that passes Validate outside

@@ -49,6 +49,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kelseyhightower/envconfig"
 )
@@ -104,6 +105,11 @@ type WorkerConfig struct {
 	// announced events of product analytics. Required outside local.
 	PostHog PostHogConfig `envconfig:""`
 
+	// AnalyticsInternalEmailDomains are the email domains of the Users that are
+	// ours: team members and automated tests. Product analytics leaves out what
+	// they do. Comma-separated, without spaces. Required outside local.
+	AnalyticsInternalEmailDomains []string `envconfig:"ANALYTICS_INTERNAL_EMAIL_DOMAINS"`
+
 	// FanartTVAPIKey authenticates the lookups of a new artist's images.
 	// Required outside local.
 	FanartTVAPIKey string `envconfig:"FANARTTV_API_KEY"`
@@ -149,7 +155,8 @@ type WorkerConfig struct {
 
 // Validate checks the worker configuration: the base and GCP settings, and
 // outside local the VAPID keys, the settings of the receivers
-// (fanart.tv, PostHog, the series image process and its two buckets), the identity service, the
+// (fanart.tv, PostHog and the internal email domains, the series image process
+// and its two buckets), the identity service, the
 // issuer, the GCP project, the Gemini key, the Stripe secret key, and the
 // emails' Reply-To address and mail service token, without which no
 // verification email is sent. With a Stripe secret key it needs the follow plan
@@ -171,10 +178,14 @@ func (c *WorkerConfig) Validate() error {
 	if _, err := c.EmailVerification.Key(); err != nil {
 		return err
 	}
+	if err := validateEmailDomains("ANALYTICS_INTERNAL_EMAIL_DOMAINS", c.AnalyticsInternalEmailDomains); err != nil {
+		return err
+	}
 	if c.IsLocal() {
 		return nil
 	}
 	return requireSet(
+		envVar{"ANALYTICS_INTERNAL_EMAIL_DOMAINS", strings.Join(c.AnalyticsInternalEmailDomains, ",")},
 		envVar{"EMAIL_VERIFICATION_CODE_KEY", c.EmailVerification.CodeKey},
 		envVar{"FANARTTV_API_KEY", c.FanartTVAPIKey},
 		envVar{"GCP_GEMINI_SEARCH_API_KEY", c.GCP.GeminiSearchAPIKey},
@@ -1204,6 +1215,18 @@ func requireSet(vars ...envVar) error {
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("required outside local but not set: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// validateEmailDomains returns an error naming the variable when one of domains
+// is not a bare domain: an empty entry (a trailing comma), one with a space or
+// an address. Such an entry would match no email, or one without a domain.
+func validateEmailDomains(name string, domains []string) error {
+	for _, d := range domains {
+		if d == "" || strings.ContainsFunc(d, func(r rune) bool { return r == '@' || unicode.IsSpace(r) }) {
+			return fmt.Errorf("%s: %q is not an email domain", name, d)
+		}
 	}
 	return nil
 }
