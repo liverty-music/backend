@@ -157,6 +157,7 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		assert.True(t, slept)
 	})
 
+	// @spec components/infrastructure/backend/process/request-time-limits "A job finds every connection in use"
 	t.Run("wait longer than 3 seconds without a limit, as the worker and the jobs do", func(t *testing.T) {
 		t.Parallel()
 		tp, _ := limitedPool(t, 1)
@@ -173,17 +174,26 @@ func TestTracedPool_ConnectionWaitLimit(t *testing.T) {
 		<-released
 	})
 
+	// @spec components/infrastructure/backend/process/request-time-limits "The caller's time ends while waiting for a connection"
 	t.Run("leave a call its own error when its time ends before the limit", func(t *testing.T) {
 		t.Parallel()
 		tp, _ := limitedPool(t, 1, rdb.WithConnectionWaitLimit(limit))
 		holdAll(t, tp)
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
+		// A caller that gives a call 1 second.
+		oneSecond := func() context.Context {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			t.Cleanup(cancel)
+			return ctx
+		}
 
-		_, err := tp.Exec(ctx, `SELECT 1`)
+		_, err := tp.Exec(oneSecond(), `SELECT 1`)
+		_, repoErr := rdb.NewArtistRepository(&rdb.Database{Pool: tp}, nil).Get(oneSecond(), "019a0000-0000-7000-8000-0000000000b1")
 
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.NotErrorIs(t, err, usecase.ErrNoFreeConnection)
+		// The code a repository gives the call.
+		assert.ErrorIs(t, repoErr, apperr.ErrDeadlineExceeded)
+		assert.NotErrorIs(t, repoErr, apperr.ErrUnavailable)
 	})
 
 	t.Run("say that no connection could be made when none is held and none is made in time", func(t *testing.T) {

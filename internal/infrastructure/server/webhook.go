@@ -56,6 +56,10 @@ func NewWebhookServer(
 	}
 }
 
+// Handler returns what serves the requests of the server: the handlers on
+// their paths.
+func (s *WebhookServer) Handler() http.Handler { return s.server.Handler }
+
 // Start begins listening. Blocks until the server is stopped; returns
 // http.ErrServerClosed on graceful shutdown.
 func (s *WebhookServer) Start() error {

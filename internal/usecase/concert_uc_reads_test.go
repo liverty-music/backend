@@ -149,6 +149,7 @@ func TestConcertUseCase_ListByArtist_ReusesReads(t *testing.T) {
 		assert.Equal(t, []string{"c1", "c2"}, concertIDs(second))
 	})
 
+	// @spec components/usecase/concert/list-by-artist "More Concerts than are kept"
 	t.Run("drops the oldest reads when it holds too many concerts", func(t *testing.T) {
 		t.Parallel()
 		d := newConcertTestDeps(t)
@@ -159,13 +160,21 @@ func TestConcertUseCase_ListByArtist_ReusesReads(t *testing.T) {
 			}
 			return concerts
 		}
-		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return(many("a1"), nil).Twice()
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").Return(many("a1"), nil).Once()
+		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a1").
+			Return([]*entity.Concert{concertOf("read again", 1, "a1")}, nil).Once()
 		d.concertRepo.EXPECT().ListByArtist(mock.Anything, "a2").Return(many("a2"), nil).Once()
-
-		for _, id := range []string{"a1", "a2", "a2", "a1"} {
+		// The two reads hold 12,002 Artists and Concerts together. a2, the
+		// newer one, is still answered without a read.
+		for _, id := range []string{"a1", "a2", "a2"} {
 			_, err := d.uc.ListByArtist(ctx, id)
 			require.NoError(t, err)
 		}
+
+		got, err := d.uc.ListByArtist(ctx, "a1")
+
+		require.NoError(t, err)
+		assert.Equal(t, []string{"read again"}, concertIDs(got))
 	})
 }
 

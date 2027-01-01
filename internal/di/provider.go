@@ -141,6 +141,12 @@ func apiPoolOptions() []rdb.PoolOption {
 	}
 }
 
+// newAPIDatabase opens the pool of an API server, which the webhook server it
+// runs uses too: its database calls have the limits of apiPoolOptions.
+func newAPIDatabase(ctx context.Context, cfg config.DatabaseConfig, isLocal bool, logger *logging.Logger) (*rdb.Database, error) {
+	return rdb.New(ctx, cfg, isLocal, logger, apiPoolOptions()...)
+}
+
 // InitializeApp creates a new App with all dependencies wired up manually.
 func InitializeApp(ctx context.Context) (*App, error) {
 	cfg, err := config.Load[config.ServerConfig]()
@@ -160,7 +166,7 @@ func InitializeApp(ctx context.Context) (*App, error) {
 		logger.Warn(ctx, "⚠️  CORS not configured, browser requests will fail")
 	}
 
-	db, err := rdb.New(ctx, cfg.Database, cfg.IsLocal(), logger, apiPoolOptions()...)
+	db, err := newAPIDatabase(ctx, cfg.Database, cfg.IsLocal(), logger)
 	if err != nil {
 		return nil, err
 	}

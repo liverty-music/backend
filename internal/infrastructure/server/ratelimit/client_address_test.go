@@ -114,6 +114,29 @@ func TestClientAddress(t *testing.T) {
 		assert.Contains(t, logs, `"level":"ERROR"`)
 	})
 
+	// @spec components/infrastructure/backend/process/client-address "Header missing behind the load balancer"
+	t.Run("log an error when a call without a sign-in is counted and holds no client address", func(t *testing.T) {
+		t.Parallel()
+		var logs bytes.Buffer
+		logger, err := logging.New(logging.WithWriter(&logs), logging.WithFormat(logging.FormatJSON))
+		require.NoError(t, err)
+		limiter := newTestLimiter()
+		t.Cleanup(func() { assert.NoError(t, limiter.Close()) })
+		server := connect.NewServer(ratelimit.NewInterceptor(limiter, logger))
+		server.Register(connect.Method{Spec: unarySpec, Handler: func(context.Context, connect.Spec, connect.ServerStream) error {
+			return nil
+		}})
+		info := &connect.CallInfo{PeerAddr: proxy}
+		for key, value := range loadBalanced() {
+			info.RequestHeader().Set(key, value)
+		}
+
+		require.NoError(t, server.Call(t.Context(), unaryProcedure, info, nil))
+
+		assert.Contains(t, logs.String(), `"level":"ERROR"`)
+		assert.Contains(t, logs.String(), "holds no client address")
+	})
+
 	t.Run("not log an error for a value that is not an IP address on a request that did not pass the load balancer", func(t *testing.T) {
 		t.Parallel()
 		got, logs := clientAddressOf(t, "10.0.0.7:51000", map[string]string{"X-Client-Address": "nonsense"})

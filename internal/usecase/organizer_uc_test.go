@@ -315,7 +315,7 @@ func TestOrganizerUseCase_Create(t *testing.T) {
 					Once()
 				// Turning them off has to finish, also on a busy server.
 				// @spec components/infrastructure/backend/process/request-time-limits "Work that has to finish"
-				d.orgRepo.EXPECT().Get(mock.MatchedBy(func(ctx context.Context) bool { return usecase.HasToFinish(ctx) && hasTimeLimit(ctx) }), "org-1").
+				d.orgRepo.EXPECT().Get(mock.MatchedBy(func(ctx context.Context) bool { return finishesWithin(ctx, 30*time.Second) }), "org-1").
 					Return(&entity.Organizer{ID: "org-1", ProviderOrganizerID: "zitadel-org-1", Status: entity.OrganizerStatusDeactivated}, nil).Once()
 				d.organizationRepo.EXPECT().DeactivateIdentities(mock.Anything, "zitadel-org-1").Run(func(context.Context, string) {
 					*calls = append(*calls, "turn-off-identities")

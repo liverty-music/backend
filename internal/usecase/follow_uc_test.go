@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/entity/mocks"
@@ -137,6 +138,14 @@ func hasTimeLimit(ctx context.Context) bool {
 	return ok
 }
 
+// finishesWithin reports whether ctx is one of work that has to finish, and
+// ends limit after it started: the work started a moment ago.
+func finishesWithin(ctx context.Context, limit time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	left := time.Until(deadline)
+	return ok && usecase.HasToFinish(ctx) && left > limit-5*time.Second && left <= limit
+}
+
 // TestFollowUseCase_Follow_OfficialSite covers the lookup of the artist's
 // official site that Follow starts in the background after it answered. In a
 // synctest bubble, Wait returns once that work has ended.
@@ -196,6 +205,30 @@ func TestFollowUseCase_Follow_OfficialSite(t *testing.T) {
 			d.siteCatalog.EXPECT().ListOfficialSiteRelations(mock.Anything, mbid).Return(nil, apperr.ErrUnavailable).Once()
 
 			assert.NoError(t, d.uc.Follow(t.Context(), "user-1", "artist-1"))
+			synctest.Wait()
+		})
+	})
+
+	t.Run("catalog gives no answer to the lookup", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/usecase/follow/follow "Look-up that does not end"
+		synctest.Test(t, func(t *testing.T) {
+			d := newFollowTestDeps(t)
+			givenUp := make(chan time.Duration, 1)
+			start := time.Now()
+			d.followRepo.EXPECT().Follow(mock.Anything, "user-1", "artist-1").Return(nil).Once()
+			d.artistRepo.EXPECT().GetOfficialSite(mock.Anything, "artist-1").Return(nil, apperr.ErrNotFound).Once()
+			d.artistRepo.EXPECT().Get(mock.Anything, "artist-1").Return(artist, nil).Once()
+			d.siteCatalog.EXPECT().ListOfficialSiteRelations(mock.Anything, mbid).
+				RunAndReturn(func(ctx context.Context, _ string) (*entity.OfficialSiteRelations, error) {
+					<-ctx.Done()
+					givenUp <- time.Since(start)
+					return nil, ctx.Err()
+				}).Once()
+
+			assert.NoError(t, d.uc.Follow(t.Context(), "user-1", "artist-1"))
+
+			assert.Equal(t, 5*time.Minute, <-givenUp)
 			synctest.Wait()
 		})
 	})
