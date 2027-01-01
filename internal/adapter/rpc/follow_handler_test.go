@@ -218,6 +218,28 @@ func TestFollowHandler_List(t *testing.T) {
 	}
 }
 
+func TestFollowHandler_List_HypeSetBy(t *testing.T) {
+	t.Parallel()
+	// @spec components/usecase/follow/list "One level chosen by the fan"
+	logger, err := logging.New()
+	require.NoError(t, err)
+	uc := ucmocks.NewMockFollowUseCase(t)
+	users := ucmocks.NewMockUserUseCase(t)
+	users.EXPECT().ResolveCaller(mock.Anything, "ext-user-1").Return(&entity.User{ID: "user-1"}, nil).Once()
+	uc.EXPECT().List(mock.Anything, "user-1").Return([]*entity.FollowedArtist{
+		{UserID: "user-1", Artist: &entity.Artist{ID: "artist-1"}, Hype: entity.HypeAway, HypeSetBy: entity.HypeSetByFan},
+		{UserID: "user-1", Artist: &entity.Artist{ID: "artist-2"}, Hype: entity.DefaultHype, HypeSetBy: entity.HypeSetByDefault},
+	}, nil).Once()
+	h := handler.NewFollowHandler(uc, users, nil, logger)
+
+	resp, err := h.List(followAuthedCtx("ext-user-1"), &followv1.ListRequest{})
+
+	require.NoError(t, err)
+	require.Len(t, resp.GetArtists(), 2)
+	assert.Equal(t, entityv1.HypeSetBy_HYPE_SET_BY_FAN, resp.GetArtists()[0].GetHypeSetBy())
+	assert.Equal(t, entityv1.HypeSetBy_HYPE_SET_BY_DEFAULT, resp.GetArtists()[1].GetHypeSetBy())
+}
+
 func TestFollowHandler_SetHype(t *testing.T) {
 	t.Parallel()
 
