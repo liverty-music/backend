@@ -25,6 +25,7 @@ import (
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil/patientworkflows"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -286,7 +287,7 @@ func newLotteryStory(t *testing.T, db *rdb.Database) *lotteryStory {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.client.Close() })
 	apiDeps := lotteryEntryDeps(t, db, cardAuthorizations, clock, logger)
-	apiDeps.Workflows = s.client
+	apiDeps.Workflows = patientworkflows.New(s.client)
 	s.lottery = usecase.NewLotteryEntryUseCase(apiDeps)
 	// No refund flows in these stories, so the refund use case stays unset.
 	s.webhooks = usecase.NewStripeWebhookService(rdb.NewProcessedWebhookEventRepository(db), s.orderRepo, nil, cardAuthorizations, s.lottery, nil, nil, logger)

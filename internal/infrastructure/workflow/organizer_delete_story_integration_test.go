@@ -18,6 +18,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/messaging"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil/patientworkflows"
 	"github.com/liverty-music/backend/internal/usecase"
 	"github.com/liverty-music/backend/pkg/authctx"
 	"github.com/liverty-music/backend/pkg/config"
@@ -86,7 +87,7 @@ func TestRetireAnOrganizerStory_DiscoveredConcertOutlivesIt(t *testing.T) {
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		workflow.Register(rt, usecase.WorkflowDeleteOrganizer, worker.RunDelete)
 	})
-	organizers := organizerUseCase(newClient(t, dsn))
+	organizers := organizerUseCase(patientworkflows.New(newClient(t, dsn)))
 
 	// The Organizer prepares the discovered Concert and does not publish it.
 	series := usecase.NewSeriesUseCase(seriesRepo, images, venueRepo, nil, organizerRepo,
@@ -165,7 +166,7 @@ func TestRetireAnOrganizerStory_DeletedOrganizerIsGone(t *testing.T) {
 		workflow.ShortenStepRetries(rt, 20*time.Millisecond, 50*time.Millisecond)
 		workflow.Register(rt, usecase.WorkflowDeleteOrganizer, organizerUseCase(nil).RunDelete)
 	})
-	admin := handler.NewAdminOrganizerHandler(organizerUseCase(newClient(t, dsn)), logger)
+	admin := handler.NewAdminOrganizerHandler(organizerUseCase(patientworkflows.New(newClient(t, dsn))), logger)
 
 	_, err = admin.Delete(ctx, &organizerv1.DeleteRequest{OrganizerId: &entityv1.OrganizerId{Value: orgID}})
 	require.NoError(t, err)

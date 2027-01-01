@@ -18,6 +18,7 @@ import (
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/infrastructure/repository"
 	"github.com/liverty-music/backend/internal/infrastructure/workflow"
+	"github.com/liverty-music/backend/internal/testutil/patientworkflows"
 	"github.com/liverty-music/backend/internal/usecase"
 )
 
@@ -223,8 +224,8 @@ func newCancelledConcertStory(t *testing.T, db *rdb.Database) *cancelledConcertS
 		ProviderAccountID: "acct_story",
 		Status:            entity.PayoutOnboardingStatusActive,
 	}))
-	// The admin API only starts the refund.
-	s.refunds = refunds(s.client)
+	// The admin API starts the refund and answers with its result.
+	s.refunds = refunds(patientworkflows.New(s.client))
 	// The organizer console's SeriesUseCase: Cancel reads the authored series
 	// and cancels through the series repository.
 	s.series = usecase.NewSeriesUseCase(rdb.NewSeriesRepository(db, testAnnouncer), rdb.NewSeriesImageRepository(db, testAnnouncer),
