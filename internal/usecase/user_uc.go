@@ -123,6 +123,21 @@ type UserUseCase interface {
 	//  - The error of the workflow runtime (Canceled, Aborted).
 	RunDeleteUser(ctx context.Context, f Flow, in UserDeletion) (struct{}, error)
 
+	// RunForgetRemovedCustomer is the forget-removed-customer workflow that
+	// RunDeleteUser starts right after it removed a User who had a customer at
+	// the payment provider. It ends every subscription of the customer and
+	// unsets the customer record's email address (FollowPlan.EndSubscriptions).
+	// It runs in the order of the User ([InOrderOf]), so it is after every run
+	// that gives that record an email. A step that fails with Unavailable is
+	// tried again.
+	//
+	// # Possible errors
+	//
+	//  - Internal: ending a follow plan is not configured.
+	//  - Any failure of the payment provider, with its own code.
+	//  - The error of the workflow runtime (Canceled, Aborted).
+	RunForgetRemovedCustomer(ctx context.Context, f Flow, in RemovedCustomer) (struct{}, error)
+
 	// RunForgetRemovedIdentity is the forget-removed-identity workflow that
 	// RunDeleteUser starts 90 seconds after it removed the identity: it
 	// removes the record that the identity belonged to a removed User

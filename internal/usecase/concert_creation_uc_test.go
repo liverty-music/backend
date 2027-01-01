@@ -1090,10 +1090,13 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 func TestCreateFromDiscovered_FindWithoutAPublishedEvent(t *testing.T) {
 	t.Parallel()
 	day := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
-	batch := entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{{
-		Title: "Show", Type: entity.SeriesTypeSingle,
-		Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day}},
-	}}}
+	// A run writes to the events of its batch, so each subtest builds its own.
+	batch := func() entity.ConcertDiscoveredData {
+		return entity.ConcertDiscoveredData{ArtistID: "artist-1", Series: []*entity.DiscoveredSeries{{
+			Title: "Show", Type: entity.SeriesTypeSingle,
+			Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day}},
+		}}}
+	}
 
 	// @spec components/usecase/concert/create-from-discovered "Everything is staged for review"
 	t.Run("everything is staged for review", func(t *testing.T) {
@@ -1104,7 +1107,7 @@ func TestCreateFromDiscovered_FindWithoutAPublishedEvent(t *testing.T) {
 		h.createsSeries(1)
 		h.stages(1)
 
-		_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, batch)
+		_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, batch())
 
 		require.NoError(t, err)
 		assert.Len(t, h.staged, 1)
@@ -1119,7 +1122,7 @@ func TestCreateFromDiscovered_FindWithoutAPublishedEvent(t *testing.T) {
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return([]*entity.Concert{stored}, nil).Times(2)
 		h.artistSlotHolds("artist-1", "venue-1", day, &entity.Event{ID: "event-1", VenueID: "venue-1", LocalDate: day, ListedVenueName: new("Venue A")})
 
-		_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, batch)
+		_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, batch())
 
 		require.NoError(t, err)
 		assert.Empty(t, h.createdConcerts)
