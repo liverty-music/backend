@@ -18,8 +18,9 @@ import (
 // (decideFoundEvent, shared with ConcertCandidateUseCase.Approve), and
 // publishes, fills, merges or stages it for admin review.
 type ConcertCreationUseCase interface {
-	// CreateFromDiscovered processes a batch of scraped concerts for a single
-	// artist. Per series it decides each event's Venue (the Artist's event
+	// RunCreateFromDiscovered is the create-from-discovered workflow a concert
+	// search (ConcertUseCase.RunSearch) starts, on [ConcertDiscoveryQueue]. It
+	// processes a batch of scraped concerts for a single artist. Per series it decides each event's Venue (the Artist's event
 	// listed under its name, else Google Places), chooses the Series, and
 	// then, per event:
 	//   - the Artist's event already holds it → nothing is stored;
@@ -35,13 +36,8 @@ type ConcertCreationUseCase interface {
 	//     notifications fire immediately.
 	//
 	// At the end it records the find of the Artist (ConcertSearch.MarkFound),
-	// also when every event was staged or already stored. A batch that fails
-	// records none. Only RunCreateFromDiscovered stores the batch and the find
-	// in one transaction; here what was stored before a failure stays.
-	CreateFromDiscovered(ctx context.Context, data entity.ConcertDiscoveredData) error
-
-	// RunCreateFromDiscovered is the create-from-discovered workflow a concert
-	// search (ConcertUseCase.RunSearch) starts, on [ConcertDiscoveryQueue].
+	// also when every event was staged or already stored. The batch and the find
+	// are stored in one transaction, so a batch that fails stores nothing.
 	RunCreateFromDiscovered(ctx context.Context, f Flow, in entity.ConcertDiscoveredData) (struct{}, error)
 
 	// RemoveEmptyDiscoveredSeries removes every discovered Series created
@@ -116,7 +112,7 @@ func NewConcertCreationUseCase(
 	}
 }
 
-// ingestTally counts what one CreateFromDiscovered batch did with its events,
+// ingestTally counts what one batch did with its events,
 // for the concert.ingest.completed signal.
 type ingestTally struct {
 	published, staged, filled, conflicts int
@@ -138,32 +134,9 @@ const (
 	ingestOutcomeFailed    = "failed"
 )
 
-// CreateFromDiscovered processes a discovered concert batch grouped by series
-// (createSeriesFromDiscovered): every event's Venue is decided first, then
-// the series' Series is chosen, then each event is decided and the events to
-// publish are stored in ONE Concert.Create call, which announces them
-// together, so a multi-date tour wakes the notification consumer once. A
-// collision at one slot stages that event and never fails the batch. A Series
-// the batch leaves empty is removed by RemoveEmptyDiscoveredSeries a day
-// later, not here.
-func (uc *concertCreationUseCase) CreateFromDiscovered(ctx context.Context, data entity.ConcertDiscoveredData) (err error) {
-	var tally ingestTally
-	// Every batch reports what it did, a failed one included with what it had
-	// done before failing. The message context carries the trace of the
-	// search that found the batch, so the signal joins that search's signals.
-	// The admins are told of doubtful places also of a failed batch, whose
-	// Venues stay stored.
-	defer func() {
-		uc.reportIngest(ctx, data.ArtistID, err, tally, nil)
-		reportVenuePlaces(ctx, uc.logger, tally.toCheck)
-	}()
-	tally, err = uc.ingest(ctx, data, make(map[string]pickedPlace))
-	return err
-}
-
 // reportIngest sends the concert.ingest.completed signal of a batch that ended
-// with err, under the id and the time of mark; a nil mark is a new event now.
-func (uc *concertCreationUseCase) reportIngest(ctx context.Context, artistID string, err error, tally ingestTally, mark *signalMark) {
+// with err, under the id and the time of mark.
+func (uc *concertCreationUseCase) reportIngest(ctx context.Context, artistID string, err error, tally ingestTally, mark signalMark) {
 	outcome := ingestOutcomeCompleted
 	if err != nil {
 		outcome = ingestOutcomeFailed
@@ -176,15 +149,18 @@ func (uc *concertCreationUseCase) reportIngest(ctx context.Context, artistID str
 		"filled_count":    tally.filled,
 		"conflict_count":  tally.conflicts,
 	}
-	if mark == nil {
-		sendSystemSignal(ctx, uc.analytics, uc.logger, EventConcertIngestCompleted, uc.clock(), props)
-		return
-	}
 	sendSystemSignalAs(ctx, uc.analytics, uc.logger, EventConcertIngestCompleted, mark.ID, mark.Time, props)
 }
 
-// ingest stores the batch, records the find of its Artist and returns what it
-// did, which is what it had done before failing when it fails. places holds the
+// ingest stores a discovered batch grouped by series
+// (createSeriesFromDiscovered): every event's Venue is decided first, then the
+// series' Series is chosen, then each event is decided and the events to
+// publish are stored in ONE Concert.Create call, which announces them together,
+// so a multi-date tour wakes the notification consumer once. A collision at one
+// slot stages that event and never fails the batch. A Series the batch leaves
+// empty is removed by RemoveEmptyDiscoveredSeries a day later, not here.
+//
+// It then records the find of the batch's Artist and returns what it did, which is what it had done before failing when it fails. places holds the
 // places looked up so far.
 func (uc *concertCreationUseCase) ingest(ctx context.Context, data entity.ConcertDiscoveredData, places map[string]pickedPlace) (ingestTally, error) {
 	// Unknown-start events the batch has filled or matched, across all its

@@ -152,7 +152,7 @@ func (f *disputeFixture) accepted() {
 // inquiryAccepted expects an inquiry to be recorded Accepted once, which
 // concedes nothing at the provider.
 func (f *disputeFixture) inquiryAccepted() {
-	f.disputes.EXPECT().Accept(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
+	f.disputes.EXPECT().RecordAccepted(mock.Anything, entity.DisputeID("dispute-1")).Return(nil).Once()
 }
 
 // assertSettles asserts the settlement with the outcome Accepted was started.

@@ -49,63 +49,6 @@ func (_m *MockConcertCreationUseCase) EXPECT() *MockConcertCreationUseCase_Expec
 	return &MockConcertCreationUseCase_Expecter{mock: &_m.Mock}
 }
 
-// CreateFromDiscovered provides a mock function for the type MockConcertCreationUseCase
-func (_mock *MockConcertCreationUseCase) CreateFromDiscovered(ctx context.Context, data entity.ConcertDiscoveredData) error {
-	ret := _mock.Called(ctx, data)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CreateFromDiscovered")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.ConcertDiscoveredData) error); ok {
-		r0 = returnFunc(ctx, data)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockConcertCreationUseCase_CreateFromDiscovered_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateFromDiscovered'
-type MockConcertCreationUseCase_CreateFromDiscovered_Call struct {
-	*mock.Call
-}
-
-// CreateFromDiscovered is a helper method to define mock.On call
-//   - ctx context.Context
-//   - data entity.ConcertDiscoveredData
-func (_e *MockConcertCreationUseCase_Expecter) CreateFromDiscovered(ctx any, data any) *MockConcertCreationUseCase_CreateFromDiscovered_Call {
-	return &MockConcertCreationUseCase_CreateFromDiscovered_Call{Call: _e.mock.On("CreateFromDiscovered", ctx, data)}
-}
-
-func (_c *MockConcertCreationUseCase_CreateFromDiscovered_Call) Run(run func(ctx context.Context, data entity.ConcertDiscoveredData)) *MockConcertCreationUseCase_CreateFromDiscovered_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 entity.ConcertDiscoveredData
-		if args[1] != nil {
-			arg1 = args[1].(entity.ConcertDiscoveredData)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockConcertCreationUseCase_CreateFromDiscovered_Call) Return(err error) *MockConcertCreationUseCase_CreateFromDiscovered_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockConcertCreationUseCase_CreateFromDiscovered_Call) RunAndReturn(run func(ctx context.Context, data entity.ConcertDiscoveredData) error) *MockConcertCreationUseCase_CreateFromDiscovered_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // RemoveEmptyDiscoveredSeries provides a mock function for the type MockConcertCreationUseCase
 func (_mock *MockConcertCreationUseCase) RemoveEmptyDiscoveredSeries(ctx context.Context, now time.Time) error {
 	ret := _mock.Called(ctx, now)

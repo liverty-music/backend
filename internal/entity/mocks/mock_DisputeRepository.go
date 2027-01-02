@@ -48,63 +48,6 @@ func (_m *MockDisputeRepository) EXPECT() *MockDisputeRepository_Expecter {
 	return &MockDisputeRepository_Expecter{mock: &_m.Mock}
 }
 
-// Accept provides a mock function for the type MockDisputeRepository
-func (_mock *MockDisputeRepository) Accept(ctx context.Context, id entity.DisputeID) error {
-	ret := _mock.Called(ctx, id)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Accept")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID) error); ok {
-		r0 = returnFunc(ctx, id)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockDisputeRepository_Accept_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Accept'
-type MockDisputeRepository_Accept_Call struct {
-	*mock.Call
-}
-
-// Accept is a helper method to define mock.On call
-//   - ctx context.Context
-//   - id entity.DisputeID
-func (_e *MockDisputeRepository_Expecter) Accept(ctx any, id any) *MockDisputeRepository_Accept_Call {
-	return &MockDisputeRepository_Accept_Call{Call: _e.mock.On("Accept", ctx, id)}
-}
-
-func (_c *MockDisputeRepository_Accept_Call) Run(run func(ctx context.Context, id entity.DisputeID)) *MockDisputeRepository_Accept_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 entity.DisputeID
-		if args[1] != nil {
-			arg1 = args[1].(entity.DisputeID)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockDisputeRepository_Accept_Call) Return(err error) *MockDisputeRepository_Accept_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockDisputeRepository_Accept_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID) error) *MockDisputeRepository_Accept_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // Concede provides a mock function for the type MockDisputeRepository
 func (_mock *MockDisputeRepository) Concede(ctx context.Context, id entity.DisputeID) error {
 	ret := _mock.Called(ctx, id)
@@ -555,69 +498,6 @@ func (_c *MockDisputeRepository_SendEvidence_Call) Return(inquiry bool, err erro
 }
 
 func (_c *MockDisputeRepository_SendEvidence_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) (bool, error)) *MockDisputeRepository_SendEvidence_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SubmitEvidence provides a mock function for the type MockDisputeRepository
-func (_mock *MockDisputeRepository) SubmitEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
-	ret := _mock.Called(ctx, id, evidence)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SubmitEvidence")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, entity.DisputeID, *entity.DisputeEvidence) error); ok {
-		r0 = returnFunc(ctx, id, evidence)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockDisputeRepository_SubmitEvidence_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SubmitEvidence'
-type MockDisputeRepository_SubmitEvidence_Call struct {
-	*mock.Call
-}
-
-// SubmitEvidence is a helper method to define mock.On call
-//   - ctx context.Context
-//   - id entity.DisputeID
-//   - evidence *entity.DisputeEvidence
-func (_e *MockDisputeRepository_Expecter) SubmitEvidence(ctx any, id any, evidence any) *MockDisputeRepository_SubmitEvidence_Call {
-	return &MockDisputeRepository_SubmitEvidence_Call{Call: _e.mock.On("SubmitEvidence", ctx, id, evidence)}
-}
-
-func (_c *MockDisputeRepository_SubmitEvidence_Call) Run(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence)) *MockDisputeRepository_SubmitEvidence_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 entity.DisputeID
-		if args[1] != nil {
-			arg1 = args[1].(entity.DisputeID)
-		}
-		var arg2 *entity.DisputeEvidence
-		if args[2] != nil {
-			arg2 = args[2].(*entity.DisputeEvidence)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockDisputeRepository_SubmitEvidence_Call) Return(err error) *MockDisputeRepository_SubmitEvidence_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockDisputeRepository_SubmitEvidence_Call) RunAndReturn(run func(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error) *MockDisputeRepository_SubmitEvidence_Call {
 	_c.Call.Return(run)
 	return _c
 }

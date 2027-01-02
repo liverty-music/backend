@@ -42,7 +42,13 @@ func discoveredRowCounts(t *testing.T, db *rdb.Database, artistID string) (event
 	return events, series, candidates
 }
 
-// TestCreateFromDiscovered_ProcessedAgain runs CreateFromDiscovered twice
+// createFromDiscovered runs the create-from-discovered workflow of the batch.
+func createFromDiscovered(ctx context.Context, uc usecase.ConcertCreationUseCase, batch entity.ConcertDiscoveredData) error {
+	_, err := uc.RunCreateFromDiscovered(ctx, inlineFlow{}, batch)
+	return err
+}
+
+// TestCreateFromDiscovered_ProcessedAgain runs the workflow twice
 // over the same batch, as a create-from-discovered workflow tried again after
 // a failure does, against the real repositories.
 //
@@ -81,11 +87,11 @@ func TestCreateFromDiscovered_ProcessedAgain(t *testing.T) {
 		}}}
 	}
 
-	require.NoError(t, uc.CreateFromDiscovered(ctx, batch()))
+	require.NoError(t, createFromDiscovered(ctx, uc, batch()))
 	events, series, candidates := discoveredRowCounts(t, db, artistID)
 	require.Equal(t, []int{2, 1, 1}, []int{events, series, candidates}, "the first run publishes two events of one series and stages one")
 
-	require.NoError(t, uc.CreateFromDiscovered(ctx, batch()))
+	require.NoError(t, createFromDiscovered(ctx, uc, batch()))
 	events, series, candidates = discoveredRowCounts(t, db, artistID)
 	assert.Equal(t, []int{2, 1, 1}, []int{events, series, candidates}, "nothing is added a second time")
 }
@@ -133,7 +139,7 @@ func TestCreateFromDiscovered_StagedAtVenueFoundByName(t *testing.T) {
 	start := timeOfDayAt(9, 0)
 	discover := func(artistID, title string, startTime *entity.TimeOfDay) {
 		t.Helper()
-		require.NoError(t, uc.CreateFromDiscovered(ctx, entity.ConcertDiscoveredData{
+		require.NoError(t, createFromDiscovered(ctx, uc, entity.ConcertDiscoveredData{
 			ArtistID: artistID, ArtistName: title, Series: []*entity.DiscoveredSeries{{
 				Title: title, Type: entity.SeriesTypeSingle, SourceURL: "https://example.com/staged",
 				Events: []*entity.DiscoveredEvent{

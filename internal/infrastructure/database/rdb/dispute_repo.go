@@ -218,54 +218,6 @@ func listDisputesByOrder(ctx context.Context, q rowsQuerier, orderID entity.Orde
 	return disputes, nil
 }
 
-// Accept implements [entity.DisputeRepository].
-func (r *DisputeRepository) Accept(ctx context.Context, id entity.DisputeID) error {
-	d, err := r.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	attrs := slog.String("dispute_id", string(id))
-	if repeat, err := d.CheckAccept(); err != nil || repeat {
-		return err
-	}
-	if !d.Inquiry {
-		if err := r.provider.Concede(ctx, d.ProviderDisputeID); err != nil {
-			return err
-		}
-	}
-	tag, err := r.db.Pool.Exec(ctx, disputeAcceptQuery, string(id))
-	if err != nil {
-		return toAppErr(err, "failed to record the dispute accepted", attrs)
-	}
-	if tag.RowsAffected() == 0 {
-		return r.expectStatus(ctx, id, entity.DisputeStatusAccepted)
-	}
-	return nil
-}
-
-// SubmitEvidence implements [entity.DisputeRepository].
-func (r *DisputeRepository) SubmitEvidence(ctx context.Context, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
-	d, err := r.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	attrs := slog.String("dispute_id", string(id))
-	if repeat, err := d.CheckSubmitEvidence(); err != nil || repeat {
-		return err
-	}
-	if err := r.provider.SubmitEvidence(ctx, d.ProviderDisputeID, d.Inquiry, evidence); err != nil {
-		return err
-	}
-	tag, err := r.db.Pool.Exec(ctx, disputeContestQuery, string(id), d.Inquiry)
-	if err != nil {
-		return toAppErr(err, "failed to record the dispute contested", attrs)
-	}
-	if tag.RowsAffected() == 0 {
-		return r.expectStatus(ctx, id, entity.DisputeStatusContested)
-	}
-	return nil
-}
-
 // Concede implements [entity.DisputeRepository].
 func (r *DisputeRepository) Concede(ctx context.Context, id entity.DisputeID) error {
 	d, err := r.Get(ctx, id)
