@@ -101,7 +101,14 @@ func scanFollowPlan(row pgx.Row) (*entity.FollowPlan, error) {
 	return &plan, nil
 }
 
-// Upsert implements entity.FollowPlanRepository.
+// Upsert implements entity.FollowPlanRepository. A user who does not exist is
+// FailedPrecondition.
+//
+// # Announces
+//
+// FOLLOW_PLAN.changed with the FollowPlan as stored, about the fan, in the
+// transaction of the write. Nothing when the tier, the status and the next tier
+// stay as they were (a renewal) or on any failure.
 func (r *FollowPlanRepository) Upsert(ctx context.Context, plan *entity.FollowPlan) error {
 	attrs := []slog.Attr{slog.String("user_id", plan.UserID), slog.String("tier", string(plan.Tier))}
 	return r.inTx(ctx, "upsert follow plan", attrs, func(tx pgx.Tx) error {
