@@ -29,9 +29,15 @@ const (
 	maxCacheEntries = 10_000
 )
 
+// noPage is the answer for a Concert without a page: the site-default tags
+// stand beside it, and search engines are told not to index the address.
+var noPage = []byte(`<meta name="robots" content="noindex">`)
+
 // Handler serves the head tag block of one concert page. It always answers
-// 200: on NotFound or any error the body is empty, so the site-default tags
-// of the fan web's page stand, without event structured data.
+// 200: for a Concert without a page the body is noPage, and for one that could
+// not be read it is empty, so that a short failure takes no Concert page out of
+// a search engine's index. The site-default tags of the fan web's page stand
+// in both cases, without event structured data.
 type Handler struct {
 	concerts usecase.ConcertUseCase
 	zones    ZoneNames
@@ -43,7 +49,7 @@ type Handler struct {
 	cache map[string]cacheEntry
 }
 
-// cacheEntry is one cached response body (empty for an Event without a page).
+// cacheEntry is one cached response body (noPage for an Event without a page).
 type cacheEntry struct {
 	body    []byte
 	expires time.Time
@@ -75,7 +81,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		w.WriteHeader(http.StatusOK)
+		write(w, noPage)
 		return
 	}
 	eventID := id.String()
@@ -90,7 +96,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		h.store(eventID, body)
 	case errors.Is(err, apperr.ErrNotFound):
-		h.store(eventID, nil)
+		body = noPage
+		h.store(eventID, body)
 	default:
 		// Transient failures are not cached, so the next request retries.
 		h.logger.Warn(r.Context(), "failed to build link preview; serving site defaults",
