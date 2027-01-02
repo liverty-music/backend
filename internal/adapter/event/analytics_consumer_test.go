@@ -259,6 +259,28 @@ func TestAnalyticsConsumer_Forwards(t *testing.T) {
 	}
 }
 
+// TestAnalyticsConsumer_FollowWithTheSettingOff verifies that a follow is
+// recorded from its announcement alone. The fan app keeps the Analytics setting
+// on the device and sends it nowhere, so the announcement of a fan who turned it
+// off is the same as any other.
+//
+// @spec components/infrastructure/backend/process/product-analytics "Follow with the setting off"
+func TestAnalyticsConsumer_FollowWithTheSettingOff(t *testing.T) {
+	t.Parallel()
+
+	follow := &entityv1.Follow{UserId: &entityv1.UserId{Value: fanID}, ArtistId: &entityv1.ArtistId{Value: "artist-1"}}
+	client := ucmocks.NewMockAnalyticsClient(t)
+	client.EXPECT().CaptureAndWait(mock.Anything, mock.MatchedBy(func(e usecase.AnalyticsEvent) bool {
+		return e.Name == usecase.EventFollowCreated && e.DistinctID == fanID && e.Properties["artist_id"] == "artist-1"
+	})).Return(nil).Once()
+	metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
+	metrics.EXPECT().RecordMessage(mock.Anything, "forwarded").Once()
+	metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Once()
+	c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
+
+	require.NoError(t, c.HandleFollowCreated(t.Context(), announcedMsg(t, entity.SubjectFollowCreated, follow, time.Now())))
+}
+
 // TestAnalyticsConsumer_InternalPerson verifies that the person of a new User is
 // marked as internal by the domain of their email, and that the address is not
 // forwarded.
