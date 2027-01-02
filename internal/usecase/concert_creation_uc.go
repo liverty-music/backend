@@ -36,7 +36,8 @@ type ConcertCreationUseCase interface {
 	//
 	// At the end it records the find of the Artist (ConcertSearch.MarkFound),
 	// also when every event was staged or already stored. A batch that fails
-	// records none.
+	// records none. Only RunCreateFromDiscovered stores the batch and the find
+	// in one transaction; here what was stored before a failure stays.
 	CreateFromDiscovered(ctx context.Context, data entity.ConcertDiscoveredData) error
 
 	// RunCreateFromDiscovered is the create-from-discovered workflow a concert
