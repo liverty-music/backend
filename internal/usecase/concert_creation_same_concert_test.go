@@ -29,9 +29,9 @@ func published() *entity.PublishState {
 }
 
 // findsArtistEvents expects the lookup of the Artist's events on the
-// series' dates to find concerts.
+// series' dates to find concerts, once for the places and once to store.
 func (h *creationHarness) findsArtistEvents(artistID string, concerts ...*entity.Concert) {
-	h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, artistID, mock.Anything).Return(concerts, nil).Once()
+	h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, artistID, mock.Anything).Return(concerts, nil).Twice()
 }
 
 // venueHolds expects the lookup at venueID on date to find concerts.
@@ -80,7 +80,7 @@ func TestCreateFromDiscovered_SeriesChoice(t *testing.T) {
 		h.concert.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-k"}, mock.Anything, mock.Anything).Return(nil).Once()
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Dome Tour", entity.SeriesTypeTour,
+		require.NoError(t, h.create(context.Background(), discovered(a, "Dome Tour", entity.SeriesTypeTour,
 			found("京セラドーム大阪", dec19, at17), found("Hall W", dec20, at17))))
 
 		assert.Empty(t, h.createdSeries, "no Series is created")
@@ -98,7 +98,7 @@ func TestCreateFromDiscovered_SeriesChoice(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "2026 LE SSERAFIM TOUR “PUREFLOW”", entity.SeriesTypeTour,
+		require.NoError(t, h.create(context.Background(), discovered(a, "2026 LE SSERAFIM TOUR “PUREFLOW”", entity.SeriesTypeTour,
 			found("Hall W", dec20, at17))))
 
 		assert.Empty(t, h.createdSeries, "no Series is created")
@@ -118,7 +118,7 @@ func TestCreateFromDiscovered_SeriesChoice(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "2026 LE SSERAFIM TOUR 'PUREFLOW'", entity.SeriesTypeTour,
+		require.NoError(t, h.create(context.Background(), discovered(a, "2026 LE SSERAFIM TOUR 'PUREFLOW'", entity.SeriesTypeTour,
 			found("Hall W", dec20, at17))))
 
 		require.Len(t, h.createdSeries, 1, "a new TOUR Series is created")
@@ -138,7 +138,7 @@ func TestCreateFromDiscovered_SeriesChoice(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Tour", entity.SeriesTypeTour,
+		require.NoError(t, h.create(context.Background(), discovered(a, "Tour", entity.SeriesTypeTour,
 			found("Zepp Haneda", dec19, at17), found("Hall W", dec20, at17))))
 
 		require.Len(t, h.createdSeries, 1, "the tour gets a Series of its own")
@@ -158,7 +158,7 @@ func TestCreateFromDiscovered_SeriesChoice(t *testing.T) {
 		h.venueHolds("venue-v", dec19, organizers)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Evening", entity.SeriesTypeSingle, found("Hall V", dec19, todAt(13, 0)), found("ホールV", dec19, todAt(19, 0)))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Evening", entity.SeriesTypeSingle, found("Hall V", dec19, todAt(13, 0)), found("ホールV", dec19, todAt(19, 0)))))
 
 		require.Len(t, h.createdConcerts, 1)
 		assert.NotEqual(t, "series-o", h.createdConcerts[0].SeriesID, "a discovered event never goes under an Organizer's Series")
@@ -175,7 +175,7 @@ func TestCreateFromDiscovered_SeriesChoice(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle,
+		require.NoError(t, h.create(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle,
 			found("Hall W", dec20, at17))))
 
 		require.Len(t, h.createdSeries, 1, "a new SINGLE Series is created")
@@ -201,7 +201,7 @@ func TestCreateFromDiscovered_ArtistsOwnEventUnderAnotherName(t *testing.T) {
 		h.venueHolds("venue-v", dec19, own)
 		h.concert.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-k"}, []*entity.TimeOfDay{at17}, []*entity.TimeOfDay{nil}).Return(nil).Once()
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("京セラドーム大阪", dec19, at17))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("京セラドーム大阪", dec19, at17))))
 
 		assert.Empty(t, h.createdConcerts, "no new Event is stored")
 		assert.Empty(t, h.staged)
@@ -217,7 +217,7 @@ func TestCreateFromDiscovered_ArtistsOwnEventUnderAnotherName(t *testing.T) {
 		h.venueHolds("venue-v", dec19, own)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, at17))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, at17))))
 
 		require.Len(t, h.staged, 1)
 		assert.Equal(t, "series-k", h.staged[0].SeriesID, "staged under the Series of the Event at the same Venue")
@@ -232,7 +232,7 @@ func TestCreateFromDiscovered_ArtistsOwnEventUnderAnotherName(t *testing.T) {
 		h.findsArtistEvents(a, own)
 		h.venueHolds("venue-v", dec19, own)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Zepp", entity.SeriesTypeSingle, found("Zepp Haneda(TOKYO)", dec19, nil))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Zepp", entity.SeriesTypeSingle, found("Zepp Haneda(TOKYO)", dec19, nil))))
 
 		assert.Empty(t, h.createdConcerts)
 		assert.Empty(t, h.staged)
@@ -248,7 +248,7 @@ func TestCreateFromDiscovered_ArtistsOwnEventUnderAnotherName(t *testing.T) {
 		h.venueHolds("venue-v", dec19, own)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, nil))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, nil))))
 
 		require.Len(t, h.staged, 1)
 		assert.Empty(t, h.createdConcerts)
@@ -264,7 +264,7 @@ func TestCreateFromDiscovered_ArtistsOwnEventUnderAnotherName(t *testing.T) {
 		// No Places or venue expectation: looking the venue up fails the mock.
 		h.venueHolds("venue-v", dec19, own)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, at17))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, at17))))
 
 		assert.Empty(t, h.createdConcerts)
 		assert.Empty(t, h.staged)
@@ -283,7 +283,7 @@ func TestCreateFromDiscovered_ArtistsOwnEventUnderAnotherName(t *testing.T) {
 		h.venueHolds("venue-v", dec19, unknown, timed)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, at17))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Dome", entity.SeriesTypeSingle, found("Kyocera Dome Osaka", dec19, at17))))
 
 		assert.Empty(t, h.createdConcerts, "no Event is added")
 		require.Len(t, h.staged, 1, "the event is staged for an admin")
@@ -308,7 +308,7 @@ func TestCreateFromDiscovered_AnotherArtistsEvent(t *testing.T) {
 		h.venueHolds("venue-v", dec22, concertAt(entity.Event{ID: "event-b", SeriesID: "series-b", VenueID: "venue-v", LocalDate: dec22, StartTime: at18, ListedVenueName: new("Zepp Haneda(TOKYO)")}, b))
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle, found("Zepp Haneda (TOKYO)", dec22, at18))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle, found("Zepp Haneda (TOKYO)", dec22, at18))))
 
 		// Concert.Create keeps B's Event at that slot, adds A to its
 		// performers and tells A's followers (CONCERT.created).
@@ -331,7 +331,7 @@ func TestCreateFromDiscovered_AnotherArtistsEvent(t *testing.T) {
 			ListedVenueName: new("Zepp Haneda(TOKYO)"), PublishState: published()}, b))
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle, found("Zepp Haneda(TOKYO)", dec22, at18))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle, found("Zepp Haneda(TOKYO)", dec22, at18))))
 
 		require.Len(t, h.staged, 1)
 		assert.Empty(t, h.createdConcerts, "the Organizer's Event is unchanged")
@@ -347,7 +347,7 @@ func TestCreateFromDiscovered_AnotherArtistsEvent(t *testing.T) {
 		h.venueHolds("venue-v", dec22, concertAt(entity.Event{ID: "event-b", SeriesID: "series-b", VenueID: "venue-v", LocalDate: dec22, ListedVenueName: new("Zepp Haneda(TOKYO)")}, b))
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle, found("Zepp Haneda(TOKYO)", dec22, nil))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Live", entity.SeriesTypeSingle, found("Zepp Haneda(TOKYO)", dec22, nil))))
 
 		require.Len(t, h.staged, 1)
 		assert.Empty(t, h.createdConcerts)
@@ -365,7 +365,7 @@ func TestCreateFromDiscovered_AnotherArtistsEvent(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(2)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Tour", entity.SeriesTypeTour,
+		require.NoError(t, h.create(context.Background(), discovered(a, "Tour", entity.SeriesTypeTour,
 			found("Hall W", dec23, at18), found("Zepp Haneda(TOKYO)", dec22, at18))))
 
 		require.Len(t, h.createCalls, 1, "Concert.Create is called once")
@@ -391,7 +391,7 @@ func TestCreateFromDiscovered_SameArtistAtAnotherVenue(t *testing.T) {
 		h.slotsFree(1)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Hall", entity.SeriesTypeSingle,
+		require.NoError(t, h.create(context.Background(), discovered(a, "Hall", entity.SeriesTypeSingle,
 			found("クロコくんホール (旧 日本ガイシホール)", aug28, todAt(18, 0)))))
 
 		require.Len(t, h.staged, 1)
@@ -410,7 +410,7 @@ func TestCreateFromDiscovered_SameArtistAtAnotherVenue(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Evening", entity.SeriesTypeSingle,
+		require.NoError(t, h.create(context.Background(), discovered(a, "Evening", entity.SeriesTypeSingle,
 			found("Matinee Hall", dec6, todAt(13, 0)), found("Evening Hall", dec6, todAt(19, 0)))))
 
 		assert.Empty(t, h.staged)
@@ -440,7 +440,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		h.createsSeries(1)
 		h.venueHolds("venue-v", dec31, own)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))))
 
 		// No FillEventStartTimes or Create expectation: the Organizer's Event is unchanged.
 		require.Len(t, h.staged, 0)
@@ -458,7 +458,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		h.venueHolds("venue-v", dec31, own)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))))
+		require.NoError(t, h.create(context.Background(), discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))))
 
 		// No FillEventStartTimes or Create expectation: the Organizer's Event is unchanged.
 		require.Len(t, h.staged, 1)
@@ -476,7 +476,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		h.venueHolds("venue-v", dec31, own)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(),
+		require.NoError(t, h.create(context.Background(),
 			discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, todAt(13, 0)), found(zepp, dec31, at18))))
 
 		// An event without a start time is the only one at its Venue on its
@@ -502,7 +502,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		data := discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, todAt(13, 0)))
 		data.Series = append(data.Series, discovered(a, "Countdown late", entity.SeriesTypeSingle, found(zepp, dec31, at18)).Series...)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		// An event without a start time is the only one at its Venue on its
 		// date, so the second start time cannot be published beside it.
@@ -527,7 +527,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		data := discovered(a, "Countdown", entity.SeriesTypeSingle, found(zepp, dec31, at18))
 		data.Series = append(data.Series, discovered(a, "Countdown again", entity.SeriesTypeSingle, found("Zepp Haneda", dec31, at18)).Series...)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		assert.Empty(t, h.createdConcerts, "the same show under another name is not published beside the Organizer's event")
 		require.Len(t, h.staged, 1)
@@ -546,7 +546,7 @@ func TestCreateFromDiscovered_StartTimeHeldByAnotherEvent(t *testing.T) {
 		h.stages(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(),
+		require.NoError(t, h.create(context.Background(),
 			discovered(a, "Countdown", entity.SeriesTypeSingle, found("Hall W", dec31, nil), found("Hall W", dec31, at18))))
 
 		require.Len(t, h.createdConcerts, 1, "no timed and start-less pair of one show is published")
@@ -572,7 +572,7 @@ func TestCreateFromDiscovered_TwoShowsBesideAPreparedEvent(t *testing.T) {
 	h.stages(1)
 	h.publishes(1)
 
-	require.NoError(t, h.uc.CreateFromDiscovered(context.Background(),
+	require.NoError(t, h.create(context.Background(),
 		discovered(a, "Countdown", entity.SeriesTypeSingle, found("Hall V", dec31, todAt(13, 0)), found("Hall V", dec31, todAt(18, 0)))))
 
 	require.Len(t, h.createdConcerts, 1, "the first show is stored in the prepared event")

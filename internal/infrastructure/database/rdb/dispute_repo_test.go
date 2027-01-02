@@ -123,7 +123,7 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		p, provider, repo := setup(t, reported(entity.ProviderDisputeStateAwaitingResponse))
 		first, _, err := repo.Sync(ctx, p.orderID, "du_1")
 		require.NoError(t, err)
-		require.NoError(t, repo.SubmitEvidence(ctx, first.ID, &entity.DisputeEvidence{}))
+		require.NoError(t, contestDispute(ctx, repo, first.ID, &entity.DisputeEvidence{}))
 		provider.disputes["du_1"] = reported(entity.ProviderDisputeStateUnderReview)
 
 		got, escalated, err := repo.Sync(ctx, p.orderID, "du_1")
@@ -152,7 +152,7 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		p, provider, repo := setup(t, inquiry)
 		first, _, err := repo.Sync(ctx, p.orderID, "du_1")
 		require.NoError(t, err)
-		require.NoError(t, repo.SubmitEvidence(ctx, first.ID, &entity.DisputeEvidence{}))
+		require.NoError(t, contestDispute(ctx, repo, first.ID, &entity.DisputeEvidence{}))
 		chargeback := reported(entity.ProviderDisputeStateAwaitingResponse)
 		chargeback.EvidenceDueTime = new(disputeDueTime.AddDate(0, 0, 14))
 		provider.disputes["du_1"] = chargeback
@@ -191,7 +191,7 @@ func TestDisputeRepository_Sync(t *testing.T) {
 		p, provider, repo := setup(t, reported(entity.ProviderDisputeStateAwaitingResponse))
 		first, _, err := repo.Sync(ctx, p.orderID, "du_1")
 		require.NoError(t, err)
-		require.NoError(t, repo.Accept(ctx, first.ID))
+		require.NoError(t, acceptDispute(ctx, repo, first.ID))
 		provider.disputes["du_1"] = reported(entity.ProviderDisputeStateLost)
 
 		got, _, err := repo.Sync(ctx, p.orderID, "du_1")
@@ -240,6 +240,25 @@ func TestDisputeRepository_Sync(t *testing.T) {
 	})
 }
 
+// acceptDispute concedes the Dispute and records it Accepted, as the workflow
+// does in two steps.
+func acceptDispute(ctx context.Context, repo *rdb.DisputeRepository, id entity.DisputeID) error {
+	if err := repo.Concede(ctx, id); err != nil {
+		return err
+	}
+	return repo.RecordAccepted(ctx, id)
+}
+
+// contestDispute sends the evidence of the Dispute and records it Contested, as
+// the workflow does in two steps.
+func contestDispute(ctx context.Context, repo *rdb.DisputeRepository, id entity.DisputeID, evidence *entity.DisputeEvidence) error {
+	inquiry, err := repo.SendEvidence(ctx, id, evidence)
+	if err != nil {
+		return err
+	}
+	return repo.RecordContested(ctx, id, inquiry)
+}
+
 func TestDisputeRepository_Accept(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
@@ -253,8 +272,8 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		require.NoError(t, repo.Accept(ctx, id))
-		require.NoError(t, repo.Accept(ctx, id))
+		require.NoError(t, acceptDispute(ctx, repo, id))
+		require.NoError(t, acceptDispute(ctx, repo, id))
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -270,7 +289,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
 		require.NoError(t, err)
 
-		require.NoError(t, repo.Accept(ctx, id))
+		require.NoError(t, acceptDispute(ctx, repo, id))
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -283,7 +302,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, newDisputeProvider())
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusContested, disputeOpenTime, false)
 
-		assert.ErrorIs(t, repo.Accept(ctx, id), apperr.ErrFailedPrecondition)
+		assert.ErrorIs(t, acceptDispute(ctx, repo, id), apperr.ErrFailedPrecondition)
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -298,7 +317,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		_, err := db.Pool.Exec(ctx, `UPDATE disputes SET inquiry = true WHERE id = $1`, string(id))
 		require.NoError(t, err)
 
-		require.NoError(t, repo.Accept(ctx, id))
+		require.NoError(t, acceptDispute(ctx, repo, id))
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -313,7 +332,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		assert.ErrorIs(t, repo.Accept(ctx, id), apperr.ErrUnavailable)
+		assert.ErrorIs(t, acceptDispute(ctx, repo, id), apperr.ErrUnavailable)
 
 		got, err := repo.Get(ctx, id)
 		require.NoError(t, err)
@@ -322,7 +341,7 @@ func TestDisputeRepository_Accept(t *testing.T) {
 
 	t.Run("unknown id", func(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, newDisputeProvider())
-		assert.ErrorIs(t, repo.Accept(ctx, entity.DisputeID(entity.NewID())), apperr.ErrNotFound)
+		assert.ErrorIs(t, acceptDispute(ctx, repo, entity.DisputeID(entity.NewID())), apperr.ErrNotFound)
 	})
 }
 
@@ -348,8 +367,8 @@ func TestDisputeRepository_SubmitEvidence(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-		require.NoError(t, repo.SubmitEvidence(ctx, id, evidence))
-		require.NoError(t, repo.SubmitEvidence(ctx, id, evidence))
+		require.NoError(t, contestDispute(ctx, repo, id, evidence))
+		require.NoError(t, contestDispute(ctx, repo, id, evidence))
 
 		got := status(t, repo, id)
 		assert.Equal(t, entity.DisputeStatusContested, got.Status)
@@ -373,7 +392,7 @@ func TestDisputeRepository_SubmitEvidence(t *testing.T) {
 			repo := rdb.NewDisputeRepository(db, provider)
 			id := seedDispute(t, db, p.orderID, entity.DisputeStatusOpen, disputeOpenTime, false)
 
-			assert.ErrorIs(t, repo.SubmitEvidence(ctx, id, evidence), tc.want)
+			assert.ErrorIs(t, contestDispute(ctx, repo, id, evidence), tc.want)
 
 			got := status(t, repo, id)
 			assert.Equal(t, entity.DisputeStatusOpen, got.Status)
@@ -385,7 +404,7 @@ func TestDisputeRepository_SubmitEvidence(t *testing.T) {
 		repo := rdb.NewDisputeRepository(db, provider)
 		id := seedDispute(t, db, p.orderID, entity.DisputeStatusWon, disputeOpenTime, false)
 
-		assert.ErrorIs(t, repo.SubmitEvidence(ctx, id, evidence), apperr.ErrFailedPrecondition)
+		assert.ErrorIs(t, contestDispute(ctx, repo, id, evidence), apperr.ErrFailedPrecondition)
 		assert.Empty(t, provider.submitted)
 	})
 }

@@ -451,34 +451,6 @@ type DisputeRepository interface {
 	//
 	//   - Internal: database failure.
 	ListByOrder(ctx context.Context, orderID OrderID) ([]*Dispute, error)
-	// Accept concedes the Open Dispute, or a Contested inquiry, and records it
-	// Accepted. A chargeback is first conceded to the
-	// payment provider; an inquiry is conceded by the refund already made. A
-	// Dispute already Accepted, or already conceded at the provider, is
-	// recorded Accepted without conceding again.
-	//
-	// # Possible errors
-	//
-	//   - FailedPrecondition: the Dispute is a Contested chargeback, Won or
-	//     Lost, or the provider reports it closed with another outcome or
-	//     escalated.
-	//   - NotFound: no Dispute has the id.
-	//   - Unavailable: the payment provider cannot be reached; nothing is
-	//     recorded.
-	Accept(ctx context.Context, id DisputeID) error
-	// SubmitEvidence submits the evidence of the Open Dispute to the payment
-	// provider as final and records it Contested. A
-	// Dispute already Contested, or whose evidence the provider already took,
-	// is recorded Contested without submitting again.
-	//
-	// # Possible errors
-	//
-	//   - FailedPrecondition: the Dispute is Accepted, Won or Lost, or the
-	//     provider reports it closed or escalated, or refuses evidence.
-	//   - NotFound: no Dispute has the id.
-	//   - Unavailable: the payment provider cannot be reached; nothing is
-	//     recorded.
-	SubmitEvidence(ctx context.Context, id DisputeID, evidence *DisputeEvidence) error
 	// Concede concedes the chargeback of the Dispute to the payment provider
 	// and records nothing. A Dispute already Accepted, an inquiry (which the
 	// platform resolves with a refund, not a concession) and a chargeback

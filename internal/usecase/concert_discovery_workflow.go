@@ -115,7 +115,7 @@ func (uc *concertCreationUseCase) RunCreateFromDiscovered(ctx context.Context, f
 		return struct{}{}, err
 	}
 	if _, err := Step(ctx, f, "report the batch", func(ctx context.Context) (struct{}, error) {
-		uc.reportIngest(ctx, in.ArtistID, stored, tally.tally(), &mark)
+		uc.reportIngest(ctx, in.ArtistID, stored, tally.tally(), mark)
 		// Only a committed transaction step records Venues here: a failed one
 		// stored none.
 		reportVenuePlaces(ctx, uc.logger, tally.ToCheck)

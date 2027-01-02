@@ -517,7 +517,7 @@ func TestCreateFromDiscovered_AfterKeepExisting(t *testing.T) {
 	h.findsArtistEvents("artist-a", own)
 	h.venueHolds("venue-1", dec19, own)
 
-	require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), discovered("artist-a", "Live", entity.SeriesTypeSingle, found("New Name", dec19, todAt(18, 0)))))
+	require.NoError(t, h.create(context.Background(), discovered("artist-a", "Live", entity.SeriesTypeSingle, found("New Name", dec19, todAt(18, 0)))))
 
 	assert.Empty(t, h.createdConcerts, "nothing is stored")
 	assert.Empty(t, h.staged, "no ConcertCandidate is staged")

@@ -117,6 +117,12 @@ func newCreationHarness(t *testing.T) *creationHarness {
 	return h
 }
 
+// create runs the create-from-discovered workflow of the batch.
+func (h *creationHarness) create(ctx context.Context, batch entity.ConcertDiscoveredData) error {
+	_, err := h.uc.RunCreateFromDiscovered(ctx, &inlineFlow{}, batch)
+	return err
+}
+
 // ingestReports returns the properties and trace ids of the
 // concert.ingest.completed signals sent.
 func (h *creationHarness) ingestReports() ([]usecase.AnalyticsProperties, []string) {
@@ -132,9 +138,16 @@ func (h *creationHarness) ingestReports() ([]usecase.AnalyticsProperties, []stri
 }
 
 // findsNoArtistEvents expects each of n series to look up the Artist's stored
-// Events on its dates and find none, so its series is minted.
+// Events on its dates and find none, so its series is minted. The workflow reads
+// them twice: when it looks up the places and when it stores the batch.
 func (h *creationHarness) findsNoArtistEvents(n int) {
-	h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Times(n)
+	h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Times(2 * n)
+}
+
+// looksUpNoArtistEvents is findsNoArtistEvents for a batch that fails while it
+// looks up the places of its first series, before it stores anything.
+func (h *creationHarness) looksUpNoArtistEvents() {
+	h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, mock.Anything, mock.Anything).Return(nil, nil).Once()
 }
 
 // createsSeries expects n series to be created and records them.
@@ -272,7 +285,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		// Published directly: an event was inserted and a venue was created; the
 		// concert was not staged (no Upsert is expected).
@@ -314,7 +327,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		ctx, span := sdktrace.NewTracerProvider().Tracer("test").Start(context.Background(), "search")
 		defer span.End()
 
-		require.NoError(t, h.uc.CreateFromDiscovered(ctx, data))
+		require.NoError(t, h.create(ctx, data))
 
 		require.Len(t, h.createdConcerts, 3)
 		require.Len(t, h.staged, 1)
@@ -330,7 +343,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		assert.Equal(t, []string{span.SpanContext().TraceID().String()}, traces)
 	})
 
-	t.Run("batch failing part way reports what it did before failing", func(t *testing.T) {
+	t.Run("batch failing part way reports nothing stored", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/create-from-discovered "Batch fails part way"
 		h := newCreationHarness(t)
@@ -369,15 +382,16 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 			},
 		}
 
-		err := h.uc.CreateFromDiscovered(context.Background(), data)
+		err := h.create(context.Background(), data)
 
 		require.ErrorIs(t, err, errCreate)
+		// The transaction takes back the two events of the first series.
 		require.Len(t, h.createdConcerts, 2)
 		props, _ := h.ingestReports()
 		assert.Equal(t, []usecase.AnalyticsProperties{{
 			"artist_id":       "artist-1",
 			"outcome":         "failed",
-			"published_count": 2,
+			"published_count": 0,
 			"staged_count":    0,
 			"filled_count":    0,
 			"conflict_count":  0,
@@ -410,7 +424,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		// @spec components/usecase/concert/create-from-discovered "Staged collision with a resolved place"
 		require.Len(t, h.staged, 1, "a conflict must be staged for reconciliation")
@@ -436,7 +450,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		h.slotHolds("venue-1", localDate, &entity.Event{ID: "event-1", SeriesID: "series-1", VenueID: "venue-1", LocalDate: localDate, StartTime: startTime})
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), entity.ConcertDiscoveredData{
+		require.NoError(t, h.create(context.Background(), entity.ConcertDiscoveredData{
 			ArtistID: "artist-1",
 			Series: []*entity.DiscoveredSeries{{
 				Title: "Concert A", Type: entity.SeriesTypeSingle, SourceURL: "https://example.com/a",
@@ -481,7 +495,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue X", LocalDate: localDate}},
 			}},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		assert.Len(t, h.staged, 1, "an unknown start next to a known start is staged")
 	})
@@ -507,7 +521,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				Events: []*entity.DiscoveredEvent{{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue X", LocalDate: localDate, StartTime: startTime}},
 			}},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		assert.Empty(t, h.createdConcerts)
 		require.Len(t, h.staged, 1)
@@ -535,7 +549,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		// No venues row is looked up or created for an unresolved venue.
 		require.Len(t, h.staged, 1, "an unresolved venue is staged for review")
@@ -567,7 +581,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		assert.Len(t, h.createdConcerts, 1, "the event is published")
 		assert.Empty(t, h.staged, "nothing is staged")
@@ -582,7 +596,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 		// API, and fills the row's start (not a conflict).
 		listedName := "Venue X"
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, "artist-4", []time.Time{localDate}).
-			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-1", LocalDate: localDate, StartTime: nil, ListedVenueName: &listedName}}, "artist-4"), nil).Once()
+			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-1", LocalDate: localDate, StartTime: nil, ListedVenueName: &listedName}}, "artist-4"), nil).Twice()
 		h.artistSlotHolds("artist-4", "venue-1", localDate, &entity.Event{ID: "event-1", SeriesID: "series-1", VenueID: "venue-1", LocalDate: localDate, ListedVenueName: &listedName})
 		h.concert.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-1"}, []*entity.TimeOfDay{startTime}, []*entity.TimeOfDay{nil}).Return(nil).Once()
 
@@ -602,7 +616,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 
 		// The fill completes the existing row (FillEventStartTimes) and stages
 		// nothing (no Upsert is expected).
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 	})
 
 	t.Run("skips a concert with empty venue name without poisoning the batch", func(t *testing.T) {
@@ -630,7 +644,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		// The empty-venue row is skipped; the valid one is auto-published.
 		assert.Len(t, h.createdConcerts, 1)
@@ -663,7 +677,7 @@ func TestConcertCreationUseCase_CreateFromDiscovered(t *testing.T) {
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		require.Len(t, h.createdConcerts, 1, "only the event at a named venue is stored")
 		assert.True(t, localDate.Equal(h.createdConcerts[0].LocalDate))
@@ -697,7 +711,7 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		// @spec components/usecase/concert/create-from-discovered "Re-discovered tour joins its series"
 		h := newCreationHarness(t)
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, "artist-tour", mock.Anything).
-			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, ListedVenueName: &venueA}}, "artist-tour"), nil).Once()
+			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, ListedVenueName: &venueA}}, "artist-tour"), nil).Twice()
 		// Only the new date is created; no Series is (a Series.Create would fail the mock).
 		h.artistSlotHolds("artist-tour", "venue-a", date1, &entity.Event{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, ListedVenueName: &venueA})
 		h.resolvesPlace(venueB, &entity.VenuePlace{ProviderUserID: "place-b", Name: venueB})
@@ -705,7 +719,7 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), tour(
+		require.NoError(t, h.create(context.Background(), tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueA, LocalDate: date1},
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueB, LocalDate: date2},
 		)))
@@ -720,14 +734,14 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		// @spec components/usecase/concert/create-from-discovered "Same-day show at another venue does not join"
 		h := newCreationHarness(t)
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, "artist-tour", mock.Anything).
-			Return(foundAs([]*entity.Event{{ID: "event-9", SeriesID: "series-9", VenueID: "venue-z", LocalDate: date1, ListedVenueName: &venueZ}}, "artist-tour"), nil).Once()
+			Return(foundAs([]*entity.Event{{ID: "event-9", SeriesID: "series-9", VenueID: "venue-z", LocalDate: date1, ListedVenueName: &venueZ}}, "artist-tour"), nil).Twice()
 		h.createsSeries(1)
 		h.resolvesPlace(venueA, &entity.VenuePlace{ProviderUserID: "place-a", Name: venueA})
 		h.createsVenue("place-a", venueA)
 		h.slotsFree(1)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), tour(
+		require.NoError(t, h.create(context.Background(), tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueA, LocalDate: date1},
 		)))
 
@@ -742,11 +756,11 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		// @spec components/usecase/concert/create-from-discovered "Exact re-discovery"
 		h := newCreationHarness(t)
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, "artist-tour", mock.Anything).
-			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, StartTime: start18, ListedVenueName: &venueA}}, "artist-tour"), nil).Once()
+			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, StartTime: start18, ListedVenueName: &venueA}}, "artist-tour"), nil).Twice()
 		h.artistSlotHolds("artist-tour", "venue-a", date1, &entity.Event{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, StartTime: start18, ListedVenueName: &venueA})
 		// No Places, venue, Create or Upsert expectation: any such call fails the mock.
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), tour(
+		require.NoError(t, h.create(context.Background(), tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueA, LocalDate: date1, StartTime: start18},
 		)))
 
@@ -760,7 +774,7 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		// @spec components/usecase/concert/create-from-discovered "Two new start times for one unknown-start event"
 		h := newCreationHarness(t)
 		h.concert.EXPECT().FindEventsByArtistAndDate(mock.Anything, "artist-tour", mock.Anything).
-			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, ListedVenueName: &venueA}}, "artist-tour"), nil).Once()
+			Return(foundAs([]*entity.Event{{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, ListedVenueName: &venueA}}, "artist-tour"), nil).Twice()
 		h.concert.EXPECT().FillEventStartTimes(mock.Anything, []string{"event-1"}, []*entity.TimeOfDay{start13}, []*entity.TimeOfDay{nil}).Return(nil).Once()
 		// The venue is the matched Event's: no Places or venue lookup is expected.
 		// The first event finds the Event without a start time, the second
@@ -769,7 +783,7 @@ func TestCreateFromDiscovered_RediscoveryOfTheArtistsOwnEvents(t *testing.T) {
 		h.artistSlotHolds("artist-tour", "venue-a", date1, &entity.Event{ID: "event-1", SeriesID: "series-1", VenueID: "venue-a", LocalDate: date1, StartTime: start13, ListedVenueName: &venueA})
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), tour(
+		require.NoError(t, h.create(context.Background(), tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueA, LocalDate: date1, StartTime: start13},
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: venueA, LocalDate: date1, StartTime: start18},
 		)))
@@ -837,7 +851,7 @@ func TestCreateFromDiscovered_MultiDateTour_PersistsSingleTourSeries(t *testing.
 				},
 			},
 		}
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), data))
+		require.NoError(t, h.create(context.Background(), data))
 
 		require.Len(t, h.createdSeries, 1, "one DiscoveredSeries must produce exactly one series row")
 		assert.Equal(t, entity.SeriesTypeTour, h.createdSeries[0].Type, "series type must be TOUR")
@@ -935,7 +949,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		h.slotsFree(3)
 		h.publishes(3)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(ctx, tour(
+		require.NoError(t, h.create(ctx, tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start},
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue B", LocalDate: day.AddDate(0, 0, 1), StartTime: start},
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue C", LocalDate: day.AddDate(0, 0, 2), StartTime: start},
@@ -954,7 +968,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		h.stages(2)
 
 		// No Concert.Create is expected.
-		require.NoError(t, h.uc.CreateFromDiscovered(ctx, tour(
+		require.NoError(t, h.create(ctx, tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Unknown A", LocalDate: day},
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Unknown B", LocalDate: day.AddDate(0, 0, 1)},
 		)))
@@ -969,7 +983,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		h.slotsFree(1)
 		h.concert.EXPECT().Create(mock.Anything, mock.Anything).Return(nil, apperr.New(codes.Unavailable, "database down")).Once()
 
-		err := h.uc.CreateFromDiscovered(ctx, tour(&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start}))
+		err := h.create(ctx, tour(&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start}))
 
 		assert.ErrorIs(t, err, apperr.ErrUnavailable)
 	})
@@ -988,7 +1002,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		h.stages(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(ctx, tour(
+		require.NoError(t, h.create(ctx, tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start},
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day},
 		)))
@@ -1002,7 +1016,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 	t.Run("the workflow processes both series of the search", func(t *testing.T) {
 		t.Parallel()
 		h := newCreationHarness(t)
-		h.findsNoArtistEvents(4)
+		h.findsNoArtistEvents(2)
 		h.createsSeries(2)
 		for _, v := range []string{"Venue A", "Venue B"} {
 			h.resolvesPlace(v, &entity.VenuePlace{ProviderUserID: "place-" + v, Name: v})
@@ -1028,7 +1042,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(ctx, tour(
+		require.NoError(t, h.create(ctx, tour(
 			&entity.DiscoveredEvent{AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Venue A", LocalDate: day, StartTime: start},
 		)))
 
@@ -1047,7 +1061,7 @@ func TestCreateFromDiscovered_OneCreatePerSeries(t *testing.T) {
 	t.Run("a stop before the writes does not ask the place catalog again", func(t *testing.T) {
 		t.Parallel()
 		h := newCreationHarness(t)
-		h.findsNoArtistEvents(2)
+		h.findsNoArtistEvents(1)
 		h.createsSeries(1)
 		h.resolvesPlace("Venue A", &entity.VenuePlace{ProviderUserID: "place-A", Name: "Venue A"})
 		h.createsVenue("place-A", "Venue A")
@@ -1102,7 +1116,7 @@ func TestCreateFromDiscovered_FindWithoutAPublishedEvent(t *testing.T) {
 	t.Run("everything is staged for review", func(t *testing.T) {
 		t.Parallel()
 		h := newCreationHarness(t)
-		h.findsNoArtistEvents(2)
+		h.findsNoArtistEvents(1)
 		h.cannotResolvePlace("Venue A")
 		h.createsSeries(1)
 		h.stages(1)
@@ -1224,7 +1238,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.publishes(1)
 
 		before := time.Now()
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Zepp Haneda(TOKYO)", LocalDate: localDate,
 		})))
 
@@ -1250,7 +1264,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Zepp Haneda", LocalDate: localDate,
 		})))
 
@@ -1272,7 +1286,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Zepp Haneda", LocalDate: localDate,
 		})))
 
@@ -1281,111 +1295,101 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		assert.Equal(t, "venue-listed", h.createdConcerts[0].VenueID)
 	})
 
-	for kind, run := range map[string]func(*creationHarness, entity.ConcertDiscoveredData) error{
-		"usecase": func(h *creationHarness, data entity.ConcertDiscoveredData) error {
-			return h.uc.CreateFromDiscovered(context.Background(), data)
-		},
-		"workflow": func(h *creationHarness, data entity.ConcertDiscoveredData) error {
-			_, err := h.uc.RunCreateFromDiscovered(context.Background(), &inlineFlow{}, data)
-			return err
-		},
-	} {
-		// SearchPlace is not expected in these: a search would fail the test.
-		// @spec components/usecase/concert/create-from-discovered "Name already stored"
-		t.Run(kind+": Name already stored", func(t *testing.T) {
-			t.Parallel()
-			h := newCreationHarness(t)
-			h.findsNoArtistEvents(runsOfFind(kind))
-			h.createsSeries(1)
-			h.venueNamed("The Eastern", "US-GA", &entity.Venue{ID: "venue-eastern", GooglePlaceID: new("place-eastern")})
-			h.slotsFree(1)
-			h.publishes(1)
+	// SearchPlace is not expected in these: a search would fail the test.
+	// @spec components/usecase/concert/create-from-discovered "Name already stored"
+	t.Run("Name already stored", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(1)
+		h.createsSeries(1)
+		h.venueNamed("The Eastern", "US-GA", &entity.Venue{ID: "venue-eastern", GooglePlaceID: new("place-eastern")})
+		h.slotsFree(1)
+		h.publishes(1)
 
-			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
-				AdminArea: new("US-GA"), TimeZone: new("America/New_York"), ListedVenueName: "The Eastern", LocalDate: localDate,
-			})))
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
+			AdminArea: new("US-GA"), TimeZone: new("America/New_York"), ListedVenueName: "The Eastern", LocalDate: localDate,
+		})))
 
-			require.Len(t, h.createdConcerts, 1)
-			assert.Equal(t, "venue-eastern", h.createdConcerts[0].VenueID)
+		require.Len(t, h.createdConcerts, 1)
+		assert.Equal(t, "venue-eastern", h.createdConcerts[0].VenueID)
+	})
+
+	// @spec components/usecase/concert/create-from-discovered "Name of a merged Venue"
+	t.Run("Name of a merged Venue", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(1)
+		h.createsSeries(1)
+		h.venueNamed("Terminal 5", "US-NY", &entity.Venue{
+			ID: "venue-survivor", GooglePlaceID: new("place-survivor"),
+			ListedVenueName: new("Terminal 5 New York"), OtherListedVenueNames: []string{"Terminal 5"},
 		})
+		h.slotsFree(1)
+		h.publishes(1)
 
-		// @spec components/usecase/concert/create-from-discovered "Name of a merged Venue"
-		t.Run(kind+": Name of a merged Venue", func(t *testing.T) {
-			t.Parallel()
-			h := newCreationHarness(t)
-			h.findsNoArtistEvents(runsOfFind(kind))
-			h.createsSeries(1)
-			h.venueNamed("Terminal 5", "US-NY", &entity.Venue{
-				ID: "venue-survivor", GooglePlaceID: new("place-survivor"),
-				ListedVenueName: new("Terminal 5 New York"), OtherListedVenueNames: []string{"Terminal 5"},
-			})
-			h.slotsFree(1)
-			h.publishes(1)
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
+			AdminArea: new("US-NY"), TimeZone: new("America/New_York"), ListedVenueName: "Terminal 5", LocalDate: localDate,
+		})))
 
-			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
-				AdminArea: new("US-NY"), TimeZone: new("America/New_York"), ListedVenueName: "Terminal 5", LocalDate: localDate,
-			})))
+		require.Len(t, h.createdConcerts, 1)
+		assert.Equal(t, "venue-survivor", h.createdConcerts[0].VenueID)
+	})
 
-			require.Len(t, h.createdConcerts, 1)
-			assert.Equal(t, "venue-survivor", h.createdConcerts[0].VenueID)
-		})
+	// @spec components/usecase/concert/create-from-discovered "Removed place does not come back"
+	t.Run("Removed place does not come back", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(1)
+		h.createsSeries(1)
+		h.venueNamed("REDSUN", "JP-38", &entity.Venue{ID: "venue-redsun"})
+		h.place.EXPECT().SearchPlace(mock.Anything, "REDSUN", "JP-38").
+			Return([]*entity.VenuePlace{{ProviderUserID: "place-other", Name: "Another Hall", CountryCode: "JP", AdminArea: new("JP-38")}}, nil).Once()
+		h.stages(1)
 
-		// @spec components/usecase/concert/create-from-discovered "Removed place does not come back"
-		t.Run(kind+": Removed place does not come back", func(t *testing.T) {
-			t.Parallel()
-			h := newCreationHarness(t)
-			h.findsNoArtistEvents(runsOfFind(kind))
-			h.createsSeries(1)
-			h.venueNamed("REDSUN", "JP-38", &entity.Venue{ID: "venue-redsun"})
-			h.place.EXPECT().SearchPlace(mock.Anything, "REDSUN", "JP-38").
-				Return([]*entity.VenuePlace{{ProviderUserID: "place-other", Name: "Another Hall", CountryCode: "JP", AdminArea: new("JP-38")}}, nil).Once()
-			h.stages(1)
+		// Neither BackfillPlaceID nor Create is expected.
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
+			AdminArea: new("JP-38"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "REDSUN", LocalDate: localDate,
+		})))
 
-			// Neither BackfillPlaceID nor Create is expected.
-			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
-				AdminArea: new("JP-38"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "REDSUN", LocalDate: localDate,
-			})))
+		require.Len(t, h.staged, 1)
+		assert.Nil(t, h.staged[0].ResolvedPlaceID)
+		assert.Empty(t, h.createdConcerts)
+	})
 
-			require.Len(t, h.staged, 1)
-			assert.Nil(t, h.staged[0].ResolvedPlaceID)
-			assert.Empty(t, h.createdConcerts)
-		})
+	// @spec components/usecase/concert/create-from-discovered "Place with the listed name is taken"
+	t.Run("Place with the listed name is taken", func(t *testing.T) {
+		t.Parallel()
+		h := newCreationHarness(t)
+		h.findsNoArtistEvents(1)
+		h.createsSeries(1)
+		h.venueNamed("Portbase", "JP-23", &entity.Venue{ID: "venue-portbase"})
+		h.place.EXPECT().SearchPlace(mock.Anything, "Portbase", "JP-23").
+			Return([]*entity.VenuePlace{{ProviderUserID: "place-portbase", Name: "PORTBASE", CountryCode: "JP", AdminArea: new("JP-23")}}, nil).Once()
+		h.venue.EXPECT().GetByPlaceID(mock.Anything, "place-portbase").Return(nil, notFound("venue")).Once()
+		h.venue.EXPECT().BackfillPlaceID(mock.Anything, "venue-portbase", "place-portbase").Return(nil).Once()
+		h.slotsFree(1)
+		h.publishes(1)
 
-		// @spec components/usecase/concert/create-from-discovered "Place with the listed name is taken"
-		t.Run(kind+": Place with the listed name is taken", func(t *testing.T) {
-			t.Parallel()
-			h := newCreationHarness(t)
-			h.findsNoArtistEvents(runsOfFind(kind))
-			h.createsSeries(1)
-			h.venueNamed("Portbase", "JP-23", &entity.Venue{ID: "venue-portbase"})
-			h.place.EXPECT().SearchPlace(mock.Anything, "Portbase", "JP-23").
-				Return([]*entity.VenuePlace{{ProviderUserID: "place-portbase", Name: "PORTBASE", CountryCode: "JP", AdminArea: new("JP-23")}}, nil).Once()
-			h.venue.EXPECT().GetByPlaceID(mock.Anything, "place-portbase").Return(nil, notFound("venue")).Once()
-			h.venue.EXPECT().BackfillPlaceID(mock.Anything, "venue-portbase", "place-portbase").Return(nil).Once()
-			h.slotsFree(1)
-			h.publishes(1)
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
+			AdminArea: new("JP-23"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Portbase", LocalDate: localDate,
+		})))
 
-			require.NoError(t, run(h, batch(&entity.DiscoveredEvent{
-				AdminArea: new("JP-23"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Portbase", LocalDate: localDate,
-			})))
-
-			require.Len(t, h.createdConcerts, 1)
-			assert.Equal(t, "venue-portbase", h.createdConcerts[0].VenueID)
-		})
-	}
+		require.Len(t, h.createdConcerts, 1)
+		assert.Equal(t, "venue-portbase", h.createdConcerts[0].VenueID)
+	})
 
 	t.Run("Catalog unavailable", func(t *testing.T) {
 		t.Parallel()
 		// @spec components/usecase/concert/create-from-discovered "Catalog unavailable"
 		h := newCreationHarness(t)
-		h.findsNoArtistEvents(1)
+		h.looksUpNoArtistEvents()
 		h.noVenueNamed("Zepp Haneda", "JP-13")
 		// The venue is looked up before the Series is chosen, so the failure
 		// comes before any Series is created.
 		h.place.EXPECT().SearchPlace(mock.Anything, "Zepp Haneda", "JP-13").
 			Return(nil, apperr.New(codes.Unavailable, "maps down")).Once()
 
-		err := h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		err := h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Zepp Haneda", LocalDate: localDate,
 		}))
 
@@ -1410,7 +1414,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.slotsFree(1)
 		h.publishes(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("FR-NAQ"), TimeZone: new("Europe/Paris"), ListedVenueName: "Arkéa Arena", LocalDate: localDate,
 		})))
 
@@ -1432,7 +1436,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 			return c.ResolvedPlaceID == nil && c.ListedVenueName == "The Independent"
 		})).Return(nil).Once()
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("US-CA"), TimeZone: new("America/Los_Angeles"), ListedVenueName: "The Independent", LocalDate: localDate,
 		})))
 		assert.Empty(t, h.createdVenues)
@@ -1447,7 +1451,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.stages(1)
 
 		// No place search and no venue: SearchPlace and Venue.Create are not expected.
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			ListedVenueName: "Hall", LocalDate: localDate,
 		})))
 
@@ -1465,7 +1469,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.createsSeries(1)
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("US-TX"), ListedVenueName: "Stubb's", LocalDate: localDate,
 		})))
 
@@ -1484,7 +1488,7 @@ func TestConcertCreationUseCase_VenueAreaAndZone(t *testing.T) {
 		h.cannotResolvePlace("Hall")
 		h.stages(1)
 
-		require.NoError(t, h.uc.CreateFromDiscovered(context.Background(), batch(&entity.DiscoveredEvent{
+		require.NoError(t, h.create(context.Background(), batch(&entity.DiscoveredEvent{
 			AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), ListedVenueName: "Hall", LocalDate: localDate,
 		})))
 
@@ -1516,7 +1520,7 @@ func foundAs(events []*entity.Event, artistIDs ...string) []*entity.Concert {
 func TestRunCreateFromDiscovered_PlaceSearchLimit(t *testing.T) {
 	t.Parallel()
 	h := newCreationHarness(t)
-	h.findsNoArtistEvents(1)
+	h.looksUpNoArtistEvents()
 	h.noVenueNamed("Venue A", "JP-13")
 	h.place.EXPECT().SearchPlace(mock.Anything, "Venue A", "JP-13").
 		Return(nil, apperr.New(codes.ResourceExhausted, "google maps places search failed")).Once()

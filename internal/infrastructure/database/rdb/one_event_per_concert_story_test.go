@@ -217,7 +217,7 @@ func TestStory_DiscoverNewConcerts(t *testing.T) {
 				TimeZone: new("Asia/Tokyo"), LocalDate: storyDate().AddDate(0, 0, i), StartTime: at18})
 		}
 
-		require.NoError(t, s.creation.CreateFromDiscovered(s.ctx, entity.ConcertDiscoveredData{ArtistID: artist, Series: []*entity.DiscoveredSeries{batch}}))
+		require.NoError(t, createFromDiscovered(s.ctx, s.db, s.creation, entity.ConcertDiscoveredData{ArtistID: artist, Series: []*entity.DiscoveredSeries{batch}}))
 
 		got := s.byArtist(artist)
 		assert.Len(t, got.GetConcerts(), 3)
