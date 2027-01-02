@@ -28,6 +28,13 @@ var followPlanStatusToProto = map[entity.FollowPlanStatus]entityv1.FollowPlanSta
 	entity.FollowPlanStatusPaymentFailed: entityv1.FollowPlanStatus_FOLLOW_PLAN_STATUS_PAYMENT_FAILED,
 }
 
+// FollowPlanStatusFromProto maps a Protobuf FollowPlanStatus to its domain
+// value. UNSPECIFIED and unknown values are absent.
+var FollowPlanStatusFromProto = map[entityv1.FollowPlanStatus]entity.FollowPlanStatus{
+	entityv1.FollowPlanStatus_FOLLOW_PLAN_STATUS_ACTIVE:         entity.FollowPlanStatusActive,
+	entityv1.FollowPlanStatus_FOLLOW_PLAN_STATUS_PAYMENT_FAILED: entity.FollowPlanStatusPaymentFailed,
+}
+
 // FromFollowPlan maps a domain FollowPlan to its Protobuf wire
 // representation. The provider customer and subscription ids are never
 // carried: the fan does not see them.

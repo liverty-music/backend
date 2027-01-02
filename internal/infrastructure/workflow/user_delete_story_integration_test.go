@@ -96,7 +96,7 @@ func newDeletionStory(t *testing.T, apiClock usecase.Clock) *deletionStory {
 
 	// The story's fan never paid: the removal reads no FollowPlan and calls
 	// no payment provider (the strict mock fails on a call).
-	followPlans := usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t)}
+	followPlans := usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db, announcer), Subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t)}
 	worker := usecase.NewUserUseCase(users, nil, reads, nil, identities, usecase.PasskeyMailers{}, followPlans, usecase.EmailChangePorts{}, nil, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		workflow.Register(rt, usecase.WorkflowDeleteUser, worker.RunDeleteUser)

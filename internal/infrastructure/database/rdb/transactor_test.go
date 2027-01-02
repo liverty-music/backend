@@ -19,7 +19,7 @@ func TestTransactor_Lock(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	transactor := rdb.NewTransactor(db)
-	plans := rdb.NewFollowPlanRepository(db)
+	plans := rdb.NewFollowPlanRepository(db, testAnnouncer)
 	follows := rdb.NewFollowRepository(db, testAnnouncer)
 
 	t.Run("a failure rolls back every write", func(t *testing.T) {

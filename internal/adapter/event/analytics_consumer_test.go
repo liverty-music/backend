@@ -300,6 +300,96 @@ func TestAnalyticsConsumer_InternalPerson(t *testing.T) {
 	}
 }
 
+// planChange is the FOLLOW_PLAN.changed announcement id of fanID's plan. The
+// payload names no fan, so the announcement does.
+func planChange(t *testing.T, id string, plan *entityv1.FollowPlan, recordTime time.Time) entity.Announcement {
+	t.Helper()
+	a := announcedMsg(t, entity.SubjectFollowPlanChanged, plan, recordTime)
+	a.ID, a.About = id, fanID
+	return a
+}
+
+// TestAnalyticsConsumer_HandleFollowPlanChanged verifies what is recorded for a
+// change of a fan's plan. The expected properties are the whole event, so an
+// amount, a provider id, the period end time or a kept artist id would fail it.
+func TestAnalyticsConsumer_HandleFollowPlanChanged(t *testing.T) {
+	t.Parallel()
+
+	hall := entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_HALL
+	liveHouse := entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_LIVE_HOUSE
+	active := entityv1.FollowPlanStatus_FOLLOW_PLAN_STATUS_ACTIVE
+	paying := &entityv1.FollowPlan{
+		Tier: hall, Status: active, PeriodEndTime: timestamppb.New(factTime.AddDate(0, 1, 0)),
+		KeptArtistIds: []*entityv1.ArtistId{{Value: "artist-1"}},
+	}
+	captured := func(id string, at time.Time, props usecase.AnalyticsProperties) usecase.AnalyticsEvent {
+		return usecase.AnalyticsEvent{Name: usecase.EventFollowPlanChanged, UUID: id, Time: at, DistinctID: fanID, Properties: props}
+	}
+
+	t.Run("fan starts to pay", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/infrastructure/backend/process/product-analytics "Fan starts to pay"
+		client := ucmocks.NewMockAnalyticsClient(t)
+		client.EXPECT().CaptureAndWait(mock.Anything, captured("change-1", factMillis, usecase.AnalyticsProperties{"tier": "hall", "status": "active"})).Return(nil).Once()
+		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
+
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), planChange(t, "change-1", paying, factTime)))
+	})
+
+	t.Run("fan stops the renewal", func(t *testing.T) {
+		t.Parallel()
+		// @spec components/infrastructure/backend/process/product-analytics "Fan stops the renewal"
+		ended := factTime.AddDate(0, 1, 0)
+		client := ucmocks.NewMockAnalyticsClient(t)
+		client.EXPECT().CaptureAndWait(mock.Anything, captured("change-1", factMillis,
+			usecase.AnalyticsProperties{"tier": "hall", "status": "active", "next_tier": "live_house"})).Return(nil).Once()
+		client.EXPECT().CaptureAndWait(mock.Anything, captured("change-2", ended.Truncate(time.Millisecond),
+			usecase.AnalyticsProperties{"tier": "live_house", "status": "active"})).Return(nil).Once()
+		metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
+		metrics.EXPECT().RecordMessage(mock.Anything, "forwarded").Twice()
+		metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Twice()
+		c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
+
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), planChange(t, "change-1",
+			edited(paying, func(p *entityv1.FollowPlan) { p.NextTier = liveHouse }), factTime)))
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), planChange(t, "change-2",
+			&entityv1.FollowPlan{Tier: liveHouse, Status: active}, ended)))
+	})
+
+	t.Run("same change delivered twice", func(t *testing.T) {
+		t.Parallel()
+		// PostHog keeps one of the events with the same UUID, name, time and
+		// distinct id, so both deliveries must send the same four.
+		// @spec components/infrastructure/backend/process/product-analytics "Same change delivered twice"
+		client := ucmocks.NewMockAnalyticsClient(t)
+		client.EXPECT().CaptureAndWait(mock.Anything, captured("change-1", factMillis, usecase.AnalyticsProperties{"tier": "hall", "status": "active"})).Return(nil).Twice()
+		metrics := ucmocks.NewMockAnalyticsConsumerMetrics(t)
+		metrics.EXPECT().RecordMessage(mock.Anything, "forwarded").Twice()
+		metrics.EXPECT().RecordLag(mock.Anything, mock.Anything).Twice()
+		c := event.NewAnalyticsConsumer(client, metrics, stubOrders{}, stubStocks{}, nil, newTestLogger(t))
+
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), planChange(t, "change-1", paying, factTime)))
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), planChange(t, "change-1", paying, factTime)))
+	})
+
+	t.Run("failed payment", func(t *testing.T) {
+		t.Parallel()
+		client := ucmocks.NewMockAnalyticsClient(t)
+		client.EXPECT().CaptureAndWait(mock.Anything, captured("change-1", factMillis, usecase.AnalyticsProperties{"tier": "hall", "status": "payment_failed"})).Return(nil).Once()
+		c := event.NewAnalyticsConsumer(client, consumerMetrics(t, "forwarded"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
+
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), planChange(t, "change-1",
+			edited(paying, func(p *entityv1.FollowPlan) { p.Status = entityv1.FollowPlanStatus_FOLLOW_PLAN_STATUS_PAYMENT_FAILED }), factTime)))
+	})
+
+	t.Run("announcement that names no fan", func(t *testing.T) {
+		t.Parallel()
+		c := event.NewAnalyticsConsumer(ucmocks.NewMockAnalyticsClient(t), consumerMetrics(t, "skipped_empty_user_id"), stubOrders{}, stubStocks{}, nil, newTestLogger(t))
+
+		require.NoError(t, c.HandleFollowPlanChanged(context.Background(), announcedMsg(t, entity.SubjectFollowPlanChanged, paying, factTime)))
+	})
+}
+
 // TestAnalyticsConsumer_SetBy verifies that follow.hype_changed and
 // ticket_journey.status_changed carry who set the value as set_by, and no
 // set_by for an announcement recorded before it was stored.

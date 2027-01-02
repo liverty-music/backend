@@ -88,7 +88,7 @@ func newWaitingDeletion(t *testing.T) *waitingDeletion {
 		}
 	}
 	identities := &failingIdentities{}
-	followPlans := usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(workerDB), Subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t)}
+	followPlans := usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(workerDB, announcer), Subscriptions: entitymocks.NewMockFollowPlanSubscriptions(t)}
 	worker := usecase.NewUserUseCase(users, nil, blockerReads(workerDB), nil, identities, usecase.PasskeyMailers{}, followPlans, usecase.EmailChangePorts{}, nil, time.Now, logger)
 	startWorker(t, dsn, func(rt *workflow.Runtime) {
 		workflow.Register(rt, usecase.WorkflowDeleteUser, worker.RunDeleteUser)

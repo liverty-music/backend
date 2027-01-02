@@ -53,8 +53,8 @@ func TestReceivers_CoverEveryEvent(t *testing.T) {
 		}
 	}
 	assert.Equal(t, eventSubjects(t), slices.Sorted(maps.Keys(bySubject)))
-	assert.Len(t, bySubject, 33)
-	assert.Len(t, receivers, 41)
+	assert.Len(t, bySubject, 34)
+	assert.Len(t, receivers, 42)
 }
 
 // A new User is sent no email: the code that confirms their address is sent

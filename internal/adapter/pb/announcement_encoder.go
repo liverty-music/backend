@@ -44,8 +44,8 @@ func (AnnouncementEncoder) Encode(subject string, payload any) (proto.Message, e
 }
 
 // encodeCatalogue encodes the announced types of the catalogue and of the
-// accounts: artists, concerts, events, follows, organizers, passkeys, push
-// subscriptions, series images and users. ok is false for any other type.
+// accounts: artists, concerts, events, follows, follow plans, organizers,
+// passkeys, push subscriptions, series images and users. ok is false for any other type.
 func encodeCatalogue(payload any) (msg proto.Message, ok bool) {
 	switch p := payload.(type) {
 	case *entity.Artist:
@@ -56,6 +56,8 @@ func encodeCatalogue(payload any) (msg proto.Message, ok bool) {
 		return FromEvent(p), true
 	case *entity.Follow:
 		return FromFollow(p), true
+	case *entity.FollowPlan:
+		return FromFollowPlan(p), true
 	case *entity.Organizer:
 		return FromOrganizer(p), true
 	case *entity.Passkey:

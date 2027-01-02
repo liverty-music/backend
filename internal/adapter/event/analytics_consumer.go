@@ -255,6 +255,25 @@ func (c *AnalyticsConsumer) HandleFollowHypeChanged(ctx context.Context, a entit
 	})
 }
 
+// HandleFollowPlanChanged forwards the FOLLOW_PLAN.changed subject as the
+// catalogue event usecase.EventFollowPlanChanged, for the fan the announcement is
+// about. Properties: tier, status, next_tier (when a change is scheduled).
+// Nothing else of the FollowPlan is forwarded.
+func (c *AnalyticsConsumer) HandleFollowPlanChanged(ctx context.Context, a entity.Announcement) error {
+	return c.forward(ctx, a, entity.SubjectFollowPlanChanged, usecase.EventFollowPlanChanged, func() (fact, error) {
+		return decodeFact(a, func(p *entityv1.FollowPlan) (fact, error) {
+			props := usecase.AnalyticsProperties{
+				"tier":   string(pb.FollowPlanTierFromProto[p.GetTier()]),
+				"status": string(pb.FollowPlanStatusFromProto[p.GetStatus()]),
+			}
+			if next, ok := pb.FollowPlanTierFromProto[p.GetNextTier()]; ok {
+				props["next_tier"] = string(next)
+			}
+			return fact{distinctID: a.About, at: a.Time, props: props}, nil
+		})
+	})
+}
+
 // HandleOrderPaid forwards the ORDER.paid subject as the catalogue event
 // usecase.EventOrderPaid at the Order's pay time. Properties: order_id,
 // event_id (of the Order's TicketStock), ticket_count, amount, currency,

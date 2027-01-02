@@ -80,7 +80,7 @@ func TestFollowRepository_Follow_Limits(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
 	follows := rdb.NewFollowRepository(db, testAnnouncer)
-	plans := rdb.NewFollowPlanRepository(db)
+	plans := rdb.NewFollowPlanRepository(db, testAnnouncer)
 
 	t.Run("repeat follow at the limit", func(t *testing.T) {
 		// @spec components/entity/follow/follow "Repeat follow at the limit"
@@ -205,7 +205,7 @@ func TestFollowPlanRepository(t *testing.T) {
 	t.Parallel()
 	db := newTestDB(t)
 	ctx := context.Background()
-	plans := rdb.NewFollowPlanRepository(db)
+	plans := rdb.NewFollowPlanRepository(db, testAnnouncer)
 
 	t.Run("fan with a follow plan", func(t *testing.T) {
 		// @spec components/entity/follow-plan/get-by-user-id "Fan with a FollowPlan"
