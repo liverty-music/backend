@@ -61,7 +61,7 @@ func (s *reviewStory) place(names ...string) {
 // discover runs CreateFromDiscovered for one show of the artist.
 func (s *reviewStory) discover(artistID, title, listed string, date time.Time, start *entity.TimeOfDay) {
 	s.t.Helper()
-	require.NoError(s.t, createFromDiscovered(s.ctx, s.creation, entity.ConcertDiscoveredData{ArtistID: artistID, Series: []*entity.DiscoveredSeries{{
+	require.NoError(s.t, createFromDiscovered(s.ctx, s.db, s.creation, entity.ConcertDiscoveredData{ArtistID: artistID, Series: []*entity.DiscoveredSeries{{
 		Title: title, Type: entity.SeriesTypeSingle, SourceURL: "https://example.com/" + uuid.NewV7().String(),
 		Events: []*entity.DiscoveredEvent{{ListedVenueName: listed, AdminArea: new("JP-27"), TimeZone: new("Asia/Tokyo"), LocalDate: date, StartTime: start}},
 	}}}))
@@ -83,7 +83,7 @@ func (s *reviewStory) findAgain(artistID, title, listed string, date time.Time, 
 	if len(series) == 0 {
 		return
 	}
-	require.NoError(s.t, createFromDiscovered(s.ctx, s.creation, entity.ConcertDiscoveredData{ArtistID: artistID, Series: series}))
+	require.NoError(s.t, createFromDiscovered(s.ctx, s.db, s.creation, entity.ConcertDiscoveredData{ArtistID: artistID, Series: series}))
 }
 
 // queue returns the artist's ConcertCandidates in the review queue.

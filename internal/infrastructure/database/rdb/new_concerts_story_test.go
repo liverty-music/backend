@@ -80,7 +80,7 @@ func (s *newConcertsStory) discover(artistID, artistName, tour string, count int
 		rdb.NewConcertSearchRepository(s.db),
 		places, nil, time.Now, s.d.logger,
 	)
-	require.NoError(s.t, createFromDiscovered(s.ctx, uc, entity.ConcertDiscoveredData{
+	require.NoError(s.t, createFromDiscovered(s.ctx, s.db, uc, entity.ConcertDiscoveredData{
 		ArtistID: artistID, ArtistName: artistName, Series: []*entity.DiscoveredSeries{batch},
 	}))
 

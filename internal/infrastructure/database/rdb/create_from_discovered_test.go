@@ -2,11 +2,13 @@ package rdb_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/liverty-music/backend/internal/entity"
 	"github.com/liverty-music/backend/internal/infrastructure/database/rdb"
 	"github.com/liverty-music/backend/internal/usecase"
@@ -42,10 +44,87 @@ func discoveredRowCounts(t *testing.T, db *rdb.Database, artistID string) (event
 	return events, series, candidates
 }
 
+// transactionFlow runs a workflow's steps at once as inlineFlow does, and a
+// transaction step in a transaction of db, as the engine does: what the step
+// writes is stored only when it ends well.
+type transactionFlow struct {
+	inlineFlow
+	db *rdb.Database
+}
+
+func (f transactionFlow) Transaction(ctx context.Context, _ string, fn func(context.Context) ([]byte, error), _ ...usecase.StepOption) ([]byte, error) {
+	var out []byte
+	err := pgx.BeginFunc(ctx, f.db.Pool, func(tx pgx.Tx) error {
+		var err error
+		out, err = fn(rdb.WithStepTx(ctx, tx))
+		return err
+	})
+	return out, err
+}
+
 // createFromDiscovered runs the create-from-discovered workflow of the batch.
-func createFromDiscovered(ctx context.Context, uc usecase.ConcertCreationUseCase, batch entity.ConcertDiscoveredData) error {
-	_, err := uc.RunCreateFromDiscovered(ctx, inlineFlow{}, batch)
+func createFromDiscovered(ctx context.Context, db *rdb.Database, uc usecase.ConcertCreationUseCase, batch entity.ConcertDiscoveredData) error {
+	_, err := uc.RunCreateFromDiscovered(ctx, transactionFlow{db: db}, batch)
 	return err
+}
+
+// unmarkedSearches fails to record a find, the last write of a batch.
+type unmarkedSearches struct{ entity.ConcertSearchRepository }
+
+var errUnmarked = errors.New("test: the find was not recorded")
+
+func (unmarkedSearches) MarkFound(context.Context, string) error { return errUnmarked }
+
+// TestCreateFromDiscovered_FailedBatch fails a batch after its last Event was
+// written, against the real repositories.
+//
+// @spec components/usecase/concert/create-from-discovered "Batch fails part way"
+// @spec components/usecase/concert/create-from-discovered "Batch fails after a Venue was created"
+func TestCreateFromDiscovered_FailedBatch(t *testing.T) {
+	t.Parallel()
+	db := newTestDB(t)
+	ctx := context.Background()
+	logger, err := logging.New()
+	require.NoError(t, err)
+
+	artistID := seedArtist(t, db, "Failed Band", uuid.NewV4().String())
+	placeID := "ChIJ-failed-" + uuid.NewV7().String()
+	start := timeOfDayAt(9, 0)
+	batch := entity.ConcertDiscoveredData{ArtistID: artistID, ArtistName: "Failed Band", Series: []*entity.DiscoveredSeries{{
+		Title: "Failed Tour", Type: entity.SeriesTypeTour, SourceURL: "https://example.com/failed",
+		Events: []*entity.DiscoveredEvent{
+			{ListedVenueName: "Listed Hall", AdminArea: new("JP-13"), TimeZone: new("Asia/Tokyo"), LocalDate: time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC), StartTime: &start},
+		},
+	}}}
+	run := func(searches entity.ConcertSearchRepository) error {
+		return createFromDiscovered(ctx, db, usecase.NewConcertCreationUseCase(
+			rdb.NewConcertCandidateRepository(db),
+			rdb.NewVenueRepository(db),
+			rdb.NewConcertRepository(db, testAnnouncer),
+			rdb.NewSeriesRepository(db, testAnnouncer),
+			searches,
+			knownPlaces{"Listed Hall": {ProviderUserID: placeID, Name: "Listed Hall", Coordinates: &entity.Coordinates{Latitude: 35.55, Longitude: 139.75}}},
+			nil, time.Now, logger,
+		), batch)
+	}
+	stored := func() (events, venues int) {
+		t.Helper()
+		events, _, _ = discoveredRowCounts(t, db, artistID)
+		require.NoError(t, db.Pool.QueryRow(ctx,
+			`SELECT count(*) FROM venues WHERE google_place_id = $1`, placeID).Scan(&venues))
+		return events, venues
+	}
+
+	require.ErrorIs(t, run(unmarkedSearches{rdb.NewConcertSearchRepository(db)}), errUnmarked)
+	events, venues := stored()
+	assert.Zero(t, events, "no Event of a failed batch is stored")
+	assert.Zero(t, venues, "no Venue of a failed batch is stored")
+
+	// The same batch stores both when nothing fails.
+	require.NoError(t, run(rdb.NewConcertSearchRepository(db)))
+	events, venues = stored()
+	assert.Equal(t, 1, events)
+	assert.Equal(t, 1, venues)
 }
 
 // TestCreateFromDiscovered_ProcessedAgain runs the workflow twice
@@ -87,11 +166,11 @@ func TestCreateFromDiscovered_ProcessedAgain(t *testing.T) {
 		}}}
 	}
 
-	require.NoError(t, createFromDiscovered(ctx, uc, batch()))
+	require.NoError(t, createFromDiscovered(ctx, db, uc, batch()))
 	events, series, candidates := discoveredRowCounts(t, db, artistID)
 	require.Equal(t, []int{2, 1, 1}, []int{events, series, candidates}, "the first run publishes two events of one series and stages one")
 
-	require.NoError(t, createFromDiscovered(ctx, uc, batch()))
+	require.NoError(t, createFromDiscovered(ctx, db, uc, batch()))
 	events, series, candidates = discoveredRowCounts(t, db, artistID)
 	assert.Equal(t, []int{2, 1, 1}, []int{events, series, candidates}, "nothing is added a second time")
 }
@@ -139,7 +218,7 @@ func TestCreateFromDiscovered_StagedAtVenueFoundByName(t *testing.T) {
 	start := timeOfDayAt(9, 0)
 	discover := func(artistID, title string, startTime *entity.TimeOfDay) {
 		t.Helper()
-		require.NoError(t, createFromDiscovered(ctx, uc, entity.ConcertDiscoveredData{
+		require.NoError(t, createFromDiscovered(ctx, db, uc, entity.ConcertDiscoveredData{
 			ArtistID: artistID, ArtistName: title, Series: []*entity.DiscoveredSeries{{
 				Title: title, Type: entity.SeriesTypeSingle, SourceURL: "https://example.com/staged",
 				Events: []*entity.DiscoveredEvent{
