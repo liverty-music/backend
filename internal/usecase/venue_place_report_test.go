@@ -146,6 +146,7 @@ func TestCreateFromDiscovered_PlacesToCheck(t *testing.T) {
 
 	// The workflow stores the batch in one transaction, so a failed one leaves
 	// no Venue to tell of.
+	// @spec components/usecase/concert/create-from-discovered "Batch fails after a Venue was created"
 	t.Run("tell nothing when the transaction fails", func(t *testing.T) {
 		t.Parallel()
 		h := newCreationHarness(t)
