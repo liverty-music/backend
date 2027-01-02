@@ -366,22 +366,27 @@ func TestHandler_SiteDefaults(t *testing.T) {
 		name string
 		path string
 		err  error
+		want string
 	}{
 		{
 			// @spec components/infrastructure/fan/web/global/link-preview "Unlisted event link"
-			name: "return 200 with an empty body when the event has no page",
+			// @spec components/infrastructure/fan/web/global/search-indexing "Concert that does not exist"
+			name: "return 200 with a noindex tag alone when the event has no page",
 			path: "/link-preview/concerts/" + eventID,
 			err:  apperr.New(codes.NotFound, "concert page not found"),
+			want: `<meta name="robots" content="noindex">`,
 		},
 		{
 			// @spec components/infrastructure/fan/web/global/link-preview "Event read fails"
+			// @spec components/infrastructure/fan/web/global/search-indexing "Concert that cannot be read"
 			name: "return 200 with an empty body when the event cannot be read",
 			path: "/link-preview/concerts/" + eventID,
 			err:  apperr.New(codes.Unavailable, "db down"),
 		},
 		{
-			name: "return 200 with an empty body for an id that is not a UUID",
+			name: "return 200 with a noindex tag alone for an id that is not a UUID",
 			path: "/link-preview/concerts/not-a-uuid",
+			want: `<meta name="robots" content="noindex">`,
 		},
 	}
 
@@ -396,7 +401,7 @@ func TestHandler_SiteDefaults(t *testing.T) {
 			status, body := f.get(t, tt.path)
 
 			assert.Equal(t, http.StatusOK, status)
-			assert.Empty(t, body)
+			assert.Equal(t, tt.want, body)
 		})
 	}
 }
