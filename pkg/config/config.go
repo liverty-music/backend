@@ -625,8 +625,8 @@ type GCPConfig struct {
 	// to defaultSearchCacheTTL via SearchCacheTTL(); prod sets 96h.
 	GeminiSearchCacheTTL time.Duration `envconfig:"GCP_GEMINI_SEARCH_CACHE_TTL"`
 
-	// Skip window after a successful discovery. If a new concert was found
-	// for an artist within this window, the external search is skipped
+	// Skip window after a find. When a batch of found concerts completed for
+	// an artist within this window, the external search is skipped
 	// (announcements are batch-then-quiet, so re-searching just re-finds the
 	// same events). Empty/zero falls back to defaultSearchDiscoveryWindow.
 	GeminiSearchDiscoveryWindow time.Duration `envconfig:"GCP_GEMINI_SEARCH_DISCOVERY_WINDOW"`
@@ -658,8 +658,8 @@ const (
 )
 
 // Defaults for the concert-search skip windows. The freshness TTL bounds how
-// long a completed search is reused; the discovery window bounds how long a
-// fresh discovery suppresses re-searching. Both are env-overridable per
+// long a completed search is reused; the discovery window bounds how long
+// a find suppresses re-searching. Both are env-overridable per
 // environment (prod runs a longer TTL); dev/unset inherit these.
 const (
 	defaultSearchCacheTTL        = 24 * time.Hour
@@ -726,7 +726,7 @@ func (c *GCPConfig) SearchCacheTTL() time.Duration {
 	return defaultSearchCacheTTL
 }
 
-// SearchDiscoveryWindow returns the post-discovery skip window. Resolution:
+// SearchDiscoveryWindow returns the skip window after a find. Resolution:
 // env override (GCP_GEMINI_SEARCH_DISCOVERY_WINDOW) → built-in default.
 func (c *GCPConfig) SearchDiscoveryWindow() time.Duration {
 	if c.GeminiSearchDiscoveryWindow > 0 {
