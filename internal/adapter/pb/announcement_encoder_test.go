@@ -66,6 +66,12 @@ func TestAnnouncementEncoder_Encode(t *testing.T) {
 			assert.Equal(t, "rl", l.GetId().GetValue())
 			assert.Equal(t, entityv1.ResaleListingStatus_RESALE_LISTING_STATUS_SOLD, l.GetStatus())
 		}},
+		{"FollowPlan without the payment provider's ids", &entity.FollowPlan{UserID: "u", Tier: entity.FollowPlanTierHall, ProviderCustomerID: new("cus_1"), ProviderSubscriptionID: new("sub_1")}, func(t *testing.T, m proto.Message) {
+			p := m.(*entityv1.FollowPlan)
+			assert.Equal(t, entityv1.FollowPlanTier_FOLLOW_PLAN_TIER_HALL, p.GetTier())
+			assert.NotContains(t, p.String(), "cus_1")
+			assert.NotContains(t, p.String(), "sub_1")
+		}},
 		{"SeriesImage", &entity.SeriesImage{ID: "img", OrganizerID: "org"}, func(t *testing.T, m proto.Message) {
 			assert.Equal(t, "img", m.(*entityv1.SeriesImage).GetId().GetValue())
 		}},

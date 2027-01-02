@@ -45,6 +45,13 @@ const (
 	// Properties: artist_id, hype, set_by.
 	EventFollowHypeChanged AnalyticsEventName = "follow.hype_changed"
 
+	// EventFollowPlanChanged is recorded for each FOLLOW_PLAN.changed
+	// announcement: a change of the tier, the status or the next tier of the
+	// fan's FollowPlan, with the plan as it is after the change. A renewal
+	// changes none of them. Properties: tier, status, next_tier (when a change
+	// is scheduled).
+	EventFollowPlanChanged AnalyticsEventName = "follow_plan.changed"
+
 	// EventTicketJourneyStatusChanged is recorded for each
 	// TICKET_JOURNEY.status_changed announcement: a journey whose status or
 	// who set it changed, by the fan, the platform or inference. A write that
@@ -147,6 +154,7 @@ var knownBackendEvents = map[AnalyticsEventName]struct{}{
 	EventFollowCreated:                {},
 	EventFollowRemoved:                {},
 	EventFollowHypeChanged:            {},
+	EventFollowPlanChanged:            {},
 	EventTicketJourneyStatusChanged:   {},
 	EventPushSubscriptionSubscribed:   {},
 	EventPushSubscriptionUnsubscribed: {},

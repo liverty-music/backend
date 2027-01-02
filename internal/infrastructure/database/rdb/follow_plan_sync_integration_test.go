@@ -33,7 +33,7 @@ func TestFollowPlanSync_Concurrency(t *testing.T) {
 	logger, err := logging.New()
 	require.NoError(t, err)
 
-	plans := rdb.NewFollowPlanRepository(db)
+	plans := rdb.NewFollowPlanRepository(db, testAnnouncer)
 	follows := rdb.NewFollowRepository(db, testAnnouncer)
 	users := rdb.NewUserRepository(db, testAnnouncer)
 

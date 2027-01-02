@@ -378,7 +378,7 @@ func (w *apiWiring) buildFollowPlanSubscriptions() error {
 	}
 	w.followPlanSubscriptions = plans
 	w.followPlanUC = usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
-		Plans:         rdb.NewFollowPlanRepository(w.db),
+		Plans:         rdb.NewFollowPlanRepository(w.db, newAnnouncer()),
 		Subscriptions: plans,
 		Follows:       w.followRepo,
 		Users:         w.userRepo,

@@ -205,7 +205,7 @@ func newSeriesImageReceiver(ctx context.Context, cfg *config.WorkerConfig, db *r
 // it starts none, sells no tier and opens no billing page.
 func registerFollowPlanWorkflows(rt *workflow.Runtime, subscriptions entity.FollowPlanSubscriptions, db *rdb.Database, announcer rdb.Announcer, logger *logging.Logger) {
 	plans := usecase.NewFollowPlanUseCase(usecase.FollowPlanDeps{
-		Plans:         rdb.NewFollowPlanRepository(db),
+		Plans:         rdb.NewFollowPlanRepository(db, announcer),
 		Subscriptions: subscriptions,
 		Follows:       rdb.NewFollowRepository(db, announcer),
 		Users:         rdb.NewUserRepository(db, announcer),
@@ -436,10 +436,10 @@ func registerAccountWorkflows(ctx context.Context, rt *workflow.Runtime, cfg *co
 			RegistrationLinks: newPasskeyRegistrationLinkSender(&cfg.AccountEmailConfig, logger),
 			ChangeEmails:      changeEmails,
 			Email:             newEmailUseCase(db, cfg.Postmark, logger),
-		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: followPlans}, usecase.EmailChangePorts{
+		}, usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db, announcer), Subscriptions: followPlans}, usecase.EmailChangePorts{
 			Notices:    emailChangeNotices,
 			Identities: newIdentityEmailSetter(&cfg.AccountEmailConfig),
-			Plans:      rdb.NewFollowPlanRepository(db),
+			Plans:      rdb.NewFollowPlanRepository(db, announcer),
 			Customers:  followPlans,
 		}, rdb.NewTransactor(db), time.Now, logger)
 	workflow.Register(rt, usecase.WorkflowNotifyEmailChange, users.RunNotifyEmailChange)

@@ -35,6 +35,12 @@ const (
 	// (Follow.HypeChanged), with its new level and who set it: Follow.SetHype
 	// (the fan) and Follow.RaiseHype (inference).
 	SubjectFollowHypeChanged = "FOLLOW.hype_changed"
+	// SubjectFollowPlanChanged announces a FollowPlan as changed
+	// (FollowPlan.Changed): FollowPlan.Upsert, when the tier, the status or the
+	// next tier it stores differs from the stored one, carrying the FollowPlan
+	// after the change. The announcement is about the fan, whom the FollowPlan
+	// message does not name.
+	SubjectFollowPlanChanged = "FOLLOW_PLAN.changed"
 	// SubjectUserCreated announces a User as created (User.Created):
 	// User.Create, when it stores a new User.
 	SubjectUserCreated = "USER.created"

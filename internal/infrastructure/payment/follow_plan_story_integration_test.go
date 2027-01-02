@@ -290,7 +290,7 @@ func newStoryFan(t *testing.T, subscriptions entity.FollowPlanSubscriptions, log
 
 	announcer := messaging.NewAnnouncer(pb.NewAnnouncementEncoder())
 	follows := rdb.NewFollowRepository(db, announcer)
-	planRepo := rdb.NewFollowPlanRepository(db)
+	planRepo := rdb.NewFollowPlanRepository(db, announcer)
 	f := &storyFan{
 		t:        t,
 		db:       db,

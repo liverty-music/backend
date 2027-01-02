@@ -47,6 +47,7 @@ type announced interface {
 		[]*entity.Concert |
 		*entity.Event |
 		*entity.Follow |
+		*entity.FollowPlan |
 		*entity.LotteryEntry |
 		*entity.Order |
 		*entity.Organizer |

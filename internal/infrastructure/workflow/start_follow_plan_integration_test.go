@@ -77,11 +77,11 @@ func newSubscribingFans(t *testing.T) *subscribingFans {
 		remover:       entitymocks.NewMockIdentityRemover(t),
 		fans:          rdb.NewUserRepository(workerDB, announcer),
 		verifications: rdb.NewEmailVerificationRepository(workerDB, announcer),
-		stored:        rdb.NewFollowPlanRepository(workerDB),
+		stored:        rdb.NewFollowPlanRepository(workerDB, announcer),
 	}
 	deps := func(db *rdb.Database) usecase.FollowPlanDeps {
 		return usecase.FollowPlanDeps{
-			Plans: rdb.NewFollowPlanRepository(db), Subscriptions: s.subscriptions,
+			Plans: rdb.NewFollowPlanRepository(db, announcer), Subscriptions: s.subscriptions,
 			Follows: rdb.NewFollowRepository(db, announcer), Users: rdb.NewUserRepository(db, announcer),
 			Transactor: rdb.NewTransactor(db), SellsPaid: true, Now: time.Now, Logger: logger,
 		}
@@ -97,8 +97,8 @@ func newSubscribingFans(t *testing.T) *subscribingFans {
 			Orders:         repository.NewOrderRepository(rdb.NewOrderRepository(db), payment.NewNoopOrderPayments(logger)),
 			Now:            time.Now,
 		}, workflows, s.remover, usecase.PasskeyMailers{},
-			usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db), Subscriptions: s.subscriptions},
-			usecase.EmailChangePorts{Identities: s.identities, Plans: rdb.NewFollowPlanRepository(db), Customers: s.subscriptions},
+			usecase.FollowPlanEnding{Plans: rdb.NewFollowPlanRepository(db, announcer), Subscriptions: s.subscriptions},
+			usecase.EmailChangePorts{Identities: s.identities, Plans: rdb.NewFollowPlanRepository(db, announcer), Customers: s.subscriptions},
 			rdb.NewTransactor(db), time.Now, logger)
 	}
 	worker, workerUsers := usecase.NewFollowPlanUseCase(deps(workerDB)), user(workerDB, nil)

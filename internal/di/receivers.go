@@ -347,6 +347,7 @@ func (h *receiverHandlers) receivers(images *event.SeriesImageReceiver) []usecas
 		{Name: "track-follow-created", Subjects: on(entity.SubjectFollowCreated), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowCreated)},
 		{Name: "track-follow-removed", Subjects: on(entity.SubjectFollowRemoved), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowRemoved)},
 		{Name: "track-follow-hype-changed", Subjects: on(entity.SubjectFollowHypeChanged), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowHypeChanged)},
+		{Name: "track-follow-plan-changed", Subjects: on(entity.SubjectFollowPlanChanged), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleFollowPlanChanged)},
 		{Name: "track-user-created", Subjects: on(entity.SubjectUserCreated), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleUserCreated)},
 		{Name: "track-user-signed-in", Subjects: on(entity.SubjectUserSignedIn), Queue: usecase.AnalyticsQueue, Receive: usecase.ReceiveInStep(h.analytics.HandleUserSignedIn)},
 		{Name: "notify-passkey-added", Subjects: on(entity.SubjectPasskeyAdded), Queue: usecase.DeliveryQueue, Receive: usecase.ReceiveInStep(h.passkey.HandlePasskeyAdded)},

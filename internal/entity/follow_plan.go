@@ -123,6 +123,15 @@ func NewFollowPlan(userID string) *FollowPlan {
 	}
 }
 
+// ChangedFrom reports whether p is a changed plan compared with before: another
+// tier, status or next tier. The period end time, the picks and the payment
+// provider's ids do not count, so a renewal is no change.
+func (p *FollowPlan) ChangedFrom(before *FollowPlan) bool {
+	sameNext := p.NextTier == before.NextTier ||
+		(p.NextTier != nil && before.NextTier != nil && *p.NextTier == *before.NextTier)
+	return p.Tier != before.Tier || p.Status != before.Status || !sameNext
+}
+
 // MayFollowOneMore reports whether a fan on tier who follows followCount
 // artists may follow one more: only below the tier's limit. A fan above the
 // limit keeps their follows; only new ones are refused.
@@ -182,13 +191,21 @@ type FollowPlanRepository interface {
 	// leaving the kept artist ids of an existing one unchanged. It locks the
 	// fan's users row, and joins the caller's transaction when ctx carries one.
 	//
+	// # Announces
+	//
+	// [SubjectFollowPlanChanged] with the FollowPlan as stored, about the fan,
+	// when the tier, the status or the next tier differs from the stored
+	// FollowPlan, or from [NewFollowPlan] when the fan has none. Nothing when
+	// none of the three differs, as for a renewal.
+	//
 	// # Possible errors
 	//
 	//   - FailedPrecondition: the fan does not exist; nothing is stored.
 	//   - AlreadyExists: the provider subscription id is stored for another
 	//     fan; nothing is stored.
-	//   - Unavailable: the store cannot be reached, or a deadlock or
-	//     serialization failure rolled the transaction back; try again.
+	//   - Unavailable: the store cannot be reached, a deadlock or serialization
+	//     failure rolled the transaction back, or the announcement could not be
+	//     recorded; nothing is stored, try again.
 	//   - Internal: database failure.
 	Upsert(ctx context.Context, plan *FollowPlan) error
 

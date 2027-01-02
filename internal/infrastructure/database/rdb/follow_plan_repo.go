@@ -16,7 +16,8 @@ import (
 
 // FollowPlanRepository implements entity.FollowPlanRepository for PostgreSQL.
 type FollowPlanRepository struct {
-	db *Database
+	db        *Database
+	announcer Announcer
 }
 
 var _ entity.FollowPlanRepository = (*FollowPlanRepository)(nil)
@@ -26,8 +27,8 @@ const (
 
 	followPlanGetQuery = `SELECT ` + followPlanColumns + ` FROM follow_plans WHERE user_id = $1`
 
-	// followPlanUpsertQuery stores the provider-reported attributes and
-	// leaves kept_artist_ids of an existing row unchanged.
+	// followPlanUpsertQuery stores the provider-reported attributes, leaves
+	// kept_artist_ids of an existing row unchanged, and returns the stored row.
 	followPlanUpsertQuery = `
 		INSERT INTO follow_plans (user_id, tier, status, next_tier, period_end_time, provider_customer_id, provider_subscription_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -38,7 +39,7 @@ const (
 			period_end_time = EXCLUDED.period_end_time,
 			provider_customer_id = EXCLUDED.provider_customer_id,
 			provider_subscription_id = EXCLUDED.provider_subscription_id
-	`
+		RETURNING ` + followPlanColumns
 	followPlanSetKeptArtistsQuery = `UPDATE follow_plans SET kept_artist_ids = $2::uuid[] WHERE user_id = $1`
 
 	// followPlanUserLockQuery is the lock on the fan's users row that
@@ -47,13 +48,26 @@ const (
 )
 
 // NewFollowPlanRepository creates a FollowPlan store.
-func NewFollowPlanRepository(db *Database) *FollowPlanRepository {
-	return &FollowPlanRepository{db: db}
+func NewFollowPlanRepository(db *Database, announcer Announcer) *FollowPlanRepository {
+	return &FollowPlanRepository{db: db, announcer: announcer}
 }
 
 // GetByUserID implements entity.FollowPlanRepository.
 func (r *FollowPlanRepository) GetByUserID(ctx context.Context, userID string) (*entity.FollowPlan, error) {
 	attrs := slog.String("user_id", userID)
+	plan, err := scanFollowPlan(r.db.Pool.QueryRow(ctx, followPlanGetQuery, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperr.New(codes.NotFound, "the user has no follow plan", attrs)
+	}
+	if err != nil {
+		return nil, toAppErr(err, "failed to get the follow plan", attrs)
+	}
+	return plan, nil
+}
+
+// scanFollowPlan reads one row of followPlanColumns. It returns the error of
+// the scan as it is, pgx.ErrNoRows included.
+func scanFollowPlan(row pgx.Row) (*entity.FollowPlan, error) {
 	var (
 		plan                                 entity.FollowPlan
 		tier, status                         string
@@ -61,13 +75,8 @@ func (r *FollowPlanRepository) GetByUserID(ctx context.Context, userID string) (
 		periodEnd                            sql.NullTime
 		kept                                 []string
 	)
-	err := r.db.Pool.QueryRow(ctx, followPlanGetQuery, userID).Scan(
-		&plan.UserID, &tier, &status, &nextTier, &periodEnd, &customerID, &subscriptionID, &kept)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, apperr.New(codes.NotFound, "the user has no follow plan", attrs)
-	}
-	if err != nil {
-		return nil, toAppErr(err, "failed to get the follow plan", attrs)
+	if err := row.Scan(&plan.UserID, &tier, &status, &nextTier, &periodEnd, &customerID, &subscriptionID, &kept); err != nil {
+		return nil, err
 	}
 	plan.Tier = entity.FollowPlanTier(tier)
 	plan.Status = entity.FollowPlanStatus(status)
@@ -92,7 +101,14 @@ func (r *FollowPlanRepository) GetByUserID(ctx context.Context, userID string) (
 	return &plan, nil
 }
 
-// Upsert implements entity.FollowPlanRepository.
+// Upsert implements entity.FollowPlanRepository. A user who does not exist is
+// FailedPrecondition.
+//
+// # Announces
+//
+// FOLLOW_PLAN.changed with the FollowPlan as stored, about the fan, in the
+// transaction of the write. Nothing when the tier, the status and the next tier
+// stay as they were (a renewal) or on any failure.
 func (r *FollowPlanRepository) Upsert(ctx context.Context, plan *entity.FollowPlan) error {
 	attrs := []slog.Attr{slog.String("user_id", plan.UserID), slog.String("tier", string(plan.Tier))}
 	return r.inTx(ctx, "upsert follow plan", attrs, func(tx pgx.Tx) error {
@@ -101,6 +117,15 @@ func (r *FollowPlanRepository) Upsert(ctx context.Context, plan *entity.FollowPl
 				return apperr.New(codes.FailedPrecondition, "the user does not exist", attrs...)
 			}
 			return toAppErr(err, "failed to lock the user", attrs...)
+		}
+		// Every Upsert for the fan holds the lock above, so the tier, status and
+		// next tier read here are the ones the write below replaces.
+		before, err := scanFollowPlan(tx.QueryRow(ctx, followPlanGetQuery, plan.UserID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			before, err = entity.NewFollowPlan(plan.UserID), nil
+		}
+		if err != nil {
+			return toAppErr(err, "failed to read the stored follow plan", attrs...)
 		}
 		var nextTier *string
 		if plan.NextTier != nil {
@@ -112,11 +137,15 @@ func (r *FollowPlanRepository) Upsert(ctx context.Context, plan *entity.FollowPl
 			t := plan.PeriodEndTime.UTC()
 			periodEnd = &t
 		}
-		if _, err := tx.Exec(ctx, followPlanUpsertQuery, plan.UserID, string(plan.Tier), string(plan.Status),
-			nextTier, periodEnd, plan.ProviderCustomerID, plan.ProviderSubscriptionID); err != nil {
+		after, err := scanFollowPlan(tx.QueryRow(ctx, followPlanUpsertQuery, plan.UserID, string(plan.Tier), string(plan.Status),
+			nextTier, periodEnd, plan.ProviderCustomerID, plan.ProviderSubscriptionID))
+		if err != nil {
 			return toAppErr(err, "failed to store the follow plan", attrs...)
 		}
-		return nil
+		if !after.ChangedFrom(before) {
+			return nil
+		}
+		return announceAbout(ctx, r.announcer, tx, entity.SubjectFollowPlanChanged, plan.UserID, after)
 	})
 }
 
